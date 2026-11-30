@@ -51,7 +51,7 @@ pub async fn run(app: AppHandle) {
                 {
                     log(format!("schedule run-due: {error}"));
                 }
-                // Failed runs become inbox items so an unattended job cannot fail silently.
+                // A failed run first goes to a repair pass; notify only when repair cannot fix it.
                 if let Some(failures) = output
                     .json
                     .as_ref()
@@ -63,27 +63,49 @@ pub async fn run(app: AppHandle) {
                         let name = failure["name"].as_str().unwrap_or("未命名任务");
                         let status = failure["status"].as_str().unwrap_or("failed");
                         let error = failure["error"].as_str().unwrap_or("");
-                        let args: Vec<String> = vec![
-                            "notify".into(),
-                            "--title".into(),
-                            format!("定时任务失败：{name}"),
-                            "--body".into(),
-                            if error.is_empty() {
-                                format!("{status} · run #{run_id}")
-                            } else {
-                                format!("{status} · {error} · run #{run_id}")
-                            },
-                            "--urgency".into(),
-                            "P2".into(),
-                            "--key".into(),
-                            format!("schedule-failure-{run_id}"),
-                            "--source".into(),
-                            "schedule".into(),
-                            "--ref".into(),
-                            failure["jobId"].as_str().unwrap_or("").to_string(),
+                        let repair_args: Vec<String> = vec![
+                            "repair".into(),
+                            run_id.to_string(),
+                            "--detach".into(),
+                            "--json".into(),
                         ];
-                        if let Err(error) = ton.assistant(&args, SHORT_TIMEOUT).await {
-                            log(format!("schedule failure notify: {error}"));
+                        match ton.schedule(&repair_args, SHORT_TIMEOUT, None).await {
+                            Ok(output) if output.code == 0 => {
+                                log(format!("schedule repair started for run #{run_id}"));
+                            }
+                            Ok(output) => {
+                                log(format!(
+                                    "schedule repair skipped/failed for run #{run_id}: {} {}",
+                                    output.code, output.stderr
+                                ));
+                                let args: Vec<String> = vec![
+                                    "notify".into(),
+                                    "--title".into(),
+                                    format!("定时任务失败：{name}"),
+                                    "--body".into(),
+                                    if error.is_empty() {
+                                        format!("{status} · run #{run_id}（自动修复未完成）")
+                                    } else {
+                                        format!(
+                                            "{status} · {error} · run #{run_id}（自动修复未完成）"
+                                        )
+                                    },
+                                    "--urgency".into(),
+                                    "P2".into(),
+                                    "--key".into(),
+                                    format!("schedule-repair-{run_id}"),
+                                    "--source".into(),
+                                    "schedule".into(),
+                                    "--ref".into(),
+                                    failure["jobId"].as_str().unwrap_or("").to_string(),
+                                ];
+                                if let Err(error) = ton.assistant(&args, SHORT_TIMEOUT).await {
+                                    log(format!("schedule failure notify: {error}"));
+                                }
+                            }
+                            Err(error) => {
+                                log(format!("schedule repair run #{run_id}: {error}"));
+                            }
                         }
                     }
                 }

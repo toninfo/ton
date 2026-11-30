@@ -4,7 +4,8 @@ import { spawnProcess, waitForChildProcess } from "../../utils/child-process.ts"
 import { killProcessTree } from "../../utils/shell.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { toStored } from "../time.ts";
-import { getRunLogPaths } from "./paths.ts";
+import { getRepairLogPath, getRunLogPaths } from "./paths.ts";
+import { claimRepair, finishRepair, RepairSkip } from "./repair.ts";
 import { ScheduleStore } from "./store.ts";
 import type { Job, Run } from "./types.ts";
 
@@ -248,6 +249,131 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 		const result = store.getRun(runId);
 		if (!result) throw new Error(`run disappeared: ${runId}`);
 		return result;
+	} finally {
+		store.close();
+	}
+}
+
+/** Start a detached repair process; the child claims the run and runs the agent. */
+export function spawnDetachedRepair(agentDir: string, runId: number): void {
+	const [command, ...prefix] = tonCommand();
+	const child = spawn(command, [...prefix, "schedule", "repair", String(runId)], {
+		cwd: agentDir,
+		stdio: "ignore",
+		detached: process.platform !== "win32",
+		windowsHide: true,
+		env: { ...process.env, TON_CODING_AGENT_DIR: agentDir },
+	});
+	child.on("error", () => {});
+	child.unref();
+}
+
+function notifyRepairFailure(agentDir: string, jobId: string, jobName: string, runId: number, message: string): void {
+	const [command, ...prefix] = tonCommand();
+	const child = spawn(
+		command,
+		[
+			...prefix,
+			"assistant",
+			"notify",
+			"--title",
+			`定时任务修复失败：${jobName}`,
+			"--body",
+			message.slice(0, 500),
+			"--urgency",
+			"P2",
+			"--key",
+			`schedule-repair-${runId}`,
+			"--source",
+			"schedule",
+			"--ref",
+			jobId,
+		],
+		{
+			cwd: agentDir,
+			stdio: "ignore",
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			env: { ...process.env, TON_CODING_AGENT_DIR: agentDir },
+		},
+	);
+	child.on("error", () => {});
+	child.unref();
+}
+
+/** Run one repair pass synchronously: claim, run the agent, record the result and fallback notice. */
+export async function executeRepair(
+	agentDir: string,
+	runId: number,
+): Promise<{ status: "ok" | "failed" | "skipped"; error?: string }> {
+	const store = ScheduleStore.open(agentDir);
+	try {
+		const run = store.getRun(runId);
+		const failedJob = run ? store.getJob(run.jobId) : undefined;
+		let claim: ReturnType<typeof claimRepair>;
+		try {
+			claim = claimRepair(store, runId, new Date());
+		} catch (error) {
+			if (error instanceof RepairSkip) {
+				if (!/already (repaired|running)/.test(error.message)) {
+					notifyRepairFailure(agentDir, failedJob?.id ?? "", failedJob?.name ?? "定时任务", runId, error.message);
+				}
+				return { status: "skipped", error: error.message };
+			}
+			throw error;
+		}
+		const { job, prompt } = claim;
+		const logPath = getRepairLogPath(agentDir, runId);
+		const log = logWriter(logPath);
+		const args = ["-p", "--no-session", "--no-approve", "--name", `repair:${job.name}`];
+		if (job.model) args.push("--model", job.model);
+		if (job.thinking) args.push("--thinking", job.thinking);
+		let timedOut = false;
+		let code: number | null = null;
+		let errorText = "";
+		try {
+			const child = spawnProcess(tonCommand()[0], [...tonCommand().slice(1), ...args], {
+				cwd: job.cwd,
+				stdio: ["pipe", "pipe", "pipe"],
+				windowsHide: true,
+				detached: process.platform !== "win32",
+				env: { ...process.env, TON_CODING_AGENT_DIR: agentDir, TON_SCHEDULE_REPAIR: String(runId) },
+			});
+			child.stdout?.on("data", (chunk: Buffer) => log.write(chunk.toString("utf8")));
+			child.stderr?.on("data", (chunk: Buffer) => {
+				const text = chunk.toString("utf8");
+				errorText = appendTail(errorText, text);
+				log.write(text);
+			});
+			child.stdin?.on("error", () => {});
+			child.stdin?.end(prompt);
+			const timer = setTimeout(() => {
+				timedOut = true;
+				if (child.pid) killProcessTree(child.pid);
+			}, job.timeoutSeconds * 1000);
+			try {
+				code = await waitForChildProcess(child);
+			} finally {
+				clearTimeout(timer);
+			}
+		} catch (error) {
+			errorText = error instanceof Error ? error.message : String(error);
+		} finally {
+			log.close();
+		}
+		const ok = !timedOut && code === 0;
+		const status = timedOut ? "timed out" : code === null ? "spawn failed" : `exit ${code}`;
+		finishRepair(store, runId, ok ? "ok" : "failed", ok ? undefined : status);
+		if (!ok) {
+			notifyRepairFailure(
+				agentDir,
+				job.id,
+				job.name,
+				runId,
+				`${status}${errorText.trim() ? ` · ${errorText.trim().slice(-400)}` : ""}`,
+			);
+		}
+		return ok ? { status: "ok" } : { status: "failed", error: status };
 	} finally {
 		store.close();
 	}

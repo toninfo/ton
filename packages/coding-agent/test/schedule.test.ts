@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { claimRepair, RepairSkip } from "../src/extensions/schedule/repair.ts";
 import { createJob, createManualRun, runDue, ScheduleError, updateJob } from "../src/extensions/schedule/service.ts";
 import { ScheduleStore } from "../src/extensions/schedule/store.ts";
 
@@ -77,6 +78,25 @@ describe("schedule store and service", () => {
 		expect(first.failures).toEqual([{ runId: id, jobId: job.id, name: job.name, status: "failed", error: "exit 1" }]);
 		const second = runDue(store, { now: NOW, spawnExecute: () => undefined });
 		expect(second.failures).toEqual([]);
+		store.close();
+	});
+
+	it("claims a failed run for repair once and respects the daily budget", () => {
+		const { store, dir } = storeFor();
+		const job = add(store, dir);
+		const runs = [1, 2, 3, 4].map(() => {
+			const id = store.createRun(job.id, NOW.toISOString(), NOW.toISOString(), "running");
+			store.updateRun(id, { status: "failed", finishedAt: NOW.toISOString(), error: "exit 1" });
+			return id;
+		});
+		const claim = claimRepair(store, runs[0], NOW);
+		expect(claim.job.id).toBe(job.id);
+		expect(claim.prompt).toContain("修复");
+		expect(claim.prompt).toContain(`schedule-repair-${runs[0]}`);
+		expect(() => claimRepair(store, runs[0], NOW)).toThrow(RepairSkip);
+		claimRepair(store, runs[1], NOW);
+		claimRepair(store, runs[2], NOW);
+		expect(() => claimRepair(store, runs[3], NOW)).toThrow(/budget/);
 		store.close();
 	});
 

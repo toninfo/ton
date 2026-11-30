@@ -9,7 +9,7 @@ import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
 import { CliArgs, makeOutput, type OptionKind } from "../cli.ts";
 import { formatLocalIso, toStored } from "../time.ts";
 import { cronSummary, nextCronOccurrence } from "./cron.ts";
-import { executeRun, spawnDetachedExecute } from "./runner.ts";
+import { executeRepair, executeRun, spawnDetachedExecute, spawnDetachedRepair } from "./runner.ts";
 import { createJob, createManualRun, presetCron, runDue, ScheduleError, status, updateJob } from "./service.ts";
 import { ScheduleStore } from "./store.ts";
 import type { Job, JobInput, JobUpdate, Run } from "./types.ts";
@@ -28,6 +28,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} schedule remove <id|name> [--force]
   ${APP_NAME} schedule run <id|name> [--detach] [--json]
   ${APP_NAME} schedule runs <id|name> [--limit <n>] [--json]
+  ${APP_NAME} schedule repair <run-id> [--detach] [--json]
   ${APP_NAME} schedule status [--json]
 
 Runs a ton prompt (like \`${APP_NAME} -p\`) at the given local-time cron. Jobs only run while
@@ -49,6 +50,7 @@ interface Options {
 	now?: Date;
 	/** Tests inject this; production starts the detached wrapper. */
 	spawnExecute?: (runId: number) => void;
+	spawnRepair?: (runId: number) => void;
 }
 
 function readStdin(): Promise<string> {
@@ -257,6 +259,7 @@ const SPECS: Record<string, Record<string, OptionKind>> = {
 	status: { json: "flag" },
 	prune: { json: "flag" },
 	execute: { json: "flag" },
+	repair: { json: "flag", detach: "flag" },
 };
 
 export async function runScheduleCommand(args: readonly string[], options: Options): Promise<number> {
@@ -412,6 +415,24 @@ export async function runScheduleCommand(args: readonly string[], options: Optio
 			const removed = store.prune(now);
 			out({ removed }, () => `清理 ${removed} 条运行记录`);
 			return 0;
+		}
+
+		if (command === "repair") {
+			const runId = Number(parsed.positionals[0]);
+			if (!Number.isInteger(runId) || runId <= 0) throw new ScheduleError("repair requires a run id");
+			store.close();
+			store = undefined;
+			if (parsed.flag("detach")) {
+				(options.spawnRepair ?? ((id: number) => spawnDetachedRepair(options.agentDir, id)))(runId);
+				out({ started: runId }, () => `已开始修复 #${runId}`);
+				return 0;
+			}
+			const result = await executeRepair(options.agentDir, runId);
+			out(
+				{ repair: { runId, ...result } },
+				() => `#${runId} ${result.status}${result.error ? ` · ${result.error}` : ""}`,
+			);
+			return result.status === "ok" || result.status === "skipped" ? 0 : 1;
 		}
 
 		if (command === "execute") {

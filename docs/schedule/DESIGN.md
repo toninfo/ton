@@ -17,6 +17,7 @@ ton schedule enable|disable <id|name>
 ton schedule remove <id|name> [--force]
 ton schedule add <name> --cron ... --script <exe> [--script-arg <arg>...] [--prompt <fallback>]
 ton schedule run <id|name> [--detach]
+ton schedule repair <run-id> [--detach] [--json]
 ```
 
 `--json` 时 stdout 只有一行 JSON。`<id|name>` 先按 id、再按唯一 name 解析。
@@ -75,6 +76,19 @@ stdout 只输出一个 JSON 对象：
 - 子进程用 `-p` 文本模式运行，超时用进程组 kill；退出码 0 为 `ok`，非 0 为 `failed`。
 - 任务只在 Ton Desktop 运行时执行。桌面每约一分钟调用一次 `run-due`；桌面退出即暂停。
 
+## 失败修复
+
+- 自动 run 失败（`failed` / `timeout` / `error`）后，桌面在拿到 `run-due` 的 `failures` 时调用
+  `ton schedule repair <run-id> --detach`，不再直接通知用户。
+- 修复是一次带工具的 ton prompt，工作目录为任务 `cwd`：它先读日志和配置定位根因，能自己修的
+  （依赖、解释器/PATH、脚本或配置写错、权限、cwd、命令参数）直接修并验证；需要用户本人处理
+  （短信、密码、账号风控、外部系统）或修不好时，才调用 `ton assistant notify`
+  （key `schedule-repair-<run-id>`）。
+- 预算：同一 run 只修一次；同一任务每天最多 3 次；超预算时直接发失败提醒。修复进程有
+  `job.timeoutSeconds` 超时，日志在 `~/.ton/agent/schedule/repairs/<run-id>.log`。
+- 修复成功后不打扰用户；失败或超时由修复进程补一条通知。gate 的 `send:false`/`capped` 不是失败，
+  不触发修复。
+
 ## 本机脚本
 
 前置脚本统一放在 `~/.ton/agent/schedule/scripts/`，按任务命名；脚本参数通过 `--script-arg` 传入。
@@ -92,6 +106,7 @@ runner 不包含任何通知专用逻辑。
 
 - `~/.ton/agent/schedule/state.db`：任务定义与运行记录（WAL）。
 - `~/.ton/agent/schedule/runs/<job-id>/<run-id>.{out,err}.log`：完整输出，目录 0700、文件 0600。
+- `~/.ton/agent/schedule/repairs/<run-id>.log`：失败修复过程的输出。
 - 运行记录只保存真正发起 prompt 的 run，以及失败/超时的 run；gate 返回 `send:false` 或额度
   `capped` 的检查不落 run，只更新任务的「上次检查/原因」。
 - 数据库保留最后 16 KB 输出；日志每路最多 5 MB；运行记录保留 30 天或每任务最近 100 次，

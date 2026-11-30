@@ -26,3 +26,9 @@ export function getRunLogPaths(agentDir: string, jobId: string, runId: number): 
 	const dir = getJobRunDir(agentDir, jobId);
 	return { out: join(dir, `${runId}.out.log`), err: join(dir, `${runId}.err.log`) };
 }
+
+export function getRepairLogPath(agentDir: string, runId: number): string {
+	const dir = join(getScheduleDir(agentDir), "repairs");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	return join(dir, `${runId}.log`);
+}
