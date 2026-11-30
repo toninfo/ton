@@ -80,14 +80,15 @@ stdout 只输出一个 JSON 对象：
 
 - 自动 run 失败（`failed` / `timeout` / `error`）后，桌面在拿到 `run-due` 的 `failures` 时调用
   `ton schedule repair <run-id> --detach`，不再直接通知用户。
-- 修复是一次带工具的 ton prompt，工作目录为任务 `cwd`：它先读日志和配置定位根因，能自己修的
+- 修复逻辑在通用的 `auto-task` 执行器里（spawn ton prompt、日志、超时、完成通知），schedule 只负责
+  把失败上下文交给它，不是写死在 schedule 里的分支。修复是一次带工具的 ton prompt，工作目录为任务 `cwd`：它先读日志和配置定位根因，能自己修的
   （依赖、解释器/PATH、脚本或配置写错、权限、cwd、命令参数）直接修并验证；需要用户本人处理
   （短信、密码、账号风控、外部系统）或修不好时，才调用 `ton assistant notify`
   （key `schedule-repair-<run-id>`）。
 - 预算：同一 run 只修一次；同一任务每天最多 3 次；超预算时直接发失败提醒。修复进程有
   `job.timeoutSeconds` 超时，日志在 `~/.ton/agent/schedule/repairs/<run-id>.log`。
-- 修复成功后不打扰用户；失败或超时由修复进程补一条通知。gate 的 `send:false`/`capped` 不是失败，
-  不触发修复。
+- 修复成功后写一条低优先级（P3）完成通知，失败或超时写 P2 失败通知；gate 的 `send:false`/`capped`
+  不是失败，不触发修复。
 
 ## 本机脚本
 

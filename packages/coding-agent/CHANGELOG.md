@@ -4,7 +4,7 @@
 
 ### Added
 
-- 定时任务失败自动修复：`ton schedule repair <run-id>` 读取日志和配置，修复依赖/解释器/脚本/权限等问题并验证；同一 run 只修一次、每任务每天最多 3 次，超时/失败才通知。桌面 `run-due` 拿到失败后自动触发，日志在 `schedule/repairs/`。
+- 定时任务失败自动修复：`ton schedule repair <run-id>` 读取日志和配置，修复依赖/解释器/脚本/权限等问题并验证；同一 run 只修一次、每任务每天最多 3 次。成功发 P3 完成通知，超时/失败发 P2 提醒。修复执行走通用 `auto-task` 执行器（spawn ton prompt + 日志 + 超时 + 通知），不是 schedule 专属分支。桌面 `run-due` 拿到失败后自动触发，日志在 `schedule/repairs/`。
 - 待办、历史、动态支持搜索：输入后回车，按标题/why/来源/事件内容过滤；历史与动态用 `--query` 服务端过滤后再分页。
 - 离机通知：`settings.awayNotify` 配置一条命令（`enabled` / `command` / `minUrgency`，默认 P1）。锁屏或空闲时桌面把本批提醒通过 `TON_*` 环境变量和 stdin JSON 交给命令，可用于 OpenClaw、ntfy 或任意脚本；命令内容不拼进命令行。
 - 活动页失败/超时/被卡住的编码代理条目带「重试」，按原任务重新派发。

@@ -78,7 +78,7 @@ export function repairPrompt(job: Job, run: Run): string {
 		"3. 修完用 `ton schedule run " + job.id + "` 或直接执行脚本验证；不要把任务改成永久停用。",
 		`4. 需要用户本人处理（短信验证码、密码、账号风控、外部系统）或修不好时，用 ton assistant notify 推送说明：`,
 		`   ton assistant notify --title "定时任务修复失败：${job.name}" --body "<根因和需要用户做什么>" --urgency P2 --key schedule-repair-${run.id} --source schedule --ref ${job.id}`,
-		"5. 修好并验证通过就不要打扰用户，日志里写清改了什么。",
+		"5. 修好并验证通过后结束即可（runner 会发一条完成通知）；需要用户处理时才自己发失败提醒，日志里写清改了什么。",
 	);
 	return parts.join("\n");
 }
