@@ -282,6 +282,7 @@ export class AssistantStore {
 			why: string;
 			urgency: Urgency;
 			suggested: Suggested;
+			auto_kind: "agent" | "draft" | null;
 			reported_at: string | null;
 			notified_at: string | null;
 			batch_id: string | null;

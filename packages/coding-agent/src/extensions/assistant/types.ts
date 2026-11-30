@@ -116,6 +116,8 @@ export interface ItemRow {
 	urgency: Urgency;
 	state: ItemState;
 	suggested: Suggested | null;
+	/** Triage decision: draft a reply, take local work, or only report. */
+	auto_kind: "agent" | "draft" | null;
 	payload: string;
 	first_seen_at: string;
 	last_seen_at: string;

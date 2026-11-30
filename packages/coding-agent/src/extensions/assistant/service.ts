@@ -10,6 +10,7 @@ import {
 	toStored,
 } from "../time.ts";
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
+import { spawnDetachedAuto } from "./auto.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { createModelCompleter } from "./model.ts";
@@ -43,6 +44,8 @@ export interface ServiceOptions {
 	completer?: Completer;
 	mcp?: McpCaller;
 	launch?: (command: string, args: string[]) => void;
+	/** Tests inject this; production starts the detached auto-item runner. */
+	spawnAuto?: (itemId: string) => void;
 }
 
 /** One tick never starts more automatic actions than this; the rest wait for the next tick. */
@@ -90,6 +93,7 @@ export class AssistantService {
 	readonly settings: AssistantSettings;
 	readonly settingsErrors: string[];
 	private mcpCaller: McpCaller | undefined;
+	private readonly spawnAuto: (itemId: string) => void;
 	private completer: Completer | undefined;
 	private launch: ((command: string, args: string[]) => void) | undefined;
 
@@ -103,6 +107,7 @@ export class AssistantService {
 		this.mcpCaller = options.mcp;
 		this.completer = options.completer;
 		this.launch = options.launch;
+		this.spawnAuto = options.spawnAuto ?? ((itemId: string) => spawnDetachedAuto(this.agentDir, itemId));
 	}
 
 	mcp(): McpCaller {
@@ -231,6 +236,39 @@ export class AssistantService {
 			const done = this.store.eventsForItem(item.id).filter((event) => event.action === "auto_handle");
 			if (kind === "agent" && done.length > 0) continue;
 			if (kind === "draft" && done.some((event) => autoDraftObserved(event) === observed)) continue;
+			// Contract items triage marked `agent`: let a detached ton prompt do or prepare the local
+			// work. Zentao keeps its specialised terminal dispatch below.
+			if (kind === "agent" && item.auto_kind === "agent" && payload.origin !== "zentao") {
+				try {
+					this.spawnAuto(item.id);
+					this.store.event({
+						now,
+						actor: "system",
+						action: "auto_handle",
+						itemId: item.id,
+						runId: output.run_id,
+						detail: {
+							kind,
+							ok: true,
+							observed,
+							result: "launched",
+							message: "已交给本地代理完成或准备",
+						},
+					});
+					this.store.setState(item.id, { to: "working", now, actor: "system", reason: "auto_handle" });
+					handled++;
+				} catch (error) {
+					this.store.event({
+						now,
+						actor: "system",
+						action: "auto_handle",
+						itemId: item.id,
+						runId: output.run_id,
+						detail: { kind, ok: false, observed, result: "failed", message: String(error) },
+					});
+				}
+				continue;
+			}
 			let calls = 0;
 			const result = await runAction(item, kind === "agent" ? "open_zentao" : "reply_draft", {
 				store: this.store,
@@ -296,9 +334,10 @@ export class AssistantService {
 
 	/** What ton can do for this item without a click. `none` means only report it. */
 	private autoKind(item: ItemRow): "agent" | "draft" | "none" {
+		if (item.auto_kind === "agent" || item.auto_kind === "draft") return item.auto_kind;
 		const payload = parsePayload(item);
-		// R&D stories are a reminder only: the user decides how to split them.
-		if (payload.origin === "zentao") return payload.type === "story" ? "none" : "agent";
+		// Zentao (including R&D stories) is delegated to the coding agent; it decides what it can do.
+		if (payload.origin === "zentao") return "agent";
 		const doc = isRecord(payload.doc) ? payload.doc : undefined;
 		const mailWorthAnswering =
 			doc !== undefined && doc.automated !== true && (item.urgency === "P0" || item.urgency === "P1");

@@ -26,12 +26,16 @@ export interface TriageCandidate {
 	suggested?: Suggested;
 }
 
+export type AutoKind = "agent" | "draft" | "none";
+
 export interface TriageItem {
 	candidate_id: string;
 	urgency: Urgency;
 	title: string;
 	why: string;
 	suggested: Suggested;
+	/** What ton may do without a click: draft a reply, take local work, or only report. */
+	handle: AutoKind;
 }
 
 export interface TriageDecision {
@@ -61,8 +65,9 @@ export const SYSTEM_PROMPT = `你是 ton 的主动助理，判断哪些候选值
 - title 不超过 40 字。why 用一句话说明为什么现在找用户（截止、谁在等），不超过 60 字；
   不要写「今天新建 / 昨天 / X 分钟前 / X 小时前 / 刚刚」这类相对时间；why 可能在几天后仍被展示，一律用具体日期或时刻。
 - suggested 取值：draft_reply（需要回复消息）、open（需要打开来源处理）、none。
+- handle 决定 tick 是否替你自动做：draft=起草回复（只起草，不发送）；agent=在本地用编码代理完成或准备（代码、脚本、文档、查资料、数据整理）；none=只汇报。只有你判断能在本地完成或准备、且不涉及发送消息/修改外部系统/不可逆操作时才用 agent/draft，否则 none。
 只输出 JSON，不要解释，不要代码块。格式：
-{"report": true, "reason": "一句话总结", "items": [{"candidate_id": "c1", "urgency": "P1", "title": "...", "why": "...", "suggested": "draft_reply"}]}
+{"report": true, "reason": "一句话总结", "items": [{"candidate_id": "c1", "urgency": "P1", "title": "...", "why": "...", "suggested": "draft_reply", "handle": "draft"}]}
 不报时输出 {"report": false, "reason": "为什么不报", "items": []}。`;
 
 const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
@@ -200,12 +205,14 @@ export function validateDecision(
 		const suggested = SUGGESTED.includes(raw.suggested as Suggested)
 			? (raw.suggested as Suggested)
 			: (candidate.suggested ?? "none");
+		const handle = raw.handle === "agent" || raw.handle === "draft" ? raw.handle : "none";
 		items.push({
 			candidate_id: id,
 			urgency,
 			title: plain(str(raw.title) || candidate.title, 40),
 			why: plain(str(raw.why), 60),
 			suggested,
+			handle,
 		});
 		if (items.length >= MAX_ITEMS) break;
 	}

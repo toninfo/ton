@@ -202,6 +202,7 @@ function acceptAll(candidates: readonly TriageCandidate[]): TriageDecision {
 					? candidate.payload.why
 					: candidate.context,
 			suggested: candidate.suggested ?? "none",
+			handle: "none",
 		})),
 	};
 }
@@ -556,6 +557,7 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 					store.updateItem(item.id, {
 						title: verdict.title,
 						why,
+						auto_kind: verdict.handle === "none" ? null : verdict.handle,
 						urgency: verdict.urgency,
 						suggested: verdict.suggested,
 						reported_at: toStored(now),

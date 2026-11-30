@@ -44,7 +44,7 @@
 5. 桌面端用 **Tauri**（不用 Electron），常驻，负责定时、托盘、提醒。
 6. 提醒是**大口气泡**：随机屏幕边缘、随机位置滑入，不是 TUI 提示，也不是 spc 那种小气泡。无交互 **10 分钟**自动缩回，P0 用 30 分钟单独计时。
 7. 桌面端只负责定时/展示/按键；**状态只由 `ton` CLI 写**，桌面端不直接碰 `state.db`。
-8. 自动化边界（2026-11-23 修订）：**能替我做、能替我准备的，tick 里直接做掉，不等人点**（`settings.autoHandle`，默认 true；每 tick 最多 3 项）。禅道 bug/任务/待办交给**编码代理**（首选 Claude Code，`settings.codingAgent=cursor` 可切 cursor-agent），在 `/home/work/gitlab/` 找到/克隆仓库：bug 直接修、提交，然后把 Bug 标记为已解决并写备注（根因/改动/commit hash/分支），**不主动关单**，关闭留给测试；任务/待办由 Claude Code 自己判断，能做就做、只能准备就准备好（确实动手/完成才回写禅道状态）。研发需求（story）只提醒，不自动拆任务：用户自己决定怎么拆，已有子任务的需求跳过，交给任务链路。预起草只覆盖两类：带 `reply` 块且 `suggested=draft_reply` 的条目，以及非自动通知（`doc.automated=false`）的 P0/P1 文档类条目；**从不自动发送**，同一版本点「马上做」直接复用草稿。其他契约条目只报告不动手。代码修改不交给 ton 自己做；关掉自动处理用 `autoHandle=false`。
+8. 自动化边界（2026-11-23 修订）：**能替我做、能替我准备的，tick 里直接做掉，不等人点**（`settings.autoHandle`，默认 true；每 tick 最多 3 项）。禅道 bug/任务/待办交给**编码代理**（首选 Claude Code，`settings.codingAgent=cursor` 可切 cursor-agent），在 `/home/work/gitlab/` 找到/克隆仓库：bug 直接修、提交，然后把 Bug 标记为已解决并写备注（根因/改动/commit hash/分支），**不主动关单**，关闭留给测试；任务/待办由 Claude Code 自己判断，能做就做、只能准备就准备好（确实动手/完成才回写禅道状态）。研发需求（story）也交给编码代理判断和准备。契约条目由 triage 在每条上给出 `handle`：`draft` 起草回复（只起草不发送），`agent` 交给通用自动执行器在本地完成或准备（代码/脚本/文档/查资料/数据整理），`none` 只报告。自动执行器的边界：不发消息、不改外部系统、不做不可逆/对外操作，只做本地工作；结束时用 `ton assistant note` 回写，做完发一条完成通知。每 tick 最多 3 项，同一条目只处理一次；关掉自动处理用 `autoHandle=false`。
 9. 编码代理结束时用 `ton assistant note <id> --status ... --message ...` 把结果回写给 ton；ton 在「动态」页展示；代理自己报 `--status done` 时待办会自动关为已处理（包装脚本的 exit 0 不算），禅道状态仍由代理自己回写。漏写回写时只是动态页少一行，不影响流程。
 
 数据源只报告事实和活跃集合，是否打扰由 ton 决定；这条边界由契约保证，文档不重复展开。

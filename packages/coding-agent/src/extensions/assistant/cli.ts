@@ -13,6 +13,7 @@ import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME, getPackageDir, VERSION } from "../../config.ts";
 import { CliArgs, makeOutput } from "../cli.ts";
 import { formatLocalIso, parseTime, relativeZh, toStored, ulid } from "../time.ts";
+import { executeAutoItem, spawnDetachedAuto } from "./auto.ts";
 import { loadMockFixture } from "./mock.ts";
 import { getPrefsPath, getSettingsPath, getStateDbPath } from "./paths.ts";
 import { AssistantError, AssistantService } from "./service.ts";
@@ -44,6 +45,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant ack [<id...>] --undo     (without id: the most recent ack)
   ${APP_NAME} assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
   ${APP_NAME} assistant note <id> --status progress|done|blocked|failed --message <text> [--json]
+  ${APP_NAME} assistant auto <id> [--detach] [--json]   本地自动完成/准备一条事项
   ${APP_NAME} assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3]
       [--key <id>] [--ref <text>] [--source <text>] [--untrusted] [--json]
   ${APP_NAME} assistant beat <id>               (终端包装脚本每 5 分钟一次：编码代理还活着)
@@ -737,6 +739,19 @@ async function dispatch(
 				() => `已删除 ${result.deleted.length} 项${skippedSuffix(result.skipped)}`,
 			);
 			return 0;
+		}
+		case "auto": {
+			const parsed = parse(rest, { json: "flag", detach: "flag" });
+			const ref = parsed.positionals[0];
+			if (!ref) throw new AssistantError("Usage: ton assistant auto <item-id> [--detach]");
+			if (parsed.flag("detach")) {
+				spawnDetachedAuto(service.agentDir, ref);
+				out({ started: ref }, () => `已开始自动处理 ${ref}`);
+				return 0;
+			}
+			const result = await executeAutoItem(service.agentDir, ref);
+			out({ auto: { item: ref, ...result } }, () => `${ref} ${result.status}`);
+			return result.ok ? 0 : 1;
 		}
 		case "notify": {
 			const parsed = parse(rest, {

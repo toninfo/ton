@@ -151,6 +151,15 @@ function acceptTriage(user: string): string {
 	});
 }
 
+function acceptTriageWithHandle(user: string, handle: string): string {
+	const ids = [...user.matchAll(/"id":"(c\d+)"/g)].map((match) => match[1]);
+	return JSON.stringify({
+		report: true,
+		reason: "值得现在处理",
+		items: ids.map((id) => ({ candidate_id: id, urgency: "P1", why: "值得现在处理", handle })),
+	});
+}
+
 const acceptAll: Completer = async (_system, user) => acceptTriage(user);
 
 function tickHarness(
@@ -187,6 +196,7 @@ function newService(
 	mcp: McpCaller,
 	completer: Completer,
 	launch?: (command: string, args: string[]) => void,
+	spawnAuto?: (itemId: string) => void,
 ): AssistantService {
 	const service = new AssistantService({
 		agentDir,
@@ -194,6 +204,7 @@ function newService(
 		mcp,
 		completer,
 		...(launch ? { launch } : {}),
+		...(spawnAuto ? { spawnAuto } : {}),
 	});
 	services.push(service);
 	return service;
@@ -967,6 +978,32 @@ describe("assistant service", () => {
 		expect(result.batch?.items.map((view) => view.id)).toContain(item.id);
 	});
 
+	it("auto-handles a contract item triage marks as agent", async () => {
+		const agentDir = tempAgentDir();
+		const mcp = fakeMcp({
+			servers: ["spc"],
+			tools: { spc: [{ name: CONTRACT_TOOL }] },
+			call: () =>
+				contractResponse([
+					{
+						id: "x1",
+						stream: "chat",
+						title: "准备发布说明",
+						observed_at: NOW.toISOString(),
+						doc: { from: "me", automated: false },
+					},
+				]),
+		});
+		const completer: Completer = async (_system, user) => acceptTriageWithHandle(user, "agent");
+		const spawned: string[] = [];
+		const service = newService(agentDir, mcp, completer, undefined, (id) => spawned.push(id));
+		await service.tick("test", NOW);
+		const item = itemAt(service.store, "spc", "chat", "x1");
+		expect(item.auto_kind).toBe("agent");
+		expect(item.state).toBe("working");
+		expect(spawned).toEqual([item.id]);
+	});
+
 	it("auto-drafts a reply and reuses it on demand", async () => {
 		const agentDir = tempAgentDir();
 		const reply = { last_incoming_at: NOW.toISOString(), sender: "王老师", text: "周五家长会能来吗" };
@@ -985,7 +1022,7 @@ describe("assistant service", () => {
 				]),
 		});
 		const completer: Completer = async (system, user) =>
-			system.includes("起草") ? "“好的，我周五到会。”" : acceptTriage(user);
+			system.includes("你替用户起草") ? "“好的，我周五到会。”" : acceptTriage(user);
 		const service = newService(agentDir, mcp, completer);
 		await service.tick("test", NOW);
 		const item = itemAt(service.store, "spc", "chat", "w1");

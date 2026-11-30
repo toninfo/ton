@@ -107,6 +107,7 @@ export function openAssistantDb(path: string): DatabaseSync {
 		{ version: 1, up: SCHEMA_V1 },
 		{ version: 2, up: SCHEMA_V2 },
 		{ version: 3, up: SCHEMA_V3 },
+		{ version: 4, up: "ALTER TABLE items ADD COLUMN auto_kind TEXT;" },
 	]);
 }
 
