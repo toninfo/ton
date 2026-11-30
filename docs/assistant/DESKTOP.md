@@ -79,6 +79,7 @@ main (tokio)
 - **二进制发现顺序**：`$TON_BIN` → `PATH` 里的 `ton` → `node <repo>/packages/coding-agent/dist/cli.js`（开发模式）。
 - **崩溃恢复**：两个 scheduler 循环都永不 panic 退出；单轮异常记日志，下一轮继续。进程本身交给桌面环境的自启（`~/.config/autostart/ton-desktop.desktop`）。
 - **定时任务**：`schedule` 循环只调用 CLI 的 `run-due`，不碰数据库；面板编辑会 `notify_one` 提前唤醒，否则最多睡 60 秒。桌面退出时定时任务暂停。
+- **日志自愈**：`watch` 循环每 15 分钟调用 `ton watch scan --json`，由 CLI 读 `settings.logWatch.paths` 的新增日志；有错误时派 detached 修复，预算和签名去重都在 CLI。
 - **运行态**：每轮 tick 开始时把 `running=true`、`started_at_ms` 写进 `Shared` 并 emit Tauri 事件 `assistant-state`；结束时写 `running=false`、`last_finished_at_ms`、`last_exit_code/decision/reason` 再 emit。这是内存状态，不进 state.db；持久历史看 `runs` 与 `activity`。面板打开时用 `assistant_state` 命令补快照。
 
 ## 5. 窗口规格

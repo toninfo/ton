@@ -17,6 +17,7 @@ mod scheduler;
 mod state;
 mod ton;
 mod tray;
+mod watch;
 
 use state::{log, Mode, Shared};
 use tauri::{Manager, RunEvent};
@@ -108,6 +109,7 @@ fn main() {
             }
             tauri::async_runtime::spawn(scheduler::run(handle.clone()));
             tauri::async_runtime::spawn(schedule::run(handle.clone()));
+            tauri::async_runtime::spawn(watch::run(handle.clone()));
             if !hidden {
                 panel::open(&handle, None);
             }

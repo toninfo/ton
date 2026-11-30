@@ -4,6 +4,7 @@
 
 ### Added
 
+- 通用日志自愈：`ton watch scan|status` 每 15 分钟读 `settings.logWatch.paths` 的新增日志，发现错误行就派一个带工具的 ton prompt 自行诊断修复；同一签名 24 小时内只派一次，每小时 3 次/每天 10 次预算。修复成功 P3、需要用户/失败 P2、无需处理静默；日志在 `~/.ton/agent/watch/`。
 - autoHandle 放宽到所有契约条目：triage 为每条给出 `handle`（`draft` / `agent` / `none`）；`agent` 交给通用自动执行器 `ton assistant auto <id>`，在本地完成或准备（不发消息、不改外部系统、不做不可逆或对外操作），结束时回写并发送完成通知。禅道研发需求（story）也交给编码代理判断/准备。
 - 定时任务失败自动修复：`ton schedule repair <run-id>` 读取日志和配置，修复依赖/解释器/脚本/权限等问题并验证；同一 run 只修一次、每任务每天最多 3 次。成功发 P3 完成通知，超时/失败发 P2 提醒。修复执行走通用 `auto-task` 执行器（spawn ton prompt + 日志 + 超时 + 通知），不是 schedule 专属分支。桌面 `run-due` 拿到失败后自动触发，日志在 `schedule/repairs/`。
 - 待办、历史、动态支持搜索：输入后回车，按标题/why/来源/事件内容过滤；历史与动态用 `--query` 服务端过滤后再分页。

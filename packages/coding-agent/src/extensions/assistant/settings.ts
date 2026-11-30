@@ -32,6 +32,7 @@ export function defaultSettings(): AssistantSettings {
 		autoHandle: true,
 		agentTimeoutHours: 2,
 		desktop: { idleMinutes: 10, suppressFullscreen: true, suppressLocked: true },
+		logWatch: { enabled: true, paths: ["~/.ton/agent/ton-desktop.log"] },
 		awayNotify: { enabled: false, command: "", minUrgency: "P1" },
 	};
 }

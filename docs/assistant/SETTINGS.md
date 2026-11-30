@@ -33,6 +33,8 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `desktop.idleMinutes` | `10` |
 | `desktop.suppressFullscreen` | `true` |
 | `desktop.suppressLocked` | `true` |
+| `logWatch.enabled` | `true` |
+| `logWatch.paths` | `["~/.ton/agent/ton-desktop.log"]` |
 | `awayNotify.enabled` | `false` |
 | `awayNotify.command` | `""` |
 | `awayNotify.minUrgency` | `"P1"` |

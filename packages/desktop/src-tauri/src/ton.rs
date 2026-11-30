@@ -130,6 +130,11 @@ impl Ton {
         self.run_in("schedule", args, limit, stdin).await
     }
 
+    /// `ton watch <args...>`; the log sentinel (scan / status / internal fix).
+    pub async fn watch(&self, args: &[String], limit: Duration) -> Result<TonOutput, TonError> {
+        self.run_in("watch", args, limit, None).await
+    }
+
     pub async fn run_in(
         &self,
         group: &str,

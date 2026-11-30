@@ -242,6 +242,11 @@ export interface AssistantSettings {
 	agentTimeoutHours: number;
 	/** Read by the desktop shell: when to hold bubbles back (items still reach the inbox). */
 	desktop: { idleMinutes: number; suppressFullscreen: boolean; suppressLocked: boolean };
+	/** Generic log sentinel: scan these files for new errors and let an agent fix them. */
+	logWatch: {
+		enabled: boolean;
+		paths: string[];
+	};
 	/** Command-based notification when the user is away (locked or idle). */
 	awayNotify: {
 		enabled: boolean;
