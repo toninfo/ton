@@ -48,6 +48,16 @@ export interface ServiceOptions {
 	spawnAuto?: (itemId: string) => void;
 }
 
+/** An auto_handle event with `ok: false` may be retried; a successful one is final. */
+function failedAutoHandle(event: EventRow): boolean {
+	if (!event.detail) return false;
+	try {
+		return (JSON.parse(event.detail) as { ok?: boolean }).ok === false;
+	} catch {
+		return false;
+	}
+}
+
 /** One tick never starts more automatic actions than this; the rest wait for the next tick. */
 const AUTO_HANDLE_PER_TICK = 3;
 /** Wall-clock budget for the automatic pass, so a slow model cannot stall the tick. */
@@ -234,7 +244,12 @@ export class AssistantService {
 			const payload = parsePayload(item);
 			const observed = str(payload.observedAt) || item.first_seen_at;
 			const done = this.store.eventsForItem(item.id).filter((event) => event.action === "auto_handle");
-			if (kind === "agent" && done.length > 0) continue;
+			if (kind === "agent") {
+				const failed = done.filter(failedAutoHandle).length;
+				const succeeded = done.length - failed;
+				// Retry a failed dispatch at most twice; a successful dispatch is final.
+				if (succeeded > 0 || failed >= 2) continue;
+			}
 			if (kind === "draft" && done.some((event) => autoDraftObserved(event) === observed)) continue;
 			// Contract items triage marked `agent`: let a detached ton prompt do or prepare the local
 			// work. Zentao keeps its specialised terminal dispatch below.
@@ -320,6 +335,15 @@ export class AssistantService {
 		for (const event of this.store.eventsForRun(output.run_id)) {
 			if (!event.item_id) continue;
 			if (event.action === "triage_accept" || event.action === "inbox_only") ids.push(event.item_id);
+		}
+		// Backlog: reported items that have never been auto-handled (or only failed twice) are
+		// eligible too, so enabling autoHandle gradually covers the existing inbox instead of only
+		// items seen in this tick.
+		for (const item of this.store.listByStates(["reported"])) {
+			if (this.autoKind(item) === "none") continue;
+			const done = this.store.eventsForItem(item.id).filter((event) => event.action === "auto_handle");
+			const failed = done.filter(failedAutoHandle).length;
+			if (done.length - failed === 0 && failed < 2) ids.push(item.id);
 		}
 		const seen = new Set<string>();
 		const items: ItemRow[] = [];
