@@ -3,7 +3,7 @@
  * 凭证只写 auth.json；设置只写全局 settings.json（与 CLI 同真源）。
  */
 
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ThinkingLevel } from "@ton/pi-agent-core";
 import { APP_NAME, CONFIG_DIR_NAME, expandTildePath, getAgentDir, VERSION } from "../../config.ts";
@@ -66,6 +66,42 @@ function maskSecret(value: string | undefined): string | undefined {
 }
 
 /** 设置页需要知道哪些账号已有密码，避免每次保存都要求重填。 */
+function readJsonQuietly(path: string | undefined): Record<string, unknown> {
+	if (!path?.trim()) return {};
+	try {
+		const raw = JSON.parse(readFileSync(resolve(expandTildePath(path.trim())), "utf8")) as unknown;
+		return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	} catch {
+		return {};
+	}
+}
+
+/** 只回传非敏感字段：clientId/openId 与"是否已有 token"，token 本身不回显。 */
+function secretCollectorMeta(cfg: CollectorsConfig) {
+	const tencentCfg = cfg["tencent-docs"] || {};
+	const tencentFile = readJsonQuietly(tencentCfg.tokenFile);
+	const notionCfg = cfg.notion || {};
+	const notionFile = notionCfg.tokenFile?.trim()
+		? (() => {
+				try {
+					return readFileSync(resolve(expandTildePath(notionCfg.tokenFile!.trim())), "utf8").trim();
+				} catch {
+					return "";
+				}
+			})()
+		: "";
+	return {
+		tencentDocs: {
+			clientId: tencentCfg.clientId?.trim() || String(tencentFile.client_id || ""),
+			openId: tencentCfg.openId?.trim() || String(tencentFile.open_id || ""),
+			tokenReady: Boolean(tencentCfg.accessToken?.trim() || tencentFile.access_token),
+		},
+		notion: {
+			tokenReady: Boolean(notionCfg.token?.trim() || notionFile),
+		},
+	};
+}
+
 function emailCollectorsMeta(agentDir: string, cfg: CollectorsConfig) {
 	const accounts = emailAccounts(cfg);
 	const passwordUsers = accounts.flatMap((account) => {
@@ -209,7 +245,8 @@ export async function handleSettingsApi(
 		const boot = await ensureDefaultKbBootstrap(ctx.agentDir, { cwd: ctx.cwd });
 		reconcileArchiveKbRoots(ctx.agentDir);
 		const kb = createKbService(ctx.agentDir, { cwd: ctx.cwd });
-		await kb.catchUp().catch(() => {});
+		// 状态页只读索引；catchUp 会遍历全部归档（几万文件），把首屏拖到几十秒。
+		// 需要重建时用「刷新索引」按钮（/api/kb/reindex）。
 		const status = await kb.status();
 		const indexedDocs = Object.fromEntries(status.roots.map((r) => [r.id, r.docs]));
 		const collectors = listCollectors(ctx.agentDir, { indexedDocs }).map((c) => ({
@@ -223,7 +260,10 @@ export async function handleSettingsApi(
 			ready: status.roots.length > 0,
 			collectors,
 			collectorsConfig: collectorsCfg,
-			collectorsMeta: emailCollectorsMeta(ctx.agentDir, collectorsCfg),
+			collectorsMeta: {
+				...emailCollectorsMeta(ctx.agentDir, collectorsCfg),
+				...secretCollectorMeta(collectorsCfg),
+			},
 			archive: {
 				root: loadArchiveRoot(ctx.agentDir) ?? null,
 				liveDb: describeLiveDb() ?? null,

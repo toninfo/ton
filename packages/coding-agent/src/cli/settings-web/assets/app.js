@@ -10,7 +10,7 @@ const SECTIONS = [
 	{ id: "appearance", label: "外观", icon: "◐", desc: "主题、思考块显示与启动安静模式。" },
 	{ id: "terminal", label: "终端", icon: "⌘", desc: "TUI 模式与全屏交互细节。" },
 	{ id: "tools", label: "工具", icon: "⚒", desc: "启动时启用的内置工具集合。" },
-	{ id: "knowledge", label: "知识库", icon: "☰", desc: "三步挂来源：归档文件夹 → 填表 → 同步。" },
+	{ id: "knowledge", label: "知识库", icon: "☰", desc: "归档目录与内容来源。" },
 	{ id: "advanced", label: "高级", icon: "⚙", desc: "压缩、重试、代理与遥测。" },
 ];
 
@@ -113,6 +113,24 @@ function escapeHtml(s) {
 		.replaceAll("<", "&lt;")
 		.replaceAll(">", "&gt;")
 		.replaceAll('"', "&quot;");
+}
+
+const ICON_PATHS = {
+	save: '<path d="M5 3h10l4 4v14H5z"/><path d="M8 3v6h8V3"/><path d="M8 21v-7h8v7"/>',
+	sync: '<path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M6.1 9a7 7 0 0 1 11.5-2.3L20 9"/><path d="M17.9 15a7 7 0 0 1-11.5 2.3L4 15"/>',
+	trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 14h10l1-14"/>',
+	plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+	refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+	folder: '<path d="M3 6h7l2 2h9v11H3z"/>',
+};
+
+function icon(name) {
+	return `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+}
+
+function iconBtn(attrs, name, label, extraClass = "") {
+	const cls = `btn icon-btn${extraClass ? ` ${extraClass}` : ""}`;
+	return `<button type="button" class="${cls}" ${attrs} data-tip="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${icon(name)}</button>`;
 }
 
 function renderNav() {
@@ -314,27 +332,21 @@ function renderOverview() {
 	const kbReady = (kb?.roots || []).length > 0;
 	return `
   <section class="card" data-search="概览 路径 版本 开箱">
-    <div class="card-h"><div><h2>开箱状态</h2><p>${escapeHtml(m.appName)} ${escapeHtml(m.version)} · 装完即可跑会话；密钥与额外来源按需再配。</p></div></div>
-    ${kbReady ? `<div class="callout"><strong>知识库已自动就绪</strong> · docs=${kb?.totalDocs ?? 0} · 默认目录可用；微信等用「知识库 → 采集器」写入归档根。</div>` : `<div class="callout soft">知识库将在首次会话或打开本页时自动启用默认目录。</div>`}
+    <div class="card-h"><div><h2>${escapeHtml(m.appName)} ${escapeHtml(m.version)}</h2></div></div>
+    ${kbReady ? `<div class="callout">知识库已就绪 · ${kb?.totalDocs ?? 0} 条</div>` : `<div class="callout soft">知识库将自动启用默认目录。</div>`}
     <div class="stat-grid">
       <div class="stat"><div class="k">Provider</div><div class="v">${readyProviders ? `${readyProviders} 已配` : "待配密钥"}</div></div>
       <div class="stat"><div class="k">默认模型</div><div class="v" style="font-size:.95rem">${escapeHtml(s.defaultProvider || "自动")}/${escapeHtml(s.defaultModel || "自动")}</div></div>
       <div class="stat"><div class="k">KB</div><div class="v">${kbReady ? "就绪" : "…"}</div></div>
     </div>
-    <div class="grid" style="margin-top:14px">
-      <div class="field"><label>agentDir</label><div class="path">${escapeHtml(m.agentDir)}</div></div>
-      <div class="field"><label>settings.json</label><div class="path">${escapeHtml(m.paths.settings)}</div></div>
-      <div class="field"><label>auth.json</label><div class="path">${escapeHtml(m.paths.auth)}</div></div>
-    </div>
-  </section>
-  <section class="card" data-search="快捷 跳转">
-    <div class="card-h"><div><h2>需要时再配</h2><p>只有加密钥、换模型、挂额外来源才要动手。</p></div></div>
-    <div class="btn-row">
-      <button type="button" class="btn primary" data-jump="providers">API Key</button>
-      <button type="button" class="btn" data-jump="model">默认模型</button>
-      <button type="button" class="btn" data-jump="knowledge">知识库 / 采集器</button>
-      <button type="button" class="btn" data-jump="appearance">外观</button>
-    </div>
+    <details class="extras" style="margin-top:14px">
+      <summary class="extras-sum">路径</summary>
+      <div class="grid" style="margin-top:10px">
+        <div class="field"><label>agentDir</label><div class="path">${escapeHtml(m.agentDir)}</div></div>
+        <div class="field"><label>settings.json</label><div class="path">${escapeHtml(m.paths.settings)}</div></div>
+        <div class="field"><label>auth.json</label><div class="path">${escapeHtml(m.paths.auth)}</div></div>
+      </div>
+    </details>
   </section>`;
 }
 
@@ -350,7 +362,7 @@ function renderProviders() {
 			const apiForm = p.supportsApiKey
 				? `<div class="inline-form">
             <input class="control" type="password" placeholder="粘贴 API Key…" data-api-key="${escapeHtml(p.id)}" autocomplete="off" />
-            <button type="button" class="btn primary" data-save-key="${escapeHtml(p.id)}">保存</button>
+            ${iconBtn(`data-save-key="${escapeHtml(p.id)}"`, "save", "保存", "primary")}
           </div>`
 				: `<div class="empty">此 Provider 走 OAuth，在 TUI 用 /login 即可。</div>`;
 			return `<div class="provider-card" data-search="${escapeHtml(`${p.name} ${p.id} provider 认证`)}">
@@ -360,11 +372,11 @@ function renderProviders() {
             <div class="sub">${escapeHtml(p.id)}${p.supportsOAuth ? " · OAuth" : ""}${p.supportsApiKey ? " · API Key" : ""}</div>
           </div>
           <div class="btn-row" style="margin:0;justify-content:flex-end">
-            ${p.configured ? `<button type="button" class="btn danger" data-logout="${escapeHtml(p.id)}">移除</button>` : ""}
+            ${p.configured ? `${iconBtn(`data-logout="${escapeHtml(p.id)}"`, "trash", "移除", "danger")}` : ""}
           </div>
         </div>
         ${p.configured ? "" : apiForm}
-        ${p.configured && p.supportsApiKey ? `<div class="inline-form"><input class="control" type="password" placeholder="更换 API Key…" data-api-key="${escapeHtml(p.id)}" autocomplete="off" /><button type="button" class="btn" data-save-key="${escapeHtml(p.id)}">更新</button></div>` : ""}
+        ${p.configured && p.supportsApiKey ? `<div class="inline-form"><input class="control" type="password" placeholder="更换 API Key…" data-api-key="${escapeHtml(p.id)}" autocomplete="off" />${iconBtn(`data-save-key="${escapeHtml(p.id)}"`, "save", "更新")}</div>` : ""}
       </div>`;
 		})
 		.join("");
@@ -591,9 +603,10 @@ function buildCollectorPayloadForSource(id) {
 		return { patch, secrets: Object.keys(secrets).length ? secrets : undefined };
 	}
 	if (id === "notion") {
-		const notionToken = el.content.querySelector("#col-notion-token")?.value?.trim();
+		const notionTokenRaw = el.content.querySelector("#col-notion-token")?.value?.trim();
+		const notionToken = notionTokenRaw === "**********" ? "" : notionTokenRaw;
 		const notionPages = el.content.querySelector("#col-notion-page-ids")?.value?.trim();
-		if (!notionToken && !state.kb?.collectorsConfig?.notion?.token) {
+		if (!notionToken && !state.kb?.collectorsConfig?.notion?.token && !state.kb?.collectorsConfig?.notion?.tokenFile) {
 			return { emptyMessage: "请粘贴 Notion 集成 Token。" };
 		}
 		const notion = {};
@@ -630,12 +643,14 @@ function buildCollectorPayloadForSource(id) {
 		const tcId = el.content.querySelector("#col-tencent-client-id")?.value?.trim();
 		const tcSecret = el.content.querySelector("#col-tencent-client-secret")?.value?.trim();
 		const tcOpen = el.content.querySelector("#col-tencent-open-id")?.value?.trim();
-		const tcAccess = el.content.querySelector("#col-tencent-access-token")?.value?.trim();
+		const tcAccessRaw = el.content.querySelector("#col-tencent-access-token")?.value?.trim();
+		const tcAccess = tcAccessRaw === "**********" ? "" : tcAccessRaw;
 		if (tcId) tencent.clientId = tcId;
 		if (tcSecret) tencent.clientSecret = tcSecret;
 		if (tcOpen) tencent.openId = tcOpen;
 		if (tcAccess) tencent.accessToken = tcAccess;
-		if (!tcId || !tcOpen || !tcAccess) {
+		const tencentFile = state.kb?.collectorsConfig?.["tencent-docs"]?.tokenFile;
+		if ((!tcId || !tcOpen || !tcAccess) && !tencentFile) {
 			return { emptyMessage: "腾讯文档至少需要：应用 ID、openId、访问令牌。" };
 		}
 		patch["tencent-docs"] = tencent;
@@ -679,7 +694,7 @@ function emailAccountRowHtml(account, passwordUsers, envPasswordSet) {
 	return `<div class="email-account" data-email-account>
       <div class="email-account-head">
         <input class="control" data-email-name placeholder="账号名称（可选，例如 工作邮箱）" value="${escapeHtml(acc.name || "")}" />
-        <button type="button" class="btn ghost" data-email-remove>删除</button>
+        ${iconBtn("data-email-remove", "trash", "删除", "ghost")}
       </div>
       <div class="grid cols-2">
         <div class="field"><label>IMAP 服务器</label><input class="control" data-email-host value="${escapeHtml(acc.host || "")}" placeholder="例如 imap.qq.com" /></div>
@@ -713,10 +728,10 @@ function renderSourceForm(id, cfg, meta) {
 	}
 	if (id === "notion") {
 		const notion = c.notion || {};
-		const tokenPh = notion.token ? "已保存；输入新 Token 可覆盖" : "secret_… 开头的一串字符";
+		const notionHasToken = Boolean(notion.token || cfg.notion?.tokenFile || meta?.notion?.tokenReady);
 		return `
-      <div class="field"><label>集成 Token</label><input class="control" type="password" id="col-notion-token" autocomplete="off" placeholder="${escapeHtml(tokenPh)}" />
-        <span class="field-hint">打开 <a href="https://www.notion.so/my-integrations" target="_blank" rel="noopener">notion.so/my-integrations</a> 创建集成并复制 Token，记得在 Notion 里给页面「连接」该集成。</span></div>
+      <div class="field"><label>集成 Token</label><input class="control" type="password" id="col-notion-token" autocomplete="off" value="${notionHasToken ? "**********" : ""}" placeholder="粘贴新的 Token 可覆盖" />
+        ${cfg.notion?.tokenFile ? `<span class="field-hint">来源：${escapeHtml(cfg.notion.tokenFile)}</span>` : ""}</div>
       <div class="field" style="margin-top:10px"><label>只同步指定页面（可选）</label><input class="control" id="col-notion-page-ids" value="${escapeHtml((notion.pageIds || []).join(", "))}" placeholder="页面 ID，逗号分隔；留空则按集成权限同步" /></div>`;
 	}
 	if (id === "obsidian") {
@@ -735,10 +750,11 @@ function renderSourceForm(id, cfg, meta) {
 		return `
       <p class="source-note soft">需要腾讯开放平台应用，适合已有开发者账号的用户；个人可先跳过。</p>
       <div class="grid cols-2">
-        <div class="field"><label>应用 ID (clientId)</label><input class="control" id="col-tencent-client-id" value="${escapeHtml(tencent.clientId || "")}" /></div>
+        <div class="field"><label>应用 ID (clientId)</label><input class="control" id="col-tencent-client-id" value="${escapeHtml(tencent.clientId || meta?.tencentDocs?.clientId || "")}" /></div>
         <div class="field"><label>应用密钥</label><input class="control" type="password" id="col-tencent-client-secret" autocomplete="off" placeholder="${tencent.clientSecret ? "已保存" : ""}" /></div>
-        <div class="field"><label>用户 openId</label><input class="control" id="col-tencent-open-id" value="${escapeHtml(tencent.openId || "")}" /></div>
-        <div class="field"><label>访问令牌</label><input class="control" type="password" id="col-tencent-access-token" autocomplete="off" placeholder="${tencent.accessToken ? "已保存" : ""}" /></div>
+        <div class="field"><label>用户 openId</label><input class="control" id="col-tencent-open-id" value="${escapeHtml(tencent.openId || meta?.tencentDocs?.openId || "")}" /></div>
+        <div class="field"><label>访问令牌</label><input class="control" type="password" id="col-tencent-access-token" autocomplete="off" value="${tencent.accessToken || meta?.tencentDocs?.tokenReady ? "**********" : ""}" placeholder="粘贴新的令牌可覆盖" />
+          ${tencent.tokenFile ? `<span class="field-hint">来源：${escapeHtml(tencent.tokenFile)}</span>` : ""}</div>
       </div>`;
 	}
 	if (id === "git") {
@@ -760,26 +776,26 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
 		.map((c) => {
 			const enabled = Boolean(c.enabled);
 			const flash = state.syncFlashId === c.id;
-			const indexed =
-				c.indexedDocs > 0
-					? `<span class="badge ok">已索引 ${c.indexedDocs} 条</span>`
-					: enabled
-						? `<span class="badge warn">待同步</span>`
-						: "";
-			const syncBtn =
-				enabled && c.runnable && hasArchive
-					? `<button type="button" class="btn primary" data-collector-sync="${escapeHtml(c.id)}">同步</button>`
-					: `<button type="button" class="btn" disabled title="${!hasArchive ? "请先保存归档文件夹" : "请先启用左侧开关"}">同步</button>`;
+			const indexed = c.indexedDocs > 0 ? `<span class="badge ok">${c.indexedDocs} 条</span>` : "";
+			const issue =
+				enabled && c.status !== "ready" && c.status !== "idle" ? collectorStatusBadge(c) : "";
+			const syncBtn = !enabled
+				? ""
+				: c.runnable && hasArchive
+					? iconBtn(`data-collector-sync="${escapeHtml(c.id)}"`, "sync", "同步", "primary")
+					: iconBtn("disabled", "sync", "请先保存归档文件夹");
 			const saveBtn =
 				c.id !== "wechat" && enabled
-					? `<button type="button" class="btn" data-save-source="${escapeHtml(c.id)}">保存</button>`
+					? `${iconBtn(`data-save-source="${escapeHtml(c.id)}"`, "save", "保存")}`
 					: "";
-			const configBlock = enabled
-				? `<details class="source-details" ${c.status === "needs-config" || c.status === "needs-login" ? "open" : ""}>
-          <summary>${c.id === "wechat" ? "使用说明" : "连接信息（保存后再同步）"}</summary>
+			const configBlock =
+				enabled && c.id !== "wechat"
+					? `<details class="source-details" ${c.status === "needs-config" || c.status === "needs-login" ? "open" : ""}>
+          <summary>连接信息</summary>
           <div class="source-body">${renderSourceForm(c.id, cfg, meta)}</div>
+          <div class="source-save">${saveBtn}</div>
         </details>`
-				: `<p class="source-note muted">打开左侧开关启用；关闭后不再出现在上方索引，归档文件仍保留在磁盘。</p>`;
+					: "";
 			return `<article class="source-card${enabled ? " source-on" : ""}${flash ? " source-flash" : ""}" id="source-${escapeHtml(c.id)}" data-search="${escapeHtml(`${c.label} ${c.id}`)}">
         <header class="source-head">
           <div class="source-title-row">
@@ -787,17 +803,15 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
               <input type="checkbox" data-collector-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive ? "disabled" : ""} />
               <span></span>
             </label>
-            <div>
-              <h3>${escapeHtml(c.label)}</h3>
-              <div class="source-badges">
-                ${enabled ? `<span class="badge ok">已启用</span>` : `<span class="badge">未启用</span>`}
-                ${indexed}
-                ${enabled ? collectorStatusBadge(c) : ""}
+            <div class="source-main">
+              <div class="source-title-line">
+                <h3>${escapeHtml(c.label)}</h3>
+                ${indexed}${issue}
               </div>
-              <p class="source-lead">${escapeHtml(c.hint || "")}</p>
+              ${enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
             </div>
           </div>
-          <div class="source-actions">${saveBtn}${syncBtn}</div>
+          <div class="source-actions">${syncBtn}</div>
         </header>
         ${configBlock}
       </article>`;
@@ -813,15 +827,15 @@ function renderKnowledge() {
 	const emb = status?.embedding;
 	// archive-* 只在下方来源卡片展示；上方只保留默认笔记库与用户附加目录
 	const rootList = (status?.roots || []).filter((r) => !String(r.id).startsWith("archive-"));
-	const ready = rootList.length > 0;
+	const ready = (status?.roots || []).length > 0;
 	const roots = rootList
 		.map(
 			(r) => `<div class="kb-card" data-search="${escapeHtml(`${r.id} ${r.path}`)}">
       <div>
-        <div class="name">${escapeHtml(r.id)} <span class="badge">${escapeHtml(r.type || "local")}</span> ${r.reachable ? `<span class="badge ok">就绪</span>` : '<span class="badge warn">路径不可达</span>'}</div>
-        <div class="sub">${escapeHtml(r.path)} · docs=${r.docs}</div>
+        <div class="name">${escapeHtml(r.id === "notes" ? "默认笔记库" : r.id)}${r.reachable ? "" : ' <span class="badge warn">路径不可达</span>'}</div>
+        <div class="sub">${escapeHtml(r.path)} · ${r.docs} 条</div>
       </div>
-      <button type="button" class="btn danger" data-kb-rm="${escapeHtml(r.id)}">移除</button>
+      ${iconBtn(`data-kb-rm="${escapeHtml(r.id)}"`, "trash", "移除", "danger")}
     </div>`,
 		)
 		.join("");
@@ -830,33 +844,25 @@ function renderKnowledge() {
 	const collectors = state.kb?.collectors || [];
 	const cfg = state.kb?.collectorsConfig;
 	const meta = state.kb?.collectorsMeta;
-	const step1 = archiveRoot ? "done" : "active";
-	const step2 = collectors.some((c) => c.enabled) ? "done" : archiveRoot ? "active" : "";
-	const step3 = (status?.totalDocs ?? 0) > 0 ? "done" : "";
 
-	return `
-  <section class="card" data-search="知识库 怎么用 三步">
-    <div class="card-h"><div><h2>${ready ? "默认笔记库已就绪" : "正在准备…"}</h2>
-      <p>AI 只读这里的索引来回答，不会直接登录你的微信/邮箱。</p></div>
-      ${ready ? `<button type="button" class="btn" id="kb-reindex">刷新索引</button>` : ""}
-    </div>
-    ${ready ? "" : `<div class="callout soft">首次使用会自动创建 <code>${escapeHtml(defPath)}</code> 作为默认笔记文件夹。</div>`}
-    <ol class="kb-steps">
-      <li class="kb-step ${step1}"><span class="kb-step-n">1</span><div><strong>选一个「归档文件夹」</strong><span>同步下来的微信/邮件等副本会放在这里</span></div></li>
-      <li class="kb-step ${step2}"><span class="kb-step-n">2</span><div><strong>打开来源开关，填表并保存</strong><span>只有启用的来源会进检索；未用的保持折叠</span></div></li>
-      <li class="kb-step ${step3}"><span class="kb-step-n">3</span><div><strong>点「同步」，然后在 ton 里直接问</strong><span>例如：「我微信里关于 XX 说了什么」</span></div></li>
-    </ol>
+	const knowledgeCard = rootList.length
+		? `<section class="card" data-search="知识库 额外目录">
+    <div class="card-h"><div><h2>额外索引目录</h2><p>不经同步、直接索引的本地文件夹。</p></div></div>
     <div class="kb-list">${roots}</div>
     <div class="hint-inline" id="kb-hint" ${state.kbHint ? "" : "hidden"}>${escapeHtml(state.kbHint)}</div>
-  </section>
+  </section>`
+		: "";
+	return `
+  ${knowledgeCard}
   <section class="card" data-search="归档 微信 邮件 Notion Obsidian">
     <div class="card-h"><div><h2>归档文件夹</h2>
-      <p>专门存放「从别处同步来的副本」，和上面的默认笔记库是两回事。</p></div>
+      <p>同步来的副本存放位置。</p></div>
+      ${ready ? `${iconBtn(`id="kb-reindex"`, "refresh", "刷新索引")}` : ""}
     </div>
     <div class="path-row">
       <input class="control" id="archive-root" placeholder="例如 ~/Documents/ton-archive" value="${escapeHtml(archiveRoot)}" />
-      <button type="button" class="btn" id="archive-browse">选择文件夹</button>
-      <button type="button" class="btn primary" id="archive-save">保存</button>
+      ${iconBtn(`id="archive-browse"`, "folder", "选择文件夹")}
+      ${iconBtn(`id="archive-save"`, "save", "保存归档文件夹", "primary")}
     </div>
     <h3 class="sources-title">内容来源</h3>
     <div class="source-list">${renderSourceCards(collectors, cfg, meta, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
@@ -875,7 +881,7 @@ function renderKnowledge() {
       </div>
       <div class="inline-form" style="margin-top:8px">
         <input class="control" id="kb-id" placeholder="可选 id" />
-        <button type="button" class="btn primary" id="kb-add">添加</button>
+        ${iconBtn(`id="kb-add"`, "plus", "添加目录", "primary")}
       </div>
       <h3 style="margin-top:18px">语义搜索 Embedding（可选）</h3>
       <p class="hint">${emb ? `已开启：${escapeHtml(emb.provider)}/${escapeHtml(emb.model)}` : "默认关键词搜索就够用；想「找意思相近」再开。"}</p>
@@ -886,7 +892,7 @@ function renderKnowledge() {
         <div class="field"><label>提供方类型</label><input class="control" id="emb-provider" value="${escapeHtml(emb?.provider || embDefaults.provider || "openai-compatible")}" /></div>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn primary" id="emb-save">保存 Embedding</button>
+        ${iconBtn(`id="emb-save"`, "save", "保存 Embedding", "primary")}
         <button type="button" class="btn" id="emb-local">尝试本机 Ollama</button>
         ${emb ? `<button type="button" class="btn ghost" id="emb-clear">关闭 Embedding</button>` : ""}
       </div>
@@ -1326,6 +1332,38 @@ async function reloadModels(q = "") {
 	const qs = q ? `?q=${encodeURIComponent(q)}` : "";
 	state.models = (await api(`/api/models${qs}`)).models;
 }
+
+const tooltipEl = document.getElementById("tooltip");
+
+function positionTooltip(target) {
+	const text = target.getAttribute("data-tip");
+	if (!text || !tooltipEl) return;
+	tooltipEl.textContent = text;
+	tooltipEl.hidden = false;
+	const rect = target.getBoundingClientRect();
+	const width = tooltipEl.offsetWidth;
+	const height = tooltipEl.offsetHeight;
+	let left = rect.left + rect.width / 2 - width / 2;
+	left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+	let top = rect.top - height - 8;
+	if (top < 8) top = rect.bottom + 8;
+	tooltipEl.style.left = `${left}px`;
+	tooltipEl.style.top = `${top}px`;
+}
+
+function hideTooltip() {
+	if (tooltipEl) tooltipEl.hidden = true;
+}
+
+document.addEventListener("pointerover", (event) => {
+	const target = event.target.closest?.("[data-tip]");
+	if (target) positionTooltip(target);
+});
+document.addEventListener("pointerout", (event) => {
+	const target = event.target.closest?.("[data-tip]");
+	if (target) hideTooltip();
+});
+window.addEventListener("scroll", hideTooltip, true);
 
 async function boot() {
 	try {

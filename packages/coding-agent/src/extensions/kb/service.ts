@@ -9,9 +9,9 @@ import { autoDetectWechatArchive, probeWechatArchive, wechatRootOptions } from "
 import { createOpenAiCompatibleEmbedder, type Embedder, l2Normalize, truncateForEmbed } from "./embedding.ts";
 import { emitKbRootsChanged } from "./events.ts";
 import { extractDocument, isKbIndexableFile, isMaildirMessagePath } from "./extract.ts";
-import { KbFtsStore, mergeSearchHits } from "./fts.ts";
+import { chunkHit, KbFtsStore, mergeSearchHits } from "./fts.ts";
 import { ingestAll, ingestRoot } from "./ingest.ts";
-import { type KbLanceStore, tryOpenKbLanceStore } from "./lancedb.ts";
+import { type KbLanceStore, type LanceChunkScore, tryOpenKbLanceStore } from "./lancedb.ts";
 import {
 	createLocalOllamaEmbedder,
 	type EnsureLocalEmbeddingResult,
@@ -59,6 +59,24 @@ function isPathInsideRoots(absPath: string, roots: readonly KbRoot[]): boolean {
 		return roots.some((root) => isUnderRoot(target!, tryRealpath(root.path)));
 	}
 	return roots.some((root) => isUnderRoot(absPath, root.path));
+}
+
+/** LanceDB 只返回 chunk_id + 分数；正文和坐标以 sqlite chunks 为准，顺带过滤孤儿向量。 */
+function lanceChunkHits(store: KbFtsStore, scores: LanceChunkScore[], limit: number): KbSearchHit[] {
+	const rows = store.chunksByIds(scores.map((score) => score.chunkId));
+	const byId = new Map(rows.map((row) => [row.chunkId, row]));
+	const hitById = new Map<string, KbSearchHit>();
+	for (const score of scores) {
+		const row = byId.get(score.chunkId);
+		if (!row) continue;
+		hitById.set(score.chunkId, chunkHit(row, score.score, row.mtimeMs));
+	}
+	const best = new Map<string, KbSearchHit>();
+	for (const hit of hitById.values()) {
+		const current = best.get(hit.path);
+		if (!current || hit.score > current.score) best.set(hit.path, hit);
+	}
+	return [...best.values()].sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(limit, 50)));
 }
 
 export interface KbServiceOptions {
@@ -255,6 +273,7 @@ export class KbService {
 
 	async search(query: string, limit = 8): Promise<KbSearchHit[]> {
 		const embedder = this.resolveEmbedder();
+		const searchConfig = loadKbConfig(this.agentDir).search;
 		return this.withStoresAsync(async (store, _roots, lance) => {
 			const ftsHits = store.search(query, limit);
 			if (!embedder) return ftsHits;
@@ -262,8 +281,15 @@ export class KbService {
 				const [qVec] = await embedder.embed([truncateForEmbed(query, 2000)]);
 				if (!qVec) return ftsHits;
 				const normalized = l2Normalize(qVec);
-				const vectorHits = lance ? await lance.search(normalized, limit) : store.searchVector(normalized, limit);
-				return mergeSearchHits(ftsHits, vectorHits, limit);
+				const vectorHits = lance
+					? lanceChunkHits(store, await lance.searchChunks(normalized, limit * 2), limit)
+					: store.searchVector(normalized, limit);
+				return mergeSearchHits(ftsHits, vectorHits, limit, {
+					weights: searchConfig?.weights,
+					recencyBoost: searchConfig?.recencyBoost,
+					focusBoost: searchConfig?.focusBoost,
+					focusPaths: searchConfig?.focusPaths,
+				});
 			} catch {
 				return ftsHits;
 			}
@@ -368,7 +394,7 @@ export class KbService {
 	 */
 	async read(
 		rawPath: string,
-		options?: { offset?: number; limit?: number },
+		options?: { offset?: number; limit?: number; charStart?: number; charEnd?: number },
 	): Promise<{ path: string; content: string; totalLines: number; truncated: boolean }> {
 		const abs = resolve(expandTildePath(rawPath));
 		const roots = this.effectiveRoots();
@@ -418,6 +444,17 @@ export class KbService {
 		}
 
 		const lines = text.split("\n");
+		// 向量命中带字符坐标：优先按字符窗口回读，边界与命中的 chunk 一致。
+		if (options?.charStart !== undefined) {
+			const start = Math.max(0, Math.min(options.charStart, text.length));
+			const end = Math.max(start, Math.min(options.charEnd ?? start + 4000, text.length));
+			return {
+				path: abs,
+				content: text.slice(start, end),
+				totalLines: lines.length,
+				truncated: start > 0 || end < text.length,
+			};
+		}
 		const offset = Math.max(0, options?.offset ?? 0);
 		const limit = Math.max(1, Math.min(options?.limit ?? 200, 2000));
 		const slice = lines.slice(offset, offset + limit);

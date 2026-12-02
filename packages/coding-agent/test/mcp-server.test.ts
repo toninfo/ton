@@ -1,0 +1,108 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, expect, it } from "vitest";
+import { serveMcp } from "../src/extensions/mcp-server/server.ts";
+
+function tempAgentDir(): string {
+	return mkdtempSync(join(tmpdir(), "ton-mcp-"));
+}
+
+async function runSession(messages: Array<Record<string, unknown> | string>, agentDir: string) {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const chunks: string[] = [];
+	output.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
+	const done = serveMcp({ input, output, agentDir, cwd: process.cwd() });
+	for (const message of messages) {
+		input.write(`${typeof message === "string" ? message : JSON.stringify(message)}\n`);
+	}
+	input.end();
+	await done;
+	return chunks
+		.join("")
+		.trim()
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+describe("ton mcp server", () => {
+	it("initializes and lists the spc-compatible tool set", async () => {
+		const responses = await runSession(
+			[
+				{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+				{ jsonrpc: "2.0", id: 2, method: "tools/list" },
+			],
+			tempAgentDir(),
+		);
+		const init = responses[0]?.result as { protocolVersion: string; serverInfo: { name: string } };
+		expect(init.protocolVersion).toBe("2025-06-18");
+		expect(init.serverInfo.name).toBe("ton");
+		const list = responses[1]?.result as { tools: Array<{ name: string }> };
+		const names = list.tools.map((tool) => tool.name);
+		expect(names).toHaveLength(27);
+		for (const expected of [
+			"write_memory",
+			"list_memories",
+			"task_add",
+			"task_list",
+			"knowledge_search",
+			"spc_semantic_search",
+			"wechat_archive_search",
+			"ton_assistant_items",
+			"resolve_colleague",
+		]) {
+			expect(names).toContain(expected);
+		}
+	});
+
+	it("writes memories and lists tasks", async () => {
+		const agentDir = tempAgentDir();
+		const responses = await runSession(
+			[
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "write_memory", arguments: { title: "MCP 记忆", kind: "note" } },
+				},
+				{
+					jsonrpc: "2.0",
+					id: 2,
+					method: "tools/call",
+					params: { name: "task_add", arguments: { title: "MCP 任务", due: "2026-12-09" } },
+				},
+				{ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "task_list", arguments: {} } },
+				{
+					jsonrpc: "2.0",
+					id: 4,
+					method: "tools/call",
+					params: { name: "wechat_archive_search", arguments: {} },
+				},
+			],
+			agentDir,
+		);
+		const byId = new Map(responses.map((response) => [response.id, response]));
+		const memoryText = (byId.get(1)?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "";
+		expect(memoryText).toContain("MCP 记忆");
+		const taskList = (byId.get(3)?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}";
+		expect(JSON.parse(taskList).items[0].title).toBe("MCP 任务");
+		const wechat = byId.get(4)?.result as { isError?: boolean; content: Array<{ text: string }> };
+		expect(wechat.isError).toBe(true);
+		expect(wechat.content[0]?.text).toContain("archive_unavailable");
+	});
+
+	it("returns JSON-RPC errors for unknown tools and parse failures", async () => {
+		const responses = await runSession(
+			[{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "nope", arguments: {} } }, "{bad json"],
+			tempAgentDir(),
+		);
+		const byId = new Map(responses.map((response) => [response.id, response]));
+		const unknown = byId.get(1) as { error?: { code: number } };
+		expect(unknown.error?.code).toBe(-32602);
+		const parseError = byId.get(null) as { error?: { code: number } };
+		expect(parseError.error?.code).toBe(-32700);
+	});
+});

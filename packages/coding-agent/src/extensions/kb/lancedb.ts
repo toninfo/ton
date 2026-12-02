@@ -1,25 +1,31 @@
 /**
- * LanceDB 向量库（ANN）。有 embedding 时写入；检索用 vectorSearch。
- * FTS 仍在 sqlite；本模块只负责向量侧。
+ * LanceDB 块级向量库（ANN）。有 embedding 时写入；检索只返回 chunk_id + 分数，
+ * 由 sqlite 的 chunks 表补正文/坐标（同时过滤已删除文档留下的孤儿向量）。
  */
 
 import { mkdirSync } from "node:fs";
 import { type Connection, connect, type Table } from "@lancedb/lancedb";
 import { getKbLanceDir } from "./paths.ts";
-import type { KbSearchHit } from "./types.ts";
 
-const TABLE = "kb_docs";
+const TABLE = "kb_chunks";
+const LEGACY_TABLE = "kb_docs";
 
-export interface LanceDocRow {
+export interface LanceChunkRow {
+	chunk_id: string;
 	path: string;
 	root_id: string;
 	title: string;
 	vector: number[];
 }
 
+export interface LanceChunkScore {
+	chunkId: string;
+	score: number;
+}
+
 /**
  * 打开 LanceDB 目录；首条 upsert 时按向量维度建表。
- * 原生包缺失时 open 抛错，由调用方降级 sqlite docs_vec。
+ * 原生包缺失时 open 抛错，由调用方降级 sqlite chunks_vec。
  */
 export class KbLanceStore {
 	readonly dir: string;
@@ -36,6 +42,12 @@ export class KbLanceStore {
 		mkdirSync(dir, { recursive: true });
 		const db = await connect(dir);
 		const store = new KbLanceStore(dir, db);
+		// 文档级向量（kb_docs）已被块级（kb_chunks）取代：旧表是派生数据，直接丢弃。
+		try {
+			await db.dropTable(LEGACY_TABLE);
+		} catch {
+			/* 不存在 */
+		}
 		try {
 			store.table = await db.openTable(TABLE);
 		} catch {
@@ -48,13 +60,14 @@ export class KbLanceStore {
 		if (this.table) return this.table;
 		this.table = await this.db.createTable(TABLE, [
 			{
-				path: "__ton_kb_schema__",
+				chunk_id: "__ton_kb_schema__",
+				path: "__",
 				root_id: "__",
 				title: "",
 				vector: new Array(dims).fill(0),
 			},
 		]);
-		await this.table.delete(`path = '__ton_kb_schema__'`);
+		await this.table.delete(`chunk_id = '__ton_kb_schema__'`);
 		return this.table;
 	}
 
@@ -63,17 +76,19 @@ export class KbLanceStore {
 		return this.table.countRows();
 	}
 
-	async has(path: string): Promise<boolean> {
-		if (!this.table) return false;
-		const rows = await this.table.query().where(eqPath(path)).select(["path"]).limit(1).toArray();
-		return rows.length > 0;
+	/** 该文档已有向量的 chunk_id（用于判断哪些块还要 embed）。 */
+	async chunkIds(path: string): Promise<Set<string>> {
+		if (!this.table) return new Set();
+		const rows = await this.table.query().where(eqPath(path)).select(["chunk_id"]).toArray();
+		return new Set(rows.map((row) => (row as { chunk_id?: string }).chunk_id ?? "").filter(Boolean));
 	}
 
-	async upsert(row: LanceDocRow): Promise<void> {
+	async upsertChunk(row: LanceChunkRow): Promise<void> {
 		const table = await this.ensureTable(row.vector.length);
-		await table.delete(eqPath(row.path));
+		await table.delete(eqChunk(row.chunk_id));
 		await table.add([
 			{
+				chunk_id: row.chunk_id,
 				path: row.path,
 				root_id: row.root_id,
 				title: row.title,
@@ -82,7 +97,7 @@ export class KbLanceStore {
 		]);
 	}
 
-	async remove(path: string): Promise<void> {
+	async removePath(path: string): Promise<void> {
 		if (!this.table) return;
 		await this.table.delete(eqPath(path));
 	}
@@ -95,27 +110,15 @@ export class KbLanceStore {
 		return Math.max(0, before - after);
 	}
 
-	/** ANN 近邻；距离越小越近，对外转成越大越好的 score */
-	async search(queryVec: number[], limit = 8): Promise<KbSearchHit[]> {
+	/** ANN 近邻；距离越小越近，对外转成越大越好的 score。 */
+	async searchChunks(queryVec: number[], limit = 8): Promise<LanceChunkScore[]> {
 		if (!this.table) return [];
-		const capped = Math.max(1, Math.min(limit, 50));
+		const capped = Math.max(1, Math.min(limit, 100));
 		const rows = await this.table.vectorSearch(queryVec).limit(capped).toArray();
 		return rows.map((row) => {
-			const r = row as {
-				path?: string;
-				root_id?: string;
-				title?: string;
-				_distance?: number;
-			};
-			const dist = typeof r._distance === "number" ? r._distance : 0;
-			return {
-				path: r.path ?? "",
-				rootId: r.root_id ?? "",
-				title: r.title ?? "",
-				snippet: `(vector ~${(1 / (1 + dist)).toFixed(3)})`,
-				score: 1 / (1 + dist),
-				source: "vector" as const,
-			};
+			const r = row as { chunk_id?: string; _distance?: number };
+			const dist = typeof r._distance === "number" ? r._distance : 1;
+			return { chunkId: r.chunk_id ?? "", score: 1 / (1 + dist) };
 		});
 	}
 
@@ -134,6 +137,10 @@ function escapeSql(value: string): string {
 
 function eqPath(path: string): string {
 	return `path = '${escapeSql(path)}'`;
+}
+
+function eqChunk(chunkId: string): string {
+	return `chunk_id = '${escapeSql(chunkId)}'`;
 }
 
 /** 探测 LanceDB 是否可打开；失败返回 undefined */

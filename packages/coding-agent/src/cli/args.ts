@@ -296,9 +296,13 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} auth <command>            Print credentials or check provider readiness
   ${APP_NAME} mcp <command>             Check MCP servers, sign in to or out of OAuth servers
   ${APP_NAME} kb <command>              Personal knowledge base: add/rm/status/reindex/search/connect/embedding
+  ${APP_NAME} memory <command>          Memories: status/add/list/show/close/sync
+  ${APP_NAME} task <command>            Tasks: add/list/get/update/done
+  ${APP_NAME} collector <command>       Collector daemon: run/once/status
+  ${APP_NAME} mirror <command>          Two-machine archive sync: status/sync
   ${APP_NAME} schedule <command>        Scheduled ton prompts: add/list/show/update/remove/run/runs
   ${APP_NAME} settings                  Open local browser settings UI (auth, model, KB, …)
-  ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth/mcp/kb/schedule/settings
+  ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth/mcp/kb/memory/task/collector/mirror/schedule/settings
 
 ${chalk.bold("Options:")}
   --provider <name>              Provider to search for --model (requires --model)

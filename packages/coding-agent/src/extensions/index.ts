@@ -4,6 +4,7 @@ import codemodeExtension from "./codemode/index.ts";
 import kbExtension from "./kb/index.ts";
 import llamaExtension from "./llama/index.ts";
 import mcpExtension from "./mcp/index.ts";
+import memoryExtension from "./memory/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 
 export const builtInExtensions: InlineExtension[] = [
@@ -14,5 +15,6 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "tool-search", factory: toolSearchExtension, replaceable: true, builtin: true },
 	{ name: "mcp", factory: mcpExtension, replaceable: true, builtin: true },
 	{ name: "kb", factory: kbExtension, replaceable: true, builtin: true },
+	{ name: "memory", factory: memoryExtension, replaceable: true, builtin: true },
 	{ name: "assistant", factory: assistantExtension, replaceable: true, builtin: true },
 ];

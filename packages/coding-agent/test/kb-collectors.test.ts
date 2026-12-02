@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { setEmailAccountPassword } from "../src/extensions/kb/archive/collector-secrets.ts";
 import { listCollectors } from "../src/extensions/kb/archive/collectors.ts";
-import { patchCollectorsConfig } from "../src/extensions/kb/archive/collectors-config.ts";
+import { loadCollectorsConfig, patchCollectorsConfig } from "../src/extensions/kb/archive/collectors-config.ts";
 import { encodeImapMailbox, messageToMarkdown, syncEmailArchive } from "../src/extensions/kb/archive/email-sync.ts";
 import { syncGitArchive } from "../src/extensions/kb/archive/git-sync.ts";
 import { ARCHIVE_SLOTS, ensureArchiveLayout, mountArchiveSlotKbRoot } from "../src/extensions/kb/archive/layout.ts";
@@ -249,5 +249,15 @@ describe("kb collectors", () => {
 		expect(result.written).toBe(2);
 		expect(readFileSync(join(root, "obsidian", basename(primary), "note.md"), "utf8")).toContain("# primary");
 		expect(readFileSync(join(root, "obsidian", "work", "work.md"), "utf8")).toContain("# work");
+	});
+
+	it("merges enabled flags instead of replacing the map", () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "ton-col-enabled-"));
+		dirs.push(agentDir);
+		patchCollectorsConfig(agentDir, { enabled: { wechat: true } });
+		patchCollectorsConfig(agentDir, { enabled: { email: true } });
+		expect(loadCollectorsConfig(agentDir).enabled).toEqual({ wechat: true, email: true });
+		patchCollectorsConfig(agentDir, { enabled: { email: false } });
+		expect(loadCollectorsConfig(agentDir).enabled).toEqual({ wechat: true, email: false });
 	});
 });

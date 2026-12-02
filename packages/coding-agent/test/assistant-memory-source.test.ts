@@ -1,0 +1,56 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { MEMORY_SERVER, probeMemory, resolveMemoryWriter } from "../src/extensions/assistant/sources/memory.ts";
+import { createMemoryService } from "../src/extensions/memory/service.ts";
+
+function tempAgentDir(): string {
+	return mkdtempSync(join(tmpdir(), "ton-mem-source-"));
+}
+
+describe("assistant memory source", () => {
+	it("reports active tasks as candidates", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		const { item } = await service.addTask({ title: "交报告", due: "2026-12-05", priority: "P1" });
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-02T10:00:00"));
+		expect(snapshot.ok).toBe(true);
+		expect(snapshot.server).toBe(MEMORY_SERVER);
+		expect(snapshot.scope).toEqual([{ stream: "tasks", complete: true, fresh: true }]);
+		expect(snapshot.candidates).toHaveLength(1);
+		const candidate = snapshot.candidates[0];
+		expect(candidate?.itemKey).toBe(`task:${item.id}`);
+		expect(candidate?.urgencyHint).toBe("P1");
+		expect(candidate?.payload.due_at).toBe("2026-12-05");
+		expect(snapshot.resolve).toBeDefined();
+	});
+
+	it("skips owes_me and needs_action=false tasks", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		await service.addTask({ title: "别人欠我", direction: "owes_me" });
+		const passive = await service.addTask({ title: "知会即可" });
+		await service.updateTask(passive.item.id, { needsAction: false });
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-02T10:00:00"));
+		expect(snapshot.candidates).toHaveLength(0);
+	});
+
+	it("writes back done/cancel through the resolve writer", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		const { item } = await service.addTask({ title: "回写测试" });
+		const writer = resolveMemoryWriter(agentDir);
+		const done = await writer.write("tasks", `task:${item.id}`, "done");
+		expect(done.ok).toBe(true);
+		expect((await service.get(item.id))?.status).toBe("done");
+
+		const second = await service.addTask({ title: "取消测试" });
+		const cancelled = await writer.write("tasks", `task:${second.item.id}`, "cancel");
+		expect(cancelled.ok).toBe(true);
+		expect((await service.get(second.item.id))?.status).toBe("cancelled");
+	});
+});

@@ -103,10 +103,27 @@ pub struct Shared {
     pub tray: Mutex<Option<Tray>>,
     pub tray_status: Mutex<TrayStatus>,
     pub assistant: Mutex<AssistantState>,
+    /// Collector daemon status shown by the panel/tray.
+    pub daemon: Mutex<DaemonState>,
+    /// Whether the supervisor should keep the collector daemon running.
+    pub daemon_enabled: AtomicBool,
+    /// Live child handle; the supervisor polls it and stop kills it here.
+    pub daemon_child: Mutex<Option<tokio::process::Child>>,
     /// "现在探测" wakes the assistant scheduler early.
     pub wake: Notify,
     /// Schedule edits wake the due-job loop early.
     pub schedule_wake: Notify,
+    /// Start/stop wakes the daemon supervisor immediately.
+    pub daemon_wake: Notify,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DaemonState {
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub started_at_ms: u64,
+    pub last_error: Option<String>,
+    pub last_exit: Option<i32>,
 }
 
 impl Shared {
@@ -121,8 +138,12 @@ impl Shared {
             tray: Mutex::new(None),
             tray_status: Mutex::new(TrayStatus::default()),
             assistant: Mutex::new(assistant),
+            daemon: Mutex::new(DaemonState::default()),
+            daemon_enabled: AtomicBool::new(true),
+            daemon_child: Mutex::new(None),
             wake: Notify::new(),
             schedule_wake: Notify::new(),
+            daemon_wake: Notify::new(),
         }
     }
 

@@ -1,0 +1,53 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** ~/.ton/agent/kb/judge.json */
+export interface WechatJudgeConfig {
+	enabled: boolean;
+	baseUrl: string;
+	model: string;
+	apiKeyEnv?: string;
+	/** 600 权限文件里的 key；与 apiKeyEnv 二选一 */
+	apiKeyFile?: string;
+	timeoutSeconds: number;
+	maxChars: number;
+	limitPerRun: number;
+}
+
+const DEFAULTS: WechatJudgeConfig = {
+	enabled: false,
+	baseUrl: "",
+	model: "",
+	timeoutSeconds: 60,
+	maxChars: 900,
+	limitPerRun: 20,
+};
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
+	const path = join(agentDir, "kb", "judge.json");
+	if (!existsSync(path)) return { ...DEFAULTS };
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isObject(raw)) return { ...DEFAULTS };
+		return {
+			enabled: raw.enabled === true,
+			baseUrl: typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : "",
+			model: typeof raw.model === "string" ? raw.model.trim() : "",
+			apiKeyEnv: typeof raw.apiKeyEnv === "string" && raw.apiKeyEnv.trim() ? raw.apiKeyEnv.trim() : undefined,
+			apiKeyFile: typeof raw.apiKeyFile === "string" && raw.apiKeyFile.trim() ? raw.apiKeyFile.trim() : undefined,
+			timeoutSeconds:
+				typeof raw.timeoutSeconds === "number" && raw.timeoutSeconds > 0
+					? raw.timeoutSeconds
+					: DEFAULTS.timeoutSeconds,
+			maxChars: typeof raw.maxChars === "number" && raw.maxChars > 0 ? raw.maxChars : DEFAULTS.maxChars,
+			limitPerRun:
+				typeof raw.limitPerRun === "number" && raw.limitPerRun > 0 ? raw.limitPerRun : DEFAULTS.limitPerRun,
+		};
+	} catch {
+		return { ...DEFAULTS };
+	}
+}

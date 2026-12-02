@@ -38,6 +38,7 @@ export interface KbEmbeddingConfig {
 export interface KbConfig {
 	roots: KbRoot[];
 	embedding: KbEmbeddingConfig | null;
+	search?: KbSearchConfig;
 }
 
 export const DEFAULT_GLOBS = ["**/*.{md,txt,markdown,mdx,pdf,docx}"];
@@ -84,6 +85,23 @@ export interface KbSearchHit {
 	score: number;
 	/** fts | vector | both */
 	source?: "fts" | "vector" | "both";
+	/** 文档修改时间（毫秒），用于 hybrid 的 recency 加成；向量命中可能缺失。 */
+	mtimeMs?: number;
+	/** 向量命中的块：可回读 charStart..charEnd（字符坐标，0 起，右开） */
+	chunkId?: string;
+	charStart?: number;
+	charEnd?: number;
+	/** 行坐标（1 起），便于按行回读 */
+	lineStart?: number;
+	lineEnd?: number;
+}
+
+/** hybrid 排序参数；缺省与 spc 对齐（vector 0.55 / fts 0.30 / recency 0.15 / focus 1.35）。 */
+export interface KbSearchConfig {
+	weights?: { fts?: number; vector?: number };
+	recencyBoost?: number;
+	focusBoost?: number;
+	focusPaths?: string[];
 }
 
 export interface KbStatus {

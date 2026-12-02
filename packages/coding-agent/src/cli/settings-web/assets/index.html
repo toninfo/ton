@@ -37,10 +37,11 @@
         </div>
         <div class="topbar-status" id="save-status" data-state="idle">已同步</div>
       </header>
-      <div class="content" id="content"></div>
+      <div class="content" id="content"><div class="boot-loading"><span class="spinner"></span><span>正在读取本机设置…</span></div></div>
     </main>
   </div>
 
+  <div class="tooltip" id="tooltip" hidden></div>
   <div class="toast-host" id="toasts" aria-live="polite"></div>
   <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
 

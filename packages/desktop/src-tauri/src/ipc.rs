@@ -52,6 +52,58 @@ pub fn assistant_state(app: AppHandle) -> AssistantState {
     app.state::<Shared>().assistant_state()
 }
 
+#[tauri::command]
+pub fn daemon_state(app: AppHandle) -> Value {
+    crate::daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn daemon_start(app: AppHandle) -> Value {
+    crate::daemon::start(&app);
+    crate::daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn daemon_stop(app: AppHandle) -> Value {
+    crate::daemon::stop(&app);
+    crate::daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn daemon_restart(app: AppHandle) -> Value {
+    crate::daemon::stop(&app);
+    crate::daemon::start(&app);
+    crate::daemon::status_json(&app)
+}
+
+/// `ton mirror status --json`: role, lease and last sync for the collector page.
+#[tauri::command]
+pub async fn mirror_status(app: AppHandle) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "mirror",
+        &["status"],
+        vec!["status".into()],
+        None,
+        Duration::from_secs(10),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn daemon_logs(app: AppHandle, lines: Option<u32>) -> Result<Value, String> {
+    let count = lines.unwrap_or(200).to_string();
+    run_ton(
+        &app,
+        "collector",
+        &["logs", "status"],
+        vec!["logs".into(), "--lines".into(), count],
+        None,
+        Duration::from_secs(20),
+    )
+    .await
+}
+
 /// Run `ton <group> <args> --json` with the panel's allowlist and turn both the exit status and
 /// a JSON `error` field into an IPC error.
 async fn run_ton(

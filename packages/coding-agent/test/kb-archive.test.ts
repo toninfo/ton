@@ -41,8 +41,11 @@ describe("ton archive layout", () => {
 		expect(readFileSync(join(dstDir, "message_0.db"), "utf8")).toBe("db-bytes");
 
 		const snap = atomicRefreshFamily(src, join(dstDir, "snaps"), "message_0.db");
-		expect(readFileSync(snap, "utf8")).toBe("db-bytes");
-		expect(readFileSync(`${snap}-wal`, "utf8")).toBe("wal-bytes");
+		expect(snap.changed).toBe(true);
+		expect(readFileSync(snap.path, "utf8")).toBe("db-bytes");
+		expect(readFileSync(`${snap.path}-wal`, "utf8")).toBe("wal-bytes");
+		// 源文件没变：第二次不再拷贝
+		expect(atomicRefreshFamily(src, join(dstDir, "snaps"), "message_0.db").changed).toBe(false);
 		expect(readFileSync(src, "utf8")).toBe("db-bytes");
 	});
 });

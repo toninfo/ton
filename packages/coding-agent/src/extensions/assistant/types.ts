@@ -76,7 +76,7 @@ export interface ScopeEntry {
 	reason?: string;
 }
 
-export type SourceKind = "contract" | "zentao" | "kb" | "system";
+export type SourceKind = "contract" | "zentao" | "kb" | "memory" | "wechat" | "system";
 
 /** Write-back for user-initiated closures (contract §14); absent when the server does not offer it. */
 export interface ResolveWriter {

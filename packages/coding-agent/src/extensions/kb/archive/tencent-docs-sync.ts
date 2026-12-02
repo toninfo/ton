@@ -5,8 +5,9 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { request } from "undici";
+import { expandTildePath } from "../../../config.ts";
 import { loadCollectorsConfig } from "./collectors-config.ts";
 import { ensureArchiveLayout } from "./layout.ts";
 
@@ -36,9 +37,21 @@ function envOr(cfg: string | undefined, ...names: string[]): string {
 
 function resolveAuth(agentDir: string): Auth | undefined {
 	const cfg = loadCollectorsConfig(agentDir)["tencent-docs"] || {};
-	const clientId = envOr(cfg.clientId, "TON_TENCENT_DOCS_CLIENT_ID");
-	const openId = envOr(cfg.openId, "TON_TENCENT_DOCS_OPEN_ID");
-	const accessToken = envOr(cfg.accessToken, "TON_TENCENT_DOCS_ACCESS_TOKEN");
+	let file: Record<string, unknown> = {};
+	if (cfg.tokenFile?.trim()) {
+		try {
+			file = JSON.parse(readFileSync(resolve(expandTildePath(cfg.tokenFile.trim())), "utf8")) as Record<
+				string,
+				unknown
+			>;
+		} catch {
+			file = {};
+		}
+	}
+	const pick = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : "");
+	const clientId = envOr(cfg.clientId, "TON_TENCENT_DOCS_CLIENT_ID") || pick(file.client_id);
+	const openId = envOr(cfg.openId, "TON_TENCENT_DOCS_OPEN_ID") || pick(file.open_id);
+	const accessToken = envOr(cfg.accessToken, "TON_TENCENT_DOCS_ACCESS_TOKEN") || pick(file.access_token);
 	if (!clientId || !openId || !accessToken) return undefined;
 	return { clientId, openId, accessToken };
 }
@@ -83,6 +96,55 @@ async function apiGet(auth: Auth, path: string, query?: Record<string, string>):
 	return typeof json === "object" && json && "data" in json ? (json as { data: unknown }).data : json;
 }
 
+async function apiPost(auth: Auth, path: string, body: unknown): Promise<unknown> {
+	const res = await request(`${API}${path}`, {
+		method: "POST",
+		headers: {
+			"Access-Token": auth.accessToken,
+			"Client-Id": auth.clientId,
+			"Open-Id": auth.openId,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(body),
+	});
+	const text = await res.body.text();
+	let json: unknown;
+	try {
+		json = JSON.parse(text);
+	} catch {
+		throw new Error(`腾讯文档非 JSON HTTP ${res.statusCode}: ${text.slice(0, 200)}`);
+	}
+	const ret = typeof json === "object" && json && "ret" in json ? Number((json as { ret: unknown }).ret) : 0;
+	if (res.statusCode >= 400 || (Number.isFinite(ret) && ret !== 0)) {
+		throw new Error(`腾讯文档 API ret=${ret}`);
+	}
+	return typeof json === "object" && json && "data" in json ? (json as { data: unknown }).data : json;
+}
+
+/** v3 同步导出对部分文档返回 404；退回异步导出（先 text，轮询 progress，再下载）。 */
+async function asyncExportText(auth: Auth, fileId: string): Promise<string> {
+	const encoded = encodeURIComponent(fileId);
+	const created = (await apiPost(auth, `/drive/v2/files/${encoded}/async-export`, { exportType: "text" })) as {
+		operationID?: string;
+	};
+	const operation = created?.operationID;
+	if (!operation) return "";
+	for (let attempt = 0; attempt < 40; attempt++) {
+		const progress = (await apiGet(auth, `/drive/v2/files/${encoded}/export-progress`, {
+			operationID: operation,
+		})) as { progress?: number; url?: string };
+		const url = typeof progress?.url === "string" ? progress.url : "";
+		if ((progress?.progress ?? 0) >= 100 && url) {
+			const res = await request(url, { method: "GET" });
+			const buffer = Buffer.from(await res.body.arrayBuffer());
+			return decodeExportBuffer(buffer);
+		}
+		if ((progress?.progress ?? 0) < 0) return "";
+		await new Promise((resolve) => setTimeout(resolve, 800));
+	}
+	return "";
+}
+
 interface ListedFile {
 	id: string;
 	title: string;
@@ -92,12 +154,14 @@ interface ListedFile {
 
 async function listFolder(auth: Auth, folderId: string): Promise<ListedFile[]> {
 	const out: ListedFile[] = [];
-	let start = 1;
+	let start = 0;
 	for (let page = 0; page < 40; page++) {
-		const data = (await apiGet(auth, `/drive/v2/folders/${encodeURIComponent(folderId || "/")}`, {
+		const fid = (folderId || "").trim();
+		const path = !fid || fid === "/" ? "/drive/v2/folders/" : `/drive/v2/folders/${encodeURIComponent(fid)}`;
+		const data = (await apiGet(auth, path, {
 			start: String(start),
 			limit: "50",
-			sortType: "mtime",
+			sortType: "browse",
 			asc: "0",
 		})) as { list?: Array<Record<string, unknown>>; next?: number };
 		for (const it of data.list || []) {
@@ -121,10 +185,29 @@ async function listFolder(auth: Auth, folderId: string): Promise<ListedFile[]> {
 }
 
 async function exportText(auth: Auth, fileId: string): Promise<string> {
-	const data = await apiGet(auth, `/document/v3/files/${encodeURIComponent(fileId)}/export`, {
-		exportType: "text",
-	});
-	if (typeof data === "string") return data;
+	try {
+		const data = await apiGet(auth, `/document/v3/files/${encodeURIComponent(fileId)}/export`, {
+			exportType: "text",
+		});
+		const parsed = textOf(data);
+		if (parsed) return parsed;
+	} catch {
+		// 退回异步导出
+	}
+	return asyncExportText(auth, fileId);
+}
+
+function decodeExportBuffer(buffer: Buffer): string {
+	let text = buffer.toString("utf8");
+	if (text.includes("\u0000")) {
+		const utf16 = buffer.toString("utf16le");
+		if (utf16.replaceAll("\u0000", "").trim()) text = utf16;
+	}
+	return text.replaceAll("\u0000", "");
+}
+
+function textOf(data: unknown): string {
+	if (typeof data === "string") return data.replaceAll("\u0000", "");
 	if (data && typeof data === "object") {
 		const obj = data as Record<string, unknown>;
 		for (const key of ["content", "text", "data", "result"]) {

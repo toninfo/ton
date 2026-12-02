@@ -63,9 +63,13 @@ import { SettingsManager } from "./core/settings-manager.ts";
 import { printTimings, resetTimings, time } from "./core/timings.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
 import { loadAssistantCommand } from "./extensions/assistant/cli.lazy.ts";
+import { loadCollectorCommand } from "./extensions/collector/cli.lazy.ts";
 import { builtInExtensions } from "./extensions/index.ts";
 import { loadKbCommand } from "./extensions/kb/cli.lazy.ts";
 import { loadMcpCommand } from "./extensions/mcp/cli.lazy.ts";
+import { loadMcpServe } from "./extensions/mcp-server/cli.lazy.ts";
+import { loadMemoryCommand } from "./extensions/memory/cli.lazy.ts";
+import { loadMirrorCommand } from "./extensions/mirror/cli.lazy.ts";
 import { loadScheduleCommand } from "./extensions/schedule/cli.lazy.ts";
 import { loadWatchCommand } from "./extensions/watch/cli.lazy.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
@@ -616,6 +620,13 @@ export async function main(args: string[], options?: MainOptions) {
 		return;
 	}
 
+	if (args[0] === "mcp" && args[1] === "serve") {
+		const { runMcpServe } = await loadMcpServe();
+		const result = await runMcpServe(args.slice(2), { agentDir, cwd });
+		process.exitCode = result;
+		return;
+	}
+
 	if (args[0] === "mcp") {
 		const { runMcpCommand } = await loadMcpCommand();
 		process.exitCode = await runMcpCommand(args.slice(1), { cwd, agentDir });
@@ -625,6 +636,27 @@ export async function main(args: string[], options?: MainOptions) {
 	if (args[0] === "kb") {
 		const { runKbCommand } = await loadKbCommand();
 		process.exitCode = await runKbCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "memory" || args[0] === "task") {
+		const { runMemoryCommand, runTaskCommand } = await loadMemoryCommand();
+		process.exitCode =
+			args[0] === "memory"
+				? await runMemoryCommand(args.slice(1), { cwd, agentDir })
+				: await runTaskCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "collector") {
+		const { runCollectorCommand } = await loadCollectorCommand();
+		process.exitCode = await runCollectorCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "mirror") {
+		const { runMirrorCommand } = await loadMirrorCommand();
+		process.exitCode = await runMirrorCommand(args.slice(1), { cwd, agentDir });
 		return;
 	}
 

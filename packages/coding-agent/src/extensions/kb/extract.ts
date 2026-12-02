@@ -65,7 +65,6 @@ function extractPlainText(path: string, maxBytes: number): ExtractedDoc | undefi
 	} catch {
 		return undefined;
 	}
-	if (raw.includes(0)) return undefined;
 	const sliced = raw.byteLength > maxBytes ? raw.subarray(0, maxBytes) : raw;
 	const body = sliced.toString("utf8").replace(/\u0000/g, "");
 	if (!body.trim()) return undefined;

@@ -37,6 +37,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} mcp list [--json]
   ${APP_NAME} mcp login <server> [--timeout <seconds>]
   ${APP_NAME} mcp logout <server>
+  ${APP_NAME} mcp serve
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
 Reads ~/${CONFIG_DIR_NAME}/agent/mcp.json and, in trusted projects, ${CONFIG_DIR_NAME}/mcp.json.
@@ -47,6 +48,7 @@ Commands:
   list                    Show state, tools, and errors (exits 1 on failure)
   login <server>          Sign in through the browser
   logout <server>         Delete the stored OAuth credentials
+  serve                   Serve ton tools over stdio (for MCP clients)
 
 Options for add and remove:
   -l, --local             Use ${CONFIG_DIR_NAME}/mcp.json in the current project instead of the global file

@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { expandTildePath } from "../../config.ts";
 import { getKbConfigPath, getKbDir } from "./paths.ts";
-import { DEFAULT_EXCLUDES, DEFAULT_GLOBS, type KbConfig, type KbEmbeddingConfig, type KbRoot } from "./types.ts";
+import {
+	DEFAULT_EXCLUDES,
+	DEFAULT_GLOBS,
+	type KbConfig,
+	type KbEmbeddingConfig,
+	type KbRoot,
+	type KbSearchConfig,
+} from "./types.ts";
 
 const EMPTY: KbConfig = { roots: [], embedding: null };
 
@@ -50,6 +57,25 @@ export function suggestRootId(path: string, existing: Iterable<string>): string 
 	return `${base}-${Date.now()}`;
 }
 
+function parseSearch(raw: unknown): KbSearchConfig | undefined {
+	if (!isObject(raw)) return undefined;
+	const weights = isObject(raw.weights)
+		? {
+				...(typeof raw.weights.fts === "number" ? { fts: raw.weights.fts } : {}),
+				...(typeof raw.weights.vector === "number" ? { vector: raw.weights.vector } : {}),
+			}
+		: undefined;
+	const focusPaths = Array.isArray(raw.focusPaths)
+		? raw.focusPaths.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+	return {
+		...(weights && Object.keys(weights).length ? { weights } : {}),
+		...(typeof raw.recencyBoost === "number" ? { recencyBoost: raw.recencyBoost } : {}),
+		...(typeof raw.focusBoost === "number" ? { focusBoost: raw.focusBoost } : {}),
+		...(focusPaths?.length ? { focusPaths } : {}),
+	};
+}
+
 export function loadKbConfig(agentDir: string): KbConfig {
 	const path = getKbConfigPath(agentDir);
 	if (!existsSync(path)) return { ...EMPTY, roots: [] };
@@ -77,7 +103,7 @@ export function loadKbConfig(agentDir: string): KbConfig {
 				scope: "global",
 			});
 		}
-		return { roots, embedding: parseEmbedding(raw.embedding) };
+		return { roots, embedding: parseEmbedding(raw.embedding), search: parseSearch(raw.search) };
 	} catch {
 		return { ...EMPTY, roots: [] };
 	}
@@ -95,6 +121,7 @@ export function saveKbConfig(agentDir: string, config: KbConfig): void {
 			...(root.type && root.type !== "local" ? { type: root.type } : {}),
 		})),
 		embedding: config.embedding,
+		...(config.search ? { search: config.search } : {}),
 	};
 	writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
 }

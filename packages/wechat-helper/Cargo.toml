@@ -1,0 +1,19 @@
+[package]
+name = "ton-wechat-helper"
+version = "0.1.0"
+edition = "2021"
+description = "Read-only helper for WeChat 4.x on Windows: scan the SQLCipher key from process memory and dump message rows."
+license = "MIT"
+
+[[bin]]
+name = "ton-wechat-helper"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde_json = "=1.0.133"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

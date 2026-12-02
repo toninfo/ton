@@ -19,6 +19,7 @@ import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
 import { runSources } from "./sources/index.ts";
 import { KB_SERVER } from "./sources/kb.ts";
+import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { zentaoBaseFromUrl } from "./sources/zentao.ts";
 import { type Actor, AssistantStore, type EventRow, type RunRow } from "./store.ts";
 import { pausedUntil, runTick, setPause } from "./tick.ts";
@@ -162,7 +163,7 @@ export class AssistantService {
 	}
 
 	inbox(query?: string): { schema: 1; items: ItemView[]; counts: Record<string, number> } {
-		const resolvable = cachedResolvableServers(this.agentDir);
+		const resolvable = new Set([...cachedResolvableServers(this.agentDir), MEMORY_SERVER]);
 		const q = query?.trim().toLowerCase();
 		const items = this.store
 			.listByStates(INBOX_STATES)
@@ -473,6 +474,23 @@ export class AssistantService {
 		/** Batch callers pass the discovery they already scanned. */
 		known?: Discovery,
 	): Promise<{ ok: boolean; note: string }> {
+		if (item.server === MEMORY_SERVER) {
+			const result = await resolveMemoryWriter(this.agentDir).write(item.stream, item.item_key, action);
+			this.store.event({
+				now,
+				actor: result.ok ? actor : "system",
+				action: result.ok ? "resolve" : "resolve_failed",
+				itemId: item.id,
+				detail: {
+					stream: item.stream,
+					key: item.item_key,
+					action,
+					...(result.message ? { error: result.message } : {}),
+				},
+			});
+			if (!result.ok) return { ok: false, note: `回写记忆失败：${result.message ?? ""}` };
+			return { ok: true, note: action === "done" ? "已完成任务" : "已取消任务" };
+		}
 		const discovery = known ?? (await discoverSources(this.agentDir, this.mcp(), this.settings.maxProbeMs));
 		const server = discovery.servers.find((entry) => entry.name === item.server);
 		if (!server?.resolve) return { ok: true, note: "" };
@@ -701,7 +719,7 @@ export class AssistantService {
 		const [last] = this.store.listRuns(1);
 		const discovery = await discoverSources(this.agentDir, this.mcp(), this.settings.maxProbeMs);
 		const health: Record<string, unknown> = {};
-		const names = [...sourceServers(discovery).map((server) => server.name), KB_SERVER];
+		const names = [...sourceServers(discovery).map((server) => server.name), KB_SERVER, MEMORY_SERVER];
 		for (const name of names) {
 			const streak = this.store.getCursor(`probe_fail:${name}`);
 			const parsed = streak ? (JSON.parse(streak) as { count: number; since: string }) : undefined;

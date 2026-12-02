@@ -27,6 +27,8 @@ export interface NotionCollectorConfig {
 	/** 或环境变量 TON_NOTION_TOKEN */
 	tokenEnv?: string;
 	token?: string;
+	/** 600 权限文件；优先于 token 字段 */
+	tokenFile?: string;
 	pageIds?: string[];
 	maxPages?: number;
 }
@@ -43,6 +45,8 @@ export interface ObsidianCollectorConfig {
 }
 
 export interface TencentDocsCollectorConfig {
+	/** 600 权限 JSON（access_token/open_id/client_id），字段缺失时回退到下面的显式配置 */
+	tokenFile?: string;
 	clientId?: string;
 	clientSecret?: string;
 	openId?: string;
@@ -119,15 +123,17 @@ export function saveCollectorsConfig(agentDir: string, config: CollectorsConfig)
 }
 
 export function patchCollectorsConfig(agentDir: string, patch: CollectorsConfig): CollectorsConfig {
-	const next = { ...loadCollectorsConfig(agentDir), ...patch };
+	const current = loadCollectorsConfig(agentDir);
+	const next = { ...current, ...patch };
 	for (const key of Object.keys(patch) as Array<keyof CollectorsConfig>) {
 		const value = patch[key];
 		if (value === null) {
 			delete next[key];
 			continue;
 		}
-		if (isObject(value) && isObject(next[key])) {
-			next[key] = { ...(next[key] as object), ...value } as never;
+		// 必须和 patch 之前的配置合并；否则 enabled 这类 map 会被单个 key 覆盖。
+		if (isObject(value) && isObject(current[key])) {
+			next[key] = { ...(current[key] as object), ...value } as never;
 		}
 	}
 	saveCollectorsConfig(agentDir, next);

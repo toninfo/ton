@@ -3,7 +3,9 @@
  * Agent 只读索引（kb_list / kb_search / kb_read），不直接调用采集器。
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { expandTildePath } from "../../../config.ts";
 import { loadKbConfig } from "../config.ts";
 import { autoDetectObsidianVault } from "../connectors/obsidian.ts";
 import { hasEmailAccountPassword } from "./collector-secrets.ts";
@@ -44,10 +46,19 @@ function emailReady(agentDir: string, cfg: CollectorsConfig): boolean {
 	});
 }
 
+function readTokenFile(path?: string): string {
+	if (!path?.trim()) return "";
+	try {
+		return readFileSync(resolve(expandTildePath(path.trim())), "utf8").trim();
+	} catch {
+		return "";
+	}
+}
+
 function notionReady(cfg: CollectorsConfig): boolean {
 	const n = cfg.notion;
 	const envName = n?.tokenEnv?.trim() || "TON_NOTION_TOKEN";
-	return Boolean(process.env[envName]?.trim() || n?.token?.trim());
+	return Boolean(process.env[envName]?.trim() || n?.token?.trim() || readTokenFile(n?.tokenFile));
 }
 
 function tencentReady(cfg: CollectorsConfig): boolean {
@@ -55,7 +66,8 @@ function tencentReady(cfg: CollectorsConfig): boolean {
 	const clientId = process.env.TON_TENCENT_DOCS_CLIENT_ID || t?.clientId;
 	const openId = process.env.TON_TENCENT_DOCS_OPEN_ID || t?.openId;
 	const token = process.env.TON_TENCENT_DOCS_ACCESS_TOKEN || t?.accessToken;
-	return Boolean(clientId?.trim() && openId?.trim() && token?.trim());
+	if (clientId?.trim() && openId?.trim() && token?.trim()) return true;
+	return Boolean(t?.tokenFile?.trim() && readTokenFile(t.tokenFile));
 }
 
 function gitReady(cfg: CollectorsConfig): boolean {

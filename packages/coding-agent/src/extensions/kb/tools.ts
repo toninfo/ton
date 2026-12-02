@@ -77,7 +77,7 @@ export function createKbSearchToolDefinition(): ToolDefinition<typeof searchSche
 			const text = hits
 				.map(
 					(hit, i) =>
-						`${i + 1}. [${hit.rootId}] ${hit.title}${hit.source ? ` (${hit.source})` : ""}\n   path: ${hit.path}\n   score: ${hit.score.toFixed(3)}\n   ${hit.snippet}`,
+						`${i + 1}. [${hit.rootId}] ${hit.title}${hit.source ? ` (${hit.source})` : ""}\n   path: ${hit.path}\n   score: ${hit.score.toFixed(3)}${hit.lineStart ? `\n   lines: ${hit.lineStart}-${hit.lineEnd}` : ""}\n   ${hit.snippet}`,
 				)
 				.join("\n\n");
 			return { content: [{ type: "text", text }], details: undefined };

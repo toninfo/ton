@@ -135,6 +135,13 @@ impl Ton {
         self.run_in("watch", args, limit, None).await
     }
 
+    /// `ton collector run` daemon spawn; stdout/stderr stay piped for the supervisor.
+    pub fn collector_command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.prefix).args(["collector", "run"]);
+        command
+    }
+
     pub async fn run_in(
         &self,
         group: &str,

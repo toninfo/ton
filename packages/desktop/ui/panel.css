@@ -1508,3 +1508,85 @@ button.primary.icon-button {
   font-size: 12.5px;
   opacity: 0.85;
 }
+
+/* 图标按钮：默认无边框无底色，悬浮显示底色与即时 tooltip */
+button.icon-button,
+button.small.icon-button,
+button.primary.icon-button,
+button.link.icon-button {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+button.icon-button .icon {
+  width: 17px;
+  height: 17px;
+}
+
+button.icon-button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+button.primary.icon-button {
+  color: var(--accent);
+}
+
+button.primary.icon-button:hover {
+  background: rgba(96, 165, 250, 0.14);
+  color: var(--accent);
+}
+
+button.icon-button:disabled {
+  opacity: 0.35;
+}
+
+button.icon-button[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 40;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+button.icon-button[data-tip]:hover::after {
+  content: none;
+  display: none;
+}
+
+.tooltip {
+  position: fixed;
+  z-index: 1200;
+  top: 0;
+  left: 0;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}

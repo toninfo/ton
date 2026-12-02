@@ -2,6 +2,38 @@
 
 import { copyText, el, errorText, invoke, listen, relativeTime, schedule, STATE_LABEL, shortTime, ton } from "./common.js";
 
+const tooltipEl = document.getElementById("tooltip");
+
+function positionTooltip(target) {
+	const text = target.getAttribute("data-tip");
+	if (!text || !tooltipEl) return;
+	tooltipEl.textContent = text;
+	tooltipEl.hidden = false;
+	const rect = target.getBoundingClientRect();
+	const width = tooltipEl.offsetWidth;
+	const height = tooltipEl.offsetHeight;
+	let left = rect.left + rect.width / 2 - width / 2;
+	left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+	let top = rect.top - height - 8;
+	if (top < 8) top = rect.bottom + 8;
+	tooltipEl.style.left = `${left}px`;
+	tooltipEl.style.top = `${top}px`;
+}
+
+function hideTooltip() {
+	if (tooltipEl) tooltipEl.hidden = true;
+}
+
+document.addEventListener("pointerover", (event) => {
+	const target = event.target.closest?.("[data-tip]");
+	if (target) positionTooltip(target);
+});
+document.addEventListener("pointerout", (event) => {
+	const target = event.target.closest?.("[data-tip]");
+	if (target) hideTooltip();
+});
+window.addEventListener("scroll", hideTooltip, true);
+
 const content = document.getElementById("content");
 const toastEl = document.getElementById("toast");
 const tickButton = document.getElementById("tick");
@@ -124,7 +156,11 @@ function confirmButton(text, confirmText, onConfirm) {
 
 /** Icon-only button; the title is both the tooltip and the accessible name. */
 function iconButton(name, title, onclick, cls = "small") {
-	return el(`button.${cls}.icon-button`, { type: "button", title, "aria-label": title, onclick }, icon(name, 14));
+	return el(
+		`button.${cls}.icon-button`,
+		{ type: "button", title, "data-tip": title, "aria-label": title, onclick },
+		icon(name, 17),
+	);
 }
 
 /** Two-step confirmation for a destructive icon button: click 1 arms, click 2 within 3 s runs. */
@@ -133,12 +169,12 @@ function confirmIconButton(name, title, onConfirm) {
 		if (!button.classList.contains("armed")) {
 			button.classList.add("armed");
 			button.replaceChildren(icon("check", 14));
-			button.title = "确认删除？";
+			button.setAttribute("data-tip", "确认删除？");
 			clearTimeout(timer);
 			timer = setTimeout(() => {
 				button.classList.remove("armed");
 				button.replaceChildren(icon(name, 14));
-				button.title = title;
+				button.setAttribute("data-tip", title);
 			}, 3000);
 			return;
 		}
@@ -1606,12 +1642,103 @@ async function renderSettings() {
  * Every tab in one place: `hidden` ones are reachable from the overview (history/logs), `live`
  * ones re-render on focus and assistant-state events.
  */
+/** Collector daemon: start/stop/restart and the tail of its log. */
+async function renderCollector() {
+	const state = await invoke("daemon_state");
+	const running = Boolean(state.running);
+	const statusCard = el(
+		"div.card",
+		{},
+		el("div.card-title", { text: "归档采集服务" }),
+		el("p.muted", {
+			text: running
+				? `运行中（pid ${state.pid ?? "-"}）`
+				: state.enabled
+					? "等待启动…"
+					: "已停止",
+		}),
+		state.lastError ? el("pre", { text: String(state.lastError) }) : null,
+		el(
+			"div.row",
+			{},
+			el("button.small", {
+				type: "button",
+				text: "启动",
+				onclick: async () => {
+					await invoke("daemon_start");
+					await show("collector");
+				},
+			}),
+			el("button.small", {
+				type: "button",
+				text: "停止",
+				onclick: async () => {
+					await invoke("daemon_stop");
+					await show("collector");
+				},
+			}),
+			el("button.small", {
+				type: "button",
+				text: "重启",
+				onclick: async () => {
+					await invoke("daemon_restart");
+					await show("collector");
+				},
+			}),
+		),
+	);
+	let logsText = "";
+	try {
+		const logs = await invoke("daemon_logs", { lines: 100 });
+		logsText = (logs.lines ?? []).join("\n");
+	} catch (error) {
+		logsText = errorText(error);
+	}
+	const logsCard = el(
+		"div.card",
+		{},
+		el("div.card-title", { text: "采集日志（最近 100 行）" }),
+		el("pre", { text: logsText || "（暂无日志）" }),
+	);
+	let mirrorCard;
+	try {
+		const mirror = await invoke("mirror_status");
+		const config = mirror.config ?? {};
+		const lease = mirror.lease;
+		const rows = [
+			`角色：${config.role === "mirror" ? "备机" : "主机"}`,
+			`peer：${config.peer?.host || "未配置"}`,
+			lease
+				? `租约：${lease.holder} · epoch ${lease.epoch} · 到期 ${shortTime(new Date(lease.expiresAt).toISOString())}`
+				: "租约：无",
+		];
+		const slots = Object.entries(config.slots ?? {});
+		if (slots.length) rows.push(`数据归属：${slots.map(([slot, owner]) => `${slot}=${owner}`).join("，")}`);
+		const last = mirror.last;
+		rows.push(
+			last
+				? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）`
+				: "上次同步：从未",
+		);
+		mirrorCard = el("div.card", {}, el("div.card-title", { text: "双机镜像" }), el("pre", { text: rows.join("\n") }));
+	} catch (error) {
+		mirrorCard = el(
+			"div.card",
+			{},
+			el("div.card-title", { text: "双机镜像" }),
+			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
+		);
+	}
+	return [statusCard, logsCard, mirrorCard];
+}
+
 const TABS = {
 	overview: { label: "概况", title: "运行状态与统计", icon: "chart", render: renderOverview, live: true },
 	inbox: { label: "待办", icon: "inbox", render: renderInbox, live: true },
 	history: { label: "历史", icon: "list", render: renderHistory, hidden: true },
 	activity: { label: "动态", icon: "sparkles", render: renderActivity, live: true },
 	schedule: { label: "定时", title: "定时运行 ton 提示词", icon: "clock", render: renderSchedule },
+	collector: { label: "采集器", title: "归档采集服务", icon: "pulse", render: renderCollector, live: true },
 	runs: { label: "日志", icon: "pulse", render: renderRuns, hidden: true },
 	settings: { label: "设置", icon: "sliders", render: renderSettings },
 };

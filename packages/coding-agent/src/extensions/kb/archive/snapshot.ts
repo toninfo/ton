@@ -4,7 +4,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const SIDE_SUFFIXES = ["-wal", "-shm"] as const;
@@ -55,11 +55,38 @@ export function copyDbFamily(srcDb: string, destDb: string): string[] {
 	return written;
 }
 
+/** 主库 + wal/shm 的 mtime/size 指纹；没变就不重复拷几百 MB。 */
+function familyFingerprint(srcDb: string): string {
+	const parts: string[] = [];
+	for (const suffix of ["", ...SIDE_SUFFIXES]) {
+		try {
+			const stat = statSync(`${srcDb}${suffix}`);
+			parts.push(`${stat.mtimeMs}:${stat.size}`);
+		} catch {
+			parts.push("-");
+		}
+	}
+	return parts.join("|");
+}
+
 /** 先写入 staging，再替换 current，避免读到半份副本。 */
-export function atomicRefreshFamily(srcDb: string, snapDir: string, logicalName: string): string {
+export function atomicRefreshFamily(
+	srcDb: string,
+	snapDir: string,
+	logicalName: string,
+): { path: string; changed: boolean } {
 	const staging = join(snapDir, `.staging-${basename(logicalName)}-${process.pid}`);
 	const finalDir = join(snapDir, "current");
 	const finalDb = join(finalDir, basename(logicalName));
+	const stampFile = `${finalDb}.source`;
+	const fingerprint = familyFingerprint(srcDb);
+	if (existsSync(finalDb) && existsSync(stampFile)) {
+		try {
+			if (readFileSync(stampFile, "utf8").trim() === fingerprint) return { path: finalDb, changed: false };
+		} catch {
+			// 读不到就重拷
+		}
+	}
 	rmSync(staging, { recursive: true, force: true });
 	mkdirSync(staging, { recursive: true });
 	try {
@@ -81,7 +108,8 @@ export function atomicRefreshFamily(srcDb: string, snapDir: string, logicalName:
 			const moved = spawnSync("mv", ["-f", from, to], { encoding: "utf8" });
 			if (moved.status !== 0) throw new Error(`快照换入失败: ${name}`);
 		}
-		return finalDb;
+		writeFileSync(stampFile, fingerprint, "utf8");
+		return { path: finalDb, changed: true };
 	} finally {
 		rmSync(staging, { recursive: true, force: true });
 	}

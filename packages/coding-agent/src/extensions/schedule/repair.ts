@@ -75,7 +75,7 @@ export function repairPrompt(job: Job, run: Run): string {
 		"要求：",
 		"1. 先读日志和任务配置定位根因。",
 		"2. 能自己修的（依赖缺失、解释器/PATH、脚本或配置写错、权限、cwd、命令参数）直接修，只改与这个任务相关的文件。",
-		"3. 修完用 `ton schedule run " + job.id + "` 或直接执行脚本验证；不要把任务改成永久停用。",
+		`3. 修完用 \`ton schedule run ${job.id}\` 或直接执行脚本验证；不要把任务改成永久停用。`,
 		`4. 需要用户本人处理（短信验证码、密码、账号风控、外部系统）或修不好时，用 ton assistant notify 推送说明：`,
 		`   ton assistant notify --title "定时任务修复失败：${job.name}" --body "<根因和需要用户做什么>" --urgency P2 --key schedule-repair-${run.id} --source schedule --ref ${job.id}`,
 		"5. 修好并验证通过后结束即可（runner 会发一条完成通知）；需要用户处理时才自己发失败提醒，日志里写清改了什么。",

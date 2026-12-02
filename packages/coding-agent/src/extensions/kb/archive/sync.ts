@@ -43,14 +43,17 @@ export async function runCollector(
 	agentDir: string,
 	id: CollectorSyncId,
 	rawRoot?: string,
+	options: { skip?: readonly RunnableCollectorId[] } = {},
 ): Promise<CollectorRunResult[]> {
 	ensureArchiveLayout(agentDir, rawRoot);
-	const targets: RunnableCollectorId[] =
+	const skip = new Set(options.skip ?? []);
+	const base: RunnableCollectorId[] =
 		id === "all"
 			? ["wechat", "email", "notion", "obsidian", "tencent-docs", "git"]
 			: id === "enabled"
 				? enabledCollectorSlots(loadCollectorsConfig(agentDir))
 				: [id];
+	const targets = base.filter((target) => !skip.has(target));
 	const out: CollectorRunResult[] = [];
 	for (const target of targets) {
 		try {

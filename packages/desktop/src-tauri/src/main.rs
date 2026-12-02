@@ -8,6 +8,7 @@
 
 mod away;
 mod bubble;
+mod daemon;
 mod ipc;
 mod panel;
 mod platform;
@@ -78,6 +79,12 @@ fn main() {
             ipc::assistant_state,
             ipc::ton,
             ipc::schedule,
+            ipc::daemon_state,
+            ipc::daemon_start,
+            ipc::daemon_stop,
+            ipc::daemon_restart,
+            ipc::daemon_logs,
+            ipc::mirror_status,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -110,6 +117,7 @@ fn main() {
             tauri::async_runtime::spawn(scheduler::run(handle.clone()));
             tauri::async_runtime::spawn(schedule::run(handle.clone()));
             tauri::async_runtime::spawn(watch::run(handle.clone()));
+            tauri::async_runtime::spawn(daemon::run(handle.clone()));
             if !hidden {
                 panel::open(&handle, None);
             }
@@ -123,13 +131,12 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|_app, event| {
-        // Closing the last window must not quit the tray app; only the tray's 退出 does.
-        if let RunEvent::ExitRequested {
-            api, code: None, ..
-        } = event
-        {
-            api.prevent_exit();
+    app.run(|app, event| {
+        match event {
+            // Closing the last window must not quit the tray app; only the tray's 退出 does.
+            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            RunEvent::Exit => daemon::stop(app),
+            _ => {}
         }
     });
 }

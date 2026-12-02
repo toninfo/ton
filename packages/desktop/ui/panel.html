@@ -12,7 +12,7 @@
 			<h1></h1>
 			<span id="summary"></span>
 			<span class="spacer"></span>
-			<button id="tick" class="icon-button" title="立即刷新" aria-label="立即刷新"></button>
+			<button id="tick" class="icon-button" data-tip="立即刷新" aria-label="立即刷新"></button>
 			<span class="pause-wrap">
 				<button id="pause" title="暂停或恢复提醒"></button>
 				<div id="pause-menu" class="pause-menu" hidden></div>
@@ -20,6 +20,7 @@
 		</header>
 		<nav id="tabs"></nav>
 		<main id="content"></main>
+		<div id="tooltip" class="tooltip" hidden></div>
 		<div id="toast" hidden></div>
 	</body>
 </html>

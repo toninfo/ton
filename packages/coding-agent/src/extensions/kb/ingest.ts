@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { minimatch } from "minimatch";
+import { chunkText, KNOWLEDGE_CHUNK, type TextChunk, WECHAT_CHUNK } from "./chunk.ts";
 import type { Embedder } from "./embedding.ts";
 import { truncateForEmbed } from "./embedding.ts";
 import { extractDocument } from "./extract.ts";
@@ -103,9 +104,19 @@ export interface IngestOptions {
 	embedBatchSize?: number;
 }
 
-async function needsVector(path: string, store: KbFtsStore, lance?: KbLanceStore): Promise<boolean> {
-	if (lance) return !(await lance.has(path));
-	return !store.hasVector(path);
+function chunkOptionsFor(root: KbRoot): typeof KNOWLEDGE_CHUNK {
+	return root.type === "wechat" ? WECHAT_CHUNK : KNOWLEDGE_CHUNK;
+}
+
+/** 文档里是否有块还没向量；LanceDB 按 chunk_id 对比，sqlite 直接查 chunks_vec。 */
+async function needsVectors(path: string, store: KbFtsStore, lance?: KbLanceStore): Promise<boolean> {
+	const chunks = store.listChunks(path);
+	if (chunks.length === 0) return false;
+	if (lance) {
+		const have = await lance.chunkIds(path);
+		return chunks.some((chunk) => !have.has(chunk.chunkId));
+	}
+	return store.hasMissingChunkVectors(path);
 }
 
 /**
@@ -127,9 +138,10 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 			continue;
 		}
 		const meta = store.getMeta(abs);
-		if (meta && meta.mtimeMs === st.mtimeMs && meta.rootId === root.id) {
+		// 升级到块级索引后旧库没有 chunks：即便 mtime 未变也要重读一次补块。
+		if (meta && meta.mtimeMs === st.mtimeMs && meta.rootId === root.id && store.listChunks(abs).length > 0) {
 			skipped++;
-			if (options.embedder && (await needsVector(abs, store, options.lance))) needEmbed.push(abs);
+			if (options.embedder && (await needsVectors(abs, store, options.lance))) needEmbed.push(abs);
 			continue;
 		}
 
@@ -138,30 +150,37 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 			skipped++;
 			continue;
 		}
+		const chunks: TextChunk[] = chunkText(extracted.body, chunkOptionsFor(root));
 
 		const hash = fileHash(Buffer.from(extracted.body, "utf8"));
 		if (meta && meta.hash === hash && meta.rootId === root.id) {
-			store.upsert({
+			store.upsert(
+				{
+					path: abs,
+					rootId: root.id,
+					mtimeMs: st.mtimeMs,
+					hash,
+					title: extracted.title,
+					body: extracted.body,
+				},
+				chunks,
+			);
+			skipped++;
+			if (options.embedder && (await needsVectors(abs, store, options.lance))) needEmbed.push(abs);
+			continue;
+		}
+
+		store.upsert(
+			{
 				path: abs,
 				rootId: root.id,
 				mtimeMs: st.mtimeMs,
 				hash,
 				title: extracted.title,
 				body: extracted.body,
-			});
-			skipped++;
-			if (options.embedder && (await needsVector(abs, store, options.lance))) needEmbed.push(abs);
-			continue;
-		}
-
-		store.upsert({
-			path: abs,
-			rootId: root.id,
-			mtimeMs: st.mtimeMs,
-			hash,
-			title: extracted.title,
-			body: extracted.body,
-		});
+			},
+			chunks,
+		);
 		upserted++;
 		if (options.embedder) needEmbed.push(abs);
 	}
@@ -170,21 +189,14 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 	for (const path of store.listPaths(root.id)) {
 		if (!seen.has(path)) {
 			store.remove(path);
-			if (options.lance) await options.lance.remove(path);
+			if (options.lance) await options.lance.removePath(path);
 			removed++;
 		}
 	}
 
 	let embedded = 0;
 	if (options.embedder && needEmbed.length > 0) {
-		embedded = await embedPaths(
-			store,
-			needEmbed,
-			root.id,
-			options.embedder,
-			options.lance,
-			options.embedBatchSize ?? 16,
-		);
+		embedded = await embedPaths(store, needEmbed, options.embedder, options.lance, options.embedBatchSize ?? 16);
 	}
 
 	return {
@@ -209,38 +221,55 @@ export async function ingestAll(
 	return results;
 }
 
+interface ChunkPayload {
+	chunkId: string;
+	path: string;
+	rootId: string;
+	title: string;
+	text: string;
+}
+
 async function embedPaths(
 	store: KbFtsStore,
 	paths: string[],
-	rootId: string,
 	embedder: Embedder,
 	lance: KbLanceStore | undefined,
 	batchSize: number,
 ): Promise<number> {
-	let done = 0;
-	for (let i = 0; i < paths.length; i += batchSize) {
-		const batch = paths.slice(i, i + batchSize);
-		const payloads: Array<{ path: string; title: string; text: string }> = [];
-		for (const path of batch) {
-			const doc = store.getTitleAndBody(path);
-			if (!doc) continue;
-			payloads.push({ path, title: doc.title, text: truncateForEmbed(`${doc.title}\n\n${doc.body}`) });
+	const payloads: ChunkPayload[] = [];
+	for (const path of paths) {
+		const chunks = store.listChunks(path);
+		if (chunks.length === 0) continue;
+		const have = lance ? await lance.chunkIds(path) : undefined;
+		for (const chunk of chunks) {
+			if (have?.has(chunk.chunkId)) continue;
+			payloads.push({
+				chunkId: chunk.chunkId,
+				path: chunk.path,
+				rootId: chunk.rootId,
+				title: chunk.title,
+				text: truncateForEmbed(`${chunk.title}\n\n${chunk.text}`),
+			});
 		}
-		if (payloads.length === 0) continue;
-		const vectors = await embedder.embed(payloads.map((p) => p.text));
-		for (let j = 0; j < payloads.length; j++) {
+	}
+	let done = 0;
+	for (let i = 0; i < payloads.length; i += batchSize) {
+		const batch = payloads.slice(i, i + batchSize);
+		const vectors = await embedder.embed(batch.map((row) => row.text));
+		for (let j = 0; j < batch.length; j++) {
 			const vec = vectors[j];
-			const row = payloads[j]!;
+			const row = batch[j]!;
 			if (!vec) continue;
 			if (lance) {
-				await lance.upsert({
+				await lance.upsertChunk({
+					chunk_id: row.chunkId,
 					path: row.path,
-					root_id: rootId,
+					root_id: row.rootId,
 					title: row.title,
 					vector: vec,
 				});
 			} else {
-				store.upsertVector(row.path, vec);
+				store.upsertChunkVector(row.chunkId, vec);
 			}
 			done++;
 		}

@@ -5,8 +5,9 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { request } from "undici";
+import { expandTildePath } from "../../../config.ts";
 import { loadCollectorsConfig } from "./collectors-config.ts";
 import { ensureArchiveLayout } from "./layout.ts";
 
@@ -33,7 +34,17 @@ function safeName(title: string, fallback: string): string {
 function resolveToken(agentDir: string): string {
 	const cfg = loadCollectorsConfig(agentDir).notion || {};
 	const envName = cfg.tokenEnv?.trim() || "TON_NOTION_TOKEN";
-	return (process.env[envName] || cfg.token || "").trim();
+	const fromEnv = process.env[envName]?.trim();
+	if (fromEnv) return fromEnv;
+	if (cfg.token?.trim()) return cfg.token.trim();
+	if (cfg.tokenFile?.trim()) {
+		try {
+			return readFileSync(resolve(expandTildePath(cfg.tokenFile.trim())), "utf8").trim();
+		} catch {
+			return "";
+		}
+	}
+	return "";
 }
 
 async function notionRequest(token: string, method: string, path: string, body?: unknown): Promise<unknown> {

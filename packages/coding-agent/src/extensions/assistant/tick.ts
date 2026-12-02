@@ -3,6 +3,8 @@
  * docs/assistant/DESIGN.md §5 (states), §7 (policy), §8 (output), §12 (degradation).
  */
 
+import { readCollectorStatus } from "../collector/service.ts";
+import { resolveTickRole } from "../mirror/role.ts";
 import { DAY, formatLocalIso, HOUR, inQuietHours, MINUTE, parseTime, toStored, ulid } from "../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "./archive-sync.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "./downrank.ts";
@@ -287,13 +289,21 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 	if (pausedUntil && pausedUntil > toStored(now) && !force) {
 		return finish(null, EXIT_SKIPPED, `paused until ${formatLocalIso(new Date(pausedUntil))}`);
 	}
+	// Single-writer failover: a standby machine must not probe, notify or auto-handle. `force` does
+	// not bypass this; the lease/role check is machine-state, not a user preference.
+	const role = await resolveTickRole({ agentDir: options.agentDir, now: now.getTime() });
+	if (!role.primary) return finish(null, EXIT_SKIPPED, `standby: ${role.note}`);
 
 	// 0. Keep the native KB warm ----------------------------------------------
 	// Collectors have no scheduler; sync in the background so this tick uses the previous index.
+	// When the collector daemon is alive it already syncs on its own interval; skip the duplicate.
 	const syncedAt = store.getCursor(COLLECTOR_SYNC_KEY);
+	const daemon = readCollectorStatus(options.agentDir);
+	const daemonAge = daemon ? now.getTime() - new Date(daemon.updatedAt).getTime() : Number.POSITIVE_INFINITY;
 	if (
 		!dryRun &&
 		!options.snapshots &&
+		daemonAge > 10 * MINUTE &&
 		maybeSyncCollectors({
 			agentDir: options.agentDir,
 			settings,

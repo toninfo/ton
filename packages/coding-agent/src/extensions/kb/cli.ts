@@ -10,8 +10,12 @@ import { APP_NAME, CONFIG_DIR_NAME, expandTildePath } from "../../config.ts";
 import { patchCollectorsConfig } from "./archive/collectors-config.ts";
 import { ensureArchiveLayout } from "./archive/layout.ts";
 import { type CollectorSyncId, runCollector } from "./archive/sync.ts";
+import { scanAndCacheWechatKeys } from "./archive/wechat-sync.ts";
 import { createKbService } from "./service.ts";
 import type { KbEmbeddingConfig } from "./types.ts";
+import { resolveWechatArchiveRoot } from "./wechat/archive-index.ts";
+import { runWechatJudge } from "./wechat/judge.ts";
+import { runWechatOcr } from "./wechat/ocr.ts";
 
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb add <path> [--id <name>]
@@ -22,6 +26,9 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb archive set <path>
   ${APP_NAME} kb archive sync [wechat|email|notion|obsidian|tencent-docs|git|all]
   ${APP_NAME} kb archive config <json>
+  ${APP_NAME} kb archive keyscan        (sudo; /proc key scan → kb/wechat-keys.json)
+  ${APP_NAME} kb archive ocr [--limit <n>]
+  ${APP_NAME} kb archive judge [--limit <n>]
   ${APP_NAME} kb embedding set --model <id> --base-url <url> --api-key-env <NAME> [--provider <name>] [--dimensions <n>]
   ${APP_NAME} kb embedding local [--model <name>] [--force]
   ${APP_NAME} kb embedding clear
@@ -193,6 +200,34 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 					const saved = patchCollectorsConfig(options.agentDir, patch as never);
 					log(JSON.stringify(saved, null, 2));
 					return 0;
+				}
+				if (sub === "keyscan") {
+					const result = scanAndCacheWechatKeys(options.agentDir);
+					log(`keys=${result.keys} file=${result.file}`);
+					return result.keys > 0 ? 0 : 1;
+				}
+				if (sub === "ocr") {
+					const root = resolveWechatArchiveRoot(options.agentDir);
+					if (!root) {
+						error("未找到微信归档根：请配置 kb root type=wechat 或设置 TON_WECHAT_ARCHIVE。");
+						return 1;
+					}
+					const limitIndex = rest.indexOf("--limit");
+					const limit = limitIndex >= 0 ? Number(rest[limitIndex + 1]) : undefined;
+					const result = await runWechatOcr(options.agentDir, root, {
+						limit: Number.isFinite(limit) && limit && limit > 0 ? limit : undefined,
+					});
+					log(result.note);
+					return result.failed > 0 ? 1 : 0;
+				}
+				if (sub === "judge") {
+					const limitIndex = rest.indexOf("--limit");
+					const limit = limitIndex >= 0 ? Number(rest[limitIndex + 1]) : undefined;
+					const result = await runWechatJudge(options.agentDir, {
+						limit: Number.isFinite(limit) && limit && limit > 0 ? limit : undefined,
+					});
+					log(result.note);
+					return result.failed > 0 ? 1 : 0;
 				}
 				const pathArg = sub === "set" ? rest[1] : sub;
 				if (!pathArg) {
