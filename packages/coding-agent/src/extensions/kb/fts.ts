@@ -252,9 +252,22 @@ export class KbFtsStore {
 	}
 
 	removeRoot(rootId: string): number {
-		const rows = this.db.prepare("SELECT path FROM docs WHERE root_id = ?").all(rootId) as Array<{ path: string }>;
-		for (const row of rows) this.remove(row.path);
-		return rows.length;
+		const row = this.db.prepare("SELECT COUNT(*) AS n FROM docs WHERE root_id = ?").get(rootId) as { n: number };
+		this.db.exec("BEGIN");
+		try {
+			// 大根（几万文档）逐条 remove 会非常慢；按 root 批量删块、FTS、docs 和向量。
+			this.db
+				.prepare("DELETE FROM chunks_vec WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE root_id = ?)")
+				.run(rootId);
+			this.db.prepare("DELETE FROM chunks WHERE root_id = ?").run(rootId);
+			this.db.prepare("DELETE FROM docs_fts WHERE path IN (SELECT path FROM docs WHERE root_id = ?)").run(rootId);
+			this.db.prepare("DELETE FROM docs WHERE root_id = ?").run(rootId);
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+		return row.n;
 	}
 
 	listPaths(rootId?: string): string[] {
@@ -273,6 +286,38 @@ export class KbFtsStore {
 		}
 		const row = this.db.prepare("SELECT COUNT(*) AS n FROM docs").get() as { n: number };
 		return row.n;
+	}
+
+	/** 块总数；和向量数一起给出索引覆盖率，避免把 docs 与 chunk 数直接比较。 */
+	countChunks(rootIds?: readonly string[]): number {
+		if (rootIds && rootIds.length > 0) {
+			const placeholders = rootIds.map(() => "?").join(",");
+			const row = this.db
+				.prepare(`SELECT COUNT(*) AS n FROM chunks WHERE root_id IN (${placeholders})`)
+				.get(...rootIds) as { n: number };
+			return row.n;
+		}
+		const row = this.db.prepare("SELECT COUNT(*) AS n FROM chunks").get() as { n: number };
+		return row.n;
+	}
+
+	listRootIds(): string[] {
+		return (this.db.prepare("SELECT DISTINCT root_id AS rootId FROM docs").all() as Array<{ rootId: string }>).map(
+			(row) => row.rootId,
+		);
+	}
+
+	/** 所有块 id/path/root；后台补向量时一次取出，避免逐文档查询。 */
+	allChunks(): Array<{ chunkId: string; path: string; rootId: string }> {
+		return this.db
+			.prepare("SELECT chunk_id AS chunkId, path, root_id AS rootId FROM chunks")
+			.all() as unknown as Array<{ chunkId: string; path: string; rootId: string }>;
+	}
+
+	/** SQLite 后端的已有向量块 id；LanceDB 后端用 allChunkIds()。 */
+	vectorChunkIds(): Set<string> {
+		const rows = this.db.prepare("SELECT chunk_id AS chunkId FROM chunks_vec").all() as Array<{ chunkId: string }>;
+		return new Set(rows.map((row) => row.chunkId));
 	}
 
 	search(query: string, limit = 8): KbSearchHit[] {

@@ -8,6 +8,8 @@ export interface CollectorConfig {
 	ocr: boolean;
 	judge: boolean;
 	mirror: boolean;
+	/** 每轮后台补缺失向量（有 embedding 配置时生效） */
+	embed: boolean;
 	/** OCR 每轮最多处理张数；0 表示不限制（由 ocr.json 的 limitPerRun 决定） */
 	ocrLimit: number;
 	/** 本机暂停的来源；租约会在下一轮释放，不影响对端接管 */
@@ -20,6 +22,7 @@ const DEFAULTS: CollectorConfig = {
 	ocr: true,
 	judge: false,
 	mirror: false,
+	embed: true,
 	ocrLimit: 0,
 	pausedSources: [],
 };
@@ -44,6 +47,7 @@ export function loadCollectorConfig(agentDir: string): CollectorConfig {
 			ocr: raw.ocr !== false,
 			judge: raw.judge === true,
 			mirror: raw.mirror === true,
+			embed: raw.embed !== false,
 			ocrLimit: typeof raw.ocrLimit === "number" && raw.ocrLimit >= 0 ? Math.floor(raw.ocrLimit) : DEFAULTS.ocrLimit,
 			pausedSources: Array.isArray(raw.pausedSources)
 				? raw.pausedSources.filter((item): item is string => typeof item === "string")

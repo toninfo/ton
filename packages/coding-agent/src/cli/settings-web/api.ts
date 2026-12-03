@@ -10,6 +10,7 @@ import { APP_NAME, CONFIG_DIR_NAME, expandTildePath, getAgentDir, VERSION } from
 import { AuthStorage } from "../../core/auth-storage.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { readCollectorStatus } from "../../extensions/collector/service.ts";
 import { claimSources, nodeId, readLeases, releaseSource, takeSource } from "../../extensions/fleet/leases.ts";
 import { pullFleet, pushFleet } from "../../extensions/fleet/sync.ts";
 import {
@@ -277,6 +278,7 @@ export async function handleSettingsApi(
 				root: loadArchiveRoot(ctx.agentDir) ?? null,
 				liveDb: describeLiveDb() ?? null,
 			},
+			collectorStatus: readCollectorStatus(ctx.agentDir) ?? null,
 			defaults: {
 				kbPath: defaultKbPath(),
 				kbPathDisplay: displayPath(defaultKbPath()),
@@ -381,6 +383,7 @@ export async function handleSettingsApi(
 				? (payload.enabled as Record<string, unknown>)
 				: {};
 		const now = Date.now();
+		let tookOver = false;
 		for (const [source, on] of Object.entries(enabledPatch)) {
 			if (on === true) {
 				const claims = await claimSources(ctx.agentDir, [source], now);
@@ -388,10 +391,15 @@ export async function handleSettingsApi(
 				if (result && !result.ok) {
 					// 用户在本节点显式打开该来源 = 接管；另一节点会在下一轮看到租约丢失并停止采集。
 					await takeSource(ctx.agentDir, source, now);
+					tookOver = true;
 				}
 			} else if (on === false) {
 				await releaseSource(ctx.agentDir, source, now).catch(() => undefined);
 			}
+		}
+		if (tookOver) {
+			// 接管后立刻拉一次共享配置/密钥，避免“租约已到手但还没有凭据”的空窗。
+			await pullFleet(ctx.agentDir).catch(() => undefined);
 		}
 		const config = patchCollectorsConfig(ctx.agentDir, payload as never);
 		reconcileArchiveKbRoots(ctx.agentDir);

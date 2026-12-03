@@ -1891,7 +1891,7 @@ function kbSourceConfig(c, cfg, meta) {
 	return { details, body, collect };
 }
 
-function kbSourceCard(c, cfg, meta, owner, node, hasArchive) {
+function kbSourceCard(c, cfg, meta, owner, node, hasArchive, last) {
 	const ownerOther = Boolean(owner && owner !== node);
 	const enabled = Boolean(c.enabled) && !ownerOther;
 	const toggle = el("input", { type: "checkbox" });
@@ -1960,6 +1960,11 @@ function kbSourceCard(c, cfg, meta, owner, node, hasArchive) {
 					el("div.kb-source-hint", {
 						text: kbSourceHint(c, enabled, ownerOther, owner) || "",
 					}),
+					last
+						? el("div.kb-source-meta", {
+								text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
+							})
+						: null,
 				),
 				el("div.kb-source-actions", {}, ...actions),
 			),
@@ -2009,6 +2014,15 @@ async function renderKnowledge() {
 	const hasArchive = Boolean(root.trim());
 	const embedding = status.embedding;
 	const defaults = data.defaults?.embedding || {};
+	const collector = data.collectorStatus || null;
+	const lastSources = Array.isArray(collector?.lastSources) ? collector.lastSources : [];
+	const lastBySource = new Map(lastSources.map((entry) => [entry.id, entry]));
+	const totalChunks = Number(status.totalChunks) || 0;
+	const vectorChunks = Number(status.vectorDocs) || 0;
+	const coveredChunks = Math.min(vectorChunks, totalChunks);
+	const coverage =
+		status.mode === "hybrid" && totalChunks > 0 ? Math.round((coveredChunks / totalChunks) * 100) : null;
+	const ocrPending = Number(collector?.lastQueues?.ocrPending);
 
 	const archiveInput = el("input", { type: "text", value: root, placeholder: "例如 ~/Documents/ton-archive" });
 	const saveRoot = iconButton("save", "保存归档文件夹", async () => {
@@ -2044,13 +2058,18 @@ async function renderKnowledge() {
 		{},
 		cardHead("book", "知识库"),
 		el("div.card-hint", {
-			text: `${node ? `本机 ${node} · ` : ""}${status.totalDocs ?? 0} 条文档 · ${status.vectorDocs ?? 0} 条向量 · ${status.mode ?? "fts"}`,
+			text: `${node ? `本机 ${node} · ` : ""}${status.totalDocs ?? 0} 条文档 · ${status.mode ?? "fts"}${
+				coverage === null ? "" : ` · 向量 ${coverage}%（${coveredChunks}/${totalChunks} 块）`
+			}${Number.isFinite(ocrPending) ? ` · OCR 待处理 ${ocrPending}` : ""}`,
 		}),
+		coverage !== null && coverage < 95
+			? el("div.kb-warn", {}, kbBadge("向量未补齐", "warn"), el("span", { text: "后台会按轮补；也可点右侧重建索引。" }))
+			: null,
 		el("div.kb-path-row", {}, archiveInput, saveRoot, reindex),
 	);
 
 	const sourceList = collectors.map((c) =>
-		kbSourceCard(c, cfg, meta, owners[c.id], node, hasArchive),
+		kbSourceCard(c, cfg, meta, owners[c.id], node, hasArchive, lastBySource.get(c.id)),
 	);
 
 	const extraRoots = (status.roots || []).filter((item) => !String(item.id).startsWith("archive-"));

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { expandTildePath } from "../../../config.ts";
+import { nodeId, readLeases } from "../../fleet/leases.ts";
 import { addKbRoot, removeKbRoot } from "../config.ts";
 import { wechatRootOptions } from "../connectors/wechat.ts";
 import { getKbDir } from "../paths.ts";
@@ -114,9 +115,15 @@ export function reconcileArchiveKbRoots(agentDir: string): void {
 		}
 		return;
 	}
+	// 本机不采集不代表不该检索：对端负责的 slot 仍从镜像归档建只读索引。
+	const leases = readLeases(agentDir);
+	const local = nodeId();
 	const layout = ensureArchiveLayout(agentDir);
 	for (const slot of ARCHIVE_SLOTS) {
-		if (isCollectorEnabled(cfg, slot)) {
+		const peer = leases.sources[slot];
+		// 不看 expiresAt：对端离线时本机仍应能检索已有镜像；显式 release 才会卸载。
+		const peerOwned = Boolean(peer && peer.node !== local);
+		if (isCollectorEnabled(cfg, slot) || peerOwned) {
 			mountArchiveSlotKbRoot(agentDir, slot, layout);
 		} else {
 			unmountArchiveSlotKbRoot(agentDir, slot);

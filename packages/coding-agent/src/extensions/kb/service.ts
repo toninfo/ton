@@ -10,7 +10,7 @@ import { createOpenAiCompatibleEmbedder, type Embedder, l2Normalize, truncateFor
 import { emitKbRootsChanged } from "./events.ts";
 import { extractDocument, isKbIndexableFile, isMaildirMessagePath } from "./extract.ts";
 import { chunkHit, KbFtsStore, mergeSearchHits } from "./fts.ts";
-import { ingestAll, ingestRoot } from "./ingest.ts";
+import { embedPendingChunks, ingestAll, ingestRoot } from "./ingest.ts";
 import { type KbLanceStore, type LanceChunkScore, tryOpenKbLanceStore } from "./lancedb.ts";
 import {
 	createLocalOllamaEmbedder,
@@ -224,6 +224,32 @@ export class KbService {
 		});
 	}
 
+	/** 只补缺失向量，带上限；供采集器后台慢慢追平覆盖率，不阻塞归档同步。 */
+	async embedPending(options: { limitChunks?: number; rootIds?: string[] } = {}): Promise<{
+		embedded: number;
+		missing: number;
+	}> {
+		const embedder = this.resolveEmbedder();
+		if (!embedder) return { embedded: 0, missing: 0 };
+		return this.withStoresAsync(async (store, roots, lance) =>
+			embedPendingChunks(store, roots, embedder, lance, options),
+		);
+	}
+
+	/** 清掉已经停用的 archive-* 根留下的正文/向量；用户附加目录和项目根不动。 */
+	async pruneArchiveOrphans(): Promise<{ roots: string[]; docs: number }> {
+		return this.withStoresAsync(async (store, roots, lance) => {
+			const keep = new Set(roots.map((root) => root.id));
+			const orphans = store.listRootIds().filter((id) => id.startsWith("archive-") && !keep.has(id));
+			let docs = 0;
+			for (const rootId of orphans) {
+				docs += store.removeRoot(rootId);
+				if (lance) await lance.removeRoot(rootId);
+			}
+			return { roots: orphans, docs };
+		});
+	}
+
 	async catchUp(rootIds?: string[]): Promise<IngestResult[]> {
 		await this.ensureLocalEmbedding();
 		if (!rootIds || rootIds.length === 0) return this.reindex();
@@ -261,7 +287,8 @@ export class KbService {
 				mode: embedding ? "hybrid" : "fts",
 				vectorBackend,
 				roots: listed,
-				totalDocs: store.count(),
+				totalDocs: listed.reduce((sum, root) => sum + root.docs, 0),
+				totalChunks: store.countChunks(roots.map((root) => root.id)),
 				vectorDocs,
 				indexPath: getKbIndexPath(this.agentDir),
 				lancePath: vectorBackend === "lancedb" ? getKbLanceDir(this.agentDir) : undefined,

@@ -118,6 +118,9 @@ export interface KbStatus {
 		reachable: boolean;
 	}>;
 	totalDocs: number;
+	/** 文档切出的块总数；与 vectorDocs 一起用于计算向量覆盖率。 */
+	totalChunks: number;
+	/** 已写入向量的块数（LanceDB 或 SQLite 后端）。 */
 	vectorDocs: number;
 	indexPath: string;
 	/** LanceDB 目录（若启用） */

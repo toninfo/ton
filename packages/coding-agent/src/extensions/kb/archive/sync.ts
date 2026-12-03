@@ -39,11 +39,16 @@ function activateCollectorSlot(agentDir: string, slot: RunnableCollectorId, rawR
 	return layout;
 }
 
+/** 网络抖动/对端临时断开可以安全重试；配置错误、登录失效不重试。 */
+export function isTransientCollectorError(note: string): boolean {
+	return /(timed?\s*out|timeout|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|network error|连接超时)/i.test(note);
+}
+
 export async function runCollector(
 	agentDir: string,
 	id: CollectorSyncId,
 	rawRoot?: string,
-	options: { skip?: readonly RunnableCollectorId[] } = {},
+	options: { skip?: readonly RunnableCollectorId[]; retry?: boolean } = {},
 ): Promise<CollectorRunResult[]> {
 	ensureArchiveLayout(agentDir, rawRoot);
 	const skip = new Set(options.skip ?? []);
@@ -54,15 +59,13 @@ export async function runCollector(
 				? enabledCollectorSlots(loadCollectorsConfig(agentDir))
 				: [id];
 	const targets = base.filter((target) => !skip.has(target));
-	const out: CollectorRunResult[] = [];
-	for (const target of targets) {
+	const runTarget = async (target: RunnableCollectorId): Promise<CollectorRunResult> => {
 		try {
 			if (target === "wechat") {
 				const r = await syncWechatArchive(agentDir, rawRoot);
 				activateCollectorSlot(agentDir, "wechat", rawRoot);
 				await reindexSlot(agentDir, "wechat");
-				out.push({ id: target, ok: true, note: r.note, written: r.written, detail: r });
-				continue;
+				return { id: target, ok: true, note: r.note, written: r.written, detail: r };
 			}
 			if (target === "email") {
 				const r = await syncEmailArchive(agentDir, rawRoot);
@@ -70,41 +73,47 @@ export async function runCollector(
 					activateCollectorSlot(agentDir, "email", rawRoot);
 				}
 				await reindexSlot(agentDir, "email");
-				out.push({ id: target, ok: r.ok, note: r.note, written: r.written, detail: r });
-				continue;
+				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
 			}
 			if (target === "notion") {
 				const r = await syncNotionArchive(agentDir, rawRoot);
 				if (r.written > 0) activateCollectorSlot(agentDir, "notion", rawRoot);
 				await reindexSlot(agentDir, "notion");
-				out.push({ id: target, ok: true, note: r.note, written: r.written, detail: r });
-				continue;
+				return { id: target, ok: true, note: r.note, written: r.written, detail: r };
 			}
 			if (target === "obsidian") {
 				const r = await syncObsidianArchive(agentDir, rawRoot);
 				if (r.vaults.length > 0 && r.ok) activateCollectorSlot(agentDir, "obsidian", rawRoot);
 				await reindexSlot(agentDir, "obsidian");
-				out.push({ id: target, ok: r.ok, note: r.note, written: r.written, detail: r });
-				continue;
+				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
 			}
 			if (target === "tencent-docs") {
 				const r = await syncTencentDocsArchive(agentDir, rawRoot);
 				if (r.written > 0) activateCollectorSlot(agentDir, "tencent-docs", rawRoot);
 				await reindexSlot(agentDir, "tencent-docs");
-				out.push({ id: target, ok: true, note: r.note, written: r.written, detail: r });
-				continue;
+				return { id: target, ok: true, note: r.note, written: r.written, detail: r };
 			}
 			const r = await syncGitArchive(agentDir, rawRoot);
 			if (r.written > 0) activateCollectorSlot(agentDir, "git", rawRoot);
 			await reindexSlot(agentDir, "git");
-			out.push({ id: target, ok: r.ok, note: r.note, written: r.written, detail: r });
+			return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
 		} catch (err) {
-			out.push({
+			return {
 				id: target,
 				ok: false,
 				note: err instanceof Error ? err.message : String(err),
-			});
+			};
 		}
+	};
+	const out: CollectorRunResult[] = [];
+	for (const target of targets) {
+		let result = await runTarget(target);
+		if (!result.ok && options.retry !== false && isTransientCollectorError(result.note)) {
+			await new Promise((resolve) => setTimeout(resolve, 1200));
+			result = await runTarget(target);
+			if (result.ok) result = { ...result, note: `${result.note}（重试后恢复）` };
+		}
+		out.push(result);
 	}
 	return out;
 }

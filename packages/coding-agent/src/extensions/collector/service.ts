@@ -20,6 +20,7 @@ import { pullFleet } from "../fleet/sync.ts";
 import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { runCollector } from "../kb/archive/sync.ts";
+import { createKbService } from "../kb/service.ts";
 import { resolveWechatArchiveRoot } from "../kb/wechat/archive-index.ts";
 import { runWechatJudge } from "../kb/wechat/judge.ts";
 import { runWechatOcr } from "../kb/wechat/ocr.ts";
@@ -117,6 +118,14 @@ export async function runCollectorOnce(
 		sources.push({ ...entry, at: new Date().toISOString() });
 	};
 	let ok = true;
+	try {
+		const pruned = await createKbService(agentDir).pruneArchiveOrphans();
+		if (pruned.roots.length > 0) {
+			notes.push(`清理停用归档索引: ${pruned.roots.join(", ")}（${pruned.docs} 条）`);
+		}
+	} catch {
+		// 清理失败不阻塞采集，下一轮再试。
+	}
 	// 没有共享仓库时本机独立采集；有租约时 wechat 的 OCR/判官只由 owner 跑。
 	let ownsWechat = true;
 	const paused = new Set(config.pausedSources);
@@ -233,6 +242,21 @@ export async function runCollectorOnce(
 			ok = false;
 			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
 			health({ id: "mirror", kind: "service", ok: false, note: notes.at(-1) ?? "节点同步错误" });
+		}
+	}
+	// 文本入库只建块；向量按小批量在后台补，避免一次 reindex 把采集循环卡死。
+	if (config.embed) {
+		try {
+			const result = await createKbService(agentDir).embedPending({ limitChunks: 1024 });
+			if (result.embedded > 0 || result.missing > 0) {
+				const note = `向量补齐 ${result.embedded} 块，剩余 ${result.missing}`;
+				notes.push(note);
+				health({ id: "embed", kind: "service", ok: true, note });
+			}
+		} catch (error) {
+			ok = false;
+			notes.push(`向量补齐失败：${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "embed", kind: "service", ok: false, note: notes.at(-1) ?? "向量补齐失败" });
 		}
 	}
 	// OCR 放最后：图片识别可能跑很久，不能拖慢归档同步和判官。

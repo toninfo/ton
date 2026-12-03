@@ -261,13 +261,15 @@ async function embedPaths(
 	lance: KbLanceStore | undefined,
 	batchSize: number,
 	existingVectors?: Set<string>,
+	maxChunks?: number,
 ): Promise<number> {
 	const payloads: ChunkPayload[] = [];
-	for (const path of paths) {
+	pathLoop: for (const path of paths) {
 		const chunks = store.listChunks(path);
 		if (chunks.length === 0) continue;
-		const have = lance ? (existingVectors ?? (await lance.chunkIds(path))) : undefined;
+		const have = lance ? (existingVectors ?? (await lance.chunkIds(path))) : existingVectors;
 		for (const chunk of chunks) {
+			if (maxChunks !== undefined && payloads.length >= maxChunks) break pathLoop;
 			if (have?.has(chunk.chunkId)) continue;
 			have?.add(chunk.chunkId);
 			payloads.push({
@@ -325,4 +327,32 @@ async function embedPaths(
 	}
 	await flushLance();
 	return done;
+}
+
+/** 后台补向量：只处理缺失块，带每次上限，避免一次性把整库 embed 拖死采集循环。 */
+export async function embedPendingChunks(
+	store: KbFtsStore,
+	roots: readonly KbRoot[],
+	embedder: Embedder,
+	lance: KbLanceStore | undefined,
+	options: { limitChunks?: number; rootIds?: readonly string[] } = {},
+): Promise<{ embedded: number; missing: number }> {
+	const limit = Math.max(1, Math.floor(options.limitChunks ?? 512));
+	const wanted = new Set(options.rootIds ?? roots.map((root) => root.id));
+	const existing = lance ? await lance.allChunkIds() : store.vectorChunkIds();
+	const seenPaths = new Set<string>();
+	const paths: string[] = [];
+	let missing = 0;
+	for (const chunk of store.allChunks()) {
+		if (!wanted.has(chunk.rootId)) continue;
+		if (existing.has(chunk.chunkId)) continue;
+		missing++;
+		if (!seenPaths.has(chunk.path)) {
+			seenPaths.add(chunk.path);
+			paths.push(chunk.path);
+		}
+	}
+	if (missing === 0) return { embedded: 0, missing: 0 };
+	const embedded = await embedPaths(store, paths, embedder, lance, 64, existing, limit);
+	return { embedded, missing: Math.max(0, missing - embedded) };
 }
