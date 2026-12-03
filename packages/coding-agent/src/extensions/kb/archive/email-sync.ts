@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
@@ -276,6 +276,23 @@ function accountEmailDir(emailDir: string, account: EmailAccountConfig, index: n
 	return join(emailDir, accountDirName(base, used));
 }
 
+/** 从已归档文件的 frontmatter 回填 UID 列表，避免升级后重下历史邮件。 */
+function scanArchivedUids(folderDir: string): string[] {
+	const out: string[] = [];
+	if (!existsSync(folderDir)) return out;
+	for (const name of readdirSync(folderDir)) {
+		if (!name.endsWith(".md")) continue;
+		try {
+			const head = readFileSync(join(folderDir, name), "utf8").slice(0, 2000);
+			const match = /^uid: "?(\d+)"?$/m.exec(head);
+			if (match?.[1]) out.push(match[1]);
+		} catch {
+			// 单个文件读失败不影响
+		}
+	}
+	return out;
+}
+
 async function syncEmailAccount(
 	agentDir: string,
 	emailDir: string,
@@ -330,9 +347,16 @@ async function syncEmailAccount(
 		for (const folder of folders) {
 			await session.select(folder);
 			const uids = await session.searchAll();
-			const known = new Set(uidMap[folder] ?? []);
 			const folderDir = join(base.dir, safeName(folder, "INBOX"));
 			mkdirSync(folderDir, { recursive: true });
+			if (!uidMap[folder]?.length) {
+				const backfilled = scanArchivedUids(folderDir);
+				if (backfilled.length > 0) {
+					uidMap[folder] = backfilled;
+					mapChanged = true;
+				}
+			}
+			const known = new Set(uidMap[folder] ?? []);
 			for (const uid of uids.slice(-500)) {
 				if (known.has(uid)) {
 					skipped += 1;
