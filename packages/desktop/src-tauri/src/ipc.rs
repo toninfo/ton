@@ -90,6 +90,19 @@ pub async fn fleet(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
     .await
 }
 
+/// `ton mcp serve` command parts for the settings page's copyable MCP configs.
+#[tauri::command]
+pub fn mcp_config(app: AppHandle) -> Result<Value, String> {
+    let shared = app.state::<Shared>();
+    let Some(ton) = shared.ton.clone() else {
+        return Err("找不到 ton：设置 TON_BIN 或把 ton 放进 PATH".into());
+    };
+    let (command, mut args) = ton.command_parts();
+    args.push("mcp".into());
+    args.push("serve".into());
+    Ok(serde_json::json!({ "command": command, "args": args }))
+}
+
 /// `ton mirror status --json`: role, lease and last sync for the collector page.
 #[tauri::command]
 pub async fn mirror_status(app: AppHandle) -> Result<Value, String> {

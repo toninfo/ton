@@ -1498,6 +1498,7 @@ async function renderSchedule() {
 
 async function renderSettings() {
 	const [prefs, loaded, doctor] = await Promise.all([ton("prefs"), ton("settings"), ton("doctor").catch(() => null)]);
+	const mcp = await invoke("mcp_config").catch(() => null);
 	const settings = loaded.settings ?? {};
 	const area = el("textarea", { spellcheck: "false" });
 	const prefsText = prefs.text ?? "";
@@ -1675,9 +1676,42 @@ async function renderSettings() {
 		schemaDetails,
 		el("div.card-foot", {}, checkButton),
 	);
+	const quoteArg = (value) => (/[\s"]/u.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value);
+	const mcpCommand = [mcp?.command ?? "ton", ...(mcp?.args ?? ["mcp", "serve"])].map(quoteArg).join(" ");
+	const mcpJson = JSON.stringify(
+		{ mcpServers: { ton: { command: mcp?.command ?? "ton", args: mcp?.args ?? ["mcp", "serve"] } } },
+		null,
+		2,
+	);
+	const mcpSnippet = (label, text) =>
+		el(
+			"div.mcp-snippet",
+			{},
+			el("div.mcp-snippet-head", {}, el("span", { text: label }), copyButton(text)),
+			el("pre", { text }),
+		);
+	const mcpCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("book", "MCP 接入"),
+		el("div.card-hint", {
+			text: "其他 agent 通过 stdio 连接 ton；两台节点各自提供同一套工具。",
+		}),
+		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
+		mcpSnippet("stdio 命令", mcpCommand),
+		mcpSnippet("Claude Code", `claude mcp add ton -- ${mcpCommand}`),
+		mcpSnippet("Cursor / Claude Desktop", mcpJson),
+		mcpSnippet(
+			"Codex",
+			`[mcp_servers.ton]\ncommand = ${JSON.stringify(mcp?.command ?? "ton")}\nargs = ${JSON.stringify(mcp?.args ?? ["mcp", "serve"])}`,
+		),
+	);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
-	return [settingsErrors, el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, contractCard)].filter(Boolean);
+	return [
+		settingsErrors,
+		el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, contractCard, mcpCard),
+	].filter(Boolean);
 }
 
 /**

@@ -38,3 +38,33 @@ Windows 节点用便携目录运行，不要求管理员安装：
 
 两台机器是对等节点：先 `ton fleet status` 看租约，来源归属可在桌面「采集器 → 节点与同步」里释放/接管；
 只有主动同步的一端（漫游节点）需要在 `mirror/config.json` 里设置 `sync.initiator: true`。
+
+## MCP 接入
+
+桌面「设置 → MCP 接入」会按本机安装位置生成可复制的命令和配置。通用形式：
+
+```bash
+ton mcp serve
+```
+
+Claude Code：
+
+```bash
+claude mcp add ton -- ton mcp serve
+```
+
+Cursor / Claude Desktop（`mcpServers`）：
+
+```json
+{ "mcpServers": { "ton": { "command": "ton", "args": ["mcp", "serve"] } } }
+```
+
+Codex：
+
+```toml
+[mcp_servers.ton]
+command = "ton"
+args = ["mcp", "serve"]
+```
+
+Windows 若 `ton` 不在 `PATH`，用桌面显示的完整 `node.exe + cli.js` 路径；两台节点各自提供同一套工具。

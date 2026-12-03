@@ -115,6 +115,17 @@ impl Ton {
         parts.join(" ")
     }
 
+    /// Executable + leading args for `mcp serve`, so the panel can show a copyable config.
+    pub fn command_parts(&self) -> (String, Vec<String>) {
+        (
+            self.program.to_string_lossy().into_owned(),
+            self.prefix
+                .iter()
+                .map(|part| part.to_string_lossy().into_owned())
+                .collect(),
+        )
+    }
+
     /// `ton assistant <args...>`; JSON is parsed from the last non-empty stdout line.
     pub async fn assistant(&self, args: &[String], limit: Duration) -> Result<TonOutput, TonError> {
         self.run_in("assistant", args, limit, None).await
