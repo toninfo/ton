@@ -29,7 +29,7 @@ npm run check
 Windows 节点用便携目录运行，不要求管理员安装：
 
 1. 在构建机执行 `ton-rebuild`，得到 `packages/coding-agent/dist/bundle`。
-2. 把 `bundle/`、Node 运行时（`node.exe` 及同目录 DLL）、`wechat-helper.exe` 放到同一个便携目录。
+2. 把 `bundle/`、`packages/coding-agent/package.json`（版本信息）、Node 运行时（`node.exe` 及同目录 DLL）、`wechat-helper.exe` 放到同一个便携目录。
 3. 在同一目录放 `ton-desktop.exe`（在 Windows 上用 `cargo build --release` 构建）。
 4. 启动脚本设置 `TON_BIN=<便携目录>/app/dist/bundle/cli.js`，并把 Node 目录加入 `PATH`，然后运行
    `ton-desktop.exe --hidden`；把该脚本的快捷方式放进 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 即开机自启。
