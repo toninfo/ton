@@ -252,8 +252,9 @@ export class MemoryService {
 		item.updatedAt = this.nowFn();
 		if (outcome !== undefined) item.outcome = outcome;
 		if (status === "done" || status === "cancelled") item.closedAt = item.updatedAt;
+		const oldPath = item.path;
 		const path = this.store.save(item);
-		await this.afterWrite([path], `memory: ${status} ${item.id}`);
+		await this.afterWrite([...new Set([oldPath, path].filter(Boolean))], `memory: ${status} ${item.id}`);
 		return item;
 	}
 
@@ -329,8 +330,9 @@ export class MemoryService {
 			item.body = item.body.trim() ? `${item.body.trimEnd()}\n${line}` : line;
 		}
 		item.updatedAt = this.nowFn();
+		const oldPath = item.path;
 		const path = this.store.save(item);
-		await this.afterWrite([path], `task: update ${item.id}`);
+		await this.afterWrite([...new Set([oldPath, path].filter(Boolean))], `task: update ${item.id}`);
 		return item;
 	}
 
@@ -342,8 +344,9 @@ export class MemoryService {
 		item.updatedAt = this.nowFn();
 		item.closedAt = item.updatedAt;
 		if (outcome !== undefined) item.outcome = outcome;
+		const oldPath = item.path;
 		const path = this.store.save(item);
-		await this.afterWrite([path], `task: done ${item.id}`);
+		await this.afterWrite([...new Set([oldPath, path].filter(Boolean))], `task: done ${item.id}`);
 		return item;
 	}
 

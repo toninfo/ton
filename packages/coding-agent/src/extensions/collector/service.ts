@@ -330,6 +330,8 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 			break;
 		}
 		try {
+			status.lastNote = "running";
+			writeStatus(agentDir, status);
 			const result = await runCollectorOnce(agentDir, options.deps);
 			status.config = loadCollectorConfig(agentDir);
 			status.lastRunAt = new Date().toISOString();
