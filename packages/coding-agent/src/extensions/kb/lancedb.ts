@@ -76,6 +76,13 @@ export class KbLanceStore {
 		return this.table.countRows();
 	}
 
+	/** 全部已有向量的 chunk_id；reindex 时一次读出，避免每个文档查一次 LanceDB。 */
+	async allChunkIds(): Promise<Set<string>> {
+		if (!this.table) return new Set();
+		const rows = await this.table.query().select(["chunk_id"]).toArray();
+		return new Set(rows.map((row) => (row as { chunk_id?: string }).chunk_id ?? "").filter(Boolean));
+	}
+
 	/** 该文档已有向量的 chunk_id（用于判断哪些块还要 embed）。 */
 	async chunkIds(path: string): Promise<Set<string>> {
 		if (!this.table) return new Set();
