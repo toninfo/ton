@@ -3,6 +3,7 @@
  * 命中的写成记忆/任务。默认关闭，失败不阻塞归档。
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -167,20 +168,6 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const limit = Math.max(1, options.limit ?? config.limitPerRun);
 	let cursor = readCursor(agentDir);
 	const memoryService = createMemoryService(agentDir);
-	try {
-		const known = await memoryService.list({ status: "all", limit: 100000 });
-		let maxMemoryId = cursor;
-		for (const item of known) {
-			const msgId = typeof item.meta.msg_id === "number" ? item.meta.msg_id : Number(item.meta.msg_id ?? NaN);
-			if (Number.isFinite(msgId) && msgId > maxMemoryId) maxMemoryId = msgId;
-		}
-		if (maxMemoryId > cursor) {
-			writeCursor(agentDir, maxMemoryId);
-			cursor = maxMemoryId;
-		}
-	} catch {
-		// 读共享记忆失败就沿用本地游标
-	}
 	const db = new DatabaseSync(dbPath);
 	let lines: JudgedLine[] = [];
 	try {
@@ -232,6 +219,10 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		if (!result) continue;
 		const wantsAction = result.needs_action === true || result.kind === "todo" || result.kind === "commitment";
 		if (!wantsAction) continue;
+		// 两台机器的本地行号不同，用内容指纹做跨节点幂等键，避免同一消息各写一份。
+		const messageKey = createHash("sha1")
+			.update([line.session, line.day, line.ts, line.who, line.text].join("\u0000"))
+			.digest("hex");
 		await memory.write({
 			title: result.title?.trim() || line.text.slice(0, 60),
 			body: `${line.session} ${line.who}: ${line.text}`,
@@ -241,8 +232,8 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			peer: line.session,
 			session: line.session,
 			writer: "judge",
-			idempotencyKey: `wechat-judge:${line.id}:${result.title?.trim() ?? ""}`,
-			meta: { msg_id: line.id, wechat_day: line.day, wechat_peer: line.peer },
+			idempotencyKey: `wechat-judge:${messageKey}`,
+			meta: { msg_id: line.id, msg_key: messageKey, wechat_day: line.day, wechat_peer: line.peer },
 		});
 		memories += 1;
 	}
