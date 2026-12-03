@@ -24,7 +24,10 @@ export interface FleetLeases {
 	sources: Record<string, LeaseEntry>;
 }
 
-export const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
+/** tick 只在 assistant 心跳（15 分钟）时续租，TTL 必须覆盖两个心跳。 */
+export const TICK_LEASE_TTL_MS = 30 * 60_000;
+/** 采集器每轮都会续租来源；TTL 短一些，故障时对端能更快接管。 */
+export const SOURCE_LEASE_TTL_MS = 10 * 60_000;
 
 export function nodeId(): string {
 	return hostname().trim() || "unknown";
@@ -109,7 +112,7 @@ export interface TickLeadership {
 export async function ensureTickLeader(
 	agentDir: string,
 	now: number,
-	ttlMs = DEFAULT_LEASE_TTL_MS,
+	ttlMs = TICK_LEASE_TTL_MS,
 ): Promise<TickLeadership> {
 	const leases = await pullLeases(agentDir);
 	const node = nodeId();
@@ -145,7 +148,7 @@ export async function claimSource(
 	agentDir: string,
 	source: string,
 	now: number,
-	ttlMs = DEFAULT_LEASE_TTL_MS,
+	ttlMs = SOURCE_LEASE_TTL_MS,
 ): Promise<SourceClaimResult> {
 	const leases = await pullLeases(agentDir);
 	const node = nodeId();
@@ -169,7 +172,7 @@ export async function claimSources(
 	agentDir: string,
 	sources: readonly string[],
 	now: number,
-	ttlMs = DEFAULT_LEASE_TTL_MS,
+	ttlMs = SOURCE_LEASE_TTL_MS,
 ): Promise<Map<string, SourceClaimResult>> {
 	const leases = await pullLeases(agentDir);
 	const node = nodeId();
