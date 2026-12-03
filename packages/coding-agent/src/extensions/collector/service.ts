@@ -84,7 +84,7 @@ function peerIndexDue(agentDir: string): boolean {
 	const file = join(getCollectorDir(agentDir), "peer-index.json");
 	try {
 		const raw = JSON.parse(readFileSync(file, "utf8")) as { at?: number };
-		if (typeof raw.at === "number" && Date.now() - raw.at < 10 * 60_000) return false;
+		if (typeof raw.at === "number" && Date.now() - raw.at < 30 * 60_000) return false;
 	} catch {
 		// 首次运行没有记录
 	}
