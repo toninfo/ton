@@ -242,6 +242,18 @@ interface ChunkPayload {
 	text: string;
 }
 
+async function embedBatchSafe(embedder: Embedder, texts: string[]): Promise<number[][]> {
+	try {
+		return await embedder.embed(texts);
+	} catch (error) {
+		if (texts.length <= 1) throw error;
+		const mid = Math.floor(texts.length / 2);
+		const left = await embedBatchSafe(embedder, texts.slice(0, mid));
+		const right = await embedBatchSafe(embedder, texts.slice(mid));
+		return [...left, ...right];
+	}
+}
+
 async function embedPaths(
 	store: KbFtsStore,
 	paths: string[],
@@ -280,7 +292,14 @@ async function embedPaths(
 		for (let start = i; start < Math.min(i + wave, payloads.length); start += batchSize) {
 			batches.push(payloads.slice(start, start + batchSize));
 		}
-		const vectorGroups = await Promise.all(batches.map((batch) => embedder.embed(batch.map((row) => row.text))));
+		const vectorGroups = await Promise.all(
+			batches.map((batch) =>
+				embedBatchSafe(
+					embedder,
+					batch.map((row) => row.text),
+				),
+			),
+		);
 		for (let bi = 0; bi < batches.length; bi++) {
 			const batch = batches[bi]!;
 			const vectors = vectorGroups[bi]!;

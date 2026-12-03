@@ -10,7 +10,8 @@ const SECTIONS = [
 	{ id: "appearance", label: "外观", icon: "◐", desc: "主题、思考块显示与启动安静模式。" },
 	{ id: "terminal", label: "终端", icon: "⌘", desc: "TUI 模式与全屏交互细节。" },
 	{ id: "tools", label: "工具", icon: "⚒", desc: "启动时启用的内置工具集合。" },
-	{ id: "knowledge", label: "知识库", icon: "☰", desc: "归档目录与内容来源。" },
+	// 知识库已迁到 ton desktop，不再进设置页导航。
+	{ id: "knowledge", label: "知识库", icon: "☰", desc: "归档目录与内容来源。", desktopOnly: true },
 	{ id: "advanced", label: "高级", icon: "⚙", desc: "压缩、重试、代理与遥测。" },
 ];
 
@@ -134,7 +135,8 @@ function iconBtn(attrs, name, label, extraClass = "") {
 }
 
 function renderNav() {
-	el.nav.innerHTML = SECTIONS.map(
+	const visible = SECTIONS.filter((s) => !s.desktopOnly);
+	el.nav.innerHTML = visible.map(
 		(s) => `
     <button type="button" class="nav-btn${state.section === s.id ? " active" : ""}" data-section="${s.id}">
       <span class="nav-ico" aria-hidden="true">${s.icon}</span>
@@ -774,9 +776,10 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
 	const hasArchive = Boolean(archiveRoot?.trim());
 	return (collectors || [])
 		.map((c) => {
-			const enabled = Boolean(c.enabled);
+			const configured = Boolean(c.enabled);
 			const owner = state.kb?.sourceOwners?.[c.id];
-			const ownerOther = owner && owner !== state.kb?.node;
+			const ownerOther = Boolean(owner && owner !== state.kb?.node);
+			const enabled = configured && !ownerOther;
 			const flash = state.syncFlashId === c.id;
 			const indexed = c.indexedDocs > 0 ? `<span class="badge ok">${c.indexedDocs} 条</span>` : "";
 			const issue =
@@ -802,7 +805,7 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
         <header class="source-head">
           <div class="source-title-row">
             <label class="switch source-switch" title="启用 / 停用该来源">
-              <input type="checkbox" data-collector-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive || ownerOther ? "disabled" : ""} />
+              <input type="checkbox" data-collector-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive ? "disabled" : ""} />
               <span></span>
             </label>
             <div class="source-main">
@@ -810,7 +813,7 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
                 <h3>${escapeHtml(c.label)}</h3>
                 ${indexed}${issue}
               </div>
-              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 启用</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
+              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 采集；打开开关可接管</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
             </div>
           </div>
           <div class="source-actions">${syncBtn}</div>
@@ -1175,7 +1178,7 @@ function bindSectionActions() {
 					collectorsConfig: result.config,
 					collectorsMeta: result.collectorsMeta ?? state.kb?.collectorsMeta,
 				};
-				toast(on ? "已启用，可填写连接信息并同步" : "已停用，已从检索索引移除");
+				toast(on ? "已启用；另一节点会在下一轮停止采集" : "已停用，已从检索索引移除");
 				await reloadKb();
 				render();
 			} catch (err) {

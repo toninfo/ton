@@ -207,6 +207,21 @@ export async function claimSources(
 	return out;
 }
 
+/** 用户从另一节点显式接管：无视现有 owner，epoch+1 写入。 */
+export async function takeSource(agentDir: string, source: string, now: number): Promise<LeaseEntry> {
+	const leases = await pullLeases(agentDir);
+	const current = leases.sources[source];
+	const lease: LeaseEntry = {
+		node: nodeId(),
+		epoch: (current?.epoch ?? 0) + 1,
+		expiresAt: now + SOURCE_LEASE_TTL_MS,
+		updatedAt: now,
+	};
+	leases.sources[source] = lease;
+	await writeLeases(agentDir, leases).catch(() => undefined);
+	return lease;
+}
+
 export async function releaseSource(agentDir: string, source: string, now: number): Promise<void> {
 	const leases = await pullLeases(agentDir);
 	const current = leases.sources[source];

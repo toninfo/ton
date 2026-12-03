@@ -28,7 +28,7 @@ export interface CollectorRunResult {
 async function reindexSlot(agentDir: string, slotId: string): Promise<void> {
 	const rootId = slotId === "wechat" ? "archive-wechat" : `archive-${slotId}`;
 	await createKbService(agentDir)
-		.reindex(rootId)
+		.reindex(rootId, { embed: false })
 		.catch(() => []);
 }
 

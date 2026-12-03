@@ -84,6 +84,7 @@ fn main() {
             ipc::daemon_stop,
             ipc::daemon_restart,
             ipc::daemon_logs,
+            ipc::knowledge,
             ipc::mirror_status,
             ipc::fleet,
             ipc::mcp_config,
@@ -144,7 +145,9 @@ fn main() {
     app.run(|app, event| {
         match event {
             // Closing the last window must not quit the tray app; only the tray's 退出 does.
-            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => api.prevent_exit(),
             RunEvent::Exit => daemon::stop(app),
             _ => {}
         }

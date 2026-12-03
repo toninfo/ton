@@ -6,6 +6,7 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { createSettingsWebContext, handleSettingsApi } from "../../cli/settings-web/api.ts";
 import { APP_NAME, CONFIG_DIR_NAME, expandTildePath } from "../../config.ts";
 import { patchCollectorsConfig } from "./archive/collectors-config.ts";
 import { ensureArchiveLayout } from "./archive/layout.ts";
@@ -32,6 +33,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb embedding set --model <id> --base-url <url> [--api-key-env <NAME>] [--provider <name>] [--dimensions <n>]
   ${APP_NAME} kb embedding local [--model <name>] [--force]
   ${APP_NAME} kb embedding clear
+  ${APP_NAME} kb desktop state|patch|archive-root|sync|reindex|root-add|root-rm|embedding  (ton desktop internal)
 
 Personal knowledge base: collectors write into the archive root; agent only searches the index.
 Config/index: ~/${CONFIG_DIR_NAME}/agent/kb/
@@ -248,6 +250,9 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 			case "embedding": {
 				return await runEmbeddingCommand(rest, kb, log, error);
 			}
+			case "desktop": {
+				return await runDesktopAdmin(rest, options, log, error);
+			}
 			default:
 				error(`Unknown kb command: ${cmd}\n${HELP_HINT}`);
 				return 1;
@@ -256,6 +261,135 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 		error(err instanceof Error ? err.message : String(err));
 		return 1;
 	}
+}
+
+/** `ton kb desktop …`：给 ton desktop 的 JSON 控制面，复用 Settings 的同一套读写逻辑。 */
+async function runDesktopAdmin(
+	args: string[],
+	options: KbCommandOptions,
+	log: (line: string) => void,
+	error: (line: string) => void,
+): Promise<number> {
+	const [action, ...restRaw] = args;
+	const rest = restRaw.filter((arg) => arg !== "--json");
+	const emit = (body: unknown) => log(JSON.stringify(body));
+	const fail = (message: string) => {
+		emit({ error: message });
+		error(message);
+		return 1;
+	};
+
+	if (!action) return fail(`Missing desktop action.\n${HELP_HINT}`);
+
+	const ctx = await createSettingsWebContext(options.cwd, options.agentDir);
+	const call = async (method: string, path: string, body?: unknown): Promise<Record<string, unknown> | undefined> => {
+		const result = await handleSettingsApi(ctx, method, path, body, new URLSearchParams());
+		const payload = result.body;
+		if (result.status >= 400) {
+			const message =
+				payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
+					? (payload as { error: string }).error
+					: `HTTP ${result.status}`;
+			fail(message);
+			return undefined;
+		}
+		return payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+	};
+
+	try {
+		switch (action) {
+			case "state": {
+				const body = await call("GET", "/api/kb");
+				if (!body) return 1;
+				emit(body);
+				return 0;
+			}
+			case "patch": {
+				const raw = rest.join(" ").trim();
+				const text = raw === "-" ? await readStdinText() : raw;
+				if (!text) return fail("缺少 collectors JSON");
+				let body: unknown;
+				try {
+					body = JSON.parse(text);
+				} catch {
+					return fail("collectors JSON 解析失败");
+				}
+				const saved = await call("POST", "/api/archive/collectors", body);
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "archive-root": {
+				const path = rest[0]?.trim();
+				if (!path) return fail("缺少归档文件夹路径");
+				const saved = await call("POST", "/api/archive/root", { path });
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "sync": {
+				const id = rest[0]?.trim() || "all";
+				const saved = await call("POST", "/api/archive/sync", { id });
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "reindex": {
+				const target = rest[0]?.trim() || undefined;
+				const saved = await call("POST", "/api/kb/reindex", target ? { target } : {});
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "root-add": {
+				const path = rest[0]?.trim();
+				if (!path) return fail("缺少目录路径");
+				const idIndex = rest.indexOf("--id");
+				const id = idIndex >= 0 ? rest[idIndex + 1]?.trim() : undefined;
+				const saved = await call("POST", "/api/kb/roots", { path, ...(id ? { id } : {}) });
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "root-rm": {
+				const id = rest[0]?.trim();
+				if (!id) return fail("缺少 root id");
+				const saved = await call("DELETE", `/api/kb/roots/${encodeURIComponent(id)}`);
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			case "embedding": {
+				const raw = rest.join(" ").trim();
+				const text = raw === "-" ? await readStdinText() : raw;
+				if (!text) return fail("缺少 embedding JSON");
+				let body: unknown;
+				try {
+					body = JSON.parse(text);
+				} catch {
+					return fail("embedding JSON 解析失败");
+				}
+				const saved = await call("POST", "/api/kb/embedding", body);
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
+			default:
+				return fail(`未知 desktop action: ${action}`);
+		}
+	} catch (err: unknown) {
+		emit({ error: err instanceof Error ? err.message : String(err) });
+		error(err instanceof Error ? err.message : String(err));
+		return 1;
+	}
+}
+
+async function readStdinText(): Promise<string> {
+	const chunks: Buffer[] = [];
+	for await (const chunk of process.stdin) {
+		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+	}
+	return Buffer.concat(chunks).toString("utf8").trim();
 }
 
 async function runEmbeddingCommand(

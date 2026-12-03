@@ -213,8 +213,8 @@ export class KbService {
 		return { root, removedDocs };
 	}
 
-	async reindex(idOrPath?: string): Promise<IngestResult[]> {
-		const embedder = this.resolveEmbedder();
+	async reindex(idOrPath?: string, options: { embed?: boolean } = {}): Promise<IngestResult[]> {
+		const embedder = options.embed === false ? undefined : this.resolveEmbedder();
 		return this.withStoresAsync(async (store, roots, lance) => {
 			if (!idOrPath) return ingestAll(store, roots, { embedder, lance });
 			const abs = resolve(expandTildePath(idOrPath));

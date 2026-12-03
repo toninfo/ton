@@ -77,6 +77,27 @@ pub fn daemon_restart(app: AppHandle) -> Value {
     crate::daemon::status_json(&app)
 }
 
+/// `ton kb desktop <args> --json`: native Knowledge page control plane.
+#[tauri::command]
+pub async fn knowledge(
+    app: AppHandle,
+    args: Vec<String>,
+    stdin: Option<String>,
+) -> Result<Value, String> {
+    let mut full = Vec::with_capacity(args.len() + 1);
+    full.push("desktop".to_string());
+    full.extend(args);
+    run_ton(
+        &app,
+        "kb",
+        &["desktop"],
+        full,
+        stdin,
+        Duration::from_secs(300),
+    )
+    .await
+}
+
 /// `ton fleet <args> --json`: shared config and responsibility leases.
 #[tauri::command]
 pub async fn fleet(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
@@ -189,8 +210,11 @@ fn mcp_client_files() -> Vec<McpClientFile> {
         },
     ];
     #[cfg(windows)]
-    let desktop = std::env::var_os("APPDATA")
-        .map(|path| PathBuf::from(path).join("Claude").join("claude_desktop_config.json"));
+    let desktop = std::env::var_os("APPDATA").map(|path| {
+        PathBuf::from(path)
+            .join("Claude")
+            .join("claude_desktop_config.json")
+    });
     #[cfg(not(windows))]
     let desktop = Some(
         home.join(".config")
@@ -259,7 +283,10 @@ fn mcp_client_status(file: &McpClientFile) -> Value {
         let lower = text.to_lowercase();
         let configured = lower.contains("[mcp_servers.ton]")
             || lower.contains("[mcp_servers.\"ton\"]")
-            || (lower.contains("mcp_servers") && lower.contains("cli.js") && lower.contains("mcp") && lower.contains("serve"))
+            || (lower.contains("mcp_servers")
+                && lower.contains("cli.js")
+                && lower.contains("mcp")
+                && lower.contains("serve"))
             || (lower.contains("mcp_servers") && lower.contains("ton mcp serve"));
         return json!({
             "id": file.id,

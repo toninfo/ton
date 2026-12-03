@@ -10,7 +10,7 @@ import { APP_NAME, CONFIG_DIR_NAME, expandTildePath, getAgentDir, VERSION } from
 import { AuthStorage } from "../../core/auth-storage.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
-import { claimSources, nodeId, readLeases, releaseSource } from "../../extensions/fleet/leases.ts";
+import { claimSources, nodeId, readLeases, releaseSource, takeSource } from "../../extensions/fleet/leases.ts";
 import { pullFleet, pushFleet } from "../../extensions/fleet/sync.ts";
 import {
 	hasDefaultEmailEnvPassword,
@@ -386,7 +386,8 @@ export async function handleSettingsApi(
 				const claims = await claimSources(ctx.agentDir, [source], now);
 				const result = claims.get(source);
 				if (result && !result.ok) {
-					return fail(`${source} 已由节点 ${result.owner} 启用；请先在那边关闭`);
+					// 用户在本节点显式打开该来源 = 接管；另一节点会在下一轮看到租约丢失并停止采集。
+					await takeSource(ctx.agentDir, source, now);
 				}
 			} else if (on === false) {
 				await releaseSource(ctx.agentDir, source, now).catch(() => undefined);

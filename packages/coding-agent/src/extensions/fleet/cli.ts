@@ -5,12 +5,13 @@
 
 import { APP_NAME } from "../../config.ts";
 import { collectFleetDoctor } from "./doctor.ts";
-import { claimSources, nodeId, pullLeases, readLeases, releaseSource } from "./leases.ts";
+import { claimSources, nodeId, pullLeases, readLeases, releaseSource, takeSource } from "./leases.ts";
 import { pullFleet, pushFleet } from "./sync.ts";
 
 const HELP = `${APP_NAME} fleet status [--json]
   ${APP_NAME} fleet doctor [--json]
   ${APP_NAME} fleet claim <source>
+  ${APP_NAME} fleet take <source>   (强制接管，另一节点下一轮停止)
   ${APP_NAME} fleet release <source>
   ${APP_NAME} fleet sync        (拉取共享配置)
   ${APP_NAME} fleet push        (发布本机共享配置)`;
@@ -73,6 +74,17 @@ export async function runFleetCommand(args: string[], options: FleetCommandOptio
 		}
 		if (rest.includes("--json")) log(JSON.stringify({ source, ok: true, lease: result.lease }));
 		else log(`${source}: 本机已持有`);
+		return 0;
+	}
+	if (cmd === "take") {
+		const source = rest[0];
+		if (!source) {
+			error("用法: ton fleet take <source>");
+			return 2;
+		}
+		const lease = await takeSource(options.agentDir, source, Date.now());
+		if (rest.includes("--json")) log(JSON.stringify({ source, ok: true, lease }));
+		else log(`${source}: 已接管（epoch ${lease.epoch}）`);
 		return 0;
 	}
 	if (cmd === "release") {

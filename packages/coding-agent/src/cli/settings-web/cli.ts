@@ -10,7 +10,8 @@ import { type SettingsWebServer, startSettingsWebServer } from "./server.ts";
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} settings [--port <n>] [--no-open] [--host 127.0.0.1]
 
-在本机浏览器打开可视化设置页（认证、模型、外观、终端、工具、知识库、高级）。
+在本机浏览器打开可视化设置页（认证、模型、外观、终端、工具、高级）。
+知识库配置已迁到 ton desktop，不在设置页导航中。
 读写与 CLI / TUI 相同的全局配置：~/${CONFIG_DIR_NAME}/agent/settings.json 与 auth.json。
 
 Options:

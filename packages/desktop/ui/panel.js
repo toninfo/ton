@@ -1608,6 +1608,593 @@ async function renderSchedule() {
 	];
 }
 
+/** Knowledge page: native desktop controls, backed by `ton kb desktop … --json`. */
+const KB_SOURCE_TONE = {
+	ready: "ok",
+	"needs-config": "warn",
+	"needs-login": "warn",
+	stub: "muted",
+	idle: "muted",
+};
+
+function kbBadge(text, tone = "muted") {
+	return el(`span.badge.${tone}`, { text });
+}
+
+function kbSourceHint(c, enabled, ownerOther, owner) {
+	if (ownerOther) return `由节点 ${owner || "另一节点"} 采集；打开开关可接管`;
+	if (!enabled) return "未启用；打开开关后本机接管并同步";
+	return c.status === "ready" ? c.hint : c.hint || c.statusLabel;
+}
+
+function kbSourceConfig(c, cfg, meta) {
+	const id = c.id;
+	const details = el("details.kb-source-config");
+	const body = el("div.kb-source-form");
+	details.append(el("summary", { text: "连接信息" }), body);
+
+	let collect = () => ({ patch: {} });
+	if (id === "wechat") {
+		body.append(el("p.kb-note", { text: "电脑登录微信后，直接点同步即可；这里不用填表。" }));
+		return { details, collect };
+	}
+
+	if (id === "email") {
+		const configured = Array.isArray(cfg.email) ? cfg.email : [];
+		const accounts = configured.length > 0 ? configured : [{}];
+		const passwordUsers = new Set((meta.emailPasswordUsers || []).map((user) => String(user).toLowerCase()));
+		const envPasswordSet = Boolean(meta.emailEnvPasswordSet);
+		const rows = [];
+		const list = el("div.kb-email-list");
+		const addRow = (account = {}) => {
+			const name = el("input", { type: "text", placeholder: "账号名称（可选）", value: account.name || "" });
+			const host = el("input", { type: "text", placeholder: "例如 imap.qq.com", value: account.host || "" });
+			const port = el("input", { type: "number", placeholder: "993", value: account.port ?? "" });
+			const user = el("input", { type: "text", placeholder: "name@example.com", value: account.user || "" });
+			const saved = Boolean(account.user && passwordUsers.has(String(account.user).toLowerCase()));
+			const password = el("input", {
+				type: "password",
+				autocomplete: "new-password",
+				placeholder: saved
+					? "已有密码；留空不修改"
+					: envPasswordSet
+						? "已用 TON_EMAIL_PASSWORD；留空沿用"
+						: "邮箱密码或授权码",
+			});
+			const env = el("input", {
+				type: "text",
+				placeholder: "TON_EMAIL_PASSWORD",
+				value: account.passwordEnv || "",
+			});
+			const folders = el("input", {
+				type: "text",
+				placeholder: "INBOX，多个用逗号分隔",
+				value: (account.folders || []).join(", "),
+			});
+			const tls = el("input", { type: "checkbox" });
+			tls.checked = account.tls !== false;
+			const entry = { name, host, port, user, password, env, folders, tls };
+			const row = el(
+				"div.kb-email-row",
+				{},
+				el(
+					"div.kb-email-row-head",
+					{},
+					name,
+					iconButton("trash", "删除账号", () => {
+						row.remove();
+						const index = rows.indexOf(entry);
+						if (index >= 0) rows.splice(index, 1);
+					}),
+				),
+				el(
+					"div.settings-grid",
+					{},
+					field("IMAP 服务器", null, host),
+					field("端口", "一般 993", port),
+					field("邮箱账号", null, user),
+					field("密码", null, password),
+					field("密码环境变量", "留空读 TON_EMAIL_PASSWORD", env),
+					field("收件箱", "可选，逗号分隔", folders),
+				),
+				el("label.switch-row", {}, tls, el("span", { text: "加密连接（TLS）" })),
+			);
+			list.append(row);
+			rows.push(entry);
+		};
+		for (const account of accounts) addRow(account);
+		const add = el("button.small", { type: "button", text: "添加邮箱账号" });
+		add.addEventListener("click", () => addRow({}));
+		body.append(list, el("div.kb-form-foot", {}, add));
+		collect = () => {
+			const patch = {};
+			const secrets = {};
+			const passwords = {};
+			const seen = new Set();
+			const out = [];
+			for (const row of rows) {
+				const host = row.host.value.trim();
+				const user = row.user.value.trim();
+				const name = row.name.value.trim();
+				if (!host && !user && !name) continue;
+				const label = name || user || "邮箱账号";
+				if (!host || !user) return { error: `${label}：请填写 IMAP 服务器和邮箱账号。` };
+				const key = user.toLowerCase();
+				if (seen.has(key)) return { error: `邮箱账号重复：${user}` };
+				seen.add(key);
+				const account = { host, user, tls: row.tls.checked };
+				if (name) account.name = name;
+				const portRaw = row.port.value.trim();
+				if (portRaw) {
+					const port = Number(portRaw);
+					if (!Number.isFinite(port) || port <= 0) return { error: `${label}：端口需为正整数。` };
+					account.port = port;
+				}
+				const envName = row.env.value.trim();
+				if (envName) account.passwordEnv = envName;
+				const foldersRaw = row.folders.value.trim();
+				if (foldersRaw) {
+					account.folders = foldersRaw
+						.split(/[,，]/)
+						.map((value) => value.trim())
+						.filter(Boolean);
+				}
+				out.push(account);
+				const password = row.password.value;
+				if (password) passwords[key] = password;
+				else if (!passwordUsers.has(key) && !envPasswordSet) {
+					return { error: `${label}：请填写邮箱密码（或授权码）。` };
+				}
+			}
+			if (out.length === 0) return { error: "请至少填写一个邮箱账号。" };
+			patch.email = out;
+			if (Object.keys(passwords).length > 0) secrets.emailPasswords = passwords;
+			return { patch, secrets: Object.keys(secrets).length > 0 ? secrets : undefined };
+		};
+		return { details, body, collect };
+	}
+
+	if (id === "notion") {
+		const notion = cfg.notion || {};
+		const tokenReady = Boolean(notion.token || notion.tokenFile || meta.notion?.tokenReady);
+		const token = el("input", {
+			type: "password",
+			autocomplete: "off",
+			placeholder: tokenReady ? "已保存，留空不修改" : "粘贴 Notion 集成 Token",
+		});
+		const pages = el("input", {
+			type: "text",
+			value: (notion.pageIds || []).join(", "),
+			placeholder: "页面 ID，逗号分隔；留空按集成权限同步",
+		});
+		body.append(
+			el(
+				"div.settings-grid",
+				{},
+				field("集成 Token", notion.tokenFile ? `来源：${notion.tokenFile}` : null, token),
+				field("指定页面", "可选", pages),
+			),
+		);
+		collect = () => {
+			const patch = { notion: {} };
+			const value = token.value.trim();
+			if (value) patch.notion.token = value;
+			const raw = pages.value.trim();
+			patch.notion.pageIds = raw
+				? raw.split(/[,，]/).map((item) => item.trim()).filter(Boolean)
+				: [];
+			if (!value && !notion.token && !notion.tokenFile && !meta.notion?.tokenReady) {
+				return { error: "请粘贴 Notion 集成 Token。" };
+			}
+			return { patch };
+		};
+		return { details, body, collect };
+	}
+
+	if (id === "obsidian") {
+		const vaults = el("textarea.compact", {
+			placeholder: "每行一个笔记库路径",
+		});
+		vaults.value = (cfg.obsidian?.vaults || [])
+			.map((entry) => entry.path || "")
+			.filter(Boolean)
+			.join("\n");
+		body.append(field("笔记库文件夹", "文件夹里应有 .obsidian 配置目录", vaults));
+		collect = () => {
+			const paths = vaults.value
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean);
+			if (paths.length === 0) return { error: "请至少填写一个 Obsidian 笔记库文件夹。" };
+			return { patch: { obsidian: { vaults: paths.map((path) => ({ path })) } } };
+		};
+		return { details, body, collect };
+	}
+
+	if (id === "tencent-docs") {
+		const tencent = cfg["tencent-docs"] || {};
+		const clientId = el("input", {
+			type: "text",
+			value: tencent.clientId || meta.tencentDocs?.clientId || "",
+		});
+		const clientSecret = el("input", { type: "password", autocomplete: "off", placeholder: "留空不修改" });
+		const openId = el("input", {
+			type: "text",
+			value: tencent.openId || meta.tencentDocs?.openId || "",
+		});
+		const accessToken = el("input", {
+			type: "password",
+			autocomplete: "off",
+			placeholder: meta.tencentDocs?.tokenReady ? "已保存，留空不修改" : "访问令牌",
+		});
+		body.append(
+			el(
+				"div.settings-grid",
+				{},
+				field("应用 ID", null, clientId),
+				field("应用密钥", null, clientSecret),
+				field("用户 openId", null, openId),
+				field("访问令牌", tencent.tokenFile ? `来源：${tencent.tokenFile}` : null, accessToken),
+			),
+		);
+		collect = () => {
+			const patch = { "tencent-docs": {} };
+			const set = (key, input) => {
+				const value = input.value.trim();
+				if (value) patch["tencent-docs"][key] = value;
+			};
+			set("clientId", clientId);
+			set("clientSecret", clientSecret);
+			set("openId", openId);
+			set("accessToken", accessToken);
+			if (!patch["tencent-docs"].clientId && !tencent.clientId) return { error: "请填写应用 ID。" };
+			if (!patch["tencent-docs"].openId && !tencent.openId) return { error: "请填写用户 openId。" };
+			if (!patch["tencent-docs"].accessToken && !tencent.accessToken && !tencent.tokenFile) {
+				return { error: "请填写访问令牌。" };
+			}
+			return { patch };
+		};
+		return { details, body, collect };
+	}
+
+	if (id === "git") {
+		const repos = el("textarea.compact", {
+			placeholder: "每行一个 Git 地址或本机仓库路径",
+		});
+		repos.value = (cfg.git?.repos || [])
+			.map((entry) => entry.url || entry.path || "")
+			.filter(Boolean)
+			.join("\n");
+		body.append(field("仓库列表", "同步后落在归档文件夹的 git 子目录", repos));
+		collect = () => {
+			const lines = repos.value
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean);
+			if (lines.length === 0) return { error: "请至少填一行 Git 地址或本机路径。" };
+			return {
+				patch: {
+					git: {
+						repos: lines.map((line) =>
+							line.startsWith("/") || line.startsWith("~") || /^[A-Za-z]:[\\/]/.test(line)
+								? { path: line }
+								: { url: line },
+						),
+					},
+				},
+			};
+		};
+		return { details, body, collect };
+	}
+
+	body.append(el("p.kb-note", { text: "暂无该来源的配置表单。" }));
+	return { details, body, collect };
+}
+
+function kbSourceCard(c, cfg, meta, owner, node, hasArchive) {
+	const ownerOther = Boolean(owner && owner !== node);
+	const enabled = Boolean(c.enabled) && !ownerOther;
+	const toggle = el("input", { type: "checkbox" });
+	toggle.checked = enabled;
+	toggle.disabled = !hasArchive;
+	toggle.addEventListener("change", async () => {
+		const on = toggle.checked;
+		toggle.disabled = true;
+		try {
+			await invoke("knowledge", {
+				args: ["patch"],
+				stdin: JSON.stringify({ enabled: { [c.id]: on } }),
+			});
+			toast(on ? "已启用；另一节点会在下一轮停止采集" : "已停用，已从检索索引移除");
+			await show("knowledge");
+		} catch (error) {
+			toggle.checked = !on;
+			toast(`失败：${errorText(error)}`);
+		} finally {
+			toggle.disabled = !hasArchive;
+		}
+	});
+
+	const badges = [];
+	if (c.indexedDocs > 0) badges.push(kbBadge(`${c.indexedDocs} 条`, "ok"));
+	if (enabled && c.status !== "ready" && c.status !== "idle") {
+		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
+	}
+	if (ownerOther) badges.push(kbBadge(`节点 ${owner}`, "muted"));
+
+	const actions = [];
+	if (enabled && c.runnable) {
+		const sync = iconButton("refresh", "立即同步", async () => {
+			sync.disabled = true;
+			try {
+				const result = await invoke("knowledge", { args: ["sync", c.id] });
+				const note = (result.results || []).map((item) => `${item.id}: ${item.note}`).join("；");
+				toast(note || "同步完成");
+			} catch (error) {
+				toast(`同步失败：${errorText(error)}`);
+			} finally {
+				sync.disabled = false;
+			}
+		});
+		actions.push(sync);
+	}
+	if (!hasArchive) actions.push(el("span.card-hint", { text: "先设置归档文件夹" }));
+
+	const children = [
+		el(
+			"div.kb-source",
+			{},
+			el(
+				"div.kb-source-head",
+				{},
+				el("label.switch", {}, toggle, el("span.switch-track")),
+				el(
+					"div.kb-source-main",
+					{},
+					el(
+						"div.kb-source-title",
+						{},
+						el("strong", { text: c.label }),
+						...badges,
+					),
+					el("div.kb-source-hint", {
+						text: kbSourceHint(c, enabled, ownerOther, owner) || "",
+					}),
+				),
+				el("div.kb-source-actions", {}, ...actions),
+			),
+		),
+	];
+
+	if (enabled && c.id !== "wechat") {
+		const { details, body, collect } = kbSourceConfig(c, cfg, meta);
+		if (c.status === "needs-config" || c.status === "needs-login") details.open = true;
+		const save = el("button.small.primary", { type: "button", text: "保存连接信息" });
+		save.addEventListener("click", async () => {
+			const payload = collect();
+			if (payload.error) {
+				toast(payload.error);
+				return;
+			}
+			save.disabled = true;
+			try {
+				const bodyPayload = payload.secrets ? { ...payload.patch, secrets: payload.secrets } : payload.patch;
+				await invoke("knowledge", {
+					args: ["patch"],
+					stdin: JSON.stringify(bodyPayload),
+				});
+				toast("已保存");
+			} catch (error) {
+				toast(`保存失败：${errorText(error)}`);
+			} finally {
+				save.disabled = false;
+			}
+		});
+		body.append(el("div.kb-form-foot", {}, save));
+		children.push(details);
+	}
+	return el("div.kb-source-card", {}, ...children);
+}
+
+async function renderKnowledge() {
+	const data = await invoke("knowledge", { args: ["state"] });
+	const status = data.status || {};
+	const archive = data.archive || {};
+	const root = archive.root || "";
+	const collectors = Array.isArray(data.collectors) ? data.collectors : [];
+	const cfg = data.collectorsConfig || {};
+	const meta = data.collectorsMeta || {};
+	const owners = data.sourceOwners || {};
+	const node = data.node || "";
+	const hasArchive = Boolean(root.trim());
+	const embedding = status.embedding;
+	const defaults = data.defaults?.embedding || {};
+
+	const archiveInput = el("input", { type: "text", value: root, placeholder: "例如 ~/Documents/ton-archive" });
+	const saveRoot = iconButton("save", "保存归档文件夹", async () => {
+		const path = archiveInput.value.trim();
+		if (!path) {
+			toast("先填写归档文件夹。");
+			return;
+		}
+		saveRoot.disabled = true;
+		try {
+			await invoke("knowledge", { args: ["archive-root", path] });
+			toast("归档文件夹已保存");
+			await show("knowledge");
+		} catch (error) {
+			toast(`保存失败：${errorText(error)}`);
+		} finally {
+			saveRoot.disabled = false;
+		}
+	});
+	const reindex = iconButton("pulse", "重建索引", async () => {
+		reindex.disabled = true;
+		try {
+			await invoke("knowledge", { args: ["reindex"] });
+			toast("索引重建完成");
+		} catch (error) {
+			toast(`重建失败：${errorText(error)}`);
+		} finally {
+			reindex.disabled = false;
+		}
+	});
+	const archiveCard = el(
+		"section.card",
+		{},
+		cardHead("book", "知识库"),
+		el("div.card-hint", {
+			text: `${node ? `本机 ${node} · ` : ""}${status.totalDocs ?? 0} 条文档 · ${status.vectorDocs ?? 0} 条向量 · ${status.mode ?? "fts"}`,
+		}),
+		el("div.kb-path-row", {}, archiveInput, saveRoot, reindex),
+	);
+
+	const sourceList = collectors.map((c) =>
+		kbSourceCard(c, cfg, meta, owners[c.id], node, hasArchive),
+	);
+
+	const extraRoots = (status.roots || []).filter((item) => !String(item.id).startsWith("archive-"));
+	const rootsCard = el(
+		"section.card",
+		{},
+		cardHead("note", "额外索引目录"),
+		el("div.card-hint", { text: "不经过同步、直接索引的本地文件夹。" }),
+		extraRoots.length === 0
+			? el("div.card-hint", { text: "暂无额外目录。" })
+			: el(
+					"div.kb-root-list",
+					{},
+					...extraRoots.map((item) =>
+						el(
+							"div.kb-root",
+							{},
+							el("span.kb-root-name", { text: item.id }),
+							el("span.kb-root-path", { text: `${item.path} · ${item.docs} 条` }),
+							confirmIconButton("trash", "移除目录", async () => {
+								try {
+									await invoke("knowledge", { args: ["root-rm", item.id] });
+									toast("已移除");
+									await show("knowledge");
+								} catch (error) {
+									toast(`移除失败：${errorText(error)}`);
+								}
+							}),
+						),
+					),
+				),
+	);
+	const rootPath = el("input", { type: "text", placeholder: "目录路径" });
+	const rootId = el("input", { type: "text", placeholder: "可选 id" });
+	const addRoot = iconButton("plus", "添加目录", async () => {
+		const path = rootPath.value.trim();
+		if (!path) {
+			toast("先填写目录路径。");
+			return;
+		}
+		addRoot.disabled = true;
+		try {
+			await invoke("knowledge", {
+				args: ["root-add", path, ...(rootId.value.trim() ? ["--id", rootId.value.trim()] : [])],
+			});
+			toast("已添加目录");
+			await show("knowledge");
+		} catch (error) {
+			toast(`添加失败：${errorText(error)}`);
+		} finally {
+			addRoot.disabled = false;
+		}
+	});
+	rootsCard.append(el("div.kb-path-row.kb-root-add", {}, rootPath, rootId, addRoot));
+
+	const embModel = el("input", {
+		type: "text",
+		value: embedding?.model || defaults.model || "text-embedding-3-small",
+	});
+	const embBase = el("input", {
+		type: "url",
+		value: embedding?.baseUrl || defaults.baseUrl || "",
+	});
+	const embEnv = el("input", {
+		type: "text",
+		value: embedding?.apiKeyEnv || defaults.apiKeyEnv || "OPENAI_API_KEY",
+	});
+	const embProvider = el("input", {
+		type: "text",
+		value: embedding?.provider || defaults.provider || "openai-compatible",
+	});
+	const embDims = el("input", {
+		type: "number",
+		value: embedding?.dimensions ?? "",
+		placeholder: "留空按模型默认",
+	});
+	const saveEmb = el("button.small.primary", { type: "button", text: "保存 Embedding" });
+	saveEmb.addEventListener("click", async () => {
+		const dimensions = embDims.value.trim() ? Number(embDims.value) : undefined;
+		if (dimensions !== undefined && (!Number.isFinite(dimensions) || dimensions <= 0)) {
+			toast("维度需为正整数。");
+			return;
+		}
+		saveEmb.disabled = true;
+		try {
+			await invoke("knowledge", {
+				args: ["embedding"],
+				stdin: JSON.stringify({
+					model: embModel.value.trim(),
+					baseUrl: embBase.value.trim(),
+					apiKeyEnv: embEnv.value.trim(),
+					provider: embProvider.value.trim(),
+					...(dimensions ? { dimensions } : {}),
+				}),
+			});
+			toast("Embedding 已保存；重建索引后生效");
+			await show("knowledge");
+		} catch (error) {
+			toast(`保存失败：${errorText(error)}`);
+		} finally {
+			saveEmb.disabled = false;
+		}
+	});
+	const configButtons = [saveEmb];
+	if (embedding) {
+		const clearEmb = el("button.small", { type: "button", text: "关闭 Embedding" });
+		clearEmb.addEventListener("click", async () => {
+			clearEmb.disabled = true;
+			try {
+				await invoke("knowledge", { args: ["embedding"], stdin: JSON.stringify({ clear: true }) });
+				toast("已关闭 Embedding");
+				await show("knowledge");
+			} catch (error) {
+				toast(`关闭失败：${errorText(error)}`);
+			} finally {
+				clearEmb.disabled = false;
+			}
+		});
+		configButtons.push(clearEmb);
+	}
+	const embeddingCard = el(
+		"details.card.card-more",
+		{},
+		el("summary", { text: "语义搜索（Embedding，一般不用动）" }),
+		el(
+			"div.settings-grid",
+			{},
+			field("模型", null, embModel),
+			field("API 地址", null, embBase),
+			field("密钥环境变量名", null, embEnv),
+			field("提供方", null, embProvider),
+			field("维度", "留空按模型默认", embDims),
+		),
+		el("div.card-foot", {}, ...configButtons),
+	);
+
+	return [
+		archiveCard,
+		el("section.card", {}, cardHead("pulse", "内容来源"), el("div.kb-source-list", {}, ...sourceList)),
+		rootsCard,
+		embeddingCard,
+	];
+}
+
 async function renderSettings() {
 	const [
 		prefs,
@@ -2053,19 +2640,24 @@ async function renderCollector() {
 		const tick = mirror.leases?.tick;
 		const last = mirror.last;
 		const rows = [
-			`本节点：${node}`,
+			`本机：${node}`,
 			`对端：${config.peer?.host || "未配置"}${mirror.current?.note ? `（${mirror.current.note}）` : ""}`,
-			`同步发起：${config.sync?.initiator ? "本机" : "对端"}`,
-			`tick 租约：${tick?.node ? `${tick.node}（epoch ${tick.epoch}）` : "无"}`,
+			`主动助理：${tick?.node ? `${tick.node} 负责提醒` : "未分配"}`,
+			`同步方向：${config.sync?.initiator ? "本机主动拉取 / 推送" : "由对端发起"}`,
 			last ? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）` : "上次同步：从未",
 		];
+		const sourceHint = el("div.card-hint", {
+			text: "每个来源同时只由一台机器采集；电源图标=释放，播放图标=接管，刷新=从对端重新拉取。",
+		});
 		const sourceRows = Object.entries(mirror.leases?.sources ?? {}).map(([source, entry]) => {
 			const ownedLocally = entry?.node === node;
 			return el(
 				"div.mirror-source",
 				{},
 				el("span.mirror-source-name", { text: source }),
-				el("span.mirror-source-owner", { text: entry?.node ?? "?" }),
+				el("span.mirror-source-owner", {
+					text: ownedLocally ? "本机采集" : `由 ${entry?.node ?? "?"} 采集`,
+				}),
 				el(
 					"span.mirror-source-actions",
 					{},
@@ -2165,23 +2757,30 @@ async function renderCollector() {
 					event.currentTarget.disabled = false;
 				}
 		});
-		const sshField = field("SSH 密钥", null, peerKey);
+		const sshField = field("SSH 私钥路径", null, peerKey);
 		sshField.classList.add("wide");
-		const remoteField = field("远端归档", null, remoteRoot);
+		const remoteField = field("对端归档目录", null, remoteRoot);
 		remoteField.classList.add("wide");
-		const rsyncField = field("rsync", null, rsyncPath);
+		const rsyncField = field("rsync 路径（可选）", null, rsyncPath);
 		rsyncField.classList.add("wide");
 		const syncSettings = el(
 			"details.card-more",
 			{},
-			el("summary", { text: "同步设置" }),
+			el("summary", { text: "网络与同步（高级）" }),
+			el("div.card-hint", {
+				text: "固定 IP 的机器保持「由本机发起同步」关闭；笔记本或 IP 不固定的机器打开，由它主动拉取对端归档，避免两端同时写。",
+			}),
 			el(
 				"div.settings-grid.sync-grid",
 				{},
-				field("对端地址", null, peerHost),
-				field("用户", null, peerUser),
-				field("端口", null, peerPort),
-				field("主动同步", null, el("label.switch", {}, initiator, el("span.switch-track"))),
+				field("对端 IP / 主机", null, peerHost),
+				field("对端用户", null, peerUser),
+				field("SSH 端口", null, peerPort),
+				field(
+					"由本机发起同步",
+					"笔记本 / 非固定 IP 打开；固定锚点关闭",
+					el("label.switch", {}, initiator, el("span.switch-track")),
+				),
 				sshField,
 				remoteField,
 				rsyncField,
@@ -2194,6 +2793,7 @@ async function renderCollector() {
 			{},
 			el("div.card-title", { text: "节点与同步" }),
 			el("pre", { text: rows.join("\n") }),
+			sourceHint,
 			...sourceRows,
 			syncSettings,
 			fleetButtons,
@@ -2216,6 +2816,7 @@ const TABS = {
 	activity: { label: "动态", icon: "sparkles", render: renderActivity, live: true },
 	schedule: { label: "定时", title: "定时运行 ton 提示词", icon: "clock", render: renderSchedule },
 	collector: { label: "采集器", title: "归档采集服务", icon: "pulse", render: renderCollector, live: true },
+	knowledge: { label: "知识库", title: "归档与内容来源", icon: "book", render: renderKnowledge },
 	runs: { label: "日志", icon: "pulse", render: renderRuns, hidden: true },
 	settings: { label: "设置", icon: "sliders", render: renderSettings },
 };
