@@ -64,6 +64,7 @@ import { printTimings, resetTimings, time } from "./core/timings.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
 import { loadAssistantCommand } from "./extensions/assistant/cli.lazy.ts";
 import { loadCollectorCommand } from "./extensions/collector/cli.lazy.ts";
+import { loadFleetCommand } from "./extensions/fleet/cli.lazy.ts";
 import { builtInExtensions } from "./extensions/index.ts";
 import { loadKbCommand } from "./extensions/kb/cli.lazy.ts";
 import { loadMcpCommand } from "./extensions/mcp/cli.lazy.ts";
@@ -651,6 +652,12 @@ export async function main(args: string[], options?: MainOptions) {
 	if (args[0] === "collector") {
 		const { runCollectorCommand } = await loadCollectorCommand();
 		process.exitCode = await runCollectorCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "fleet") {
+		const { runFleetCommand } = await loadFleetCommand();
+		process.exitCode = await runFleetCommand(args.slice(1), { agentDir });
 		return;
 	}
 

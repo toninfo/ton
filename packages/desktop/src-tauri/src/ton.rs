@@ -139,6 +139,12 @@ impl Ton {
     pub fn collector_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.prefix).args(["collector", "run"]);
+        command.env("TON_PARENT_PID", std::process::id().to_string());
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         command
     }
 

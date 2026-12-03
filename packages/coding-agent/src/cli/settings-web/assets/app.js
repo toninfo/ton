@@ -775,6 +775,8 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
 	return (collectors || [])
 		.map((c) => {
 			const enabled = Boolean(c.enabled);
+			const owner = state.kb?.sourceOwners?.[c.id];
+			const ownerOther = owner && owner !== state.kb?.node;
 			const flash = state.syncFlashId === c.id;
 			const indexed = c.indexedDocs > 0 ? `<span class="badge ok">${c.indexedDocs} 条</span>` : "";
 			const issue =
@@ -800,7 +802,7 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
         <header class="source-head">
           <div class="source-title-row">
             <label class="switch source-switch" title="启用 / 停用该来源">
-              <input type="checkbox" data-collector-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive ? "disabled" : ""} />
+              <input type="checkbox" data-collector-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive || ownerOther ? "disabled" : ""} />
               <span></span>
             </label>
             <div class="source-main">
@@ -808,7 +810,7 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
                 <h3>${escapeHtml(c.label)}</h3>
                 ${indexed}${issue}
               </div>
-              ${enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
+              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 启用</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
             </div>
           </div>
           <div class="source-actions">${syncBtn}</div>

@@ -1,4 +1,6 @@
 import { hostname } from "node:os";
+import { ensureTickLeader } from "../fleet/leases.ts";
+import { loadMemoryConfig } from "../memory/config.ts";
 import {
 	DAY,
 	formatLocalIso,
@@ -190,6 +192,12 @@ export class AssistantService {
 		const dryRun = options.dryRun ?? this.settings.dryRun;
 		const scratch = dryRun ? AssistantStore.openForDryRun(this.store) : undefined;
 		try {
+			let skipReason: string | undefined;
+			const fleetManaged = Boolean(loadMemoryConfig(this.agentDir).repo);
+			if (!dryRun && this.settings.enabled && fleetManaged) {
+				const leadership = await ensureTickLeader(this.agentDir, now.getTime());
+				if (!leadership.leader) skipReason = `standby: ${leadership.note}`;
+			}
 			const mcp = this.mcp();
 			const discovery = await discoverSources(this.agentDir, mcp, this.settings.maxProbeMs);
 			const output = await runTick({
@@ -202,6 +210,8 @@ export class AssistantService {
 				force: options.force,
 				probe: () => runSources(mcp, discovery, this.settings, this.agentDir, now),
 				completer: () => this.getCompleter(),
+				skipReason,
+				fleetManaged,
 			});
 			if (!output.dry_run) {
 				output.model_calls += await this.autoHandle(output, now);

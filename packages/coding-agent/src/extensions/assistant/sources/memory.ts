@@ -24,16 +24,23 @@ function toCandidate(item: MemoryItem, now: number): Candidate {
 	const remind: Record<string, number> = {};
 	if (item.remindBeforeHours !== undefined) remind.before_hours = item.remindBeforeHours;
 	if (item.remindEveryHours !== undefined) remind.every_hours = item.remindEveryHours;
-	const observedAt = Number.isFinite(dueMs(item.due))
-		? new Date(dueMs(item.due)).toISOString()
-		: new Date(item.updatedAt * 1000).toISOString();
+	const messageDay = typeof item.meta.wechat_day === "string" ? item.meta.wechat_day.trim() : "";
+	const messageMs = messageDay ? new Date(`${messageDay}T00:00:00`).getTime() : Number.NaN;
+	const observedAt = Number.isFinite(messageMs)
+		? new Date(messageMs).toISOString()
+		: Number.isFinite(dueMs(item.due))
+			? new Date(dueMs(item.due)).toISOString()
+			: new Date(item.updatedAt * 1000).toISOString();
 	return {
 		id: "",
 		server: MEMORY_SERVER,
 		stream: "tasks",
 		itemKey: `task:${item.id}`,
 		title: clip(item.title, 120),
-		context: clip(item.body.trim() || item.title, 300),
+		context: clip(
+			messageDay ? `[消息 ${messageDay}] ${item.body.trim() || item.title}` : item.body.trim() || item.title,
+			300,
+		),
 		urgencyHint: urgencyOf(item, now),
 		observedAt,
 		suggested: "none",

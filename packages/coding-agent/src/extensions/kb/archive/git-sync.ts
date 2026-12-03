@@ -110,14 +110,14 @@ function syncOneRepo(
 		if (branch) {
 			const checkout = runGit(["checkout", branch], dest);
 			if (!checkout.ok) return { ok: false, name, action: "checkout", error: checkout.stderr.slice(0, 300) };
-			const pull = runGit(["pull", "--ff-only", "origin", branch], dest);
+			const pull = runGit(["pull", "--rebase", "--autostash", "origin", branch], dest);
 			if (!pull.ok) {
 				// 本地跟踪分支可能已是最新
-				const pullHead = runGit(["pull", "--ff-only"], dest);
+				const pullHead = runGit(["pull", "--rebase", "--autostash"], dest);
 				if (!pullHead.ok) return { ok: false, name, action: "pull", error: pull.stderr.slice(0, 300) };
 			}
 		} else {
-			const pull = runGit(["pull", "--ff-only"], dest);
+			const pull = runGit(["pull", "--rebase", "--autostash"], dest);
 			if (!pull.ok) return { ok: false, name, action: "pull", error: pull.stderr.slice(0, 300) };
 		}
 		return { ok: true, name, action: "updated" };

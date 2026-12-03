@@ -190,6 +190,11 @@ export class MemoryService {
 	}
 
 	async write(input: WriteMemoryInput): Promise<MemoryItem> {
+		const idem = input.idempotencyKey ? sha1Short(input.idempotencyKey) : undefined;
+		if (idem) {
+			const existing = this.store.list(["open", "doing", "done", "cancelled"]).find((item) => item.idem === idem);
+			if (existing) return existing;
+		}
 		await this.beforeWrite();
 		const now = this.nowFn();
 		const kind = input.kind ?? "note";
@@ -213,7 +218,7 @@ export class MemoryService {
 			path: "",
 			meta: { ...(input.meta ?? {}) },
 		};
-		if (input.idempotencyKey) item.idem = sha1Short(input.idempotencyKey);
+		if (idem) item.idem = idem;
 		const path = this.store.save(item);
 		await this.afterWrite([path], `memory: add ${item.id} ${item.title.slice(0, 40)}`);
 		return item;

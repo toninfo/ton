@@ -22,6 +22,8 @@ export interface MirrorConfig {
 		intervalSeconds: number;
 		exclude: string[] /** rsync 可执行文件/命令；Windows cwRsync 用绝对路径 */;
 		rsync?: string;
+		/** 当前节点主动发起同步（漫游节点 true，固定锚点 false），避免两端同时写同一目标。 */
+		initiator?: boolean;
 	};
 	notify: { enabled: boolean };
 	failover: MirrorFailover;
@@ -35,6 +37,7 @@ const DEFAULTS: MirrorConfig = {
 		transport: "auto",
 		intervalSeconds: 60,
 		exclude: [".state/**", "*.db", "*.db-wal", "*.db-shm"],
+		initiator: false,
 	},
 	notify: { enabled: true },
 	failover: { ttlSeconds: 180, downAfterSeconds: 180, autoFailback: true },
@@ -92,6 +95,7 @@ export function loadMirrorConfig(agentDir: string): MirrorConfig {
 					? sync.exclude.filter((item): item is string => typeof item === "string")
 					: [...DEFAULTS.sync.exclude],
 				rsync: typeof sync.rsync === "string" && sync.rsync.trim() ? sync.rsync.trim() : undefined,
+				initiator: sync.initiator === true,
 			},
 			notify: { enabled: notify.enabled !== false },
 			failover: {

@@ -165,10 +165,41 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const dbPath = join(getKbDir(agentDir), "wechat-index.sqlite");
 	if (!existsSync(dbPath)) return { processed: 0, memories: 0, skipped: 0, failed: 0, note: "微信索引不存在" };
 	const limit = Math.max(1, options.limit ?? config.limitPerRun);
-	const cursor = readCursor(agentDir);
+	let cursor = readCursor(agentDir);
+	const memoryService = createMemoryService(agentDir);
+	try {
+		const known = await memoryService.list({ status: "all", limit: 100000 });
+		let maxMemoryId = cursor;
+		for (const item of known) {
+			const msgId = typeof item.meta.msg_id === "number" ? item.meta.msg_id : Number(item.meta.msg_id ?? NaN);
+			if (Number.isFinite(msgId) && msgId > maxMemoryId) maxMemoryId = msgId;
+		}
+		if (maxMemoryId > cursor) {
+			writeCursor(agentDir, maxMemoryId);
+			cursor = maxMemoryId;
+		}
+	} catch {
+		// 读共享记忆失败就沿用本地游标
+	}
 	const db = new DatabaseSync(dbPath);
 	let lines: JudgedLine[] = [];
 	try {
+		const maxRow = db.prepare("SELECT MAX(id) AS id FROM lines").get() as { id: number | null } | undefined;
+		const maxId = maxRow?.id ?? 0;
+		if (cursor > 0 && (cursor > maxId || maxId - cursor > config.backlogLimit)) {
+			const skippedBacklog = Math.max(0, maxId - cursor);
+			writeCursor(agentDir, maxId);
+			cursor = maxId;
+			if (skippedBacklog > 0) {
+				return {
+					processed: 0,
+					memories: 0,
+					skipped: 0,
+					failed: 0,
+					note: `索引重建/首次运行，跳过历史积压 ${skippedBacklog} 条；只处理新消息`,
+				};
+			}
+		}
 		lines = db
 			.prepare("SELECT id, day, session, kind, peer, ts, who, text FROM lines WHERE id > ? ORDER BY id ASC LIMIT ?")
 			.all(cursor, limit) as unknown as JudgedLine[];
@@ -194,7 +225,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			note: `判官调用失败：${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
-	const memory = createMemoryService(agentDir);
+	const memory = memoryService;
 	let memories = 0;
 	for (const line of candidates) {
 		const result = judged.get(line.id);
@@ -210,6 +241,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			peer: line.session,
 			session: line.session,
 			writer: "judge",
+			idempotencyKey: `wechat-judge:${line.id}:${result.title?.trim() ?? ""}`,
 			meta: { msg_id: line.id, wechat_day: line.day, wechat_peer: line.peer },
 		});
 		memories += 1;

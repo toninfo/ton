@@ -53,6 +53,10 @@ export interface TickOptions {
 	probe: () => Promise<SourceSnapshot[]>;
 	/** Precomputed snapshots (`--mock`); replaces `probe` when present. */
 	snapshots?: SourceSnapshot[];
+	/** 调用方已判定本机不是 tick leader；直接跳过。 */
+	skipReason?: string;
+	/** 已由 fleet 租约判定单活；不再使用旧的 mirror SSH 角色门。 */
+	fleetManaged?: boolean;
 	/** Created on first use, so rounds without candidates never load a model. */
 	completer: () => Promise<Completer>;
 	mockTriage?: MockTriage;
@@ -284,6 +288,7 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 		};
 	};
 
+	if (options.skipReason) return finish(null, EXIT_SKIPPED, options.skipReason);
 	if (!settings.enabled && !force) return finish(null, EXIT_SKIPPED, "assistant disabled");
 	const pausedUntil = store.getCursor(PAUSED_KEY);
 	if (pausedUntil && pausedUntil > toStored(now) && !force) {
@@ -291,8 +296,10 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 	}
 	// Single-writer failover: a standby machine must not probe, notify or auto-handle. `force` does
 	// not bypass this; the lease/role check is machine-state, not a user preference.
-	const role = await resolveTickRole({ agentDir: options.agentDir, now: now.getTime() });
-	if (!role.primary) return finish(null, EXIT_SKIPPED, `standby: ${role.note}`);
+	if (!options.fleetManaged) {
+		const role = await resolveTickRole({ agentDir: options.agentDir, now: now.getTime() });
+		if (!role.primary) return finish(null, EXIT_SKIPPED, `standby: ${role.note}`);
+	}
 
 	// 0. Keep the native KB warm ----------------------------------------------
 	// Collectors have no scheduler; sync in the background so this tick uses the previous index.

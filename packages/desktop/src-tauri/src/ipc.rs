@@ -76,6 +76,20 @@ pub fn daemon_restart(app: AppHandle) -> Value {
     crate::daemon::status_json(&app)
 }
 
+/// `ton fleet <args> --json`: shared config and responsibility leases.
+#[tauri::command]
+pub async fn fleet(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "fleet",
+        &["status", "claim", "release", "sync", "push"],
+        args,
+        None,
+        Duration::from_secs(30),
+    )
+    .await
+}
+
 /// `ton mirror status --json`: role, lease and last sync for the collector page.
 #[tauri::command]
 pub async fn mirror_status(app: AppHandle) -> Result<Value, String> {

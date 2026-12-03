@@ -7,10 +7,12 @@ import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
 import { CliArgs } from "../cli.ts";
+import { nodeId, readLeases } from "../fleet/leases.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { getMirrorStatusPath, loadMirrorConfig } from "./config.ts";
 import { loadLease } from "./lease.ts";
 import { applyProfile, buildProfile, initMirrorConfig } from "./profile.ts";
+import { resolveTickRole } from "./role.ts";
 import { runMirrorSync } from "./sync.ts";
 
 const HELP = `${chalk.bold("Usage:")}
@@ -53,13 +55,29 @@ export async function runMirrorCommand(args: string[], options: MirrorCommandOpt
 		const a = new CliArgs(args.slice(1), { json: "flag" });
 		const status = readStatus(options.agentDir);
 		const lease = loadLease(options.agentDir);
+		const decision = await resolveTickRole({ agentDir: options.agentDir, now: Date.now() });
+		const current = { role: decision.role, primary: decision.primary, note: decision.note };
+		const fleetLeases = readLeases(options.agentDir);
 		if (a.flag("json")) {
-			log(JSON.stringify({ config, lease: lease ?? null, last: status }));
+			log(
+				JSON.stringify({
+					node: nodeId(),
+					config,
+					lease: lease ?? null,
+					current,
+					leases: {
+						tick: fleetLeases.tick ?? null,
+						sources: fleetLeases.sources,
+					},
+					last: status,
+				}),
+			);
 		} else {
+			log(`current: ${decision.role} (${decision.note})`);
 			if (lease)
 				log(`lease: ${lease.holder} epoch=${lease.epoch} expires=${new Date(lease.expiresAt).toISOString()}`);
 			else log("lease: (none)");
-			log(`role=${config.role} peer=${config.peer.host || "(未配置)"}`);
+			log(`configured role=${config.role} peer=${config.peer.host || "(未配置)"}`);
 			for (const [slot, owner] of Object.entries(config.slots)) log(`  ${slot}: ${owner}`);
 			if (status) log(`last: ${JSON.stringify(status).slice(0, 300)}`);
 			else log("last: (never synced)");

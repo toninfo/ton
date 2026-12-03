@@ -10,6 +10,8 @@ import { APP_NAME, CONFIG_DIR_NAME, expandTildePath, getAgentDir, VERSION } from
 import { AuthStorage } from "../../core/auth-storage.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { claimSources, nodeId, readLeases, releaseSource } from "../../extensions/fleet/leases.ts";
+import { pullFleet, pushFleet } from "../../extensions/fleet/sync.ts";
 import {
 	hasDefaultEmailEnvPassword,
 	hasEmailAccountPassword,
@@ -241,6 +243,7 @@ export async function handleSettingsApi(
 	}
 
 	if (method === "GET" && pathname === "/api/kb") {
+		await pullFleet(ctx.agentDir).catch(() => undefined);
 		// 开箱：无 root 时自动挂载默认知识库，用户无需先点「启用」
 		const boot = await ensureDefaultKbBootstrap(ctx.agentDir, { cwd: ctx.cwd });
 		reconcileArchiveKbRoots(ctx.agentDir);
@@ -254,8 +257,14 @@ export async function handleSettingsApi(
 			statusLabel: collectorStatusLabel(c.status),
 		}));
 		const collectorsCfg = loadCollectorsConfig(ctx.agentDir);
+		const leases = readLeases(ctx.agentDir);
+		const sourceOwners = Object.fromEntries(
+			Object.entries(leases.sources).map(([source, lease]) => [source, lease.node]),
+		);
 		return ok({
 			status,
+			node: nodeId(),
+			sourceOwners,
 			bootstrap: boot,
 			ready: status.roots.length > 0,
 			collectors,
@@ -367,8 +376,25 @@ export async function handleSettingsApi(
 				}
 			}
 		}
+		const enabledPatch =
+			payload.enabled && typeof payload.enabled === "object" && !Array.isArray(payload.enabled)
+				? (payload.enabled as Record<string, unknown>)
+				: {};
+		const now = Date.now();
+		for (const [source, on] of Object.entries(enabledPatch)) {
+			if (on === true) {
+				const claims = await claimSources(ctx.agentDir, [source], now);
+				const result = claims.get(source);
+				if (result && !result.ok) {
+					return fail(`${source} 已由节点 ${result.owner} 启用；请先在那边关闭`);
+				}
+			} else if (on === false) {
+				await releaseSource(ctx.agentDir, source, now).catch(() => undefined);
+			}
+		}
 		const config = patchCollectorsConfig(ctx.agentDir, payload as never);
 		reconcileArchiveKbRoots(ctx.agentDir);
+		void pushFleet(ctx.agentDir).catch(() => undefined);
 		const kb = createKbService(ctx.agentDir, { cwd: ctx.cwd });
 		const status = await kb.status();
 		const indexedDocs = Object.fromEntries(status.roots.map((r) => [r.id, r.docs]));

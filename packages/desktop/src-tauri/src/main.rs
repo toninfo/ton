@@ -85,6 +85,7 @@ fn main() {
             ipc::daemon_restart,
             ipc::daemon_logs,
             ipc::mirror_status,
+            ipc::fleet,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -1572,6 +1572,48 @@ async function renderSettings() {
 				schemaPre.textContent = `读取失败：${errorText(error)}`;
 			});
 	});
+	const assistantOn = el("input", { type: "checkbox" });
+	assistantOn.checked = settings.enabled !== false;
+	const assistantDry = el("input", { type: "checkbox" });
+	assistantDry.checked = settings.dryRun === true;
+	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
+	assistantTick.value = String(settings.tickMinutes ?? 15);
+	const assistantCard = el(
+		"section.card",
+		{},
+		cardHead("pulse", "主动助理"),
+		el("div.card-hint", {
+			text: "节点本地配置，不同步；关闭后本机不跑 tick、不弹通知，tick 租约会让给另一节点。",
+		}),
+		el(
+			"div.settings-grid",
+			{},
+			field("启用", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
+			field("演练模式", null, el("label.switch", {}, assistantDry, el("span.switch-track"))),
+			field("tick 间隔（分钟）", null, assistantTick),
+		),
+		el(
+			"div.card-foot",
+			{},
+			el("button.small.primary", {
+				type: "button",
+				text: "保存",
+				onclick: (event) => {
+					const button = event.currentTarget;
+					const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
+					void save(
+						button,
+						"助理设置已保存",
+						"settings",
+						"set",
+						`enabled=${assistantOn.checked}`,
+						`dryRun=${assistantDry.checked}`,
+						`tickMinutes=${minutes}`,
+					);
+				},
+			}),
+		),
+	);
 	const away = settings.awayNotify ?? {};
 	const awayOn = el("input", { type: "checkbox" });
 	awayOn.checked = away.enabled === true;
@@ -1635,7 +1677,7 @@ async function renderSettings() {
 	);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
-	return [settingsErrors, el("div.cards.settings", {}, prefsCard, awayCard, contractCard)].filter(Boolean);
+	return [settingsErrors, el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, contractCard)].filter(Boolean);
 }
 
 /**
@@ -1646,46 +1688,43 @@ async function renderSettings() {
 async function renderCollector() {
 	const state = await invoke("daemon_state");
 	const running = Boolean(state.running);
+	const statusText = running ? "运行中" : state.enabled ? "等待启动…" : "已停止";
+	const actions = running
+		? [
+				el("button.small.danger", {
+					type: "button",
+					text: "停止",
+					onclick: async () => {
+						await invoke("daemon_stop");
+						await show("collector");
+					},
+				}),
+				el("button.small", {
+					type: "button",
+					text: "重启",
+					onclick: async () => {
+						await invoke("daemon_restart");
+						await show("collector");
+					},
+				}),
+			]
+		: [
+				el("button.small.primary", {
+					type: "button",
+					text: "启动",
+					onclick: async () => {
+						await invoke("daemon_start");
+						await show("collector");
+					},
+				}),
+			];
 	const statusCard = el(
 		"div.card",
 		{},
 		el("div.card-title", { text: "归档采集服务" }),
-		el("p.muted", {
-			text: running
-				? `运行中（pid ${state.pid ?? "-"}）`
-				: state.enabled
-					? "等待启动…"
-					: "已停止",
-		}),
+		el("p.muted", {}, el(`span.dot${running ? ".running" : ".off"}`), ` ${statusText}${running ? ` · pid ${state.pid ?? "-"}` : ""}`),
 		state.lastError ? el("pre", { text: String(state.lastError) }) : null,
-		el(
-			"div.row",
-			{},
-			el("button.small", {
-				type: "button",
-				text: "启动",
-				onclick: async () => {
-					await invoke("daemon_start");
-					await show("collector");
-				},
-			}),
-			el("button.small", {
-				type: "button",
-				text: "停止",
-				onclick: async () => {
-					await invoke("daemon_stop");
-					await show("collector");
-				},
-			}),
-			el("button.small", {
-				type: "button",
-				text: "重启",
-				onclick: async () => {
-					await invoke("daemon_restart");
-					await show("collector");
-				},
-			}),
-		),
+		el("div.row", {}, ...actions),
 	);
 	let logsText = "";
 	try {
@@ -1705,27 +1744,78 @@ async function renderCollector() {
 		const mirror = await invoke("mirror_status");
 		const config = mirror.config ?? {};
 		const lease = mirror.lease;
-		const rows = [
-			`角色：${config.role === "mirror" ? "备机" : "主机"}`,
-			`peer：${config.peer?.host || "未配置"}`,
-			lease
-				? `租约：${lease.holder} · epoch ${lease.epoch} · 到期 ${shortTime(new Date(lease.expiresAt).toISOString())}`
-				: "租约：无",
-		];
-		const slots = Object.entries(config.slots ?? {});
-		if (slots.length) rows.push(`数据归属：${slots.map(([slot, owner]) => `${slot}=${owner}`).join("，")}`);
+		const node = mirror.node || "本机";
+		const tick = mirror.leases?.tick;
+		const owners = Object.entries(mirror.leases?.sources ?? {}).map(([source, lease]) => `${source}=${lease?.node ?? "?"}`);
 		const last = mirror.last;
-		rows.push(
-			last
-				? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）`
-				: "上次同步：从未",
+		const rows = [
+			`本节点：${node}`,
+			`对端：${config.peer?.host || "未配置"}`,
+			`tick 租约：${tick?.node ? `${tick.node}（epoch ${tick.epoch}）` : "无"}`,
+			`来源归属：${owners.length ? owners.join("，") : "无"}`,
+			last ? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）` : "上次同步：从未",
+		];
+		const sourceRows = Object.entries(mirror.leases?.sources ?? {}).map(([source, entry]) => {
+			const ownedLocally = entry?.node === node;
+			return el(
+				"div.row",
+				{},
+				el("span", { text: `${source}：${entry?.node ?? "?"}` }),
+				el("button.small", {
+					type: "button",
+					text: ownedLocally ? "释放" : "接管",
+					onclick: async () => {
+						try {
+							await invoke("fleet", { args: [ownedLocally ? "release" : "claim", source] });
+							await show("collector");
+						} catch (error) {
+							toast(`失败：${errorText(error)}`);
+						}
+					},
+				}),
+			);
+		});
+		const fleetButtons = el(
+			"div.row",
+			{},
+			el("button.small", {
+				type: "button",
+				text: "拉取共享配置",
+				onclick: async () => {
+					try {
+						await invoke("fleet", { args: ["sync"] });
+						await show("collector");
+					} catch (error) {
+						toast(`失败：${errorText(error)}`);
+					}
+				},
+			}),
+			el("button.small", {
+				type: "button",
+				text: "发布本机配置",
+				onclick: async () => {
+					try {
+						await invoke("fleet", { args: ["push"] });
+						await show("collector");
+					} catch (error) {
+						toast(`失败：${errorText(error)}`);
+					}
+				},
+			}),
 		);
-		mirrorCard = el("div.card", {}, el("div.card-title", { text: "双机镜像" }), el("pre", { text: rows.join("\n") }));
+		mirrorCard = el(
+			"div.card",
+			{},
+			el("div.card-title", { text: "节点与同步" }),
+			el("pre", { text: rows.join("\n") }),
+			...sourceRows,
+			fleetButtons,
+		);
 	} catch (error) {
 		mirrorCard = el(
 			"div.card",
 			{},
-			el("div.card-title", { text: "双机镜像" }),
+			el("div.card-title", { text: "节点与同步" }),
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}

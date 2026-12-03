@@ -118,7 +118,41 @@ function endpointOf(baseUrl: string): string {
 	return /\/v1$/.test(trimmed) ? `${trimmed}/file_parse` : `${trimmed}/v1/file_parse`;
 }
 
-async function ocrImageFile(path: string, config: WechatOcrConfig, fetchImpl: typeof fetch): Promise<string> {
+interface OcrFailure {
+	attempts: number;
+	lastError: string;
+	at: string;
+}
+
+function failuresPath(agentDir: string): string {
+	return join(agentDir, "kb", "ocr-failures.json");
+}
+
+function readFailures(agentDir: string): Record<string, OcrFailure> {
+	const path = failuresPath(agentDir);
+	if (!existsSync(path)) return {};
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, OcrFailure>;
+		return raw && typeof raw === "object" ? raw : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeFailures(agentDir: string, failures: Record<string, OcrFailure>): void {
+	try {
+		mkdirSync(join(agentDir, "kb"), { recursive: true });
+		writeFileSync(failuresPath(agentDir), `${JSON.stringify(failures, null, 2)}\n`, "utf8");
+	} catch {
+		// 记录失败不影响主流程
+	}
+}
+
+async function ocrImageFile(
+	path: string,
+	config: WechatOcrConfig,
+	fetchImpl: typeof fetch,
+): Promise<{ text: string; error: string }> {
 	const data = readFileSync(path);
 	const ext = extname(path).slice(1).toLowerCase();
 	const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
@@ -126,6 +160,7 @@ async function ocrImageFile(path: string, config: WechatOcrConfig, fetchImpl: ty
 	url.searchParams.set("tier", config.tier);
 	url.searchParams.set("ocr_mode", config.mode);
 	url.searchParams.set("output_formats", "markdown");
+	let lastError = "";
 	for (let attempt = 0; attempt <= config.retries; attempt++) {
 		try {
 			const form = new FormData();
@@ -135,17 +170,25 @@ async function ocrImageFile(path: string, config: WechatOcrConfig, fetchImpl: ty
 				body: form,
 				signal: AbortSignal.timeout(config.timeoutSeconds * 1000),
 			});
-			if (!response.ok) continue;
+			if (!response.ok) {
+				lastError = `HTTP ${response.status}`;
+				continue;
+			}
 			const payload = (await response.json()) as {
 				files?: Array<{ content?: { markdown?: string } }>;
 			};
 			const markdown = payload.files?.[0]?.content?.markdown ?? "";
-			return cleanOcrText(markdown, config.maxTextChars);
-		} catch {
-			// 重试
+			return { text: cleanOcrText(markdown, config.maxTextChars), error: "" };
+		} catch (error) {
+			lastError =
+				error instanceof Error && error.name === "TimeoutError"
+					? "timeout"
+					: error instanceof Error
+						? error.message.slice(0, 120)
+						: String(error);
 		}
 	}
-	return "";
+	return { text: "", error: lastError || "empty response" };
 }
 
 /** 跑一轮 OCR；默认每轮最多 limitPerRun 张（可被 options.limit 覆盖）。 */
@@ -155,12 +198,19 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 	if (!config.baseUrl.trim()) return { processed: 0, skipped: 0, failed: 0, note: "OCR 未配置 baseUrl" };
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const limit = Math.max(1, options.limit ?? config.limitPerRun);
+	const failures = readFailures(agentDir);
 	const candidates = collectImages(root).filter((candidate) => !alreadyOcrd(candidate));
 	let processed = 0;
 	let failed = 0;
 	let skipped = 0;
+	let dead = 0;
 	for (const candidate of candidates) {
 		if (processed >= limit) break;
+		const previous = failures[candidate.path];
+		if (previous && previous.attempts >= 3) {
+			dead += 1;
+			continue;
+		}
 		let size = 0;
 		try {
 			size = readFileSync(candidate.path).byteLength;
@@ -172,11 +222,24 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 			skipped += 1;
 			continue;
 		}
-		const text = await ocrImageFile(candidate.path, config, fetchImpl);
-		if (!text) {
+		const result = await ocrImageFile(candidate.path, config, fetchImpl);
+		if (!result.text) {
+			if (!result.error) {
+				// 图片本身没有可识别文字：记成不再重试，但不算失败。
+				skipped += 1;
+				failures[candidate.path] = { attempts: 3, lastError: "no text", at: new Date().toISOString() };
+				continue;
+			}
 			failed += 1;
+			failures[candidate.path] = {
+				attempts: (previous?.attempts ?? 0) + 1,
+				lastError: result.error,
+				at: new Date().toISOString(),
+			};
 			continue;
 		}
+		if (previous) delete failures[candidate.path];
+		const text = result.text;
 		mkdirSync(candidate.textDir, { recursive: true });
 		const file = join(candidate.textDir, `${candidate.day}.md`);
 		const prev = existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -184,10 +247,12 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 		writeFileSync(file, `${prev}[${candidate.clock}] 图片OCR: [图片OCR] ${candidate.name}: ${singleLine}\n`, "utf8");
 		processed += 1;
 	}
+	writeFailures(agentDir, failures);
+	const deadNote = dead > 0 ? `，放弃 ${dead}` : "";
 	return {
 		processed,
 		skipped,
 		failed,
-		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}`,
+		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}${deadNote}`,
 	};
 }

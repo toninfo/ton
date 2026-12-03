@@ -4,14 +4,17 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { claimSources, nodeId, readLeases } from "../fleet/leases.ts";
+import { pullFleet } from "../fleet/sync.ts";
+import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { runCollector } from "../kb/archive/sync.ts";
 import { resolveWechatArchiveRoot } from "../kb/wechat/archive-index.ts";
 import { runWechatJudge } from "../kb/wechat/judge.ts";
 import { runWechatOcr } from "../kb/wechat/ocr.ts";
+import { loadMemoryConfig } from "../memory/config.ts";
 import { loadMirrorConfig } from "../mirror/config.ts";
-import { resolveTickRole } from "../mirror/role.ts";
-import { runMirrorSync } from "../mirror/sync.ts";
+import { pullSlotFromPeer, runMirrorSync } from "../mirror/sync.ts";
 import { type CollectorConfig, loadCollectorConfig } from "./config.ts";
 import { getCollectorDir, getCollectorLogPath, getCollectorStatusPath } from "./paths.ts";
 
@@ -72,27 +75,58 @@ export async function runCollectorOnce(
 	agentDir: string,
 	deps: CollectorDeps = {},
 ): Promise<{ ok: boolean; note: string }> {
+	// 先拉对端保存的共享配置（来源参数/密钥），再按最新配置跑本轮。
+	await pullFleet(agentDir).catch(() => undefined);
 	const config = loadCollectorConfig(agentDir);
 	const notes: string[] = [];
 	let ok = true;
+	// 没有共享仓库时本机独立采集；有租约时 wechat 的 OCR/判官只由 owner 跑。
+	let ownsWechat = true;
 	if (config.sync) {
 		try {
 			if (deps.sync) {
 				await deps.sync();
 				notes.push("sync ok");
 			} else {
-				// 微信只能由 primary 采集；standby 即使本机有微信也不写，避免双主。
-				const role = await resolveTickRole({ agentDir, now: Date.now() });
-				const results = await runCollector(agentDir, "enabled", undefined, {
-					skip: role.primary ? [] : ["wechat"],
-				});
-				if (!role.primary) notes.push(`standby: ${role.note}`);
-				const failed = results.filter((result) => !result.ok);
-				if (failed.length > 0) {
-					ok = false;
-					notes.push(`sync failed: ${failed.map((result) => `${result.id}:${result.note}`).join("; ")}`);
+				const repo = loadMemoryConfig(agentDir).repo;
+				if (!repo) {
+					const results = await runCollector(agentDir, "enabled");
+					const failed = results.filter((result) => !result.ok);
+					if (failed.length > 0) {
+						ok = false;
+						notes.push(`sync failed: ${failed.map((result) => `${result.id}:${result.note}`).join("; ")}`);
+					} else {
+						notes.push(`sync ok (${results.length})`);
+					}
 				} else {
-					notes.push(`sync ok (${results.length})`);
+					// 有共享仓库：按来源租约决定本机采集哪些来源，其他来源由 owner 节点负责。
+					const enabled = enabledCollectorSlots(loadCollectorsConfig(agentDir));
+					const claims = await claimSources(agentDir, enabled, Date.now());
+					const owned = new Set([...claims.entries()].filter(([, result]) => result.ok).map(([source]) => source));
+					ownsWechat = owned.has("wechat");
+					if (owned.size === 0) {
+						notes.push("来源租约都在其他节点，本机不采集");
+					} else {
+						for (const [source, claim] of claims) {
+							if (!claim.ok || !claim.takenFrom) continue;
+							const pulled = await pullSlotFromPeer(agentDir, source);
+							notes.push(
+								pulled.ok
+									? `接管 ${source} 前已从 ${claim.takenFrom} 拉取归档`
+									: `接管 ${source} 拉取失败（继续本地归档）: ${pulled.error ?? ""}`,
+							);
+						}
+						const skip = enabled.filter((source) => !owned.has(source));
+						if (skip.length > 0) notes.push(`跳过未持有租约的来源: ${skip.join(", ")}`);
+						const results = await runCollector(agentDir, "enabled", undefined, { skip });
+						const failed = results.filter((result) => !result.ok);
+						if (failed.length > 0) {
+							ok = false;
+							notes.push(`sync failed: ${failed.map((result) => `${result.id}:${result.note}`).join("; ")}`);
+						} else {
+							notes.push(`sync ok (${results.length})`);
+						}
+					}
 				}
 			}
 		} catch (error) {
@@ -100,7 +134,7 @@ export async function runCollectorOnce(
 			notes.push(`sync error: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	if (config.ocr) {
+	if (config.ocr && ownsWechat) {
 		try {
 			if (deps.ocr) {
 				const result = await deps.ocr();
@@ -122,7 +156,7 @@ export async function runCollectorOnce(
 			notes.push(`ocr error: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	if (config.judge) {
+	if (config.judge && ownsWechat) {
 		try {
 			const result = await runWechatJudge(agentDir, { limit: config.ocrLimit > 0 ? config.ocrLimit : undefined });
 			if (result.failed > 0) ok = false;
@@ -140,17 +174,20 @@ export async function runCollectorOnce(
 				notes.push(result.note);
 			} else {
 				const mirror = loadMirrorConfig(agentDir);
-				if (!mirror.peer.host) notes.push("mirror skipped: no peer");
+				if (!mirror.peer.host) notes.push("节点同步：未配置对端");
 				else {
 					const layout = ensureArchiveLayout(agentDir);
-					const result = await runMirrorSync(agentDir, layout.root, mirror);
+					const result = await runMirrorSync(agentDir, layout.root, mirror, {
+						leases: readLeases(agentDir),
+						localNode: nodeId(),
+					});
 					if (!result.ok) ok = false;
-					notes.push(`mirror ${result.ok ? "ok" : "failed"} (${result.results.length})`);
+					notes.push(`节点同步 ${result.ok ? "ok" : "失败"} (${result.results.length})`);
 				}
 			}
 		} catch (error) {
 			ok = false;
-			notes.push(`mirror error: ${error instanceof Error ? error.message : String(error)}`);
+			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 	return { ok, note: notes.join(" | ") };
@@ -178,6 +215,15 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
+function parentAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function runCollectorDaemon(agentDir: string, options: DaemonOptions = {}): Promise<CollectorStatus> {
 	const config = loadCollectorConfig(agentDir);
 	const sleep = options.sleep ?? defaultSleep;
@@ -196,8 +242,16 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 	writeStatus(agentDir, status);
 	logLine(agentDir, `daemon start pid=${process.pid} interval=${config.intervalSeconds}s`);
 	while (!signal?.aborted) {
+		const parentPid = Number(process.env.TON_PARENT_PID);
+		// Windows 上父进程退出后 process.ppid 仍是旧 PID，必须探测存活。
+		if (Number.isFinite(parentPid) && parentPid > 0 && (process.ppid !== parentPid || !parentAlive(parentPid))) {
+			status.lastNote = "parent exited";
+			logLine(agentDir, "parent exited; collector stops");
+			break;
+		}
 		try {
 			const result = await runCollectorOnce(agentDir, options.deps);
+			status.config = loadCollectorConfig(agentDir);
 			status.lastRunAt = new Date().toISOString();
 			status.lastOk = result.ok;
 			status.lastError = result.ok ? null : result.note;

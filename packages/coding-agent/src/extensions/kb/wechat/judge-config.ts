@@ -12,6 +12,8 @@ export interface WechatJudgeConfig {
 	timeoutSeconds: number;
 	maxChars: number;
 	limitPerRun: number;
+	/** 索引重建/首次运行时，积压超过该值直接跳到最新，避免回灌历史消息。 */
+	backlogLimit: number;
 }
 
 const DEFAULTS: WechatJudgeConfig = {
@@ -21,6 +23,7 @@ const DEFAULTS: WechatJudgeConfig = {
 	timeoutSeconds: 60,
 	maxChars: 900,
 	limitPerRun: 20,
+	backlogLimit: 50_000,
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -46,6 +49,8 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 			maxChars: typeof raw.maxChars === "number" && raw.maxChars > 0 ? raw.maxChars : DEFAULTS.maxChars,
 			limitPerRun:
 				typeof raw.limitPerRun === "number" && raw.limitPerRun > 0 ? raw.limitPerRun : DEFAULTS.limitPerRun,
+			backlogLimit:
+				typeof raw.backlogLimit === "number" && raw.backlogLimit >= 0 ? raw.backlogLimit : DEFAULTS.backlogLimit,
 		};
 	} catch {
 		return { ...DEFAULTS };
