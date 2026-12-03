@@ -2296,9 +2296,6 @@ async function renderSettings() {
 		"section.card.card-wide",
 		{},
 		cardHead("pulse", "主动助理"),
-		el("div.card-hint", {
-			text: "节点本地配置，不同步；关闭后本机不跑 tick、不弹通知，tick 租约会让给另一节点。",
-		}),
 		el(
 			"div.settings-grid",
 			{},
