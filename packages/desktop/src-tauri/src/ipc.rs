@@ -3,8 +3,9 @@
 use crate::state::{AssistantState, Shared};
 use crate::ton::{ALLOWED, SCHEDULE_ALLOWED};
 use crate::{bubble, panel, scheduler};
-use serde_json::Value;
-use std::time::Duration;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
 const ACT_TIMEOUT: Duration = Duration::from_secs(90);
@@ -82,12 +83,44 @@ pub async fn fleet(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
     run_ton(
         &app,
         "fleet",
-        &["status", "claim", "release", "sync", "push"],
+        &["status", "doctor", "claim", "release", "sync", "push"],
         args,
         None,
         Duration::from_secs(30),
     )
     .await
+}
+
+fn mtime_ms(path: &std::path::Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    modified
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_millis() as u64)
+}
+
+/// Desktop/CLI versions and entry paths, so the panel can warn about stale binaries.
+#[tauri::command]
+pub async fn runtime_info(app: AppHandle) -> Result<Value, String> {
+    let shared = app.state::<Shared>();
+    let Some(ton) = shared.ton.clone() else {
+        return Err("找不到 ton：设置 TON_BIN 或把 ton 放进 PATH".into());
+    };
+    let (command, args) = ton.command_parts();
+    let entry = args.last().cloned().unwrap_or_else(|| command.clone());
+    let cli_version = ton.version().await.ok();
+    let desktop_mtime = std::env::current_exe()
+        .ok()
+        .and_then(|path| mtime_ms(&path));
+    Ok(json!({
+        "desktopVersion": env!("CARGO_PKG_VERSION"),
+        "cliVersion": cli_version,
+        "command": command,
+        "args": args,
+        "entryPath": entry,
+        "desktopMtimeMs": desktop_mtime,
+        "cliMtimeMs": mtime_ms(&PathBuf::from(&entry)),
+    }))
 }
 
 /// `ton mcp serve` command parts for the settings page's copyable MCP configs.
@@ -101,6 +134,111 @@ pub fn mcp_config(app: AppHandle) -> Result<Value, String> {
     args.push("mcp".into());
     args.push("serve".into());
     Ok(serde_json::json!({ "command": command, "args": args }))
+}
+
+/// `ton collector status|pause|resume --json`.
+#[tauri::command]
+pub async fn collector(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "collector",
+        &["status", "pause", "resume"],
+        args,
+        None,
+        Duration::from_secs(20),
+    )
+    .await
+}
+
+/// `ton memory status --json`.
+#[tauri::command]
+pub async fn memory_status(app: AppHandle) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "memory",
+        &["status"],
+        vec!["status".into()],
+        None,
+        Duration::from_secs(20),
+    )
+    .await
+}
+
+/// `ton mirror <args> --json`: status, config, manual sync and per-slot pull.
+#[tauri::command]
+pub async fn mirror(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "mirror",
+        &["status", "sync", "config", "pull"],
+        args,
+        None,
+        Duration::from_secs(600),
+    )
+    .await
+}
+
+/// Insert a real inbox item so the user can verify the bubble/notification path.
+#[tauri::command]
+pub async fn notify_test(app: AppHandle) -> Result<Value, String> {
+    let shared = app.state::<Shared>();
+    let Some(ton) = shared.ton.clone() else {
+        return Err("找不到 ton：设置 TON_BIN 或把 ton 放进 PATH".into());
+    };
+    let key = format!(
+        "desktop-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0)
+    );
+    let args = vec![
+        "notify".to_string(),
+        "--title".to_string(),
+        "ton 测试提醒".to_string(),
+        "--body".to_string(),
+        "看到这条说明气泡与收件箱链路正常。".to_string(),
+        "--urgency".to_string(),
+        "P2".to_string(),
+        "--key".to_string(),
+        key,
+        "--source".to_string(),
+        "desktop-test".to_string(),
+        "--json".to_string(),
+    ];
+    let output = ton
+        .assistant(&args, Duration::from_secs(20))
+        .await
+        .map_err(|error| error.to_string())?;
+    match output.json {
+        Some(json) => match json.get("error").and_then(Value::as_str) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(json),
+        },
+        None => Err(if output.stderr.is_empty() {
+            format!("ton 退出码 {}", output.code)
+        } else {
+            output.stderr
+        }),
+    }
+}
+
+/// Run the configured away-notification command with a synthetic item.
+#[tauri::command]
+pub async fn away_test(app: AppHandle) -> Result<Value, String> {
+    let shared = app.state::<Shared>();
+    let config = shared.config();
+    let item = json!({
+        "title": "ton 离机通知测试",
+        "why": "看到这条说明离机通知命令可以执行。",
+        "urgency": "P1",
+        "source_label": "测试",
+    });
+    let sent = crate::away::send(&[item], &config).await;
+    Ok(json!({
+        "sent": sent,
+        "configured": config.away_notify_enabled && !config.away_notify_command.trim().is_empty(),
+    }))
 }
 
 /// `ton mirror status --json`: role, lease and last sync for the collector page.

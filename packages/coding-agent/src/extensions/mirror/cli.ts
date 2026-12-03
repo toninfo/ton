@@ -9,11 +9,11 @@ import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
 import { CliArgs } from "../cli.ts";
 import { nodeId, readLeases } from "../fleet/leases.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
-import { getMirrorStatusPath, loadMirrorConfig } from "./config.ts";
+import { getMirrorStatusPath, loadMirrorConfig, saveMirrorConfig } from "./config.ts";
 import { loadLease } from "./lease.ts";
 import { applyProfile, buildProfile, initMirrorConfig } from "./profile.ts";
 import { resolveTickRole } from "./role.ts";
-import { runMirrorSync } from "./sync.ts";
+import { pullSlotFromPeer, runMirrorSync } from "./sync.ts";
 
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} mirror init [--role host|mirror]
@@ -21,6 +21,10 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} mirror apply-profile        (stdin JSON; called by pair)
   ${APP_NAME} mirror status [--json]
   ${APP_NAME} mirror sync [--json]
+  ${APP_NAME} mirror pull <slot> [--json]
+  ${APP_NAME} mirror config [--json]
+  ${APP_NAME} mirror config set --peer-host <host> [--peer-user <user>] [--peer-port <port>]
+      [--peer-key <path>] [--remote-root <path>] [--initiator true|false] [--rsync <path>] [--json]
 
 Two-machine archive sync: each slot has one writer; rsync over SSH.
 Config: ~/${CONFIG_DIR_NAME}/agent/mirror/config.json (role/slots/peer/sync)`;
@@ -58,10 +62,12 @@ export async function runMirrorCommand(args: string[], options: MirrorCommandOpt
 		const decision = await resolveTickRole({ agentDir: options.agentDir, now: Date.now() });
 		const current = { role: decision.role, primary: decision.primary, note: decision.note };
 		const fleetLeases = readLeases(options.agentDir);
+		const layout = ensureArchiveLayout(options.agentDir);
 		if (a.flag("json")) {
 			log(
 				JSON.stringify({
 					node: nodeId(),
+					localRoot: layout.root,
 					config,
 					lease: lease ?? null,
 					current,
@@ -83,6 +89,65 @@ export async function runMirrorCommand(args: string[], options: MirrorCommandOpt
 			else log("last: (never synced)");
 		}
 		return 0;
+	}
+	if (cmd === "config") {
+		const a = new CliArgs(args.slice(1), {
+			json: "flag",
+			set: "flag",
+			"peer-host": "value",
+			"peer-user": "value",
+			"peer-port": "value",
+			"peer-key": "value",
+			"remote-root": "value",
+			initiator: "value",
+			rsync: "value",
+		});
+		const wantsSet = ["peer-host", "peer-user", "peer-port", "peer-key", "remote-root", "initiator", "rsync"].some(
+			(name) => a.has(name),
+		);
+		let next = config;
+		if (wantsSet) {
+			next = { ...config, peer: { ...config.peer }, sync: { ...config.sync } };
+			if (a.has("peer-host")) next.peer.host = a.value("peer-host")?.trim() ?? "";
+			if (a.has("peer-user")) next.peer.user = a.value("peer-user")?.trim() || undefined;
+			if (a.has("peer-key")) next.peer.sshKey = a.value("peer-key")?.trim() || undefined;
+			if (a.has("remote-root")) next.peer.remoteArchiveRoot = a.value("remote-root")?.trim() ?? "";
+			if (a.has("peer-port")) {
+				const port = Number(a.value("peer-port"));
+				if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+					error("--peer-port 必须是 1-65535");
+					return 2;
+				}
+				next.peer.port = Math.floor(port);
+			}
+			if (a.has("initiator")) {
+				next.sync.initiator = ["true", "1", "on", "yes"].includes((a.value("initiator") ?? "").toLowerCase());
+			}
+			if (a.has("rsync")) next.sync.rsync = a.value("rsync")?.trim() || undefined;
+			saveMirrorConfig(options.agentDir, next);
+		}
+		const layout = ensureArchiveLayout(options.agentDir);
+		const payload = { localRoot: layout.root, config: next };
+		if (a.flag("json")) log(JSON.stringify(payload));
+		else {
+			log(`local: ${payload.localRoot}`);
+			log(`peer: ${next.peer.user ? `${next.peer.user}@` : ""}${next.peer.host || "(未配置)"}`);
+			log(`remote: ${next.peer.remoteArchiveRoot || "(未配置)"}`);
+			log(`initiator: ${next.sync.initiator === true}`);
+		}
+		return 0;
+	}
+	if (cmd === "pull") {
+		const slot = args[1];
+		if (!slot) {
+			error("用法: ton mirror pull <slot>");
+			return 2;
+		}
+		const result = await pullSlotFromPeer(options.agentDir, slot);
+		const payload = { slot, ...result };
+		if (args.includes("--json")) log(JSON.stringify(payload));
+		else log(`${slot}: ${result.ok ? "已拉取" : `失败：${result.error ?? ""}`}`);
+		return result.ok ? 0 : 1;
 	}
 	if (cmd === "init") {
 		const a = new CliArgs(args.slice(1), { role: "value" });
@@ -147,7 +212,10 @@ export async function runMirrorCommand(args: string[], options: MirrorCommandOpt
 			return 1;
 		}
 		const layout = ensureArchiveLayout(options.agentDir);
-		const result = await runMirrorSync(options.agentDir, layout.root, config);
+		const result = await runMirrorSync(options.agentDir, layout.root, config, {
+			leases: readLeases(options.agentDir),
+			localNode: nodeId(),
+		});
 		if (a.flag("json")) log(JSON.stringify(result));
 		else {
 			log(`mirror sync ${result.ok ? "ok" : "failed"} (${result.results.length} slots)`);

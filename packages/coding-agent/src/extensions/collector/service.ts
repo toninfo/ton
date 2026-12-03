@@ -14,7 +14,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { claimSources, nodeId, readLeases } from "../fleet/leases.ts";
+import { collectFleetDoctor } from "../fleet/doctor.ts";
+import { claimSources, nodeId, readLeases, releaseSource } from "../fleet/leases.ts";
 import { pullFleet } from "../fleet/sync.ts";
 import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
@@ -23,10 +24,21 @@ import { resolveWechatArchiveRoot } from "../kb/wechat/archive-index.ts";
 import { runWechatJudge } from "../kb/wechat/judge.ts";
 import { runWechatOcr } from "../kb/wechat/ocr.ts";
 import { loadMemoryConfig } from "../memory/config.ts";
+import { createMemoryService } from "../memory/service.ts";
 import { loadMirrorConfig } from "../mirror/config.ts";
 import { pullSlotFromPeer, runMirrorSync } from "../mirror/sync.ts";
 import { type CollectorConfig, loadCollectorConfig } from "./config.ts";
 import { getCollectorDir, getCollectorLogPath, getCollectorStatusPath } from "./paths.ts";
+
+export interface CollectorHealth {
+	id: string;
+	/** source = 采集器；service = OCR/判官/节点同步等服务项 */
+	kind: "source" | "service";
+	ok: boolean;
+	note: string;
+	written?: number;
+	at: string;
+}
 
 export interface CollectorStatus {
 	pid: number;
@@ -38,13 +50,18 @@ export interface CollectorStatus {
 	lastNote: string;
 	runs: number;
 	config: CollectorConfig;
+	lastSources?: CollectorHealth[];
+	lastDurationMs?: number;
+	nextRunAt?: string | null;
+	/** 最近一轮的队列水位（OCR 由 OCR 结果给出） */
+	lastQueues?: { ocrPending?: number };
 }
 
 export interface CollectorDeps {
 	/** 测试注入：默认 runCollector("enabled") */
 	sync?: () => Promise<unknown>;
 	/** 测试注入：默认扫描微信归档并 OCR */
-	ocr?: () => Promise<{ note: string; failed: number }>;
+	ocr?: () => Promise<{ note: string; failed: number; pending?: number }>;
 	/** 测试注入：默认按 mirror 配置同步归档 */
 	mirror?: () => Promise<{ ok: boolean; note: string }>;
 }
@@ -84,23 +101,44 @@ export function readCollectorStatus(agentDir: string): CollectorStatus | undefin
 export async function runCollectorOnce(
 	agentDir: string,
 	deps: CollectorDeps = {},
-): Promise<{ ok: boolean; note: string }> {
+): Promise<{
+	ok: boolean;
+	note: string;
+	sources: CollectorHealth[];
+	queues: { ocrPending?: number };
+}> {
 	// 先拉对端保存的共享配置（来源参数/密钥），再按最新配置跑本轮。
 	await pullFleet(agentDir).catch(() => undefined);
 	const config = loadCollectorConfig(agentDir);
 	const notes: string[] = [];
+	const sources: CollectorHealth[] = [];
+	let ocrPending: number | undefined;
+	const health = (entry: Omit<CollectorHealth, "at">): void => {
+		sources.push({ ...entry, at: new Date().toISOString() });
+	};
 	let ok = true;
 	// 没有共享仓库时本机独立采集；有租约时 wechat 的 OCR/判官只由 owner 跑。
 	let ownsWechat = true;
+	const paused = new Set(config.pausedSources);
+	const recordResults = (results: Array<{ id: string; ok: boolean; note: string; written?: number }>): void => {
+		for (const result of results) {
+			health({ id: result.id, kind: "source", ok: result.ok, note: result.note, written: result.written });
+		}
+	};
 	if (config.sync) {
 		try {
 			if (deps.sync) {
 				await deps.sync();
 				notes.push("sync ok");
+				health({ id: "sync", kind: "service", ok: true, note: "sync ok" });
 			} else {
 				const repo = loadMemoryConfig(agentDir).repo;
 				if (!repo) {
-					const results = await runCollector(agentDir, "enabled");
+					const pausedSlots = enabledCollectorSlots(loadCollectorsConfig(agentDir)).filter((source) =>
+						paused.has(source),
+					);
+					const results = await runCollector(agentDir, "enabled", undefined, { skip: pausedSlots });
+					recordResults(results);
 					const failed = results.filter((result) => !result.ok);
 					if (failed.length > 0) {
 						ok = false;
@@ -110,7 +148,16 @@ export async function runCollectorOnce(
 					}
 				} else {
 					// 有共享仓库：按来源租约决定本机采集哪些来源，其他来源由 owner 节点负责。
-					const enabled = enabledCollectorSlots(loadCollectorsConfig(agentDir));
+					const enabledAll = enabledCollectorSlots(loadCollectorsConfig(agentDir));
+					const pausedSlots = enabledAll.filter((source) => paused.has(source));
+					const enabled = enabledAll.filter((source) => !paused.has(source));
+					if (pausedSlots.length > 0) {
+						for (const source of pausedSlots) await releaseSource(agentDir, source, Date.now());
+						notes.push(`本机暂停: ${pausedSlots.join(", ")}`);
+						for (const source of pausedSlots) {
+							health({ id: source, kind: "source", ok: true, note: "已暂停（本机）" });
+						}
+					}
 					const claims = await claimSources(agentDir, enabled, Date.now());
 					const owned = new Set([...claims.entries()].filter(([, result]) => result.ok).map(([source]) => source));
 					ownsWechat = owned.has("wechat");
@@ -129,6 +176,7 @@ export async function runCollectorOnce(
 						const skip = enabled.filter((source) => !owned.has(source));
 						if (skip.length > 0) notes.push(`跳过未持有租约的来源: ${skip.join(", ")}`);
 						const results = await runCollector(agentDir, "enabled", undefined, { skip });
+						recordResults(results);
 						const failed = results.filter((result) => !result.ok);
 						if (failed.length > 0) {
 							ok = false;
@@ -142,6 +190,7 @@ export async function runCollectorOnce(
 		} catch (error) {
 			ok = false;
 			notes.push(`sync error: ${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "sync", kind: "service", ok: false, note: notes.at(-1) ?? "sync error" });
 		}
 	}
 	if (config.judge && ownsWechat) {
@@ -149,9 +198,11 @@ export async function runCollectorOnce(
 			const result = await runWechatJudge(agentDir, { limit: config.ocrLimit > 0 ? config.ocrLimit : undefined });
 			if (result.failed > 0) ok = false;
 			notes.push(result.note);
+			health({ id: "judge", kind: "service", ok: result.failed === 0, note: result.note });
 		} catch (error) {
 			ok = false;
 			notes.push(`judge error: ${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "judge", kind: "service", ok: false, note: notes.at(-1) ?? "judge error" });
 		}
 	}
 	if (config.mirror) {
@@ -160,22 +211,28 @@ export async function runCollectorOnce(
 				const result = await deps.mirror();
 				if (!result.ok) ok = false;
 				notes.push(result.note);
+				health({ id: "mirror", kind: "service", ok: result.ok, note: result.note });
 			} else {
 				const mirror = loadMirrorConfig(agentDir);
-				if (!mirror.peer.host) notes.push("节点同步：未配置对端");
-				else {
+				if (!mirror.peer.host) {
+					notes.push("节点同步：未配置对端");
+					health({ id: "mirror", kind: "service", ok: true, note: "未配置对端" });
+				} else {
 					const layout = ensureArchiveLayout(agentDir);
 					const result = await runMirrorSync(agentDir, layout.root, mirror, {
 						leases: readLeases(agentDir),
 						localNode: nodeId(),
 					});
 					if (!result.ok) ok = false;
-					notes.push(`节点同步 ${result.ok ? "ok" : "失败"} (${result.results.length})`);
+					const note = `节点同步 ${result.ok ? "ok" : "失败"} (${result.results.length})`;
+					notes.push(note);
+					health({ id: "mirror", kind: "service", ok: result.ok, note });
 				}
 			}
 		} catch (error) {
 			ok = false;
 			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "mirror", kind: "service", ok: false, note: notes.at(-1) ?? "节点同步错误" });
 		}
 	}
 	// OCR 放最后：图片识别可能跑很久，不能拖慢归档同步和判官。
@@ -185,23 +242,49 @@ export async function runCollectorOnce(
 				const result = await deps.ocr();
 				if (result.failed > 0) ok = false;
 				notes.push(result.note);
+				ocrPending = result.pending;
+				health({ id: "ocr", kind: "service", ok: result.failed === 0, note: result.note });
 			} else {
 				const root = resolveWechatArchiveRoot(agentDir);
-				if (!root) notes.push("ocr skipped: no wechat archive root");
-				else {
+				if (!root) {
+					notes.push("ocr skipped: no wechat archive root");
+					health({ id: "ocr", kind: "service", ok: true, note: "没有微信归档" });
+				} else {
 					const result = await runWechatOcr(agentDir, root, {
 						limit: config.ocrLimit > 0 ? config.ocrLimit : undefined,
 					});
 					if (result.failed > 0) ok = false;
 					notes.push(result.note);
+					ocrPending = result.pending;
+					health({ id: "ocr", kind: "service", ok: result.failed === 0, note: result.note });
 				}
 			}
 		} catch (error) {
 			ok = false;
 			notes.push(`ocr error: ${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "ocr", kind: "service", ok: false, note: notes.at(-1) ?? "ocr error" });
 		}
 	}
-	return { ok, note: notes.join(" | ") };
+	try {
+		// 腾讯文档 token 不会自动刷新：到期前 3 天起写一条幂等任务，让助理和面板都能提醒。
+		const tencent = collectFleetDoctor(agentDir).credentials.find((item) => item.id === "tencent-docs");
+		if (tencent?.expiresAt && (!tencent.ok || tencent.warn)) {
+			const due = new Date(tencent.expiresAt).toISOString().slice(0, 10);
+			await createMemoryService(agentDir).write({
+				title: tencent.ok ? "腾讯文档授权即将过期" : "腾讯文档授权已过期",
+				body: "在 ton settings → 知识库重新授权腾讯文档，否则新文档不会继续归档。",
+				kind: "todo",
+				due,
+				needsAction: true,
+				writer: "collector",
+				idempotencyKey: `tencent-docs-auth:${tencent.expiresAt}`,
+			});
+			notes.push("腾讯文档授权提醒已写入任务");
+		}
+	} catch {
+		// 提醒失败不影响采集
+	}
+	return { ok, note: notes.join(" | "), sources, queues: { ocrPending } };
 }
 
 export interface DaemonOptions {
@@ -329,6 +412,7 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 			logLine(agentDir, "parent exited; collector stops");
 			break;
 		}
+		const runStarted = Date.now();
 		try {
 			status.lastNote = "running";
 			writeStatus(agentDir, status);
@@ -338,6 +422,10 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 			status.lastOk = result.ok;
 			status.lastError = result.ok ? null : result.note;
 			status.lastNote = result.note;
+			status.lastSources = result.sources;
+			status.lastQueues = result.queues;
+			status.lastDurationMs = Date.now() - runStarted;
+			status.nextRunAt = new Date(Date.now() + status.config.intervalSeconds * 1000).toISOString();
 			status.runs += 1;
 			logLine(agentDir, `run #${status.runs} ${result.ok ? "ok" : "failed"}: ${result.note}`);
 		} catch (error) {

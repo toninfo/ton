@@ -2,21 +2,80 @@
  * `ton collector`：采集 daemon 的启停与状态。桌面 supervisor 用同一 CLI 的 JSON 输出。
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
 import { CliArgs } from "../cli.ts";
+import { ensureArchiveLayout } from "../kb/archive/layout.ts";
+import { resolveWechatArchiveRoot } from "../kb/wechat/archive-index.ts";
+import { loadCollectorConfig, saveCollectorConfig } from "./config.ts";
 import { getCollectorLogPath } from "./paths.ts";
-import { readCollectorStatus, runCollectorDaemon, runCollectorOnce } from "./service.ts";
+import { type CollectorStatus, readCollectorStatus, runCollectorDaemon, runCollectorOnce } from "./service.ts";
 
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} collector run        Run the collector daemon in the foreground
   ${APP_NAME} collector once       Run one collection round and exit
   ${APP_NAME} collector status [--json]
+  ${APP_NAME} collector pause <source>
+  ${APP_NAME} collector resume <source>
   ${APP_NAME} collector logs [--lines N] [--json]
 
 Collectors write into the archive root (kb/collectors.json); OCR uses kb/ocr.json.
 Config: ~/${CONFIG_DIR_NAME}/agent/collector/config.json`;
+
+const SOURCES = ["wechat", "email", "notion", "obsidian", "tencent-docs", "git"] as const;
+
+function queueDepths(agentDir: string, status: CollectorStatus): { ocr?: number; judge?: number; media?: number } {
+	const queues: { ocr?: number; judge?: number; media?: number } = {};
+	const ran = new Set((status.lastSources ?? []).map((item) => item.id));
+	if (typeof status.lastQueues?.ocrPending === "number") queues.ocr = status.lastQueues.ocrPending;
+	if (ran.has("judge"))
+		try {
+			const db = new DatabaseSync(join(agentDir, "kb", "wechat-index.sqlite"));
+			const row = db.prepare("SELECT MAX(id) AS id FROM lines").get() as { id: number | null } | undefined;
+			db.close();
+			const max = row?.id ?? 0;
+			let cursor = 0;
+			try {
+				const raw = JSON.parse(readFileSync(join(agentDir, "kb", "judge-cursor.json"), "utf8")) as {
+					lastLineId?: unknown;
+				};
+				if (typeof raw.lastLineId === "number") cursor = raw.lastLineId;
+			} catch {
+				// 没有游标视为 0
+			}
+			queues.judge = Math.max(0, max - cursor);
+		} catch {
+			// 索引不存在
+		}
+	if (ran.has("wechat"))
+		try {
+			const root = resolveWechatArchiveRoot(agentDir);
+			if (root) {
+				const raw = JSON.parse(readFileSync(join(root, ".state", "pending-media.json"), "utf8")) as unknown;
+				if (Array.isArray(raw)) queues.media = raw.length;
+			}
+		} catch {
+			// 没有待补媒体
+		}
+	return queues;
+}
+
+function diskUsage(agentDir: string): { root: string; totalBytes: number; freeBytes: number } | null {
+	try {
+		const root = ensureArchiveLayout(agentDir).root;
+		const stat = statfsSync(root);
+		return {
+			root,
+			totalBytes: Number(stat.blocks) * Number(stat.bsize),
+			freeBytes: Number(stat.bavail) * Number(stat.bsize),
+		};
+	} catch {
+		return null;
+	}
+}
 
 export interface CollectorCommandOptions {
 	agentDir: string;
@@ -41,12 +100,30 @@ export async function runCollectorCommand(args: string[], options: CollectorComm
 			else log("collector: not running (no status.json)");
 			return 0;
 		}
-		if (a.flag("json")) log(JSON.stringify(status));
+		const payload = { ...status, queues: queueDepths(options.agentDir, status), disk: diskUsage(options.agentDir) };
+		if (a.flag("json")) log(JSON.stringify(payload));
 		else {
 			log(`collector pid=${status.pid} runs=${status.runs} lastOk=${status.lastOk} updated=${status.updatedAt}`);
 			log(`  ${status.lastNote}`);
 			if (status.lastError) log(`  error: ${status.lastError}`);
 		}
+		return 0;
+	}
+	if (cmd === "pause" || cmd === "resume") {
+		const source = args[1];
+		if (!source || !(SOURCES as readonly string[]).includes(source)) {
+			error(`用法: ton collector ${cmd} <${SOURCES.join("|")}>`);
+			return 2;
+		}
+		const config = loadCollectorConfig(options.agentDir);
+		const paused = new Set(config.pausedSources);
+		if (cmd === "pause") paused.add(source);
+		else paused.delete(source);
+		config.pausedSources = [...paused];
+		saveCollectorConfig(options.agentDir, config);
+		const payload = { source, paused: config.pausedSources.includes(source), pausedSources: config.pausedSources };
+		if (args.includes("--json")) log(JSON.stringify(payload));
+		else log(`${source}: ${payload.paused ? "已暂停" : "已恢复"}`);
 		return 0;
 	}
 	if (cmd === "once") {

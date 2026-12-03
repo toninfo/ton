@@ -1608,3 +1608,74 @@ button.icon-button[data-tip]:hover::after {
 .mcp-snippet pre {
   margin: 0;
 }
+
+.health-list {
+  display: grid;
+  gap: 7px;
+}
+
+.health-row {
+  display: grid;
+  grid-template-columns: 8px 72px minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+  font-size: 12.5px;
+}
+
+.health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6e757d;
+}
+
+.health-dot.ok {
+  background: #3ddc84;
+}
+
+.health-dot.warn {
+  background: #e2b341;
+}
+
+.health-dot.bad {
+  background: #e5675f;
+}
+
+.health-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.health-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.collector-table {
+  display: grid;
+  gap: 6px;
+}
+
+.collector-row {
+  display: grid;
+  grid-template-columns: 8px 88px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.collector-id {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.collector-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.collector-filter {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}

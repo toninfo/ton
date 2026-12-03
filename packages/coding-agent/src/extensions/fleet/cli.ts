@@ -4,10 +4,12 @@
  */
 
 import { APP_NAME } from "../../config.ts";
+import { collectFleetDoctor } from "./doctor.ts";
 import { claimSources, nodeId, pullLeases, readLeases, releaseSource } from "./leases.ts";
 import { pullFleet, pushFleet } from "./sync.ts";
 
 const HELP = `${APP_NAME} fleet status [--json]
+  ${APP_NAME} fleet doctor [--json]
   ${APP_NAME} fleet claim <source>
   ${APP_NAME} fleet release <source>
   ${APP_NAME} fleet sync        (拉取共享配置)
@@ -25,6 +27,18 @@ export async function runFleetCommand(args: string[], options: FleetCommandOptio
 	const [cmd, ...rest] = args;
 	if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
 		log(HELP);
+		return 0;
+	}
+	if (cmd === "doctor") {
+		const report = collectFleetDoctor(options.agentDir);
+		if (rest.includes("--json")) log(JSON.stringify(report));
+		else {
+			log(`fleet key: ${report.fleetKey.present ? "已配置" : "缺失"}`);
+			log(`memory repo: ${report.memory.configured ? "已配置" : "未配置"}`);
+			for (const item of report.credentials) {
+				log(`  ${item.ok ? (item.warn ? "!" : "✓") : "✗"} ${item.label}: ${item.detail}`);
+			}
+		}
 		return 0;
 	}
 	if (cmd === "status") {

@@ -21,6 +21,7 @@ pub struct TonOutput {
     pub code: i32,
     /// The single JSON line printed with `--json`.
     pub json: Option<Value>,
+    pub stdout: String,
     pub stderr: String,
 }
 
@@ -115,6 +116,14 @@ impl Ton {
         parts.join(" ")
     }
 
+    /// CLI version, used by the settings page to surface desktop/CLI drift.
+    pub async fn version(&self) -> Result<String, TonError> {
+        let out = self
+            .run_args(&["--version".to_string()], Duration::from_secs(5), None)
+            .await?;
+        Ok(out.stdout)
+    }
+
     /// Executable + leading args for `mcp serve`, so the panel can show a copyable config.
     pub fn command_parts(&self) -> (String, Vec<String>) {
         (
@@ -166,10 +175,22 @@ impl Ton {
         limit: Duration,
         stdin: Option<&str>,
     ) -> Result<TonOutput, TonError> {
+        let mut full = Vec::with_capacity(args.len() + 1);
+        full.push(group.to_string());
+        full.extend_from_slice(args);
+        self.run_args(&full, limit, stdin).await
+    }
+
+    /// Run `ton <args>` without a command group, e.g. `--version`.
+    pub async fn run_args(
+        &self,
+        args: &[String],
+        limit: Duration,
+        stdin: Option<&str>,
+    ) -> Result<TonOutput, TonError> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.prefix)
-            .arg(group)
             .args(args)
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -223,6 +244,7 @@ impl Ton {
         Ok(TonOutput {
             code: status.code().unwrap_or(1),
             json,
+            stdout: stdout.trim().to_string(),
             stderr: String::from_utf8_lossy(&err).trim().to_string(),
         })
     }

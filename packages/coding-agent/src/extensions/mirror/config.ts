@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type MirrorRole = "host" | "mirror";
@@ -113,4 +113,10 @@ export function loadMirrorConfig(agentDir: string): MirrorConfig {
 	} catch {
 		return { ...DEFAULTS, slots: {} };
 	}
+}
+
+export function saveMirrorConfig(agentDir: string, config: MirrorConfig): void {
+	const dir = getMirrorDir(agentDir);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "config.json"), `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }

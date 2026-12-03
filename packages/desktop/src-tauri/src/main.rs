@@ -87,6 +87,12 @@ fn main() {
             ipc::mirror_status,
             ipc::fleet,
             ipc::mcp_config,
+            ipc::runtime_info,
+            ipc::collector,
+            ipc::memory_status,
+            ipc::mirror,
+            ipc::notify_test,
+            ipc::away_test,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

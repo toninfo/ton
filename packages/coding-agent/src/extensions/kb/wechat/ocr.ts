@@ -19,6 +19,8 @@ export interface OcrRunResult {
 	processed: number;
 	skipped: number;
 	failed: number;
+	/** 本轮结束后仍未处理（含已放弃）的图片数 */
+	pending: number;
 	note: string;
 }
 
@@ -194,8 +196,9 @@ async function ocrImageFile(
 /** 跑一轮 OCR；默认每轮最多 limitPerRun 张（可被 options.limit 覆盖）。 */
 export async function runWechatOcr(agentDir: string, root: string, options: OcrRunOptions = {}): Promise<OcrRunResult> {
 	const config = loadOcrConfig(agentDir);
-	if (!config.enabled) return { processed: 0, skipped: 0, failed: 0, note: "OCR 未启用（kb/ocr.json enabled=false）" };
-	if (!config.baseUrl.trim()) return { processed: 0, skipped: 0, failed: 0, note: "OCR 未配置 baseUrl" };
+	if (!config.enabled)
+		return { processed: 0, skipped: 0, failed: 0, pending: 0, note: "OCR 未启用（kb/ocr.json enabled=false）" };
+	if (!config.baseUrl.trim()) return { processed: 0, skipped: 0, failed: 0, pending: 0, note: "OCR 未配置 baseUrl" };
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const limit = Math.max(1, options.limit ?? config.limitPerRun);
 	const failures = readFailures(agentDir);
@@ -249,10 +252,12 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 	}
 	writeFailures(agentDir, failures);
 	const deadNote = dead > 0 ? `，放弃 ${dead}` : "";
+	const pending = Math.max(0, candidates.length - processed - skipped - failed - dead);
 	return {
 		processed,
 		skipped,
 		failed,
-		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}${deadNote}`,
+		pending,
+		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}${deadNote}${pending > 0 ? `，待处理 ${pending}` : ""}`,
 	};
 }

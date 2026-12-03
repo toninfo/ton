@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getCollectorConfigPath } from "./paths.ts";
 
 export interface CollectorConfig {
@@ -9,6 +10,8 @@ export interface CollectorConfig {
 	mirror: boolean;
 	/** OCR 每轮最多处理张数；0 表示不限制（由 ocr.json 的 limitPerRun 决定） */
 	ocrLimit: number;
+	/** 本机暂停的来源；租约会在下一轮释放，不影响对端接管 */
+	pausedSources: string[];
 }
 
 const DEFAULTS: CollectorConfig = {
@@ -18,6 +21,7 @@ const DEFAULTS: CollectorConfig = {
 	judge: false,
 	mirror: false,
 	ocrLimit: 0,
+	pausedSources: [],
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -41,8 +45,17 @@ export function loadCollectorConfig(agentDir: string): CollectorConfig {
 			judge: raw.judge === true,
 			mirror: raw.mirror === true,
 			ocrLimit: typeof raw.ocrLimit === "number" && raw.ocrLimit >= 0 ? Math.floor(raw.ocrLimit) : DEFAULTS.ocrLimit,
+			pausedSources: Array.isArray(raw.pausedSources)
+				? raw.pausedSources.filter((item): item is string => typeof item === "string")
+				: [],
 		};
 	} catch {
 		return { ...DEFAULTS };
 	}
+}
+
+export function saveCollectorConfig(agentDir: string, config: CollectorConfig): void {
+	const path = getCollectorConfigPath(agentDir);
+	mkdirSync(join(path, ".."), { recursive: true });
+	writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
