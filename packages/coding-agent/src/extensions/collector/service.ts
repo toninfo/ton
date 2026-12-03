@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { collectFleetDoctor } from "../fleet/doctor.ts";
 import { claimSources, nodeId, readLeases, releaseSource } from "../fleet/leases.ts";
 import { pullFleet } from "../fleet/sync.ts";
-import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
+import { archiveSlotRootId, enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { runCollector } from "../kb/archive/sync.ts";
 import { createKbService } from "../kb/service.ts";
@@ -78,6 +78,23 @@ function logLine(agentDir: string, line: string): void {
 	} catch {
 		// 日志失败不影响采集
 	}
+}
+
+function peerIndexDue(agentDir: string): boolean {
+	const file = join(getCollectorDir(agentDir), "peer-index.json");
+	try {
+		const raw = JSON.parse(readFileSync(file, "utf8")) as { at?: number };
+		if (typeof raw.at === "number" && Date.now() - raw.at < 10 * 60_000) return false;
+	} catch {
+		// 首次运行没有记录
+	}
+	try {
+		mkdirSync(getCollectorDir(agentDir), { recursive: true });
+		writeFileSync(file, `${JSON.stringify({ at: Date.now() })}\n`, "utf8");
+	} catch {
+		// 写失败仍继续本次索引
+	}
+	return true;
 }
 
 function writeStatus(agentDir: string, status: CollectorStatus): void {
@@ -200,6 +217,32 @@ export async function runCollectorOnce(
 			ok = false;
 			notes.push(`sync error: ${error instanceof Error ? error.message : String(error)}`);
 			health({ id: "sync", kind: "service", ok: false, note: notes.at(-1) ?? "sync error" });
+		}
+	}
+	// 对端负责的 source 也会镜像到本机；按 10 分钟节奏补只读索引，保证两边都能搜到。
+	if (config.sync) {
+		try {
+			const enabledRoots = new Set(
+				enabledCollectorSlots(loadCollectorsConfig(agentDir)).map((slot) => archiveSlotRootId(slot)),
+			);
+			const kb = createKbService(agentDir);
+			const status = await kb.status();
+			const peerRoots = status.roots.filter((root) => root.id.startsWith("archive-") && !enabledRoots.has(root.id));
+			const due = peerRoots.length > 0 ? peerIndexDue(agentDir) : false;
+			let indexed = 0;
+			for (const root of peerRoots) {
+				if (!due && root.docs > 0) continue;
+				const results = await kb.reindex(root.id, { embed: false });
+				indexed += results.reduce((sum, result) => sum + result.upserted, 0);
+			}
+			if (indexed > 0) {
+				const note = `对端归档补索引 ${indexed} 条`;
+				notes.push(note);
+				health({ id: "peer-index", kind: "service", ok: true, note });
+			}
+		} catch (error) {
+			notes.push(`对端归档补索引失败：${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "peer-index", kind: "service", ok: false, note: notes.at(-1) ?? "对端归档补索引失败" });
 		}
 	}
 	if (config.judge && ownsWechat) {
