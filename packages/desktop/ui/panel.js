@@ -813,6 +813,17 @@ function copyButton(text) {
 	);
 }
 
+function copyIconButton(getText) {
+	const button = el("button.copy-icon", { type: "button", title: "复制", "aria-label": "复制" }, icon("copy", 14));
+	button.addEventListener("click", async () => {
+		const text = typeof getText === "function" ? getText() : getText;
+		const ok = await copyText(text);
+		button.replaceChildren(icon(ok ? "check" : "x", 14));
+		setTimeout(() => button.replaceChildren(icon("copy", 14)), 1200);
+	});
+	return button;
+}
+
 function activityCard(entry) {
 	const item = entry.item;
 	const status = entry.kind === "agent" ? entry.status : null;
@@ -1139,8 +1150,83 @@ function elapsedSince(ts) {
 	return `已运行 ${hours} 小时 ${minutes % 60} 分`;
 }
 
+async function loadInfraHealthRows() {
+	const [runtimeInfo, memoryStatus, collectorStatus, fleetDoctor, fleetStatus, mirrorStatus] = await Promise.all([
+		invoke("runtime_info").catch(() => null),
+		invoke("memory_status").catch(() => null),
+		invoke("collector", { args: ["status"] }).catch(() => null),
+		invoke("fleet", { args: ["doctor"] }).catch(() => null),
+		invoke("fleet", { args: ["status"] }).catch(() => null),
+		invoke("mirror_status").catch(() => null),
+	]);
+
+	const rows = [];
+	const addHealth = (label, tone, detail) => rows.push(healthRow(label, tone, detail));
+	if (!runtimeInfo) {
+		addHealth("版本", "bad", "无法读取桌面/CLI 版本");
+	} else {
+		const cli = runtimeInfo.cliVersion;
+		const drift =
+			typeof runtimeInfo.cliMtimeMs === "number" &&
+			typeof runtimeInfo.desktopMtimeMs === "number" &&
+			runtimeInfo.cliMtimeMs > runtimeInfo.desktopMtimeMs + 120000;
+		addHealth(
+			"版本",
+			cli ? (drift ? "warn" : "ok") : "bad",
+			cli
+				? `桌面 ${runtimeInfo.desktopVersion} · CLI ${cli}${drift ? " · CLI 比桌面新，建议重启桌面" : ""}`
+				: "CLI 版本读取失败",
+		);
+	}
+	if (!memoryStatus) addHealth("记忆仓库", "bad", "无法读取状态");
+	else if (memoryStatus.syncError) addHealth("记忆仓库", "bad", `同步失败：${memoryStatus.syncError}`);
+	else addHealth("记忆仓库", "ok", `${memoryStatus.mode} · ${memoryStatus.root}`);
+	if (!fleetDoctor) addHealth("共享密钥", "bad", "无法读取 fleet key");
+	else addHealth("共享密钥", fleetDoctor.fleetKey.present ? "ok" : "bad", fleetDoctor.fleetKey.present ? "已配置" : `缺失：${fleetDoctor.fleetKey.path}`);
+	const tick = fleetStatus?.tick;
+	addHealth(
+		"tick 租约",
+		tick ? "ok" : "warn",
+		tick ? `${tick.node} · epoch ${tick.epoch} · ${shortTime(tick.expiresAt)} 到期` : "暂无租约",
+	);
+	const peer = mirrorStatus?.config?.peer?.host;
+	if (!peer) addHealth("对端", "warn", "未配置");
+	else {
+		const note = mirrorStatus?.current?.note ?? "";
+		const bad = /不可达|失败|超时|offline|error/i.test(note);
+		addHealth("对端", bad ? "bad" : "ok", `${peer}${note ? ` · ${note}` : ""}`);
+	}
+	if (!collectorStatus || collectorStatus.pid === undefined) addHealth("采集器", "warn", "未运行");
+	else {
+		const failing = (collectorStatus.lastSources ?? []).filter((item) => item.kind === "source" && !item.ok).length;
+		addHealth(
+			"采集器",
+			collectorStatus.lastOk === false ? "bad" : "ok",
+			`${collectorStatus.runs} 轮 · 上次 ${relativeTime(collectorStatus.lastRunAt) || "未运行"}${failing ? ` · ${failing} 个来源异常` : ""}`,
+		);
+	}
+	const disk = collectorStatus?.disk;
+	if (disk) {
+		const ratio = disk.totalBytes > 0 ? disk.freeBytes / disk.totalBytes : 1;
+		addHealth(
+			"归档磁盘",
+			ratio < 0.1 ? "bad" : ratio < 0.2 ? "warn" : "ok",
+			`${formatBytes(disk.freeBytes)} 可用 / ${formatBytes(disk.totalBytes)}`,
+		);
+	}
+	if (!fleetDoctor) addHealth("凭证", "bad", "无法读取凭证状态");
+	else for (const item of fleetDoctor.credentials ?? []) {
+		addHealth(item.label, !item.ok ? "bad" : item.warn ? "warn" : "ok", item.detail);
+	}
+	return rows;
+}
+
 async function renderOverview() {
-	const [status, activity] = await Promise.all([ton("status"), ton("activity", "--limit", "20").catch(() => null)]);
+	const [status, activity, infraRows] = await Promise.all([
+		ton("status"),
+		ton("activity", "--limit", "20").catch(() => null),
+		loadInfraHealthRows(),
+	]);
 	const running = (activity?.entries ?? []).filter(
 		(entry) => entry.kind === "agent" && RUNNING_STATUS.has(entry.status),
 	);
@@ -1249,6 +1335,12 @@ async function renderOverview() {
 							),
 				)
 			: null;
+	const infraGroup = el(
+		"section.ov-group",
+		{},
+		el("h3", { text: "本机健康" }),
+		el("div.health-list", {}, ...infraRows),
+	);
 	const errors =
 		(status.settings_errors ?? []).length > 0
 			? el(
@@ -1258,7 +1350,7 @@ async function renderOverview() {
 					el("pre", { text: status.settings_errors.join("\n") }),
 				)
 			: null;
-	return [el("div.overview", {}, statusGroup, runningGroup, healthGroup, errors)];
+	return [el("div.overview", {}, statusGroup, infraGroup, runningGroup, healthGroup, errors)];
 }
 
 function field(label, hint, input) {
@@ -1519,28 +1611,16 @@ async function renderSettings() {
 		loaded,
 		doctor,
 		mcp,
-		runtimeInfo,
 		mcpInfo,
 		mcpClients,
-		memoryStatus,
-		collectorStatus,
-		fleetDoctor,
-		fleetStatus,
-		mirrorStatus,
 	] =
 		await Promise.all([
 			ton("prefs"),
 			ton("settings"),
 			ton("doctor").catch(() => null),
 			invoke("mcp_config").catch(() => null),
-			invoke("runtime_info").catch(() => null),
 			invoke("mcp_info", { args: ["info"] }).catch(() => null),
 			invoke("mcp_clients").catch(() => null),
-			invoke("memory_status").catch(() => null),
-			invoke("collector", { args: ["status"] }).catch(() => null),
-			invoke("fleet", { args: ["doctor"] }).catch(() => null),
-			invoke("fleet", { args: ["status"] }).catch(() => null),
-			invoke("mirror_status").catch(() => null),
 		]);
 	const settings = loaded.settings ?? {};
 	const area = el("textarea", { spellcheck: "false" });
@@ -1548,7 +1628,7 @@ async function renderSettings() {
 	area.value = prefsText.trim() === "" ? "" : prefsText;
 	area.placeholder = "一行一条，例如：\n- 闲聊群的 @所有人 不用报";
 	const prefsCard = el(
-		"section.card",
+		"section.card.card-wide",
 		{},
 		cardHead("sliders", "偏好"),
 		area,
@@ -1639,22 +1719,18 @@ async function renderSettings() {
 		el(
 			"div.card-foot",
 			{},
-			el("button.small.primary", {
-				type: "button",
-				text: "保存",
-				onclick: (event) => {
-					const button = event.currentTarget;
-					const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
-					void save(
-						button,
-						"助理设置已保存",
-						"settings",
-						"set",
-						`enabled=${assistantOn.checked}`,
-						`dryRun=${assistantDry.checked}`,
-						`tickMinutes=${minutes}`,
-					);
-				},
+			iconButton("save", "保存助理设置", (event) => {
+				const button = event.currentTarget;
+				const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
+				void save(
+					button,
+					"助理设置已保存",
+					"settings",
+					"set",
+					`enabled=${assistantOn.checked}`,
+					`dryRun=${assistantDry.checked}`,
+					`tickMinutes=${minutes}`,
+				);
 			}),
 		),
 	);
@@ -1736,80 +1812,19 @@ async function renderSettings() {
 			}),
 		),
 	);
-	const healthRows = [];
-	const addHealth = (label, tone, detail) => healthRows.push(healthRow(label, tone, detail));
-	if (!runtimeInfo) {
-		addHealth("版本", "bad", "无法读取桌面/CLI 版本");
-	} else {
-		const cli = runtimeInfo.cliVersion;
-		const drift =
-			typeof runtimeInfo.cliMtimeMs === "number" &&
-			typeof runtimeInfo.desktopMtimeMs === "number" &&
-			runtimeInfo.cliMtimeMs > runtimeInfo.desktopMtimeMs + 120000;
-		addHealth(
-			"版本",
-			cli ? (drift ? "warn" : "ok") : "bad",
-			cli
-				? `桌面 ${runtimeInfo.desktopVersion} · CLI ${cli}${drift ? " · CLI 比桌面新，建议重启桌面" : ""}`
-				: "CLI 版本读取失败",
-		);
-	}
-	if (!memoryStatus) addHealth("记忆仓库", "bad", "无法读取状态");
-	else if (memoryStatus.syncError) addHealth("记忆仓库", "bad", `同步失败：${memoryStatus.syncError}`);
-	else addHealth("记忆仓库", "ok", `${memoryStatus.mode} · ${memoryStatus.root}`);
-	if (!fleetDoctor) addHealth("共享密钥", "bad", "无法读取 fleet key");
-	else addHealth("共享密钥", fleetDoctor.fleetKey.present ? "ok" : "bad", fleetDoctor.fleetKey.present ? "已配置" : `缺失：${fleetDoctor.fleetKey.path}`);
-	const tick = fleetStatus?.tick;
-	addHealth(
-		"tick 租约",
-		tick ? "ok" : "warn",
-		tick ? `${tick.node} · epoch ${tick.epoch} · ${shortTime(tick.expiresAt)} 到期` : "暂无租约",
-	);
-	const peer = mirrorStatus?.config?.peer?.host;
-	if (!peer) addHealth("对端", "warn", "未配置");
-	else {
-		const note = mirrorStatus?.current?.note ?? "";
-		const bad = /不可达|失败|超时|offline|error/i.test(note);
-		addHealth("对端", bad ? "bad" : "ok", `${peer}${note ? ` · ${note}` : ""}`);
-	}
-	if (!collectorStatus || collectorStatus.pid === undefined) addHealth("采集器", "warn", "未运行");
-	else {
-		const failing = (collectorStatus.lastSources ?? []).filter((item) => item.kind === "source" && !item.ok).length;
-		addHealth(
-			"采集器",
-			collectorStatus.lastOk === false ? "bad" : "ok",
-			`${collectorStatus.runs} 轮 · 上次 ${relativeTime(collectorStatus.lastRunAt) || "未运行"}${failing ? ` · ${failing} 个来源异常` : ""}`,
-		);
-	}
-	const disk = collectorStatus?.disk;
-	if (disk) {
-		const ratio = disk.totalBytes > 0 ? disk.freeBytes / disk.totalBytes : 1;
-		addHealth(
-			"归档磁盘",
-			ratio < 0.1 ? "bad" : ratio < 0.2 ? "warn" : "ok",
-			`${formatBytes(disk.freeBytes)} 可用 / ${formatBytes(disk.totalBytes)}`,
-		);
-	}
-	if (!fleetDoctor) addHealth("凭证", "bad", "无法读取凭证状态");
-	else for (const item of fleetDoctor.credentials ?? []) {
-		addHealth(item.label, !item.ok ? "bad" : item.warn ? "warn" : "ok", item.detail);
-	}
-	const healthCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("pulse", "本机健康"),
-		el("div.health-list", {}, ...healthRows),
-	);
 	const contractCard = el(
 		"section.card.card-wide",
 		{},
-		cardHead("book", "数据源"),
-		el("div.card-hint", {
-			text: "自动检测已启用的 MCP；契约 v1 即接入。",
-		}),
-		sourceList,
-		schemaDetails,
-		el("div.card-foot", {}, checkButton),
+		cardHead("book", "数据源与契约"),
+		el(
+			"details.card-more",
+			{},
+			el("summary", { text: "数据源状态与契约 Schema" }),
+			el("div.card-hint", { text: "自动检测已启用的 MCP；契约 v1 即接入。" }),
+			sourceList,
+			schemaDetails,
+			el("div.card-foot", {}, checkButton),
+		),
 	);
 	const quoteArg = (value) => (/[\s"]/u.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value);
 	const mcpCommand = [mcp?.command ?? "ton", ...(mcp?.args ?? ["mcp", "serve"])].map(quoteArg).join(" ");
@@ -1818,81 +1833,87 @@ async function renderSettings() {
 		null,
 		2,
 	);
-	const mcpSnippet = (label, text) =>
-		el(
-			"div.mcp-snippet",
-			{},
-			el("div.mcp-snippet-head", {}, el("span", { text: label }), copyButton(text)),
-			el("pre", { text }),
-		);
+	const mcpConfigs = {
+		"通用 stdio": mcpCommand,
+		"Claude Code": `claude mcp add ton -- ${mcpCommand}`,
+		"Cursor / Claude Desktop": mcpJson,
+		Codex: `[mcp_servers.ton]\ncommand = ${JSON.stringify(mcp?.command ?? "ton")}\nargs = ${JSON.stringify(mcp?.args ?? ["mcp", "serve"])}`,
+	};
 	const mcpTest = iconButton("pulse", "测试连接", async (event) => {
-			event.currentTarget.disabled = true;
-			try {
-				const result = await invoke("mcp_info", { args: ["ping"] });
-				if (result.ok === false) throw new Error(result.error || "握手失败");
-				toast(`MCP 握手成功：${result.toolCount} 个工具`);
-			} catch (error) {
-				toast(`MCP 握手失败：${errorText(error)}`);
-			} finally {
-				event.currentTarget.disabled = false;
-			}
+		event.currentTarget.disabled = true;
+		try {
+			const result = await invoke("mcp_info", { args: ["ping"] });
+			if (result.ok === false) throw new Error(result.error || "握手失败");
+			toast(`MCP 握手成功：${result.toolCount} 个工具`);
+		} catch (error) {
+			toast(`MCP 握手失败：${errorText(error)}`);
+		} finally {
+			event.currentTarget.disabled = false;
+		}
 	});
-	const clientRows = (mcpClients?.clients ?? []).map((client) =>
-		el(
-			"div.mcp-client",
-			{},
-			el(`span.health-dot.${client.configured ? "ok" : client.present ? "warn" : "off"}`),
-			el("span.mcp-client-name", { text: client.name }),
-			el("span.mcp-client-state", {
-				text: client.configured ? "已接入" : client.present ? "未接入" : "未安装或无配置",
-			}),
-			el("span.card-path", { text: client.path }),
-		),
-	);
+	const clientRows = (mcpClients?.clients ?? [])
+		.filter((client) => client.present)
+		.map((client) =>
+			el(
+				"div.mcp-client",
+				{ title: client.path },
+				el(`span.health-dot.${client.configured ? "ok" : "warn"}`),
+				el("span.mcp-client-name", { text: client.name }),
+				el("span.mcp-client-state", { text: client.configured ? "已接入" : "未接入" }),
+			),
+		);
 	const mcpTools = mcpInfo?.tools ?? [];
+	const code = el("pre");
+	const selector = el("select", {
+		onchange: () => {
+			code.textContent = mcpConfigs[selector.value] ?? "";
+		},
+	});
+	for (const label of Object.keys(mcpConfigs)) selector.append(el("option", { value: label }, label));
+	selector.value = "通用 stdio";
+	code.textContent = mcpConfigs["通用 stdio"];
+	const configDetails = el(
+		"details.card-more.mcp-config",
+		{},
+		el("summary", { text: "接入配置" }),
+		selector,
+		el("div.mcp-code", {}, code, copyIconButton(() => code.textContent)),
+	);
 	const mcpCard = el(
 		"section.card.card-wide",
 		{},
 		cardHead("book", "MCP 接入"),
-		el("div.card-hint", {
-			text: "其他 agent 通过 stdio 连接 ton；两台节点各自提供同一套工具。",
-		}),
 		el(
 			"div.mcp-status",
 			{},
 			el("span", {
 				text: mcpInfo
-					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具 · MCP ${mcpInfo.protocols?.[0] ?? ""}`
+					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
 					: "工具信息读取失败",
+				title: mcpInfo?.protocols?.join(", ") ?? "",
 			}),
 			mcpTest,
 		),
-		el("div.card-hint", {
-			text: "工具范围：微信归档（只读）、知识库检索、记忆/任务（读写）、助理待办。",
-		}),
-		el("div.mcp-clients", {}, ...clientRows),
+		clientRows.length > 0
+			? el("div.mcp-clients", {}, ...clientRows)
+			: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
+		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
+		configDetails,
 		mcpTools.length
 			? el(
 					"details.card-more",
 					{},
 					el("summary", { text: `工具清单（${mcpTools.length}）` }),
+					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
 					el("pre", { text: mcpTools.map((tool) => tool.name).join("\n") }),
 				)
 			: null,
-		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
-		mcpSnippet("stdio 命令", mcpCommand),
-		mcpSnippet("Claude Code", `claude mcp add ton -- ${mcpCommand}`),
-		mcpSnippet("Cursor / Claude Desktop", mcpJson),
-		mcpSnippet(
-			"Codex",
-			`[mcp_servers.ton]\ncommand = ${JSON.stringify(mcp?.command ?? "ton")}\nargs = ${JSON.stringify(mcp?.args ?? ["mcp", "serve"])}`,
-		),
 	);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
 	return [
 		settingsErrors,
-		el("div.cards.settings", {}, healthCard, prefsCard, assistantCard, awayCard, contractCard, mcpCard),
+		el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, contractCard, mcpCard),
 	].filter(Boolean);
 }
 

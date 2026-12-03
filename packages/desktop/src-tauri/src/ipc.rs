@@ -208,6 +208,42 @@ fn mcp_client_files() -> Vec<McpClientFile> {
     files
 }
 
+fn server_is_ton(server: &Value) -> bool {
+    let command = server.get("command").and_then(Value::as_str).unwrap_or("");
+    let args = server
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let joined = format!("{command} {args}").to_lowercase();
+    let has_serve = joined.contains("mcp") && joined.contains("serve");
+    has_serve && (joined.contains("ton") || joined.contains("cli.js"))
+}
+
+fn json_has_ton_servers(value: &Value) -> bool {
+    if let Some(object) = value.as_object() {
+        if let Some(servers) = object.get("mcpServers").and_then(Value::as_object) {
+            if servers.values().any(server_is_ton) {
+                return true;
+            }
+        }
+        if object.values().any(json_has_ton_servers) {
+            return true;
+        }
+    } else if let Some(items) = value.as_array() {
+        if items.iter().any(json_has_ton_servers) {
+            return true;
+        }
+    }
+    false
+}
+
 fn mcp_client_status(file: &McpClientFile) -> Value {
     if !file.path.is_file() {
         return json!({
@@ -220,7 +256,11 @@ fn mcp_client_status(file: &McpClientFile) -> Value {
     }
     let text = std::fs::read_to_string(&file.path).unwrap_or_default();
     if file.kind == "toml" {
-        let configured = text.contains("[mcp_servers.ton]") || text.contains("[mcp_servers.\"ton\"]");
+        let lower = text.to_lowercase();
+        let configured = lower.contains("[mcp_servers.ton]")
+            || lower.contains("[mcp_servers.\"ton\"]")
+            || (lower.contains("mcp_servers") && lower.contains("cli.js") && lower.contains("mcp") && lower.contains("serve"))
+            || (lower.contains("mcp_servers") && lower.contains("ton mcp serve"));
         return json!({
             "id": file.id,
             "name": file.name,
@@ -231,11 +271,7 @@ fn mcp_client_status(file: &McpClientFile) -> Value {
     }
     match serde_json::from_str::<Value>(&text) {
         Ok(value) => {
-            let configured = value
-                .get("mcpServers")
-                .and_then(Value::as_object)
-                .map(|servers| servers.contains_key("ton"))
-                .unwrap_or(false);
+            let configured = json_has_ton_servers(&value);
             json!({
                 "id": file.id,
                 "name": file.name,
@@ -502,4 +538,30 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
         tauri::async_runtime::spawn(async move { scheduler::refresh_status(&app).await });
     }
     Ok(json)
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn detects_ton_server_by_command_not_name() {
+        let config = json!({
+            "mcpServers": {
+                "ton-knowledge": { "command": "ton", "args": ["mcp", "serve"] }
+            }
+        });
+        assert!(json_has_ton_servers(&config));
+    }
+
+    #[test]
+    fn ignores_unrelated_servers() {
+        let config = json!({
+            "mcpServers": {
+                "other": { "command": "npx", "args": ["some-mcp"] }
+            }
+        });
+        assert!(!json_has_ton_servers(&config));
+    }
 }
