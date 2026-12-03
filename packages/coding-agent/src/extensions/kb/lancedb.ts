@@ -97,6 +97,21 @@ export class KbLanceStore {
 		]);
 	}
 
+	/** 批量写入新块；这些块刚由 needsVectors 判定为缺失，不需要先删。 */
+	async addChunks(rows: LanceChunkRow[]): Promise<void> {
+		if (rows.length === 0) return;
+		const table = await this.ensureTable(rows[0]!.vector.length);
+		await table.add(
+			rows.map((row) => ({
+				chunk_id: row.chunk_id,
+				path: row.path,
+				root_id: row.root_id,
+				title: row.title,
+				vector: row.vector,
+			})),
+		);
+	}
+
 	async removePath(path: string): Promise<void> {
 		if (!this.table) return;
 		await this.table.delete(eqPath(path));

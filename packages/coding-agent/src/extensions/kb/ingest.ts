@@ -7,7 +7,7 @@ import type { Embedder } from "./embedding.ts";
 import { truncateForEmbed } from "./embedding.ts";
 import { extractDocument } from "./extract.ts";
 import type { KbFtsStore } from "./fts.ts";
-import type { KbLanceStore } from "./lancedb.ts";
+import type { KbLanceStore, LanceChunkRow } from "./lancedb.ts";
 import type { IngestResult, KbRoot } from "./types.ts";
 
 /** 文件真实路径须落在 root 真实路径下，否则视为 symlink 逃逸 */
@@ -253,6 +253,11 @@ async function embedPaths(
 		}
 	}
 	let done = 0;
+	const lanceRows: LanceChunkRow[] = [];
+	const flushLance = async (): Promise<void> => {
+		if (!lance || lanceRows.length === 0) return;
+		await lance.addChunks(lanceRows.splice(0, lanceRows.length));
+	};
 	for (let i = 0; i < payloads.length; i += batchSize) {
 		const batch = payloads.slice(i, i + batchSize);
 		const vectors = await embedder.embed(batch.map((row) => row.text));
@@ -261,18 +266,20 @@ async function embedPaths(
 			const row = batch[j]!;
 			if (!vec) continue;
 			if (lance) {
-				await lance.upsertChunk({
+				lanceRows.push({
 					chunk_id: row.chunkId,
 					path: row.path,
 					root_id: row.rootId,
 					title: row.title,
 					vector: vec,
 				});
+				if (lanceRows.length >= 1024) await flushLance();
 			} else {
 				store.upsertChunkVector(row.chunkId, vec);
 			}
 			done++;
 		}
 	}
+	await flushLance();
 	return done;
 }

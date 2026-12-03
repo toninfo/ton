@@ -21,11 +21,9 @@ export function createOpenAiCompatibleEmbedder(config: KbEmbeddingConfig, fetchI
 		dimensions: config.dimensions,
 		async embed(texts: string[]): Promise<number[][]> {
 			if (texts.length === 0) return [];
-			if (!config.baseUrl || !config.apiKeyEnv) {
-				throw new Error("Remote embedding requires baseUrl and apiKeyEnv");
-			}
-			const apiKey = process.env[config.apiKeyEnv];
-			if (!apiKey) {
+			if (!config.baseUrl) throw new Error("Remote embedding requires baseUrl");
+			const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+			if (config.apiKeyEnv && !apiKey) {
 				throw new Error(`Embedding API key missing: set env ${config.apiKeyEnv}`);
 			}
 			const base = config.baseUrl.replace(/\/+$/, "");
@@ -35,13 +33,12 @@ export function createOpenAiCompatibleEmbedder(config: KbEmbeddingConfig, fetchI
 				input: texts,
 			};
 			if (config.dimensions) body.dimensions = config.dimensions;
+			const headers: Record<string, string> = { "content-type": "application/json" };
+			if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 
 			const res = await fetchImpl(url, {
 				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					authorization: `Bearer ${apiKey}`,
-				},
+				headers,
 				body: JSON.stringify(body),
 			});
 			if (!res.ok) {

@@ -28,10 +28,7 @@ function parseEmbedding(raw: unknown): KbEmbeddingConfig | null {
 	if (typeof raw.model !== "string" || !raw.model.trim()) return null;
 	const provider = typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : "openai-compatible";
 	const local = provider === "local" || provider === "local-ollama";
-	if (!local) {
-		if (typeof raw.baseUrl !== "string" || !raw.baseUrl.trim()) return null;
-		if (typeof raw.apiKeyEnv !== "string" || !raw.apiKeyEnv.trim()) return null;
-	}
+	if (!local && (typeof raw.baseUrl !== "string" || !raw.baseUrl.trim())) return null;
 	return {
 		provider,
 		model: raw.model.trim(),

@@ -29,7 +29,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb archive keyscan        (sudo; /proc key scan → kb/wechat-keys.json)
   ${APP_NAME} kb archive ocr [--limit <n>]
   ${APP_NAME} kb archive judge [--limit <n>]
-  ${APP_NAME} kb embedding set --model <id> --base-url <url> --api-key-env <NAME> [--provider <name>] [--dimensions <n>]
+  ${APP_NAME} kb embedding set --model <id> --base-url <url> [--api-key-env <NAME>] [--provider <name>] [--dimensions <n>]
   ${APP_NAME} kb embedding local [--model <name>] [--force]
   ${APP_NAME} kb embedding clear
 
@@ -274,7 +274,7 @@ async function runEmbeddingCommand(
 		const parsed = parseEmbeddingSetArgs(rest);
 		kb.setEmbedding(parsed);
 		log(
-			`Embedding set: ${parsed.provider}/${parsed.model}\n  baseUrl=${parsed.baseUrl}\n  apiKeyEnv=${parsed.apiKeyEnv}\nRun \`${APP_NAME} kb reindex\` to backfill vectors.`,
+			`Embedding set: ${parsed.provider}/${parsed.model}\n  baseUrl=${parsed.baseUrl}${parsed.apiKeyEnv ? `\n  apiKeyEnv=${parsed.apiKeyEnv}` : ""}\nRun \`${APP_NAME} kb reindex\` to backfill vectors.`,
 		);
 		return 0;
 	}
@@ -377,8 +377,8 @@ function parseEmbeddingSetArgs(args: string[]): KbEmbeddingConfig {
 				throw new Error(`Unknown option: ${arg}`);
 		}
 	}
-	if (!model || !baseUrl || !apiKeyEnv) {
-		throw new Error("embedding set requires --model, --base-url, and --api-key-env");
+	if (!model || !baseUrl) {
+		throw new Error("embedding set requires --model and --base-url");
 	}
 	return { provider, model, baseUrl, apiKeyEnv, dimensions };
 }
