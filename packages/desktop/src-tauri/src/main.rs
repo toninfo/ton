@@ -87,6 +87,8 @@ fn main() {
             ipc::mirror_status,
             ipc::fleet,
             ipc::mcp_config,
+            ipc::mcp_info,
+            ipc::mcp_clients,
             ipc::runtime_info,
             ipc::collector,
             ipc::memory_status,

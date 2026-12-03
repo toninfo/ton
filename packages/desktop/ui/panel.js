@@ -1514,13 +1514,28 @@ async function renderSchedule() {
 }
 
 async function renderSettings() {
-	const [prefs, loaded, doctor, mcp, runtimeInfo, memoryStatus, collectorStatus, fleetDoctor, fleetStatus, mirrorStatus] =
+	const [
+		prefs,
+		loaded,
+		doctor,
+		mcp,
+		runtimeInfo,
+		mcpInfo,
+		mcpClients,
+		memoryStatus,
+		collectorStatus,
+		fleetDoctor,
+		fleetStatus,
+		mirrorStatus,
+	] =
 		await Promise.all([
 			ton("prefs"),
 			ton("settings"),
 			ton("doctor").catch(() => null),
 			invoke("mcp_config").catch(() => null),
 			invoke("runtime_info").catch(() => null),
+			invoke("mcp_info", { args: ["info"] }).catch(() => null),
+			invoke("mcp_clients").catch(() => null),
 			invoke("memory_status").catch(() => null),
 			invoke("collector", { args: ["status"] }).catch(() => null),
 			invoke("fleet", { args: ["doctor"] }).catch(() => null),
@@ -1691,41 +1706,33 @@ async function renderSettings() {
 					),
 				"primary",
 			),
-			el("button.small", {
-				type: "button",
-				text: "测试气泡",
-				onclick: async (event) => {
-					event.currentTarget.disabled = true;
-					try {
-						await invoke("notify_test");
-						toast("已发送测试提醒，可在待办里删除");
-					} catch (error) {
-						toast(`失败：${errorText(error)}`);
-					} finally {
-						event.currentTarget.disabled = false;
-					}
-				},
+			iconButton("message", "测试气泡", async (event) => {
+				event.currentTarget.disabled = true;
+				try {
+					await invoke("notify_test");
+					toast("已发送测试提醒，可在待办里删除");
+				} catch (error) {
+					toast(`失败：${errorText(error)}`);
+				} finally {
+					event.currentTarget.disabled = false;
+				}
 			}),
-			el("button.small", {
-				type: "button",
-				text: "测试离机",
-				onclick: async (event) => {
-					event.currentTarget.disabled = true;
-					try {
-						const result = await invoke("away_test");
-						toast(
-							!result.configured
-								? "离机通知未启用或命令为空"
-								: result.sent
-									? "离机通知命令已执行"
-									: "未发送（检查开关、最低级别和命令）",
-						);
-					} catch (error) {
-						toast(`失败：${errorText(error)}`);
-					} finally {
-						event.currentTarget.disabled = false;
-					}
-				},
+			iconButton("moon", "测试离机", async (event) => {
+				event.currentTarget.disabled = true;
+				try {
+					const result = await invoke("away_test");
+					toast(
+						!result.configured
+							? "离机通知未启用或命令为空"
+							: result.sent
+								? "离机通知命令已执行"
+								: "未发送（检查开关、最低级别和命令）",
+					);
+				} catch (error) {
+					toast(`失败：${errorText(error)}`);
+				} finally {
+					event.currentTarget.disabled = false;
+				}
 			}),
 		),
 	);
@@ -1818,6 +1825,31 @@ async function renderSettings() {
 			el("div.mcp-snippet-head", {}, el("span", { text: label }), copyButton(text)),
 			el("pre", { text }),
 		);
+	const mcpTest = iconButton("pulse", "测试连接", async (event) => {
+			event.currentTarget.disabled = true;
+			try {
+				const result = await invoke("mcp_info", { args: ["ping"] });
+				if (result.ok === false) throw new Error(result.error || "握手失败");
+				toast(`MCP 握手成功：${result.toolCount} 个工具`);
+			} catch (error) {
+				toast(`MCP 握手失败：${errorText(error)}`);
+			} finally {
+				event.currentTarget.disabled = false;
+			}
+	});
+	const clientRows = (mcpClients?.clients ?? []).map((client) =>
+		el(
+			"div.mcp-client",
+			{},
+			el(`span.health-dot.${client.configured ? "ok" : client.present ? "warn" : "off"}`),
+			el("span.mcp-client-name", { text: client.name }),
+			el("span.mcp-client-state", {
+				text: client.configured ? "已接入" : client.present ? "未接入" : "未安装或无配置",
+			}),
+			el("span.card-path", { text: client.path }),
+		),
+	);
+	const mcpTools = mcpInfo?.tools ?? [];
 	const mcpCard = el(
 		"section.card.card-wide",
 		{},
@@ -1825,6 +1857,28 @@ async function renderSettings() {
 		el("div.card-hint", {
 			text: "其他 agent 通过 stdio 连接 ton；两台节点各自提供同一套工具。",
 		}),
+		el(
+			"div.mcp-status",
+			{},
+			el("span", {
+				text: mcpInfo
+					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具 · MCP ${mcpInfo.protocols?.[0] ?? ""}`
+					: "工具信息读取失败",
+			}),
+			mcpTest,
+		),
+		el("div.card-hint", {
+			text: "工具范围：微信归档（只读）、知识库检索、记忆/任务（读写）、助理待办。",
+		}),
+		el("div.mcp-clients", {}, ...clientRows),
+		mcpTools.length
+			? el(
+					"details.card-more",
+					{},
+					el("summary", { text: `工具清单（${mcpTools.length}）` }),
+					el("pre", { text: mcpTools.map((tool) => tool.name).join("\n") }),
+				)
+			: null,
 		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
 		mcpSnippet("stdio 命令", mcpCommand),
 		mcpSnippet("Claude Code", `claude mcp add ton -- ${mcpCommand}`),
@@ -1857,32 +1911,20 @@ async function renderCollector() {
 	const statusText = running ? "运行中" : state.enabled ? "等待启动…" : "已停止";
 	const actions = running
 		? [
-				el("button.small.danger", {
-					type: "button",
-					text: "停止",
-					onclick: async () => {
-						await invoke("daemon_stop");
-						await show("collector");
-					},
-				}),
-				el("button.small", {
-					type: "button",
-					text: "重启",
-					onclick: async () => {
-						await invoke("daemon_restart");
-						await show("collector");
-					},
+				iconButton("power", "停止", async () => {
+					await invoke("daemon_stop");
+					await show("collector");
+				}, "small danger"),
+				iconButton("refresh", "重启", async () => {
+					await invoke("daemon_restart");
+					await show("collector");
 				}),
 			]
 		: [
-				el("button.small.primary", {
-					type: "button",
-					text: "启动",
-					onclick: async () => {
-						await invoke("daemon_start");
-						await show("collector");
-					},
-				}),
+				iconButton("play", "启动", async () => {
+					await invoke("daemon_start");
+					await show("collector");
+				}, "small primary"),
 			];
 	const lastRun = collector?.lastRunAt ? `上次 ${relativeTime(collector.lastRunAt)}` : "还没有完成过一轮";
 	const duration = typeof collector?.lastDurationMs === "number" ? ` · 耗时 ${(collector.lastDurationMs / 1000).toFixed(1)}s` : "";
@@ -1895,7 +1937,7 @@ async function renderCollector() {
 		"div.card",
 		{},
 		el("div.card-title", { text: "归档采集服务" }),
-		el("p.muted", {}, el(`span.dot${running ? ".running" : ".off"}`), ` ${statusText}${running ? ` · pid ${state.pid ?? "-"}` : ""}`),
+		el("p.muted", {}, el(`span.dot${collector?.lastOk === false ? ".bad" : running ? ".running" : ".off"}`), ` ${statusText}${running ? ` · pid ${state.pid ?? "-"}` : ""}`),
 		el("p.muted", { text: `${lastRun}${duration}${nextRun}` }),
 		queueText ? el("p.muted", { text: queueText }) : null,
 		state.lastError ? el("pre", { text: String(state.lastError) }) : null,
@@ -1965,40 +2007,35 @@ async function renderCollector() {
 		const lease = mirror.lease;
 		const node = mirror.node || "本机";
 		const tick = mirror.leases?.tick;
-		const owners = Object.entries(mirror.leases?.sources ?? {}).map(([source, lease]) => `${source}=${lease?.node ?? "?"}`);
 		const last = mirror.last;
 		const rows = [
 			`本节点：${node}`,
 			`对端：${config.peer?.host || "未配置"}${mirror.current?.note ? `（${mirror.current.note}）` : ""}`,
 			`同步发起：${config.sync?.initiator ? "本机" : "对端"}`,
 			`tick 租约：${tick?.node ? `${tick.node}（epoch ${tick.epoch}）` : "无"}`,
-			`来源归属：${owners.length ? owners.join("，") : "无"}`,
 			last ? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）` : "上次同步：从未",
 		];
 		const sourceRows = Object.entries(mirror.leases?.sources ?? {}).map(([source, entry]) => {
 			const ownedLocally = entry?.node === node;
 			return el(
-				"div.row",
+				"div.mirror-source",
 				{},
-				el("span", { text: `${source}：${entry?.node ?? "?"}` }),
-				el("button.small", {
-					type: "button",
-					text: ownedLocally ? "释放" : "接管",
-					onclick: async () => {
+				el("span.mirror-source-name", { text: source }),
+				el("span.mirror-source-owner", { text: entry?.node ?? "?" }),
+				el(
+					"span.mirror-source-actions",
+					{},
+					iconButton(ownedLocally ? "power" : "play", ownedLocally ? "释放" : "接管", async () => {
 						try {
 							await invoke("fleet", { args: [ownedLocally ? "release" : "claim", source] });
 							await show("collector");
 						} catch (error) {
 							toast(`失败：${errorText(error)}`);
 						}
-					},
-				}),
-				ownedLocally
-					? null
-					: el("button.small", {
-							type: "button",
-							text: "重新拉取",
-							onclick: async (event) => {
+					}),
+					ownedLocally
+						? null
+						: iconButton("refresh", "重新拉取", async (event) => {
 								event.currentTarget.disabled = true;
 								try {
 									const result = await invoke("mirror", { args: ["pull", source] });
@@ -2010,36 +2047,28 @@ async function renderCollector() {
 								} finally {
 									event.currentTarget.disabled = false;
 								}
-							},
-						}),
+							}),
+				),
 			);
 		});
 		const fleetButtons = el(
 			"div.row",
 			{},
-			el("button.small", {
-				type: "button",
-				text: "拉取共享配置",
-				onclick: async () => {
-					try {
-						await invoke("fleet", { args: ["sync"] });
-						await show("collector");
-					} catch (error) {
-						toast(`失败：${errorText(error)}`);
-					}
-				},
+			iconButton("refresh", "拉取共享配置", async () => {
+				try {
+					await invoke("fleet", { args: ["sync"] });
+					await show("collector");
+				} catch (error) {
+					toast(`失败：${errorText(error)}`);
+				}
 			}),
-			el("button.small", {
-				type: "button",
-				text: "发布本机配置",
-				onclick: async () => {
-					try {
-						await invoke("fleet", { args: ["push"] });
-						await show("collector");
-					} catch (error) {
-						toast(`失败：${errorText(error)}`);
-					}
-				},
+			iconButton("save", "发布本机配置", async () => {
+				try {
+					await invoke("fleet", { args: ["push"] });
+					await show("collector");
+				} catch (error) {
+					toast(`失败：${errorText(error)}`);
+				}
 			}),
 		);
 		const peerHost = el("input", { type: "text", spellcheck: "false", value: config.peer?.host ?? "" });
@@ -2050,10 +2079,7 @@ async function renderCollector() {
 		const rsyncPath = el("input", { type: "text", spellcheck: "false", value: config.sync?.rsync ?? "" });
 		const initiator = el("input", { type: "checkbox" });
 		initiator.checked = config.sync?.initiator === true;
-		const saveSync = el("button.small.primary", {
-			type: "button",
-			text: "保存同步设置",
-			onclick: async (event) => {
+		const saveSync = iconButton("save", "保存同步设置", async (event) => {
 				event.currentTarget.disabled = true;
 				const args = [
 					"config",
@@ -2081,12 +2107,8 @@ async function renderCollector() {
 				} finally {
 					event.currentTarget.disabled = false;
 				}
-			},
 		});
-		const syncNow = el("button.small", {
-			type: "button",
-			text: "立即同步",
-			onclick: async (event) => {
+		const syncNow = iconButton("refresh", "立即同步", async (event) => {
 				event.currentTarget.disabled = true;
 				try {
 					const result = await invoke("mirror", { args: ["sync"] });
@@ -2098,25 +2120,30 @@ async function renderCollector() {
 				} finally {
 					event.currentTarget.disabled = false;
 				}
-			},
 		});
+		const sshField = field("SSH 密钥", null, peerKey);
+		sshField.classList.add("wide");
+		const remoteField = field("远端归档", null, remoteRoot);
+		remoteField.classList.add("wide");
+		const rsyncField = field("rsync", null, rsyncPath);
+		rsyncField.classList.add("wide");
 		const syncSettings = el(
 			"details.card-more",
 			{},
 			el("summary", { text: "同步设置" }),
 			el(
-				"div.settings-grid",
+				"div.settings-grid.sync-grid",
 				{},
 				field("对端地址", null, peerHost),
 				field("用户", null, peerUser),
 				field("端口", null, peerPort),
-				field("SSH 密钥", null, peerKey),
-				field("远端归档", null, remoteRoot),
-				field("rsync", null, rsyncPath),
 				field("主动同步", null, el("label.switch", {}, initiator, el("span.switch-track"))),
+				sshField,
+				remoteField,
+				rsyncField,
 			),
 			el("span.card-path", { text: `本机归档：${mirror.localRoot ?? "见采集器配置"}` }),
-			el("div.row", {}, saveSync, syncNow),
+			el("div.card-foot", {}, saveSync, syncNow),
 		);
 		mirrorCard = el(
 			"div.card",

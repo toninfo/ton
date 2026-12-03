@@ -136,6 +136,130 @@ pub fn mcp_config(app: AppHandle) -> Result<Value, String> {
     Ok(serde_json::json!({ "command": command, "args": args }))
 }
 
+/// `ton mcp info|ping --json`: tool count/version and a live stdio handshake.
+#[tauri::command]
+pub async fn mcp_info(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
+    run_ton(
+        &app,
+        "mcp",
+        &["info", "ping"],
+        args,
+        None,
+        Duration::from_secs(30),
+    )
+    .await
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+#[derive(Clone)]
+struct McpClientFile {
+    id: &'static str,
+    name: &'static str,
+    path: PathBuf,
+    kind: &'static str,
+}
+
+fn mcp_client_files() -> Vec<McpClientFile> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    let mut files = vec![
+        McpClientFile {
+            id: "claude-code",
+            name: "Claude Code",
+            path: home.join(".claude.json"),
+            kind: "json",
+        },
+        McpClientFile {
+            id: "cursor",
+            name: "Cursor",
+            path: home.join(".cursor").join("mcp.json"),
+            kind: "json",
+        },
+        McpClientFile {
+            id: "codex",
+            name: "Codex",
+            path: home.join(".codex").join("config.toml"),
+            kind: "toml",
+        },
+    ];
+    #[cfg(windows)]
+    let desktop = std::env::var_os("APPDATA")
+        .map(|path| PathBuf::from(path).join("Claude").join("claude_desktop_config.json"));
+    #[cfg(not(windows))]
+    let desktop = Some(
+        home.join(".config")
+            .join("Claude")
+            .join("claude_desktop_config.json"),
+    );
+    if let Some(path) = desktop {
+        files.push(McpClientFile {
+            id: "claude-desktop",
+            name: "Claude Desktop",
+            path,
+            kind: "json",
+        });
+    }
+    files
+}
+
+fn mcp_client_status(file: &McpClientFile) -> Value {
+    if !file.path.is_file() {
+        return json!({
+            "id": file.id,
+            "name": file.name,
+            "path": file.path.display().to_string(),
+            "present": false,
+            "configured": false,
+        });
+    }
+    let text = std::fs::read_to_string(&file.path).unwrap_or_default();
+    if file.kind == "toml" {
+        let configured = text.contains("[mcp_servers.ton]") || text.contains("[mcp_servers.\"ton\"]");
+        return json!({
+            "id": file.id,
+            "name": file.name,
+            "path": file.path.display().to_string(),
+            "present": true,
+            "configured": configured,
+        });
+    }
+    match serde_json::from_str::<Value>(&text) {
+        Ok(value) => {
+            let configured = value
+                .get("mcpServers")
+                .and_then(Value::as_object)
+                .map(|servers| servers.contains_key("ton"))
+                .unwrap_or(false);
+            json!({
+                "id": file.id,
+                "name": file.name,
+                "path": file.path.display().to_string(),
+                "present": true,
+                "configured": configured,
+            })
+        }
+        Err(error) => json!({
+            "id": file.id,
+            "name": file.name,
+            "path": file.path.display().to_string(),
+            "present": true,
+            "configured": false,
+            "error": error.to_string(),
+        }),
+    }
+}
+
+#[tauri::command]
+pub fn mcp_clients() -> Value {
+    json!({ "clients": mcp_client_files().iter().map(mcp_client_status).collect::<Vec<_>>() })
+}
+
 /// `ton collector status|pause|resume --json`.
 #[tauri::command]
 pub async fn collector(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
@@ -213,7 +337,20 @@ pub async fn notify_test(app: AppHandle) -> Result<Value, String> {
     match output.json {
         Some(json) => match json.get("error").and_then(Value::as_str) {
             Some(error) => Err(error.to_string()),
-            None => Ok(json),
+            None => {
+                if let Some(id) = json.get("id").and_then(Value::as_str) {
+                    let item = json!({
+                        "id": id,
+                        "title": "ton 测试提醒",
+                        "why": "看到这条说明气泡与收件箱链路正常。",
+                        "urgency": "P2",
+                        "source_label": "测试",
+                        "context": "通知",
+                    });
+                    crate::bubble::present(&app, vec![item]).await;
+                }
+                Ok(json)
+            }
         },
         None => Err(if output.stderr.is_empty() {
             format!("ton 退出码 {}", output.code)

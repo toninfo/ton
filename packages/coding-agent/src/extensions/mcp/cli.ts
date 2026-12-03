@@ -5,14 +5,17 @@
  * next turn.
  */
 
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
-import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
+import { APP_NAME, CONFIG_DIR_NAME, VERSION } from "../../config.ts";
 import { validateMcpServerConfig } from "../../core/mcp-servers.ts";
 import { ProjectTrustStore } from "../../core/trust-manager.ts";
 import { openBrowser } from "../../utils/open-browser.ts";
+import { DEFAULT_PROTOCOL_VERSION, MCP_PROTOCOL_VERSIONS } from "../mcp-server/server.ts";
+import { createMcpTools } from "../mcp-server/tools.ts";
 import {
 	addMcpServerConfig,
 	getMcpToolExposure,
@@ -37,6 +40,8 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} mcp list [--json]
   ${APP_NAME} mcp login <server> [--timeout <seconds>]
   ${APP_NAME} mcp logout <server>
+  ${APP_NAME} mcp info [--json]
+  ${APP_NAME} mcp ping [--json]
   ${APP_NAME} mcp serve
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
@@ -48,6 +53,8 @@ Commands:
   list                    Show state, tools, and errors (exits 1 on failure)
   login <server>          Sign in through the browser
   logout <server>         Delete the stored OAuth credentials
+  info                    List ton's MCP tools, version and protocols
+  ping                    Start 'mcp serve' and perform an initialize/tools handshake
   serve                   Serve ton tools over stdio (for MCP clients)
 
 Options for add and remove:
@@ -183,6 +190,102 @@ function parseOptions(
 	return { positional, values, lists };
 }
 
+function writeJson(log: (line: string) => void, value: unknown, json: boolean, human: () => string): void {
+	log(json ? JSON.stringify(value) : human());
+}
+
+async function pingServer(log: (line: string) => void, json: boolean): Promise<number> {
+	const script = process.argv[1];
+	if (!script) {
+		writeJson(log, { ok: false, error: "无法定位 ton CLI 入口" }, json, () => "无法定位 ton CLI 入口");
+		return 1;
+	}
+	const child = spawn(process.execPath, [script, "mcp", "serve"], {
+		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
+	});
+	let buffer = "";
+	let stderr = "";
+	let initialized: Record<string, unknown> | undefined;
+	let tools: Array<{ name?: string }> | undefined;
+	let settled = false;
+	const result = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+		const finish = (value: { ok: boolean; error?: string }) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(value);
+		};
+		const timer = setTimeout(() => finish({ ok: false, error: "MCP 握手超时" }), 10_000);
+		const consume = () => {
+			for (;;) {
+				const newline = buffer.indexOf("\n");
+				if (newline === -1) return;
+				const line = buffer.slice(0, newline).trim();
+				buffer = buffer.slice(newline + 1);
+				if (!line) continue;
+				try {
+					const message = JSON.parse(line) as {
+						id?: number;
+						result?: Record<string, unknown>;
+					};
+					if (message.id === 1 && message.result) initialized = message.result;
+					if (message.id === 2 && message.result) {
+						tools = Array.isArray(message.result.tools) ? (message.result.tools as Array<{ name?: string }>) : [];
+					}
+					if (initialized && tools) finish({ ok: true });
+				} catch {
+					// 忽略非 JSON 行
+				}
+			}
+		};
+		child.stdout?.on("data", (chunk) => {
+			buffer += chunk.toString("utf8");
+			consume();
+		});
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk.toString("utf8");
+		});
+		child.on("error", (error) => finish({ ok: false, error: error.message }));
+		child.on("exit", (code) => {
+			if (!settled) finish({ ok: false, error: stderr.trim() || `MCP server exited ${code ?? "?"}` });
+		});
+		child.stdin?.write(
+			`${JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: DEFAULT_PROTOCOL_VERSION,
+					capabilities: {},
+					clientInfo: { name: "ton-desktop", version: VERSION },
+				},
+			})}\n`,
+		);
+		child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
+	});
+	child.kill();
+	if (!result.ok) {
+		writeJson(log, result, json, () => `MCP 握手失败：${result.error ?? ""}`);
+		return 1;
+	}
+	const server = initialized?.serverInfo as { name?: string; version?: string } | undefined;
+	const names = (tools ?? []).map((tool) => tool.name ?? "").filter(Boolean);
+	writeJson(
+		log,
+		{
+			ok: true,
+			protocolVersion: initialized?.protocolVersion,
+			server: server ?? null,
+			toolCount: names.length,
+			tools: names,
+		},
+		json,
+		() => `MCP 握手成功：${server?.name ?? "ton"} ${server?.version ?? ""}，${names.length} 个工具`,
+	);
+	return 0;
+}
+
 /** Run `pi mcp <args>` and return the exit code. */
 export async function runMcpCommand(args: string[], options: McpCommandOptions): Promise<number> {
 	const log = options.log ?? ((line: string) => console.log(line));
@@ -193,6 +296,30 @@ export async function runMcpCommand(args: string[], options: McpCommandOptions):
 		return 0;
 	}
 
+	if (command === "info") {
+		const parsed = parseOptions(rest, { json: "flag" }, error);
+		if (!parsed) return 1;
+		if (parsed.positional.length > 0) {
+			error(`Usage: ${APP_NAME} mcp info [--json]`);
+			return 1;
+		}
+		const tools = createMcpTools().map((tool) => ({ name: tool.name, description: tool.description }));
+		writeJson(log, { version: VERSION, protocols: MCP_PROTOCOL_VERSIONS, tools }, parsed.values.has("json"), () =>
+			[`ton ${VERSION} · MCP ${MCP_PROTOCOL_VERSIONS.join(", ")}`, ...tools.map((tool) => `  ${tool.name}`)].join(
+				"\n",
+			),
+		);
+		return 0;
+	}
+	if (command === "ping") {
+		const parsed = parseOptions(rest, { json: "flag" }, error);
+		if (!parsed) return 1;
+		if (parsed.positional.length > 0) {
+			error(`Usage: ${APP_NAME} mcp ping [--json]`);
+			return 1;
+		}
+		return await pingServer(log, parsed.values.has("json"));
+	}
 	const projectConfig = join(options.cwd, CONFIG_DIR_NAME, "mcp.json");
 	if (command === "add" || command === "remove") {
 		return command === "add"
