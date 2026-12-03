@@ -125,7 +125,7 @@ async function judgeBatch(
 			{
 				role: "system",
 				content:
-					"你是消息判官。对每条消息判断是否需要我本人处理。只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。",
+					"你是消息判官。对每条消息判断是否需要我本人处理。商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。",
 			},
 			{ role: "user", content: JSON.stringify(payload) },
 		],
