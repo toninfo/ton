@@ -79,6 +79,8 @@ function safeName(title: string, fallback: string): string {
 	return s || fallback;
 }
 
+const IMAP_TIMEOUT_MS = 60_000;
+
 class ImapSession {
 	private socket: Socket | undefined;
 	private buffer = "";
@@ -86,11 +88,26 @@ class ImapSession {
 
 	async connect(host: string, port: number, useTls = true): Promise<void> {
 		this.socket = await new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				sock.destroy();
+				reject(new Error("IMAP 连接超时"));
+			}, 20_000);
 			const sock = useTls
-				? tlsConnect({ host, port, servername: host }, () => resolve(sock))
-				: netConnect({ host, port }, () => resolve(sock));
+				? tlsConnect({ host, port, servername: host }, () => {
+						clearTimeout(timer);
+						resolve(sock);
+					})
+				: netConnect({ host, port }, () => {
+						clearTimeout(timer);
+						resolve(sock);
+					});
 			sock.setEncoding("utf8");
-			sock.on("error", reject);
+			sock.setTimeout(IMAP_TIMEOUT_MS);
+			sock.on("timeout", () => sock.destroy(new Error("IMAP 连接空闲超时")));
+			sock.on("error", (error) => {
+				clearTimeout(timer);
+				reject(error);
+			});
 		});
 		await this.readUntil(/^\* OK/m);
 	}
@@ -106,28 +123,32 @@ class ImapSession {
 				reject(new Error("IMAP 未连接"));
 				return;
 			}
+			const finish = (fn: () => void) => {
+				clearTimeout(timer);
+				sock.off("data", onData);
+				sock.off("error", onError);
+				fn();
+			};
+			const timer = setTimeout(() => {
+				finish(() => reject(new Error("IMAP 读取超时")));
+			}, IMAP_TIMEOUT_MS);
 			const onData = (chunk: string) => {
 				this.buffer += chunk;
 				if (re.test(this.buffer)) {
-					sock.off("data", onData);
-					sock.off("error", onError);
 					const out = this.buffer;
 					this.buffer = "";
-					resolve(out);
+					finish(() => resolve(out));
 				}
 			};
 			const onError = (err: Error) => {
-				sock.off("data", onData);
-				reject(err);
+				finish(() => reject(err));
 			};
 			sock.on("data", onData);
 			sock.on("error", onError);
 			if (re.test(this.buffer)) {
-				sock.off("data", onData);
-				sock.off("error", onError);
 				const out = this.buffer;
 				this.buffer = "";
-				resolve(out);
+				finish(() => resolve(out));
 			}
 		});
 	}
