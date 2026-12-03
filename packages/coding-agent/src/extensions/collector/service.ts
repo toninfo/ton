@@ -3,7 +3,17 @@
  * 由 desktop supervisor 或 `ton collector run` 启动；桌面退出即停。
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { claimSources, nodeId, readLeases } from "../fleet/leases.ts";
 import { pullFleet } from "../fleet/sync.ts";
 import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
@@ -225,7 +235,76 @@ function parentAlive(pid: number): boolean {
 	}
 }
 
+function daemonLockPath(agentDir: string): string {
+	return join(getCollectorDir(agentDir), "daemon.lock");
+}
+
+/** 单飞锁：同一个节点只允许一个采集进程；父进程崩溃留下的锁由下一个进程清理。 */
+function acquireDaemonLock(agentDir: string): boolean {
+	mkdirSync(getCollectorDir(agentDir), { recursive: true });
+	const file = daemonLockPath(agentDir);
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			writeFileSync(file, `${process.pid}\n`, { flag: "wx" });
+			return true;
+		} catch {
+			let pid = 0;
+			try {
+				pid = Number(readFileSync(file, "utf8").trim());
+			} catch {
+				// 锁文件读不到，直接重试
+			}
+			if (pid > 0 && pid !== process.pid && parentAlive(pid)) return false;
+			try {
+				unlinkSync(file);
+			} catch {
+				return false;
+			}
+		}
+	}
+	return false;
+}
+
+function releaseDaemonLock(agentDir: string): void {
+	try {
+		const file = daemonLockPath(agentDir);
+		const pid = Number(readFileSync(file, "utf8").trim());
+		if (pid === process.pid) unlinkSync(file);
+	} catch {
+		// 已被清理
+	}
+}
+
 export async function runCollectorDaemon(agentDir: string, options: DaemonOptions = {}): Promise<CollectorStatus> {
+	if (!acquireDaemonLock(agentDir)) {
+		const status = readCollectorStatus(agentDir);
+		logLine(agentDir, "another collector is running; exit");
+		return (
+			status ?? {
+				pid: process.pid,
+				startedAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+				lastRunAt: null,
+				lastOk: null,
+				lastError: null,
+				lastNote: "another collector is running",
+				runs: 0,
+				config: loadCollectorConfig(agentDir),
+			}
+		);
+	}
+	const parentPid = Number(process.env.TON_PARENT_PID);
+	let parentTimer: NodeJS.Timeout | undefined;
+	if (Number.isFinite(parentPid) && parentPid > 0) {
+		// 长任务（OCR/同步）期间也要能发现父进程已退出，避免遗留孤儿进程。
+		parentTimer = setInterval(() => {
+			if (!parentAlive(parentPid)) {
+				logLine(agentDir, "parent exited; collector stops");
+				process.exit(0);
+			}
+		}, 5_000);
+		parentTimer.unref();
+	}
 	const config = loadCollectorConfig(agentDir);
 	const sleep = options.sleep ?? defaultSleep;
 	const signal = options.signal;
@@ -269,9 +348,11 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 		writeStatus(agentDir, status);
 		await sleep(config.intervalSeconds * 1000, signal);
 	}
+	if (parentTimer) clearInterval(parentTimer);
 	status.updatedAt = new Date().toISOString();
 	status.lastNote = "stopped";
 	writeStatus(agentDir, status);
+	releaseDaemonLock(agentDir);
 	logLine(agentDir, "daemon stop");
 	return status;
 }
