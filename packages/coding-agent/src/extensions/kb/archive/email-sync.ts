@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
@@ -311,21 +311,38 @@ async function syncEmailAccount(
 
 	const port = account.port && account.port > 0 ? account.port : 993;
 	const folders = account.folders?.length ? account.folders : ["INBOX"];
+	const stateDir = join(base.dir, ".state");
+	const uidMapPath = join(stateDir, "uid-map.json");
+	let uidMap: Record<string, string[]> = {};
+	try {
+		const raw = JSON.parse(readFileSync(uidMapPath, "utf8")) as unknown;
+		if (raw && typeof raw === "object" && !Array.isArray(raw)) uidMap = raw as Record<string, string[]>;
+	} catch {
+		uidMap = {};
+	}
 	const session = new ImapSession();
 	let written = 0;
 	let skipped = 0;
+	let mapChanged = false;
 	try {
 		await session.connect(host, port, account.tls !== false);
 		await session.login(user, password);
 		for (const folder of folders) {
 			await session.select(folder);
 			const uids = await session.searchAll();
+			const known = new Set(uidMap[folder] ?? []);
 			const folderDir = join(base.dir, safeName(folder, "INBOX"));
 			mkdirSync(folderDir, { recursive: true });
 			for (const uid of uids.slice(-500)) {
+				if (known.has(uid)) {
+					skipped += 1;
+					continue;
+				}
 				const raw = await session.fetchRaw(uid);
 				const doc = await messageToMarkdown(raw, { folder, uid });
 				const out = join(folderDir, `${doc.basename}.md`);
+				known.add(uid);
+				mapChanged = true;
 				if (existsSync(out)) {
 					skipped += 1;
 					continue;
@@ -333,6 +350,7 @@ async function syncEmailAccount(
 				writeFileSync(out, doc.markdown, "utf8");
 				written += 1;
 			}
+			uidMap[folder] = [...known].slice(-5000);
 		}
 	} catch (err) {
 		return {
@@ -343,6 +361,10 @@ async function syncEmailAccount(
 			note: `${label} 同步失败：${err instanceof Error ? err.message : String(err)}`,
 		};
 	} finally {
+		if (mapChanged) {
+			mkdirSync(stateDir, { recursive: true });
+			writeFileSync(uidMapPath, `${JSON.stringify(uidMap, null, 2)}\n`, "utf8");
+		}
 		await session.logout();
 	}
 
