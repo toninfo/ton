@@ -276,6 +276,7 @@ export async function runCollectorOnce(
 				} else {
 					const result = await runWechatOcr(agentDir, root, {
 						limit: config.ocrLimit > 0 ? config.ocrLimit : undefined,
+						budgetMs: 120_000,
 					});
 					if (result.failed > 0) ok = false;
 					notes.push(result.note);

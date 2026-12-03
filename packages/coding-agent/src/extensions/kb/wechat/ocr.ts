@@ -11,6 +11,8 @@ export { loadOcrConfig, type WechatOcrConfig } from "./ocr-config.ts";
 
 export interface OcrRunOptions {
 	limit?: number;
+	/** 本轮总时间预算；到点就停，避免单轮被慢端点拖死 */
+	budgetMs?: number;
 	/** 测试注入；默认全局 fetch */
 	fetchImpl?: typeof fetch;
 }
@@ -207,8 +209,14 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 	let failed = 0;
 	let skipped = 0;
 	let dead = 0;
+	let budgetHit = false;
+	const deadline = options.budgetMs && options.budgetMs > 0 ? Date.now() + options.budgetMs : Infinity;
 	for (const candidate of candidates) {
 		if (processed >= limit) break;
+		if (Date.now() >= deadline) {
+			budgetHit = true;
+			break;
+		}
 		const previous = failures[candidate.path];
 		if (previous && previous.attempts >= 3) {
 			dead += 1;
@@ -258,6 +266,6 @@ export async function runWechatOcr(agentDir: string, root: string, options: OcrR
 		skipped,
 		failed,
 		pending,
-		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}${deadNote}${pending > 0 ? `，待处理 ${pending}` : ""}`,
+		note: `OCR 完成：写入 ${processed}，跳过 ${skipped}，失败 ${failed}${deadNote}${pending > 0 ? `，待处理 ${pending}` : ""}${budgetHit ? "（本轮时间预算已到）" : ""}`,
 	};
 }
