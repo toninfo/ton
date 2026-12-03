@@ -1959,14 +1959,14 @@ async function renderCollector() {
 					el("span.collector-id", { text: item.id }),
 					el("span.collector-note", { text: item.note }),
 					item.kind === "source"
-						? el("button.small", {
-								type: "button",
-								text: paused.has(item.id) ? "恢复" : "暂停",
-								onclick: async () => {
+						? iconButton(
+								paused.has(item.id) ? "play" : "power",
+								paused.has(item.id) ? "恢复" : "暂停",
+								async () => {
 									await invoke("collector", { args: [paused.has(item.id) ? "resume" : "pause", item.id] });
 									await show("collector");
 								},
-							})
+							)
 						: el("span"),
 				),
 			)
