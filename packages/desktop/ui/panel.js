@@ -1703,7 +1703,7 @@ async function renderSettings() {
 	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
 	assistantTick.value = String(settings.tickMinutes ?? 15);
 	const assistantCard = el(
-		"section.card",
+		"section.card.card-wide",
 		{},
 		cardHead("pulse", "主动助理"),
 		el("div.card-hint", {
@@ -1751,7 +1751,7 @@ async function renderSettings() {
 	);
 	awayUrgency.value = away.minUrgency ?? "P1";
 	const awayCard = el(
-		"section.card",
+		"section.card.card-wide",
 		{},
 		cardHead("moon", "离机通知"),
 		el("div.card-hint", {
@@ -1905,7 +1905,18 @@ async function renderSettings() {
 					{},
 					el("summary", { text: `工具清单（${mcpTools.length}）` }),
 					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
-					el("pre", { text: mcpTools.map((tool) => tool.name).join("\n") }),
+					el(
+						"div.mcp-tools",
+						{},
+						...mcpTools.map((tool) =>
+							el(
+								"div.mcp-tool",
+								{},
+								el("code", { text: tool.name }),
+								el("span", { text: tool.description }),
+							),
+						),
+					),
 				)
 			: null,
 	);
@@ -2008,19 +2019,28 @@ async function renderCollector() {
 		el("label.switch-row.collector-filter", {}, onlyErrors, el("span", { text: "只看异常" })),
 		rowsWrap,
 	);
-	let logsText = "";
-	try {
-		const logs = await invoke("daemon_logs", { lines: 100 });
-		logsText = (logs.lines ?? []).join("\n");
-	} catch (error) {
-		logsText = errorText(error);
-	}
-	const logsCard = el(
-		"div.card",
+	const logsPre = el("pre", { text: "展开后加载…" });
+	const logsDetails = el(
+		"details.card-more",
 		{},
-		el("div.card-title", { text: "采集日志（最近 100 行）" }),
-		el("pre", { text: logsText || "（暂无日志）" }),
+		el("summary", { text: "查看最近 100 行" }),
+		logsPre,
 	);
+	let logsLoaded = false;
+	logsDetails.addEventListener("toggle", () => {
+		if (!logsDetails.open || logsLoaded) return;
+		logsLoaded = true;
+		logsPre.textContent = "加载中…";
+		invoke("daemon_logs", { lines: 100 })
+			.then((logs) => {
+				logsPre.textContent = (logs.lines ?? []).join("\n") || "（暂无日志）";
+			})
+			.catch((error) => {
+				logsLoaded = false;
+				logsPre.textContent = `读取失败：${errorText(error)}`;
+			});
+	});
+	const logsCard = el("div.card", {}, el("div.card-title", { text: "采集日志" }), logsDetails);
 	let mirrorCard;
 	try {
 		const mirror = await invoke("mirror_status");
@@ -2235,6 +2255,7 @@ async function refreshActivityStatus() {
 async function show(tab) {
 	const seq = ++renderSeq;
 	const next = Object.hasOwn(TABS, tab) ? tab : "inbox";
+	const switching = next !== current;
 	if (next !== "runs") runsShowEmpty = false;
 	current = next;
 	resetSelection();
@@ -2255,6 +2276,11 @@ async function show(tab) {
 			if (current !== "schedule" || scheduleDirty) return;
 			void show("schedule");
 		}, 15000);
+	}
+	if (switching) {
+		content.replaceChildren(
+			el("div.loading", {}, el("span.spinner"), el("span", { text: "加载中…" })),
+		);
 	}
 	try {
 		const nodes = await TABS[current].render();
