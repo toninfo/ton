@@ -109,11 +109,16 @@ function chunkOptionsFor(root: KbRoot): typeof KNOWLEDGE_CHUNK {
 }
 
 /** 文档里是否有块还没向量；LanceDB 按 chunk_id 对比，sqlite 直接查 chunks_vec。 */
-async function needsVectors(path: string, store: KbFtsStore, lance?: KbLanceStore): Promise<boolean> {
+async function needsVectors(
+	path: string,
+	store: KbFtsStore,
+	lance: KbLanceStore | undefined,
+	haveAll?: Set<string>,
+): Promise<boolean> {
 	const chunks = store.listChunks(path);
 	if (chunks.length === 0) return false;
 	if (lance) {
-		const have = await lance.chunkIds(path);
+		const have = haveAll ?? (await lance.chunkIds(path));
 		return chunks.some((chunk) => !have.has(chunk.chunkId));
 	}
 	return store.hasMissingChunkVectors(path);
@@ -128,6 +133,7 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 	let upserted = 0;
 	let skipped = 0;
 	const needEmbed: string[] = [];
+	const existingVectors = options.embedder && options.lance ? await options.lance.allChunkIds() : undefined;
 
 	for (const abs of files) {
 		seen.add(abs);
@@ -141,7 +147,7 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 		// 升级到块级索引后旧库没有 chunks：即便 mtime 未变也要重读一次补块。
 		if (meta && meta.mtimeMs === st.mtimeMs && meta.rootId === root.id && store.listChunks(abs).length > 0) {
 			skipped++;
-			if (options.embedder && (await needsVectors(abs, store, options.lance))) needEmbed.push(abs);
+			if (options.embedder && (await needsVectors(abs, store, options.lance, existingVectors))) needEmbed.push(abs);
 			continue;
 		}
 
@@ -166,7 +172,7 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 				chunks,
 			);
 			skipped++;
-			if (options.embedder && (await needsVectors(abs, store, options.lance))) needEmbed.push(abs);
+			if (options.embedder && (await needsVectors(abs, store, options.lance, existingVectors))) needEmbed.push(abs);
 			continue;
 		}
 
@@ -196,7 +202,14 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 
 	let embedded = 0;
 	if (options.embedder && needEmbed.length > 0) {
-		embedded = await embedPaths(store, needEmbed, options.embedder, options.lance, options.embedBatchSize ?? 16);
+		embedded = await embedPaths(
+			store,
+			needEmbed,
+			options.embedder,
+			options.lance,
+			options.embedBatchSize ?? 64,
+			existingVectors,
+		);
 	}
 
 	return {
@@ -235,14 +248,16 @@ async function embedPaths(
 	embedder: Embedder,
 	lance: KbLanceStore | undefined,
 	batchSize: number,
+	existingVectors?: Set<string>,
 ): Promise<number> {
 	const payloads: ChunkPayload[] = [];
 	for (const path of paths) {
 		const chunks = store.listChunks(path);
 		if (chunks.length === 0) continue;
-		const have = lance ? await lance.chunkIds(path) : undefined;
+		const have = lance ? (existingVectors ?? (await lance.chunkIds(path))) : undefined;
 		for (const chunk of chunks) {
 			if (have?.has(chunk.chunkId)) continue;
+			have?.add(chunk.chunkId);
 			payloads.push({
 				chunkId: chunk.chunkId,
 				path: chunk.path,
