@@ -1150,7 +1150,9 @@ function elapsedSince(ts) {
 	return `已运行 ${hours} 小时 ${minutes % 60} 分`;
 }
 
-async function loadInfraHealthRows() {
+let infraHealthCache = { at: 0, rows: null };
+async function loadInfraHealthRows(force = false) {
+	if (!force && infraHealthCache.rows && Date.now() - infraHealthCache.at < 60_000) return infraHealthCache.rows;
 	const [runtimeInfo, memoryStatus, collectorStatus, fleetDoctor, fleetStatus, mirrorStatus] = await Promise.all([
 		invoke("runtime_info").catch(() => null),
 		invoke("memory_status").catch(() => null),
@@ -1218,6 +1220,7 @@ async function loadInfraHealthRows() {
 	else for (const item of fleetDoctor.credentials ?? []) {
 		addHealth(item.label, !item.ok ? "bad" : item.warn ? "warn" : "ok", item.detail);
 	}
+	infraHealthCache = { at: Date.now(), rows };
 	return rows;
 }
 
