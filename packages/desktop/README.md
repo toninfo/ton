@@ -23,3 +23,18 @@ npm run build
 cd packages/desktop
 npm run check
 ```
+
+## Windows 部署
+
+Windows 节点用便携目录运行，不要求管理员安装：
+
+1. 在构建机执行 `ton-rebuild`，得到 `packages/coding-agent/dist/bundle`。
+2. 把 `bundle/`、Node 运行时（`node.exe` 及同目录 DLL）、`wechat-helper.exe` 放到同一个便携目录。
+3. 在同一目录放 `ton-desktop.exe`（在 Windows 上用 `cargo build --release` 构建）。
+4. 启动脚本设置 `TON_BIN=<便携目录>/app/dist/bundle/cli.js`，并把 Node 目录加入 `PATH`，然后运行
+   `ton-desktop.exe --hidden`；把该脚本的快捷方式放进 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 即开机自启。
+5. 归档同步用 cwRsync 时，`mirror/config.json` 的 `sync.rsync` 指向 `rsync.exe`；程序会优先使用同目录的
+   Cygwin `ssh.exe`，无需把 cwRsync 加进全局 `PATH`。
+
+两台机器是对等节点：先 `ton fleet status` 看租约，来源归属可在桌面「采集器 → 节点与同步」里释放/接管；
+只有主动同步的一端（漫游节点）需要在 `mirror/config.json` 里设置 `sync.initiator: true`。
