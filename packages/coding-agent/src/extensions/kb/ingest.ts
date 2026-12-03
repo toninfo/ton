@@ -273,26 +273,35 @@ async function embedPaths(
 		if (!lance || lanceRows.length === 0) return;
 		await lance.addChunks(lanceRows.splice(0, lanceRows.length));
 	};
-	for (let i = 0; i < payloads.length; i += batchSize) {
-		const batch = payloads.slice(i, i + batchSize);
-		const vectors = await embedder.embed(batch.map((row) => row.text));
-		for (let j = 0; j < batch.length; j++) {
-			const vec = vectors[j];
-			const row = batch[j]!;
-			if (!vec) continue;
-			if (lance) {
-				lanceRows.push({
-					chunk_id: row.chunkId,
-					path: row.path,
-					root_id: row.rootId,
-					title: row.title,
-					vector: vec,
-				});
-				if (lanceRows.length >= 1024) await flushLance();
-			} else {
-				store.upsertChunkVector(row.chunkId, vec);
+	// 本地 embedding 服务能同时处理 3 个批次；并发请求后顺序写库，避免 LanceDB 并发写。
+	const wave = batchSize * 3;
+	for (let i = 0; i < payloads.length; i += wave) {
+		const batches: ChunkPayload[][] = [];
+		for (let start = i; start < Math.min(i + wave, payloads.length); start += batchSize) {
+			batches.push(payloads.slice(start, start + batchSize));
+		}
+		const vectorGroups = await Promise.all(batches.map((batch) => embedder.embed(batch.map((row) => row.text))));
+		for (let bi = 0; bi < batches.length; bi++) {
+			const batch = batches[bi]!;
+			const vectors = vectorGroups[bi]!;
+			for (let j = 0; j < batch.length; j++) {
+				const vec = vectors[j];
+				const row = batch[j]!;
+				if (!vec) continue;
+				if (lance) {
+					lanceRows.push({
+						chunk_id: row.chunkId,
+						path: row.path,
+						root_id: row.rootId,
+						title: row.title,
+						vector: vec,
+					});
+					if (lanceRows.length >= 1024) await flushLance();
+				} else {
+					store.upsertChunkVector(row.chunkId, vec);
+				}
+				done++;
 			}
-			done++;
 		}
 	}
 	await flushLance();
