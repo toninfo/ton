@@ -134,28 +134,6 @@ export async function runCollectorOnce(
 			notes.push(`sync error: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	if (config.ocr && ownsWechat) {
-		try {
-			if (deps.ocr) {
-				const result = await deps.ocr();
-				if (result.failed > 0) ok = false;
-				notes.push(result.note);
-			} else {
-				const root = resolveWechatArchiveRoot(agentDir);
-				if (!root) notes.push("ocr skipped: no wechat archive root");
-				else {
-					const result = await runWechatOcr(agentDir, root, {
-						limit: config.ocrLimit > 0 ? config.ocrLimit : undefined,
-					});
-					if (result.failed > 0) ok = false;
-					notes.push(result.note);
-				}
-			}
-		} catch (error) {
-			ok = false;
-			notes.push(`ocr error: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	}
 	if (config.judge && ownsWechat) {
 		try {
 			const result = await runWechatJudge(agentDir, { limit: config.ocrLimit > 0 ? config.ocrLimit : undefined });
@@ -188,6 +166,29 @@ export async function runCollectorOnce(
 		} catch (error) {
 			ok = false;
 			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	// OCR 放最后：图片识别可能跑很久，不能拖慢归档同步和判官。
+	if (config.ocr && ownsWechat) {
+		try {
+			if (deps.ocr) {
+				const result = await deps.ocr();
+				if (result.failed > 0) ok = false;
+				notes.push(result.note);
+			} else {
+				const root = resolveWechatArchiveRoot(agentDir);
+				if (!root) notes.push("ocr skipped: no wechat archive root");
+				else {
+					const result = await runWechatOcr(agentDir, root, {
+						limit: config.ocrLimit > 0 ? config.ocrLimit : undefined,
+					});
+					if (result.failed > 0) ok = false;
+					notes.push(result.note);
+				}
+			}
+		} catch (error) {
+			ok = false;
+			notes.push(`ocr error: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 	return { ok, note: notes.join(" | ") };
