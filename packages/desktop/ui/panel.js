@@ -1750,7 +1750,8 @@ async function renderCollector() {
 		const last = mirror.last;
 		const rows = [
 			`本节点：${node}`,
-			`对端：${config.peer?.host || "未配置"}`,
+			`对端：${config.peer?.host || "未配置"}${mirror.current?.note ? `（${mirror.current.note}）` : ""}`,
+			`同步发起：${config.sync?.initiator ? "本机" : "对端"}`,
 			`tick 租约：${tick?.node ? `${tick.node}（epoch ${tick.epoch}）` : "无"}`,
 			`来源归属：${owners.length ? owners.join("，") : "无"}`,
 			last ? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）` : "上次同步：从未",
