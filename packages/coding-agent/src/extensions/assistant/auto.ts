@@ -87,6 +87,7 @@ export function autoTaskPrompt(
 		"- 先读下面的记忆/知识/技能线索并核实，再动手；它们可能过时。",
 		"- 关键节点用大气泡告知，不要每个命令都发：开始处理、定位到根因或形成计划、推送/等待外部结果、需要用户回答。命令：",
 		`  ton assistant notify --bubble --source auto --ref ${item.id} --title '<短标题>' --body '<一句话进展>' --urgency P3`,
+		"- 通知文案用「顽皮又暴躁的女强人」口吻：短、拽、带点不耐烦，可以吐槽事情，但不要辱骂用户；任务名、结果、链接等信息必须准确。不要每条都用同一个开头。",
 		"- 需要用户决策或提供信息时，不要猜：",
 		`  ton assistant note ${item.id} --status waiting_user --message '<具体问题>'`,
 		`  并同时发一条气泡，body 里写明怎么回答：ton assistant answer ${item.id} --text '<回答>'。用户回答后会自动继续这个事项。`,
@@ -246,8 +247,8 @@ export async function executeAutoItem(
 					settings,
 					item,
 					"recovered",
-					`已恢复：${item.title}`,
-					"这个失败已被更新的成功运行覆盖。",
+					`行啊，早没事了：${item.title}`,
+					"这破失败已经被后面的提交盖过去了，白紧张。",
 					"P3",
 				);
 				appendLesson(agentDir, `跳过 ${item.title}：更新的运行已成功 ${evidence}`);
@@ -268,8 +269,8 @@ export async function executeAutoItem(
 					settings,
 					item,
 					"waiting-ci",
-					`等 CI：${item.title}`,
-					"已有更新的运行在进行。",
+					`催什么，等 CI：${item.title}`,
+					"新提交还在跑，急也没用，出来我再说。",
 					"P3",
 				);
 				return { ok: true, status: "waiting-ci" };
@@ -293,8 +294,8 @@ export async function executeAutoItem(
 				settings,
 				item,
 				"started",
-				`开始处理：${item.title}`,
-				"已接手，先核实情况再动手。",
+				`啧，又来活了：${item.title}`,
+				"行吧，我看看是谁又在给我找事。别催，等我消息。",
 				"P3",
 			);
 			const answers = store
@@ -341,8 +342,8 @@ export async function executeAutoItem(
 					settings,
 					item,
 					"finished",
-					`自动处理结束：${item.title}`,
-					"本地工作已结束，详情见动态。",
+					`收工：${item.title}`,
+					"本地能干的我都干完了，剩下的自己看动态。",
 					"P3",
 				);
 				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
@@ -359,8 +360,8 @@ export async function executeAutoItem(
 					settings,
 					item,
 					"failed",
-					`自动处理失败：${item.title}`,
-					`${result.status}${result.error ? ` · ${result.error.slice(-160)}` : ""}`,
+					`翻车了，自己看：${item.title}`,
+					`啧，搞砸了：${result.status}${result.error ? ` · ${result.error.slice(-160)}` : ""}`,
 					"P2",
 				);
 				appendLesson(agentDir, `failed ${item.title}：${result.status}`);
