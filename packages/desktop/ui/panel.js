@@ -1674,8 +1674,63 @@ function kbSourceConfig(c, cfg, meta) {
 			el("option", { value: "exact" }, "完全匹配"),
 		);
 		mode.value = current.blacklistNameMode === "exact" ? "exact" : "contains";
+		const lookup = el("input", { type: "search", placeholder: "输入名称关键词，例如：特斯拉" });
+		const lookupResults = el("div.kb-contact-results");
+		const searchButton = el("button.small", { text: "搜索" });
+		const addContact = (hit) => {
+			const lines = ids.value
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean);
+			if (lines.includes(hit.id)) {
+				toast(`已在黑名单：${hit.name}`);
+				return;
+			}
+			lines.push(hit.id);
+			ids.value = lines.join("\n");
+			ids.dispatchEvent(new Event("focusout", { bubbles: true }));
+			toast(`已加入黑名单：${hit.name}`);
+		};
+		const search = async () => {
+			const q = lookup.value.trim();
+			if (!q) return;
+			searchButton.disabled = true;
+			lookupResults.replaceChildren();
+			try {
+				const result = await invoke("knowledge", { args: ["wechat-contacts", q] });
+				const contacts = Array.isArray(result.contacts) ? result.contacts : [];
+				if (contacts.length === 0) {
+					lookupResults.append(el("div.card-hint", { text: "没有匹配的联系人或群。" }));
+					return;
+				}
+				for (const hit of contacts) {
+					lookupResults.append(
+						el(
+							"div.kb-contact-hit",
+							{},
+							el("span.kb-contact-name", { text: hit.name }),
+							el("span.kb-contact-id", { text: hit.id }),
+							el("button.small", { text: "加入", onclick: () => addContact(hit) }),
+						),
+					);
+				}
+			} catch (error) {
+				lookupResults.append(el("div.card-hint", { text: `搜索失败：${errorText(error)}` }));
+			} finally {
+				searchButton.disabled = false;
+			}
+		};
+		searchButton.addEventListener("click", () => void search());
+		lookup.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				void search();
+			}
+		});
 		body.append(
 			el("p.kb-note", { text: "命中黑名单的会话不采集、不做 OCR/媒体。电脑登录微信后点同步即可。" }),
+			field("按名称搜索", "搜索联系人或群，点「加入」写入精确 ID", el("div.kb-contact-search", {}, lookup, searchButton)),
+			lookupResults,
 			field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
 			field("黑名单 ID", "每行一个 wxid / roomid；改名也生效", ids),
 			field("名称匹配方式", null, mode),

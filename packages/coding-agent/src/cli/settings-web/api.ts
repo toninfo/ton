@@ -36,6 +36,7 @@ import { describeLiveDb } from "../../extensions/kb/archive/wechat-sync.ts";
 import { defaultKbPath, ensureDefaultKbBootstrap } from "../../extensions/kb/bootstrap.ts";
 import { createKbService } from "../../extensions/kb/service.ts";
 import type { KbEmbeddingConfig } from "../../extensions/kb/types.ts";
+import { searchWechatContacts } from "../../extensions/kb/wechat/contacts.ts";
 import { getAvailableThemes } from "../../modes/interactive/theme/theme.ts";
 import { browseDirectory, displayPath } from "./fs-browse.ts";
 import { applyWebSettingsPatch, buildWebSettingsView } from "./settings-patch.ts";
@@ -241,6 +242,11 @@ export async function handleSettingsApi(
 		} catch (err) {
 			return fail(err instanceof Error ? err.message : String(err));
 		}
+	}
+
+	if (method === "GET" && pathname === "/api/archive/wechat/contacts") {
+		const q = query.get("q") ?? "";
+		return ok({ contacts: searchWechatContacts(ctx.agentDir, q) });
 	}
 
 	if (method === "GET" && pathname === "/api/kb") {

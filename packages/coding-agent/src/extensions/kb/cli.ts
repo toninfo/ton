@@ -283,7 +283,8 @@ async function runDesktopAdmin(
 
 	const ctx = await createSettingsWebContext(options.cwd, options.agentDir);
 	const call = async (method: string, path: string, body?: unknown): Promise<Record<string, unknown> | undefined> => {
-		const result = await handleSettingsApi(ctx, method, path, body, new URLSearchParams());
+		const url = new URL(path, "http://localhost");
+		const result = await handleSettingsApi(ctx, method, url.pathname, body, url.searchParams);
 		const payload = result.body;
 		if (result.status >= 400) {
 			const message =
@@ -300,6 +301,13 @@ async function runDesktopAdmin(
 		switch (action) {
 			case "state": {
 				const body = await call("GET", "/api/kb");
+				if (!body) return 1;
+				emit(body);
+				return 0;
+			}
+			case "wechat-contacts": {
+				const q = rest.join(" ").trim();
+				const body = await call("GET", `/api/archive/wechat/contacts?q=${encodeURIComponent(q)}`);
 				if (!body) return 1;
 				emit(body);
 				return 0;
