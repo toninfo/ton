@@ -26,6 +26,7 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `zentao.taskDueHours` | `48` |
 | `zentao.bugNewHours` | `24` |
 | `knowledge.collectorSyncMinutes` | `15` |
+| `repoRoots` | `[]` |
 | `terminal` | `""` |
 | `codingAgent` | `"claude"` |
 | `autoHandle` | `true` |

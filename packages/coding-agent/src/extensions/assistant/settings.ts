@@ -27,6 +27,7 @@ export function defaultSettings(): AssistantSettings {
 		maxTriageMs: 45_000,
 		zentao: { taskDueHours: 48, bugNewHours: 24 },
 		knowledge: { collectorSyncMinutes: 15 },
+		repoRoots: [],
 		terminal: "",
 		codingAgent: "claude",
 		autoHandle: true,

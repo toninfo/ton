@@ -8,6 +8,7 @@ import type { AssistantSettings, Candidate, SourceSnapshot } from "../types.ts";
 import type { Discovery } from "./discover.ts";
 import { probeSources } from "./discover.ts";
 import { probeKb } from "./kb.ts";
+import { probeMail } from "./mail.ts";
 import { probeMemory } from "./memory.ts";
 import { probeWechat } from "./wechat.ts";
 
@@ -23,13 +24,14 @@ export async function runSources(
 	agentDir: string,
 	now: Date,
 ): Promise<SourceSnapshot[]> {
-	const [snapshots, kb, memory, wechat] = await Promise.all([
+	const [snapshots, kb, memory, wechat, mail] = await Promise.all([
 		probeSources(caller, discovery, settings, now, settings.maxProbeMs),
 		Promise.resolve(probeKb(agentDir, now)),
 		probeMemory(agentDir, now),
 		Promise.resolve(probeWechat(agentDir, now)),
+		Promise.resolve(probeMail(agentDir, now, settings)),
 	]);
-	return [...snapshots, kb, memory, wechat];
+	return [...snapshots, kb, memory, wechat, mail];
 }
 
 function sortKey(candidate: { urgencyHint: string }): string {

@@ -127,15 +127,15 @@ main() {
   mkdir -p "$INSTALL_DIR"
   tar -xzf "${TMP}/${ARCHIVE}" -C "$TMP"
 
-  # 归档根目录：ton/ 或兼容旧 pi/
+  # 归档根目录：ton/、pi/，或 package-linux.sh 的 ton-linux-x64/
   EXTRACT_ROOT=""
-  if [ -d "${TMP}/ton" ]; then
-    EXTRACT_ROOT="${TMP}/ton"
-  elif [ -d "${TMP}/pi" ]; then
-    EXTRACT_ROOT="${TMP}/pi"
-  else
-    die "归档布局异常：缺少 ton/ 或 pi/ 目录"
-  fi
+  for candidate in ton pi ton-linux-x64 "ton-linux-$(detect_arch)"; do
+    if [ -d "${TMP}/${candidate}" ]; then
+      EXTRACT_ROOT="${TMP}/${candidate}"
+      break
+    fi
+  done
+  [ -n "${EXTRACT_ROOT}" ] || die "归档布局异常：缺少 ton/、pi/ 或 ton-linux-* 目录"
   cp -a "${EXTRACT_ROOT}/." "$INSTALL_DIR/"
 
   # 可执行文件：优先 ton，兼容 pi
@@ -151,6 +151,10 @@ main() {
   mkdir -p "$BIN_DIR"
   ln -sfn "$EXE" "${BIN_DIR}/ton"
   ln -sfn "$EXE" "${BIN_DIR}/pi"
+  if [ -x "${INSTALL_DIR}/ton-desktop" ]; then
+    ln -sfn "${INSTALL_DIR}/ton-desktop" "${BIN_DIR}/ton-desktop"
+    info "桌面: ${BIN_DIR}/ton-desktop"
+  fi
 
   info "已安装 ton ${TAG}"
   info "  程序目录: ${INSTALL_DIR}"

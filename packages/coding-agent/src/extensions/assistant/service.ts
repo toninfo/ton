@@ -258,13 +258,15 @@ export class AssistantService {
 			if (kind === "agent") {
 				const failed = done.filter(failedAutoHandle).length;
 				const succeeded = done.length - failed;
-				// Retry a failed dispatch at most twice; a successful dispatch is final.
-				if (succeeded > 0 || failed >= 2) continue;
+				// Retry a failed dispatch at most twice; CI repair gets one extra retry.
+				const maxFailed = payload.origin === "github-actions" ? 3 : 2;
+				if (succeeded > 0 || failed >= maxFailed) continue;
 			}
 			if (kind === "draft" && done.some((event) => autoDraftObserved(event) === observed)) continue;
 			// Contract items triage marked `agent`: let a detached ton prompt do or prepare the local
 			// work. Zentao keeps its specialised terminal dispatch below.
-			if (kind === "agent" && item.auto_kind === "agent" && payload.origin !== "zentao") {
+			const genericAgent = item.auto_kind === "agent" || payload.origin === "github-actions";
+			if (kind === "agent" && genericAgent && payload.origin !== "zentao") {
 				try {
 					this.spawnAuto(item.id);
 					this.store.event({
@@ -372,7 +374,7 @@ export class AssistantService {
 		if (item.auto_kind === "agent" || item.auto_kind === "draft") return item.auto_kind;
 		const payload = parsePayload(item);
 		// Zentao (including R&D stories) is delegated to the coding agent; it decides what it can do.
-		if (payload.origin === "zentao") return "agent";
+		if (payload.origin === "zentao" || payload.origin === "github-actions") return "agent";
 		const doc = isRecord(payload.doc) ? payload.doc : undefined;
 		const mailWorthAnswering =
 			doc !== undefined && doc.automated !== true && (item.urgency === "P0" || item.urgency === "P1");

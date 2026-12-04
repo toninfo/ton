@@ -76,7 +76,7 @@ export interface ScopeEntry {
 	reason?: string;
 }
 
-export type SourceKind = "contract" | "zentao" | "kb" | "memory" | "wechat" | "system";
+export type SourceKind = "contract" | "zentao" | "kb" | "memory" | "wechat" | "mail" | "system";
 
 /** Write-back for user-initiated closures (contract §14); absent when the server does not offer it. */
 export interface ResolveWriter {
@@ -221,6 +221,8 @@ export interface AssistantSettings {
 		/** Run enabled kb collectors in the background at most this often; 0 disables. */
 		collectorSyncMinutes: number;
 	};
+	/** Local checkout roots used to match GitHub Actions failures to a repo. */
+	repoRoots: string[];
 	/** Terminal for "马上做" on zentao items; empty = $TERMINAL, then xfce4-terminal. */
 	terminal: string;
 	/**
