@@ -240,7 +240,9 @@ export class KbService {
 	async pruneArchiveOrphans(): Promise<{ roots: string[]; docs: number }> {
 		return this.withStoresAsync(async (store, roots, lance) => {
 			const keep = new Set(roots.map((root) => root.id));
-			const orphans = store.listRootIds().filter((id) => id.startsWith("archive-") && !keep.has(id));
+			const orphans = store
+				.listRootIds()
+				.filter((id) => !keep.has(id) && (id.startsWith("archive-") || id === "spc-wechat"));
 			let docs = 0;
 			for (const rootId of orphans) {
 				docs += store.removeRoot(rootId);
