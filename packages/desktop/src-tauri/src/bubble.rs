@@ -157,10 +157,16 @@ pub fn snapshot(shared: &Shared) -> Value {
 }
 
 fn current_screen(app: &AppHandle, dpr: f64) -> Option<(Screen, String, (f64, f64))> {
+    // Bubbles belong to the user's main workspace: with an extended desktop they must not pop up
+    // on a secondary monitor just because the cursor is there.
     let cursor = app.cursor_position().ok();
-    let monitor = cursor
-        .and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten())
+    let monitor = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| {
+            cursor.and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten())
+        })
         .or_else(|| {
             app.available_monitors()
                 .ok()
@@ -180,8 +186,15 @@ fn current_screen(app: &AppHandle, dpr: f64) -> Option<(Screen, String, (f64, f6
         .name()
         .cloned()
         .unwrap_or_else(|| format!("{}x{}", area.position.x, area.position.y));
+    // Only avoid the cursor when it is actually on the chosen (primary) screen; a cursor on
+    // another monitor must not influence placement here.
+    let left = area.position.x as f64;
+    let top = area.position.y as f64;
+    let right = left + area.size.width as f64;
+    let bottom = top + area.size.height as f64;
     let cursor = cursor
-        .map(|point| (point.x as f64 / dpr, point.y as f64 / dpr))
+        .filter(|point| point.x >= left && point.x < right && point.y >= top && point.y < bottom)
+        .map(|point| (point.x / dpr, point.y / dpr))
         .unwrap_or((-10_000.0, -10_000.0));
     Some((screen, name, cursor))
 }
