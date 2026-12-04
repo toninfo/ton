@@ -400,14 +400,16 @@ export class AssistantStore {
 
 	/**
 	 * Per (server, stream) feedback counts inside the window: `notified` bubbles and `negative`
-	 * user corrections (mute, delete, not-mine). Used to downrank noisy sources automatically.
+	 * user corrections (mute, not-mine, or deleting an item that was still actionable). Deleting
+	 * already-ignored history is cleanup, not feedback, and must not downrank the source.
 	 */
 	streamSignals(since: Date): { server: string; stream: string; notified: number; negative: number }[] {
 		return this.db
 			.prepare(
 				`SELECT items.server AS server, items.stream AS stream,
 				        SUM(CASE WHEN events.action = 'notified' THEN 1 ELSE 0 END) AS notified,
-				        SUM(CASE WHEN events.action = 'delete'
+				        SUM(CASE WHEN (events.action = 'delete'
+				                    AND json_extract(events.detail, '$.from') IN ('reported', 'working', 'later', 'muted'))
 				                   OR (events.action = 'ack' AND (
 				                        json_extract(events.detail, '$.to') = 'muted'
 				                     OR json_extract(events.detail, '$.reason') = 'not_mine'))

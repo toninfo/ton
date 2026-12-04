@@ -1274,6 +1274,24 @@ describe("cli", () => {
 		expect(itemAt(harness.store, "demo", "chat", "fresh").state).toBe("ignored");
 	});
 
+	it("does not downrank a stream when ignored history is cleaned up", async () => {
+		const harness = tickHarness();
+		for (let index = 0; index < 4; index++) {
+			const item = harness.store.insertItem(cand(`noise${index}`), NOW);
+			harness.store.event({
+				now: NOW,
+				actor: "system",
+				action: "notified",
+				itemId: item.id,
+				detail: { batch: "b" },
+			});
+			harness.store.setState(item.id, { to: "ignored", now: NOW, actor: "model", reason: "triage" });
+			harness.store.deleteItem(item.id, NOW, "user");
+		}
+		await harness.tick({ snapshots: [snap("demo", [cand("fresh")])] });
+		expect(itemAt(harness.store, "demo", "chat", "fresh").state).toBe("reported");
+	});
+
 	it("lets P0 through a downranked stream and recovers after the window", async () => {
 		const harness = tickHarness();
 		for (let index = 0; index < 4; index++) {
