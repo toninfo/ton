@@ -267,6 +267,7 @@ ton assistant activity [--limit <n>] [--before <event_id>] [--json]
 ton assistant runs [--limit <n>] [--offset <n>] [--all] [--json]
 ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--json]
 ton assistant answer <id> --text <回答>
+ton assistant logs <id> [--lines <n>]
 ton assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3] [--bubble] [--json]
 ton assistant suppress list|rm <id>
 ton assistant beat <id>

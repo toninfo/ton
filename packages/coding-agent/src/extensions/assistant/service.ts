@@ -664,7 +664,20 @@ export class AssistantService {
 				if (!Number.isFinite(created) || !Number.isFinite(launchedAt) || created < launchedAt) return false;
 				return !failedSha || run.headSha !== failedSha;
 			});
-			if (!latest) continue;
+			if (!latest) {
+				if (Number.isFinite(noteAt) && now.getTime() - noteAt > 2 * HOUR) {
+					this.store.event({
+						now,
+						actor: "system",
+						action: "agent_note",
+						itemId: item.id,
+						runId: launch.run_id ?? undefined,
+						detail: { status: "blocked", message: "等待 CI 超过 2 小时，仍没有新提交的运行。" },
+					});
+					changed += 1;
+				}
+				continue;
+			}
 			if (latest.status !== "completed") {
 				if (Number.isFinite(noteAt) && now.getTime() - noteAt > 2 * HOUR) {
 					this.store.event({

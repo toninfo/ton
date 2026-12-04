@@ -81,7 +81,7 @@ export function autoTaskPrompt(
 		`  ton assistant notify --bubble --source auto --ref ${item.id} --title '<短标题>' --body '<一句话进展>' --urgency P3`,
 		"- 需要用户决策或提供信息时，不要猜：",
 		`  ton assistant note ${item.id} --status waiting_user --message '<具体问题>'`,
-		"  并同时发一条气泡说明在等回答。",
+		`  并同时发一条气泡，body 里写明怎么回答：ton assistant answer ${item.id} --text '<回答>'。用户回答后会自动继续这个事项。`,
 		"- 结束时必须回写：",
 		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>'`,
 		"只有确实完成且有证据才用 done；需要用户或外部配合用 blocked/waiting_user；等待 CI/部署用 verifying；失败但可重试用 failed。",

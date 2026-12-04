@@ -49,6 +49,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
   ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--json]
   ${APP_NAME} assistant answer <id> --text <回答>     (回答代理的提问并继续处理)
+  ${APP_NAME} assistant logs <id> [--lines <n>] [--json]   (看自动任务的代理日志)
   ${APP_NAME} assistant auto <id> [--detach] [--json]   本地自动完成/准备一条事项
   ${APP_NAME} assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3]
       [--key <id>] [--ref <text>] [--source <text>] [--untrusted] [--bubble] [--json]
@@ -898,6 +899,22 @@ async function dispatch(
 					"\n",
 				),
 			);
+			return 0;
+		}
+		case "logs": {
+			const parsed = parse(rest, { json: "flag", lines: "value" });
+			const [ref] = parsed.positionals;
+			if (!ref) throw new AssistantError(`Usage: ${APP_NAME} assistant logs <id> [--lines <n>]`);
+			const item = service.requireItem(ref);
+			const path = join(service.agentDir, "assistant", "auto", `${item.id}.log`);
+			const count = parsePositiveInt(parsed, "lines", 100);
+			let tailText = "";
+			try {
+				tailText = readFileSync(path, "utf8").split("\n").slice(-count).join("\n");
+			} catch {
+				throw new AssistantError(`还没有日志：${path}`);
+			}
+			out({ schema: 1, item: item.id, path, text: tailText }, () => tailText);
 			return 0;
 		}
 		case "answer": {
