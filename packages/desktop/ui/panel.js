@@ -112,7 +112,7 @@ async function action(button, label, ...args) {
 }
 
 /** 保存后不整页重渲染：那会丢掉另一张卡里还没保存的输入。 */
-async function save(button, label, ...args) {
+async function saveWith(button, label, task) {
 	const target = button;
 	if (target) {
 		if (target.dataset.saving === "1") return;
@@ -123,7 +123,7 @@ async function save(button, label, ...args) {
 		target.classList.add("saving");
 	}
 	try {
-		await ton(...args);
+		await task();
 		toast(label);
 		if (target) {
 			target.classList.remove("saving");
@@ -147,6 +147,10 @@ async function save(button, label, ...args) {
 			}, 1000);
 		}
 	}
+}
+
+async function save(button, label, ...args) {
+	return saveWith(button, label, () => ton(...args));
 }
 
 function resetSelection() {
@@ -1927,7 +1931,7 @@ function kbSourceCard(c, cfg, meta, owner, node, hasArchive, last) {
 		toggle.disabled = true;
 		try {
 			await invoke("knowledge", {
-				args: ["patch"],
+				args: ["patch", "-"],
 				stdin: JSON.stringify({ enabled: { [c.id]: on } }),
 			});
 			toast(on ? "已启用；另一节点会在下一轮停止采集" : "已停用，已从检索索引移除");
@@ -1999,28 +2003,30 @@ function kbSourceCard(c, cfg, meta, owner, node, hasArchive, last) {
 	if (enabled && c.id !== "wechat") {
 		const { details, body, collect } = kbSourceConfig(c, cfg, meta);
 		if (c.status === "needs-config" || c.status === "needs-login") details.open = true;
-		const save = el("button.small.primary", { type: "button", text: "保存连接信息" });
-		save.addEventListener("click", async () => {
+		const saveButton = iconButton("save", "保存连接信息", () => void persist(false), "primary");
+		const persist = async (silent) => {
 			const payload = collect();
 			if (payload.error) {
-				toast(payload.error);
+				if (!silent) toast(payload.error);
 				return;
 			}
-			save.disabled = true;
-			try {
-				const bodyPayload = payload.secrets ? { ...payload.patch, secrets: payload.secrets } : payload.patch;
-				await invoke("knowledge", {
-					args: ["patch"],
+			const bodyPayload = payload.secrets ? { ...payload.patch, secrets: payload.secrets } : payload.patch;
+			await saveWith(saveButton, "已保存", () =>
+				invoke("knowledge", {
+					args: ["patch", "-"],
 					stdin: JSON.stringify(bodyPayload),
-				});
-				toast("已保存");
-			} catch (error) {
-				toast(`保存失败：${errorText(error)}`);
-			} finally {
-				save.disabled = false;
-			}
+				}),
+			);
+		};
+		// 文本框离开连接信息区域时自动保存；控件本身仍保留保存按钮。
+		body.addEventListener("focusout", (event) => {
+			const target = event.target;
+			if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+			const next = event.relatedTarget;
+			if (next instanceof Node && body.contains(next)) return;
+			void persist(true);
 		});
-		body.append(el("div.kb-form-foot", {}, save));
+		body.append(el("div.kb-form-foot", {}, saveButton));
 		children.push(details);
 	}
 	return el("div.kb-source-card", {}, ...children);
@@ -2050,22 +2056,20 @@ async function renderKnowledge() {
 	const ocrPending = Number(collector?.lastQueues?.ocrPending);
 
 	const archiveInput = el("input", { type: "text", value: root, placeholder: "例如 ~/Documents/ton-archive" });
-	const saveRoot = iconButton("save", "保存归档文件夹", async () => {
+	const persistRoot = async () => {
 		const path = archiveInput.value.trim();
 		if (!path) {
 			toast("先填写归档文件夹。");
 			return;
 		}
-		saveRoot.disabled = true;
-		try {
-			await invoke("knowledge", { args: ["archive-root", path] });
-			toast("归档文件夹已保存");
-			await show("knowledge");
-		} catch (error) {
-			toast(`保存失败：${errorText(error)}`);
-		} finally {
-			saveRoot.disabled = false;
-		}
+		await saveWith(saveRoot, "归档文件夹已保存", () =>
+			invoke("knowledge", { args: ["archive-root", path] }),
+		);
+		setTimeout(() => { if (current === "knowledge") void show("knowledge"); }, 800);
+	};
+	const saveRoot = iconButton("save", "保存归档文件夹", () => void persistRoot(), "primary");
+	archiveInput.addEventListener("blur", () => {
+		if (archiveInput.value.trim()) void persistRoot();
 	});
 	const reindex = iconButton("pulse", "重建索引", async () => {
 		reindex.disabled = true;
@@ -2171,17 +2175,16 @@ async function renderKnowledge() {
 		value: embedding?.dimensions ?? "",
 		placeholder: "留空按模型默认",
 	});
-	const saveEmb = el("button.small.primary", { type: "button", text: "保存 Embedding" });
-	saveEmb.addEventListener("click", async () => {
+	const saveEmb = iconButton("save", "保存 Embedding", () => void persistEmbedding(), "primary");
+	const persistEmbedding = async () => {
 		const dimensions = embDims.value.trim() ? Number(embDims.value) : undefined;
 		if (dimensions !== undefined && (!Number.isFinite(dimensions) || dimensions <= 0)) {
 			toast("维度需为正整数。");
 			return;
 		}
-		saveEmb.disabled = true;
-		try {
-			await invoke("knowledge", {
-				args: ["embedding"],
+		await saveWith(saveEmb, "Embedding 已保存；重建索引后生效", () =>
+			invoke("knowledge", {
+				args: ["embedding", "-"],
 				stdin: JSON.stringify({
 					model: embModel.value.trim(),
 					baseUrl: embBase.value.trim(),
@@ -2189,30 +2192,18 @@ async function renderKnowledge() {
 					provider: embProvider.value.trim(),
 					...(dimensions ? { dimensions } : {}),
 				}),
-			});
-			toast("Embedding 已保存；重建索引后生效");
-			await show("knowledge");
-		} catch (error) {
-			toast(`保存失败：${errorText(error)}`);
-		} finally {
-			saveEmb.disabled = false;
-		}
-	});
+			}),
+		);
+		setTimeout(() => { if (current === "knowledge") void show("knowledge"); }, 800);
+	};
 	const configButtons = [saveEmb];
 	if (embedding) {
-		const clearEmb = el("button.small", { type: "button", text: "关闭 Embedding" });
-		clearEmb.addEventListener("click", async () => {
-			clearEmb.disabled = true;
-			try {
-				await invoke("knowledge", { args: ["embedding"], stdin: JSON.stringify({ clear: true }) });
-				toast("已关闭 Embedding");
-				await show("knowledge");
-			} catch (error) {
-				toast(`关闭失败：${errorText(error)}`);
-			} finally {
-				clearEmb.disabled = false;
-			}
-		});
+		const clearEmb = iconButton("trash", "关闭 Embedding", async () => {
+			await saveWith(clearEmb, "已关闭 Embedding", () =>
+				invoke("knowledge", { args: ["embedding", "-"], stdin: JSON.stringify({ clear: true }) }),
+			);
+			setTimeout(() => { if (current === "knowledge") void show("knowledge"); }, 800);
+		}, "danger");
 		configButtons.push(clearEmb);
 	}
 	const embeddingCard = el(

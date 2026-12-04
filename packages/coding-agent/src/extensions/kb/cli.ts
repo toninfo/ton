@@ -306,7 +306,7 @@ async function runDesktopAdmin(
 			}
 			case "patch": {
 				const raw = rest.join(" ").trim();
-				const text = raw === "-" ? await readStdinText() : raw;
+				const text = raw === "-" || (!raw && !process.stdin.isTTY) ? await readStdinText() : raw;
 				if (!text) return fail("缺少 collectors JSON");
 				let body: unknown;
 				try {
@@ -361,7 +361,7 @@ async function runDesktopAdmin(
 			}
 			case "embedding": {
 				const raw = rest.join(" ").trim();
-				const text = raw === "-" ? await readStdinText() : raw;
+				const text = raw === "-" || (!raw && !process.stdin.isTTY) ? await readStdinText() : raw;
 				if (!text) return fail("缺少 embedding JSON");
 				let body: unknown;
 				try {
