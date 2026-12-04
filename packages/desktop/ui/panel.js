@@ -113,14 +113,39 @@ async function action(button, label, ...args) {
 
 /** 保存后不整页重渲染：那会丢掉另一张卡里还没保存的输入。 */
 async function save(button, label, ...args) {
-	button.disabled = true;
+	const target = button;
+	if (target) {
+		if (target.dataset.saving === "1") return;
+		target.dataset.saving = "1";
+		clearTimeout(target._saveTimer);
+		target.disabled = true;
+		target.classList.remove("saved", "failed");
+		target.classList.add("saving");
+	}
 	try {
 		await ton(...args);
 		toast(label);
+		if (target) {
+			target.classList.remove("saving");
+			target.classList.add("saved");
+			target.replaceChildren(icon("check", 15));
+		}
 	} catch (error) {
 		toast(`失败：${errorText(error)}`);
+		if (target) {
+			target.classList.remove("saving");
+			target.classList.add("failed");
+			target.replaceChildren(icon("fail", 15));
+		}
 	} finally {
-		button.disabled = false;
+		if (target) {
+			target._saveTimer = setTimeout(() => {
+				target.classList.remove("saving", "saved", "failed");
+				target.replaceChildren(icon("save", 17));
+				target.disabled = false;
+				delete target.dataset.saving;
+			}, 1000);
+		}
 	}
 }
 
@@ -2236,6 +2261,9 @@ async function renderSettings() {
 	const prefsText = prefs.text ?? "";
 	area.value = prefsText.trim() === "" ? "" : prefsText;
 	area.placeholder = "一行一条，例如：\n- 闲聊群的 @所有人 不用报";
+	const persistPrefs = (button) => save(button, "已保存", "prefs", "set", area.value);
+	const prefsSave = iconButton("save", "保存", (event) => void persistPrefs(event.currentTarget), "primary");
+	area.addEventListener("blur", () => void persistPrefs(prefsSave));
 	const prefsCard = el(
 		"section.card.card-wide",
 		{},
@@ -2247,11 +2275,7 @@ async function renderSettings() {
 			el("summary", { text: "文件位置" }),
 			el("span.card-path", { text: prefs.path ?? "" }),
 		),
-		el(
-			"div.card-foot",
-			{},
-			iconButton("save", "保存", (event) => void save(event.currentTarget, "已保存", "prefs", "set", area.value), "primary"),
-		),
+		el("div.card-foot", {}, prefsSave),
 	);
 	const sourceList = el("div", {});
 	const renderSources = (checks, failed) => {
@@ -2311,6 +2335,26 @@ async function renderSettings() {
 	assistantDry.checked = settings.dryRun === true;
 	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
 	assistantTick.value = String(settings.tickMinutes ?? 15);
+	let assistantTimer;
+	const persistAssistant = () => {
+		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
+		void save(
+			null,
+			"助理设置已保存",
+			"settings",
+			"set",
+			`enabled=${assistantOn.checked}`,
+			`dryRun=${assistantDry.checked}`,
+			`tickMinutes=${minutes}`,
+		);
+	};
+	const queueAssistant = () => {
+		clearTimeout(assistantTimer);
+		assistantTimer = setTimeout(persistAssistant, 150);
+	};
+	assistantOn.addEventListener("change", queueAssistant);
+	assistantDry.addEventListener("change", queueAssistant);
+	assistantTick.addEventListener("change", queueAssistant);
 	const assistantCard = el(
 		"section.card.card-wide",
 		{},
@@ -2321,23 +2365,6 @@ async function renderSettings() {
 			field("启用", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 			field("演练模式", null, el("label.switch", {}, assistantDry, el("span.switch-track"))),
 			field("tick 间隔（分钟）", null, assistantTick),
-		),
-		el(
-			"div.card-foot",
-			{},
-			iconButton("save", "保存助理设置", (event) => {
-				const button = event.currentTarget;
-				const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
-				void save(
-					button,
-					"助理设置已保存",
-					"settings",
-					"set",
-					`enabled=${assistantOn.checked}`,
-					`dryRun=${assistantDry.checked}`,
-					`tickMinutes=${minutes}`,
-				);
-			}),
 		),
 	);
 	const away = settings.awayNotify ?? {};
@@ -2356,6 +2383,20 @@ async function renderSettings() {
 		...["P0", "P1", "P2"].map((level) => el("option", { value: level }, level)),
 	);
 	awayUrgency.value = away.minUrgency ?? "P1";
+	const persistAway = (button) =>
+		save(
+			button,
+			"已保存",
+			"settings",
+			"set",
+			`awayNotify.enabled=${awayOn.checked}`,
+			`awayNotify.command=${awayCommand.value}`,
+			`awayNotify.minUrgency=${awayUrgency.value}`,
+		);
+	const awaySave = iconButton("save", "保存", (event) => void persistAway(event.currentTarget), "primary");
+	awayOn.addEventListener("change", () => void persistAway(null));
+	awayUrgency.addEventListener("change", () => void persistAway(null));
+	awayCommand.addEventListener("blur", () => void persistAway(awaySave));
 	const awayCard = el(
 		"section.card.card-wide",
 		{},
@@ -2373,21 +2414,7 @@ async function renderSettings() {
 		el(
 			"div.card-foot",
 			{},
-			iconButton(
-				"save",
-				"保存",
-				(event) =>
-					void save(
-						event.currentTarget,
-						"已保存",
-						"settings",
-						"set",
-						`awayNotify.enabled=${awayOn.checked}`,
-						`awayNotify.command=${awayCommand.value}`,
-						`awayNotify.minUrgency=${awayUrgency.value}`,
-					),
-				"primary",
-			),
+			awaySave,
 			iconButton("message", "测试气泡", async (event) => {
 				event.currentTarget.disabled = true;
 				try {
