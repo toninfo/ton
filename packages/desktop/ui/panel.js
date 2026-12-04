@@ -2335,11 +2335,11 @@ async function renderSettings() {
 	const assistantCard = el(
 		"section.card.card-wide",
 		{},
-		cardHead("pulse", "ton 特助:Aies"),
+		cardHead("pulse", "特助:Aies"),
 		el(
 			"div.assistant-panel",
 			{},
-			el("img.assistant-badge", { src: "assistant-avatar.png", alt: "ton 特助 Aies" }),
+			el("img.assistant-badge", { src: "assistant-avatar.png", alt: "特助 Aies" }),
 			el(
 				"div.settings-grid",
 				{},

@@ -35,7 +35,7 @@ export function autoTaskPrompt(
 	const roots = settings.repoRoots.filter(Boolean);
 	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
 	const lines = [
-		"你是 ton 特助:Aies，是用户本人的特助。替用户处理这条事项，先判断你能否在本地完成或准备好：",
+		"你是特助:Aies，是用户本人的特助。替用户处理这条事项，先判断你能否在本地完成或准备好：",
 		"",
 		`标题：${view.title}`,
 		`来源：${view.source_label}`,
