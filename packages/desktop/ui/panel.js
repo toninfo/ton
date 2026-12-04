@@ -1729,11 +1729,28 @@ function kbSourceConfig(c, cfg, meta) {
 		});
 		body.append(
 			el("p.kb-note", { text: "命中黑名单的会话不采集、不做 OCR/媒体。电脑登录微信后点同步即可。" }),
-			field("按名称搜索", "搜索联系人或群，点「加入」写入精确 ID", el("div.kb-contact-search", {}, lookup, searchButton)),
-			lookupResults,
-			field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
-			field("黑名单 ID", "每行一个 wxid / roomid；改名也生效", ids),
-			field("名称匹配方式", null, mode),
+			el(
+				"div.kb-blacklist-cols",
+				{},
+				el(
+					"div.kb-blacklist-col",
+					{},
+					field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
+					el("label.field.kb-mode-row", {}, el("span.field-label", { text: "名称匹配方式" }), mode),
+				),
+				el(
+					"div.kb-blacklist-col",
+					{},
+					field("黑名单 ID", "每行一个 wxid / roomid；改名也生效", ids),
+					el(
+						"div.kb-search-block",
+						{},
+						el("span.field-label", { text: "按名称搜索并加入 ID" }),
+						el("div.kb-contact-search", {}, lookup, searchButton),
+						lookupResults,
+					),
+				),
+			),
 		);
 		collect = () => ({
 			patch: {

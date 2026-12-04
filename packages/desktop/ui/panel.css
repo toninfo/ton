@@ -1933,10 +1933,42 @@ button.copy-icon:hover {
 .kb-root-add input:last-of-type {
 	flex: 0 0 130px;
 }
+.kb-blacklist-cols {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 18px;
+	align-items: start;
+}
+.kb-blacklist-col {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+.kb-search-block {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
 .kb-contact-search {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	max-width: 360px;
+}
+.kb-mode-row {
+	flex-direction: row;
+	align-items: center;
+	gap: 10px;
+}
+.kb-mode-row select {
+	width: 150px;
+	min-width: 0;
+}
+@media (max-width: 900px) {
+	.kb-blacklist-cols {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 .kb-contact-search input {
 	flex: 1;
@@ -1946,7 +1978,8 @@ button.copy-icon:hover {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	margin: 8px 0 4px;
+	max-height: 190px;
+	overflow-y: auto;
 }
 .kb-contact-hit {
 	display: flex;
