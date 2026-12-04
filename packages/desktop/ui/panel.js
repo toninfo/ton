@@ -391,7 +391,13 @@ function itemNode(item, buttons) {
 	const node = el(
 		`article.item.${urgency}`,
 		{},
-		el(`div.tile${tone === "muted" ? "" : `.${tone}`}`, {}, icon(sourceIcon(item), 17)),
+		el(
+			`div.tile${tone === "muted" ? "" : `.${tone}`}`,
+			{},
+			item.notify_by === "auto"
+				? el("img.tile-avatar", { src: "assistant-avatar.svg", alt: "" })
+				: icon(sourceIcon(item), 17),
+		),
 		body,
 	);
 	const row = el("div.item-actions");
@@ -743,10 +749,7 @@ const STREAM_ICON = {
 	notes: "book",
 };
 
-const NOTIFY_ICON = { auto: "sparkles", schedule: "clock", collector: "refresh", "desktop-test": "pulse" };
-
 function sourceIcon(item) {
-	if (item.notify_by) return NOTIFY_ICON[item.notify_by] ?? "inbox";
 	if (item.server === "ton") return "bolt";
 	if (item.server === "ton-kb") return "book";
 	return STREAM_ICON[item.stream] ?? "inbox";

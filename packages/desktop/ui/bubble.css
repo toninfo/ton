@@ -292,17 +292,6 @@ body.edge-right #bubble {
 	font-size: 12.5px;
 }
 
-.card header .source-icon {
-	display: inline-flex;
-	flex: none;
-	color: #cbd5e1;
-}
-.card header .source-icon svg {
-	display: block;
-	width: 15px;
-	height: 15px;
-}
-
 .badge {
 	padding: 2px 9px;
 	border-radius: 999px;
@@ -322,6 +311,23 @@ body.edge-right #bubble {
 	font-size: 12px;
 	color: #8a9199;
 	flex-shrink: 0;
+}
+
+.card-main {
+	display: flex;
+	align-items: flex-start;
+	gap: 14px;
+}
+.card-main .card-content {
+	flex: 1;
+	min-width: 0;
+}
+.assistant-avatar {
+	width: 64px;
+	height: 64px;
+	border-radius: 50%;
+	flex: none;
+	margin-top: 6px;
 }
 
 .card h2 {
