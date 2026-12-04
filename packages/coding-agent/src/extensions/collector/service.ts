@@ -247,7 +247,7 @@ export async function runCollectorOnce(
 	}
 	if (config.judge && ownsWechat) {
 		try {
-			const result = await runWechatJudge(agentDir, { limit: config.ocrLimit > 0 ? config.ocrLimit : undefined });
+			const result = await runWechatJudge(agentDir);
 			if (result.failed > 0) ok = false;
 			notes.push(result.note);
 			health({ id: "judge", kind: "service", ok: result.failed === 0, note: result.note });

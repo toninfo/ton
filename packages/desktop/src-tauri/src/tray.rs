@@ -195,8 +195,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
         .show_menu_on_left_click(cfg!(target_os = "linux"))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            // Linux (SNI) has no double click: the host's first left click is `Activate`.
-            // Windows/macOS deliver `DoubleClick`; the menu opens on left click there.
+            // Linux (SNI) has no double click, and Windows only gets one click before the menu
+            // would open; treat a single left click as "open" everywhere. Right click opens the menu.
             let open = match event {
                 TrayIconEvent::DoubleClick {
                     button: MouseButton::Left,
@@ -206,7 +206,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
                     ..
-                } => cfg!(target_os = "linux"),
+                } => true,
                 _ => false,
             };
             if open {
