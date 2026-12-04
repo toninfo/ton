@@ -2337,11 +2337,16 @@ async function renderSettings() {
 		{},
 		cardHead("pulse", "主动助理"),
 		el(
-			"div.settings-grid",
+			"div.assistant-panel",
 			{},
-			field("启用", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
-			field("演练模式", null, el("label.switch", {}, assistantDry, el("span.switch-track"))),
-			field("tick 间隔（分钟）", null, assistantTick),
+			el("img.assistant-badge", { src: "assistant-avatar.png", alt: "ton 主动助理" }),
+			el(
+				"div.settings-grid",
+				{},
+				field("启用", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
+				field("演练模式", null, el("label.switch", {}, assistantDry, el("span.switch-track"))),
+				field("tick 间隔（分钟）", null, assistantTick),
+			),
 		),
 	);
 	const away = settings.awayNotify ?? {};

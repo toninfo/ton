@@ -915,6 +915,30 @@ pre {
 .cards.settings textarea {
 	min-height: 110px;
 }
+.assistant-panel {
+	display: flex;
+	align-items: flex-start;
+	gap: 18px;
+}
+.assistant-badge {
+	width: 72px;
+	height: 90px;
+	flex: none;
+	object-fit: cover;
+	border-radius: 8px;
+	border: 1px solid var(--border);
+	background: #1d2228;
+}
+.assistant-panel .settings-grid {
+	flex: 1;
+	min-width: 0;
+}
+@media (max-width: 640px) {
+	.assistant-panel {
+		flex-direction: column;
+	}
+}
+
 .cards.settings .settings-grid {
 	margin-top: 6px;
 	gap: 8px 10px;
