@@ -504,11 +504,13 @@ function toggleMenu(card) {
 		entry("已处理", () => void ack(card, "已处理", "--state", "done")),
 		entry("推迟到今晚", () => void ack(card, "推迟到今晚", "--state", "later", "--for", "tonight")),
 		entry("推迟到明天", () => void ack(card, "推迟到明天", "--state", "later", "--for", "tomorrow")),
-		entry("永久静音此类", async () => {
-			const kind = `${item.source_label ?? item.server}/${item.stream ?? "其他"}`;
-			const ok = await run(card, [["prefs", "add", `不要提醒「${kind}」这类事，例如：${item.title}`]], () => undefined);
-			if (ok) void ack(card, "已永久静音", "--state", "muted", "--for", "3650d");
-		}),
+		item.server === "ton-wechat"
+			? null
+			: entry("永久静音此类", async () => {
+					const kind = `${item.source_label ?? item.server}/${item.stream ?? "其他"}`;
+					const ok = await run(card, [["prefs", "add", `不要提醒「${kind}」这类事，例如：${item.title}`]], () => undefined);
+					if (ok) void ack(card, "已永久静音", "--state", "muted", "--for", "3650d");
+				}),
 		card.draft ? entry("复制回复", () => void copyText(card.draft)) : null,
 		entry("打开来源", () => void openSource(card)),
 		item.resolvable ? entry("不是我的事", () => void dismiss(card)) : null,
@@ -553,7 +555,7 @@ function renderCard(item) {
 						"aria-label": "知道了",
 						onclick: () => void ack(card, "2 小时后再提醒", "--state", "later", "--for", "2h"),
 					}, icon("M5 12.5 9.5 17 19 7")),
-			item.simple
+			item.simple || item.server === "ton-wechat"
 				? null
 				: el("button.act", {
 						title: "别再说了（3 天内不再提醒）",
