@@ -918,7 +918,15 @@ pre {
 .assistant-panel {
 	display: flex;
 	align-items: flex-start;
-	gap: 18px;
+	gap: 32px;
+}
+.assistant-panel .settings-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 18px 56px;
+}
+.assistant-panel .settings-grid .field:last-child {
+	width: 220px;
 }
 .assistant-badge {
 	width: 72px;
@@ -937,6 +945,19 @@ pre {
 	.assistant-panel {
 		flex-direction: column;
 	}
+}
+
+.settings-inline {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.settings-inline .field-label {
+	flex: none;
+}
+.settings-inline .field-hint {
+	margin: 0;
 }
 
 .cards.settings .settings-grid {

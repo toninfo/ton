@@ -2448,8 +2448,13 @@ async function renderSettings() {
 		"section.card.card-wide",
 		{},
 		cardHead("power", "桌面"),
-		el("div.settings-grid", {}, field("开机自启", null, autostartSwitch)),
-		el("div.card-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
+		el(
+			"div.settings-inline",
+			{},
+			el("span.field-label", { text: "开机自启" }),
+			autostartSwitch,
+			el("span.field-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
+		),
 	);
 	const contractCard = el(
 		"section.card.card-wide",
