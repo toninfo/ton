@@ -2749,8 +2749,7 @@ async function renderCollector() {
 		const rsyncPath = el("input", { type: "text", spellcheck: "false", value: config.sync?.rsync ?? "" });
 		const initiator = el("input", { type: "checkbox" });
 		initiator.checked = config.sync?.initiator === true;
-		const saveSync = iconButton("save", "保存同步设置", async (event) => {
-				event.currentTarget.disabled = true;
+		const saveSync = iconButton("save", "保存同步设置", async () => {
 				const args = [
 					"config",
 					"set",
@@ -2768,15 +2767,8 @@ async function renderCollector() {
 					rsyncPath.value.trim(),
 				];
 				if (peerPort.value.trim()) args.push("--peer-port", peerPort.value.trim());
-				try {
-					await invoke("mirror", { args });
-					toast("同步设置已保存");
-					await show("collector");
-				} catch (error) {
-					toast(`保存失败：${errorText(error)}`);
-				} finally {
-					event.currentTarget.disabled = false;
-				}
+				await saveWith(saveSync, "同步设置已保存", () => invoke("mirror", { args }));
+				setTimeout(() => { if (current === "collector") void show("collector"); }, 800);
 		});
 		const syncNow = iconButton("refresh", "立即同步", async (event) => {
 				event.currentTarget.disabled = true;
