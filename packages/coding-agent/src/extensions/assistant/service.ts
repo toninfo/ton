@@ -665,15 +665,20 @@ export class AssistantService {
 			if (!lastNote || str(parseDetail(lastNote.detail).status) !== "verifying") continue;
 			const noteAt = Date.parse(lastNote.ts);
 			const launchedAt = Date.parse(launch.ts);
+			const observedAt = Date.parse(str(payload.observedAt));
+			// A run may already exist when the agent starts (the failure deferral case); use the
+			// failure's own timestamp as the floor so that run still counts.
+			const baseLaunch = Number.isFinite(launchedAt) ? launchedAt : observedAt;
+			const since = Number.isFinite(observedAt) ? Math.min(baseLaunch, observedAt) : baseLaunch;
 			const runs = ghRunList(repo, workflow, branch);
 			if (!runs || runs.length === 0) continue;
 			// Use the newest run created after this attempt started, skipping the run of the failed
 			// commit itself. A run may be created just before the agent writes its `verifying` note,
-			// which is why the launch time — not the note time — is the floor.
+			// which is why the floor is a timestamp, not the note time.
 			const failedSha = str(payload.sha);
 			const latest = runs.find((run) => {
 				const created = run.createdAt ? Date.parse(run.createdAt) : Number.NaN;
-				if (!Number.isFinite(created) || !Number.isFinite(launchedAt) || created < launchedAt) return false;
+				if (!Number.isFinite(created) || !Number.isFinite(since) || created < since) return false;
 				return !failedSha || run.headSha !== failedSha;
 			});
 			if (!latest) {
