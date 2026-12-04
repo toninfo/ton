@@ -14,8 +14,11 @@ import {
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { spawnDetachedAuto } from "./auto.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
+import { ghRunList } from "./github-runs.ts";
+import { inspectWorkspaceLock } from "./locks.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { createModelCompleter } from "./model.ts";
+import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings, readPrefs } from "./settings.ts";
 import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
@@ -24,6 +27,7 @@ import { KB_SERVER } from "./sources/kb.ts";
 import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { zentaoBaseFromUrl } from "./sources/zentao.ts";
 import { type Actor, AssistantStore, type EventRow, type RunRow } from "./store.ts";
+import { addSuppression, ruleFromDismissal } from "./suppress.ts";
 import { pausedUntil, runTick, setPause } from "./tick.ts";
 import type { Completer } from "./triage.ts";
 import {
@@ -51,11 +55,12 @@ export interface ServiceOptions {
 	spawnAuto?: (itemId: string) => void;
 }
 
-/** An auto_handle event with `ok: false` may be retried; a successful one is final. */
-function failedAutoHandle(event: EventRow): boolean {
+/** A dispatched agent run (the attempt count), regardless of whether it later succeeded. */
+function isLaunchedAutoEvent(event: EventRow): boolean {
+	if (event.action !== "auto_handle" && event.action !== "act_open_zentao") return false;
 	if (!event.detail) return false;
 	try {
-		return (JSON.parse(event.detail) as { ok?: boolean }).ok === false;
+		return (JSON.parse(event.detail) as { result?: string }).result === "launched";
 	} catch {
 		return false;
 	}
@@ -214,6 +219,7 @@ export class AssistantService {
 				fleetManaged,
 			});
 			if (!output.dry_run) {
+				this.verifyPending(now);
 				output.model_calls += await this.autoHandle(output, now);
 				this.reconcileLaunches(now);
 			}
@@ -254,15 +260,28 @@ export class AssistantService {
 			if (kind === "none") continue;
 			const payload = parsePayload(item);
 			const observed = str(payload.observedAt) || item.first_seen_at;
-			const done = this.store.eventsForItem(item.id).filter((event) => event.action === "auto_handle");
+			const events = this.store.eventsForItem(item.id);
+			const launches = events.filter(isLaunchedAutoEvent);
+			const lastLaunch = launches.at(-1);
+			const lastNote = lastLaunch ? this.store.notesForItem(item.id, lastLaunch.id).at(-1) : undefined;
+			const noteStatus = lastNote ? str(parseDetail(lastNote.detail).status) : undefined;
 			if (kind === "agent") {
-				const failed = done.filter(failedAutoHandle).length;
-				const succeeded = done.length - failed;
-				// Retry a failed dispatch at most twice; CI repair gets one extra retry.
-				const maxFailed = payload.origin === "github-actions" ? 3 : 2;
-				if (succeeded > 0 || failed >= maxFailed) continue;
+				// A running agent, a queued verification, and a question for the user each own the
+				// item until they resolve; only `failed` (or a crashed run reclaimed by the tick)
+				// may be retried.
+				if (item.state === "working") continue;
+				if (noteStatus === "blocked" || noteStatus === "waiting_user" || noteStatus === "verifying") continue;
+				const maxAttempts = payload.origin === "github-actions" ? 3 : 2;
+				if (launches.length >= maxAttempts) continue;
+				const workspace = resolveWorkspace(this.settings, payload, `${item.title}\n${item.context ?? ""}`);
+				if (workspace && inspectWorkspaceLock(this.agentDir, workspace.path)) continue;
 			}
-			if (kind === "draft" && done.some((event) => autoDraftObserved(event) === observed)) continue;
+			if (
+				kind === "draft" &&
+				events.some((event) => event.action === "auto_handle" && autoDraftObserved(event) === observed)
+			) {
+				continue;
+			}
 			// Contract items triage marked `agent`: let a detached ton prompt do or prepare the local
 			// work. Zentao keeps its specialised terminal dispatch below.
 			const genericAgent = item.auto_kind === "agent" || payload.origin === "github-actions";
@@ -349,14 +368,12 @@ export class AssistantService {
 			if (!event.item_id) continue;
 			if (event.action === "triage_accept" || event.action === "inbox_only") ids.push(event.item_id);
 		}
-		// Backlog: reported items that have never been auto-handled (or only failed twice) are
-		// eligible too, so enabling autoHandle gradually covers the existing inbox instead of only
-		// items seen in this tick.
+		// Backlog: every reported item with an automatic action is eligible; the dispatch rules below
+		// enforce attempt limits, user questions and running work, so enabling autoHandle gradually
+		// covers the existing inbox instead of only items seen in this tick.
 		for (const item of this.store.listByStates(["reported"])) {
 			if (this.autoKind(item) === "none") continue;
-			const done = this.store.eventsForItem(item.id).filter((event) => event.action === "auto_handle");
-			const failed = done.filter(failedAutoHandle).length;
-			if (done.length - failed === 0 && failed < 2) ids.push(item.id);
+			ids.push(item.id);
 		}
 		const seen = new Set<string>();
 		const items: ItemRow[] = [];
@@ -386,6 +403,7 @@ export class AssistantService {
 		const item = this.requireMutableItem(ref);
 		const applied = this.applyAck(item, options);
 		if (!applied.changed) return { item: toView(applied.item), changed: false };
+		if (options.reason === "not_mine") this.rememberNotMine(item, options.now);
 		let note = applied.note;
 		// 已处理回写 done；「不是我的事」回写 cancel。没有写回工具的来源保持静默。
 		if (options.state === "done" && options.reason !== "false_positive") {
@@ -432,6 +450,7 @@ export class AssistantService {
 				continue;
 			}
 			acked.push(toView(applied.item));
+			if (options.reason === "not_mine") this.rememberNotMine(item, options.now);
 			if (options.state === "done" && options.reason !== "false_positive") writtenBack.push(item);
 			else if (applied.note) notes.add(applied.note);
 		}
@@ -447,6 +466,21 @@ export class AssistantService {
 			for (const { note } of results) if (note) notes.add(note);
 		}
 		return { acked, skipped, notes: [...notes] };
+	}
+
+	/** Learn a `not_mine` dismissal so the same repo/peer is not reported again. */
+	private rememberNotMine(item: ItemRow, now: Date): void {
+		const rule = ruleFromDismissal(item.server, item.title, parsePayload(item));
+		if (!rule) return;
+		const added = addSuppression(this.agentDir, rule);
+		if (!added) return;
+		this.store.event({
+			now,
+			actor: "system",
+			action: "suppress",
+			itemId: item.id,
+			detail: { ruleId: added.id, source: added.source, repo: added.repo, peer: added.peer },
+		});
 	}
 
 	/**
@@ -524,18 +558,19 @@ export class AssistantService {
 	}
 
 	/**
-	 * A launch whose agent never reports back would sit at `working` forever and the activity feed
-	 * would keep claiming "已启动". The wrapper writes an exit note even when the window is closed,
-	 * but a wrapper killed with `kill -9`, a reboot, or an agent that hangs before its first note
-	 * still leaves no feedback. After `agentTimeoutHours` without any note the tick writes one
-	 * timeout note itself; the note is the marker, so the next tick sees feedback and stays quiet.
-	 * A stale `progress` note counts as no result yet; heartbeats are liveness only and do not
-	 * satisfy this check.
+	 * A launched agent that stops reporting is dead weight. The wrapper writes a heartbeat
+	 * (`agent_beat`) every minute; if no heartbeat and no note arrive for
+	 * `agentBeatTimeoutMinutes`, the tick writes a blocked note and hands the item back to the
+	 * inbox so the dispatch rules can retry it (or the user can take over). A `progress` note is
+	 * not liveness by itself: a hung process can have written one and then stopped.
 	 */
 	reconcileLaunches(now: Date): number {
-		const hours = this.settings.agentTimeoutHours;
-		if (!(hours > 0)) return 0;
-		const cutoff = now.getTime() - hours * HOUR;
+		const minutes =
+			this.settings.agentBeatTimeoutMinutes > 0
+				? this.settings.agentBeatTimeoutMinutes
+				: this.settings.agentTimeoutHours * 60;
+		const timeoutMs = minutes * 60_000;
+		if (!(timeoutMs > 0)) return 0;
 		let flagged = 0;
 		for (const item of this.store.listByStates(["working"])) {
 			const launch = this.store.db
@@ -547,15 +582,29 @@ export class AssistantService {
 				)
 				.get(item.id) as EventRow | undefined;
 			if (!launch) continue;
-			const launchedAt = Date.parse(launch.ts);
-			if (!Number.isFinite(launchedAt) || launchedAt > cutoff) continue;
 			const lastNote = this.store.notesForItem(item.id, launch.id).at(-1);
-			if (lastNote) {
-				const at = Date.parse(lastNote.ts);
-				const progress = str(parseDetail(lastNote.detail).status) === "progress";
-				if (!progress || !(Number.isFinite(at) && at <= cutoff)) continue;
+			const noteStatus = lastNote ? str(parseDetail(lastNote.detail).status) : undefined;
+			if (noteStatus === "done") continue;
+			// A terminal note on a still-working row is an older wrapper's leftover: hand it back.
+			if (noteStatus && noteStatus !== "progress") {
+				this.store.setState(item.id, {
+					to: "reported",
+					now,
+					actor: "system",
+					reason: `agent_${noteStatus}`,
+				});
+				continue;
 			}
-			const age = Math.max(1, Math.round((now.getTime() - launchedAt) / HOUR));
+			const beat = this.store.db
+				.prepare("SELECT MAX(ts) AS at FROM events WHERE item_id = ? AND action = 'agent_beat' AND id > ?")
+				.get(item.id, launch.id) as { at: string | null } | undefined;
+			const lastAlive = Math.max(
+				Date.parse(launch.ts),
+				beat?.at ? Date.parse(beat.at) : 0,
+				lastNote ? Date.parse(lastNote.ts) : 0,
+			);
+			if (!Number.isFinite(lastAlive) || now.getTime() - lastAlive <= timeoutMs) continue;
+			const age = Math.max(1, Math.round((now.getTime() - lastAlive) / 60_000));
 			this.store.event({
 				now,
 				actor: "system",
@@ -565,15 +614,134 @@ export class AssistantService {
 				detail: {
 					status: "blocked",
 					timeout: true,
-					message: `启动 ${age} 小时仍没有结果回写：编码代理可能已被关闭、卡住，或还在长时间运行。看终端确认；需要时关闭这张卡片或重新派发。`,
+					message: `已 ${age} 分钟没有心跳或结果：编码代理可能已被关闭、卡住。已放回待办，可自动重试或由你接手。`,
 				},
 			});
+			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "agent_timeout" });
 			flagged += 1;
 		}
 		return flagged;
 	}
 
-	/** Without `ref`, reverts the most recent ack of any item. */
+	/**
+	 * Close the loop after a push. `verifying` means the external signal decides, not the agent:
+	 * every tick looks up the latest run of the item's workflow/branch. A success after the note
+	 * closes the item; a failure makes it retryable; a run still in progress waits. Cancelled runs
+	 * are ignored — CI commonly cancels a superseded run when a newer commit lands.
+	 */
+	verifyPending(now: Date): number {
+		let changed = 0;
+		for (const item of this.store.listByStates(["reported"])) {
+			const payload = parsePayload(item);
+			if (payload.origin !== "github-actions") continue;
+			const repo = str(payload.repo);
+			const workflow = str(payload.workflow);
+			const branch = str(payload.branch);
+			if (!repo || !workflow || !branch) continue;
+			const launch = this.store.db
+				.prepare(
+					`SELECT * FROM events WHERE item_id = ?
+					   AND action IN ('auto_handle', 'act_open_zentao')
+					   AND json_extract(detail, '$.result') = 'launched'
+					 ORDER BY id DESC LIMIT 1`,
+				)
+				.get(item.id) as EventRow | undefined;
+			if (!launch) continue;
+			const lastNote = this.store.notesForItem(item.id, launch.id).at(-1);
+			if (!lastNote || str(parseDetail(lastNote.detail).status) !== "verifying") continue;
+			const noteAt = Date.parse(lastNote.ts);
+			const launchedAt = Date.parse(launch.ts);
+			const runs = ghRunList(repo, workflow, branch);
+			if (!runs || runs.length === 0) continue;
+			// Use the newest run created after this attempt started, skipping the run of the failed
+			// commit itself. A run may be created just before the agent writes its `verifying` note,
+			// which is why the launch time — not the note time — is the floor.
+			const failedSha = str(payload.sha);
+			const latest = runs.find((run) => {
+				const created = run.createdAt ? Date.parse(run.createdAt) : Number.NaN;
+				if (!Number.isFinite(created) || !Number.isFinite(launchedAt) || created < launchedAt) return false;
+				return !failedSha || run.headSha !== failedSha;
+			});
+			if (!latest) continue;
+			if (latest.status !== "completed") {
+				if (Number.isFinite(noteAt) && now.getTime() - noteAt > 2 * HOUR) {
+					this.store.event({
+						now,
+						actor: "system",
+						action: "agent_note",
+						itemId: item.id,
+						runId: launch.run_id ?? undefined,
+						detail: {
+							status: "blocked",
+							message: `等待 CI 超过 2 小时仍未结束：${latest.url ?? ""}`,
+						},
+					});
+					changed += 1;
+				}
+				continue;
+			}
+			if (latest.conclusion === "success") {
+				this.store.event({
+					now,
+					actor: "system",
+					action: "agent_note",
+					itemId: item.id,
+					runId: launch.run_id ?? undefined,
+					detail: {
+						status: "done",
+						message: `CI 已通过：${workflow} @ ${branch}`,
+						evidence: latest.url ?? "",
+					},
+				});
+				this.store.setState(item.id, { to: "done", now, actor: "system", reason: "ci_green" });
+				changed += 1;
+				continue;
+			}
+			// `cancelled` is usually a superseded push, not a verdict; wait for the next run.
+			if (latest.conclusion === "cancelled") continue;
+			this.store.event({
+				now,
+				actor: "system",
+				action: "agent_note",
+				itemId: item.id,
+				runId: launch.run_id ?? undefined,
+				detail: {
+					status: "failed",
+					message: `CI 仍未通过（${latest.conclusion ?? "unknown"}）：${latest.url ?? ""}`,
+				},
+			});
+			changed += 1;
+		}
+		return changed;
+	}
+
+	/**
+	 * The user answered the agent's question. Record it and start a fresh attempt; the prompt
+	 * builder includes the answer, so the agent continues instead of asking again.
+	 */
+	answer(ref: string, text: string, now: Date): { item: ItemView; answer: string } {
+		const item = this.requireMutableItem(ref);
+		const answer = text.trim();
+		if (!answer) throw new AssistantError("--text is required");
+		this.store.event({
+			now,
+			actor: "user",
+			action: "answer",
+			itemId: item.id,
+			detail: { text: answer.slice(0, AGENT_NOTE_MAX_CHARS) },
+		});
+		this.store.setState(item.id, { to: "reported", now, actor: "user", reason: "user_answer" });
+		this.spawnAuto(item.id);
+		this.store.event({
+			now,
+			actor: "system",
+			action: "auto_handle",
+			itemId: item.id,
+			detail: { kind: "agent", ok: true, result: "launched", message: "用户已回答，继续处理" },
+		});
+		this.store.setState(item.id, { to: "working", now, actor: "system", reason: "user_answer" });
+		return { item: toView(this.store.getItem(item.id) ?? item), answer };
+	}
 	undo(ref: string | undefined, now: Date, actor: Actor): ItemView {
 		const last = ref ?? this.store.lastAckedItemId();
 		if (!last) throw new AssistantError("nothing to undo");
@@ -643,12 +811,34 @@ export class AssistantService {
 	 */
 	note(
 		ref: string,
-		input: { status: AgentNoteStatus; message: string; wrapper?: boolean },
+		input: { status: AgentNoteStatus; message: string; evidence?: string; wrapper?: boolean },
 		now: Date,
-	): { schema: 1; ok: true; item: ItemView; status: AgentNoteStatus; message: string } {
+	): {
+		schema: 1;
+		ok: true;
+		item: ItemView;
+		status: AgentNoteStatus;
+		message: string;
+		evidence?: string;
+		eventId?: number;
+	} {
 		const item = this.requireMutableItem(ref);
 		const message = input.message.trim().slice(0, AGENT_NOTE_MAX_CHARS);
 		if (!message) throw new AssistantError("--message is required");
+		const evidence = input.evidence?.trim().slice(0, AGENT_NOTE_MAX_CHARS);
+		// An auto-run "done" needs proof: the commands/tests that ran, a commit sha, or a URL. A
+		// bare claim is what turns an agent into an optimistic colleague nobody can trust.
+		if (
+			input.status === "done" &&
+			input.wrapper !== true &&
+			!evidence &&
+			process.env.TON_AUTO_ITEM &&
+			(item.id === process.env.TON_AUTO_ITEM || item.id.endsWith(process.env.TON_AUTO_ITEM))
+		) {
+			throw new AssistantError(
+				"自动任务标记 done 需要 --evidence：写明跑了什么测试/构建、commit sha 或 CI/结果 URL",
+			);
+		}
 		// The terminal wrapper only fills gaps. When the agent itself already reported a terminal
 		// result for this launch, closing the window later (exit 129) must not overwrite it with a
 		// failure note — the work was done, the window just went away.
@@ -665,7 +855,10 @@ export class AssistantService {
 			const detail = last ? parseDetail(last.detail) : {};
 			const status = str(detail.status);
 			const reported = str(detail.message);
-			if (reported && (status === "done" || status === "failed" || status === "blocked")) {
+			if (
+				reported &&
+				(status === "done" || status === "failed" || status === "blocked" || status === "waiting_user")
+			) {
 				return { schema: 1, ok: true, item: toView(item), status: status as AgentNoteStatus, message: reported };
 			}
 		}
@@ -673,16 +866,32 @@ export class AssistantService {
 		const launched = this.store.db
 			.prepare("SELECT * FROM events WHERE item_id = ? AND action = 'auto_handle' ORDER BY id DESC LIMIT 1")
 			.get(item.id) as EventRow | undefined;
-		this.store.event({
+		const eventId = this.store.event({
 			now,
 			actor: "agent",
 			action: "agent_note",
 			itemId: item.id,
 			runId: launched?.run_id ?? undefined,
-			detail: { status: input.status, message },
+			detail: { status: input.status, message, ...(evidence ? { evidence } : {}) },
 		});
-		if (input.status === "done" && input.wrapper !== true && item.state !== "done") {
-			this.store.setState(item.id, { to: "done", now, actor: "agent", reason: "agent_done" });
+		// `done` closes the card. Everything else hands the item back to the inbox: `progress` stays
+		// working; `blocked`/`waiting_user`/`verifying` wait on a person or an external signal;
+		// `failed` becomes retryable. Without this, a failed run sits at "working" forever.
+		if (input.wrapper !== true && item.state !== "done" && item.state !== "deleted") {
+			if (input.status === "done") {
+				this.store.setState(item.id, { to: "done", now, actor: "agent", reason: "agent_done" });
+			} else if (input.status === "progress") {
+				if (item.state !== "working") {
+					this.store.setState(item.id, { to: "working", now, actor: "agent", reason: "agent_progress" });
+				}
+			} else if (item.state === "working") {
+				this.store.setState(item.id, {
+					to: "reported",
+					now,
+					actor: "agent",
+					reason: `agent_${input.status}`,
+				});
+			}
 		}
 		return {
 			schema: 1,
@@ -690,6 +899,8 @@ export class AssistantService {
 			item: toView(this.store.getItem(item.id) ?? item),
 			status: input.status,
 			message,
+			...(evidence ? { evidence } : {}),
+			eventId,
 		};
 	}
 

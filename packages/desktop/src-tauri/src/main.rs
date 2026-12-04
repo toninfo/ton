@@ -8,6 +8,7 @@
 
 mod away;
 mod bubble;
+mod bubbles;
 mod daemon;
 mod ipc;
 mod panel;
@@ -128,6 +129,7 @@ fn main() {
             tauri::async_runtime::spawn(scheduler::run(handle.clone()));
             tauri::async_runtime::spawn(schedule::run(handle.clone()));
             tauri::async_runtime::spawn(watch::run(handle.clone()));
+            tauri::async_runtime::spawn(bubbles::run(handle.clone()));
             tauri::async_runtime::spawn(daemon::run(handle.clone()));
             if !hidden {
                 panel::open(&handle, None);

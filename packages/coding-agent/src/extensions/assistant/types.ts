@@ -41,11 +41,19 @@ export const SUGGESTED: readonly Suggested[] = ["draft_reply", "open", "none"];
 export type ActionKind = "reply_draft" | "open_zentao" | "open";
 
 /**
- * What a coding agent reports back after working on an item (`ton assistant note`). Purely
- * informational: ton records it and shows it in the activity feed, it never changes the item state.
+ * What a coding agent reports back after working on an item (`ton assistant note`).
+ * `verifying` means the work is pushed but the external signal (CI, deployment) has not concluded;
+ * `waiting_user` means the agent needs a decision or information only the user can supply.
  */
-export type AgentNoteStatus = "progress" | "done" | "blocked" | "failed";
-export const AGENT_NOTE_STATUSES: readonly AgentNoteStatus[] = ["progress", "done", "blocked", "failed"];
+export type AgentNoteStatus = "progress" | "done" | "blocked" | "failed" | "verifying" | "waiting_user";
+export const AGENT_NOTE_STATUSES: readonly AgentNoteStatus[] = [
+	"progress",
+	"done",
+	"blocked",
+	"failed",
+	"verifying",
+	"waiting_user",
+];
 
 /** One normalized source item, before dedupe against the store. */
 export interface Candidate {
@@ -194,6 +202,20 @@ export interface QuietHours {
 	end: string;
 }
 
+/**
+ * A known checkout. `remotes` are GitHub URLs or `owner/repo`; `keywords` are a low-confidence hint
+ * for items that do not name a repo. A workspace is never assumed just because the path exists.
+ */
+export interface WorkspaceConfig {
+	name?: string;
+	path: string;
+	remotes: string[];
+	keywords: string[];
+}
+
+/** Where an auto-handled task may push: CI repairs only, every auto task, or never. */
+export type AutoPushMode = "ci" | "all" | "off";
+
 export interface AssistantSettings {
 	enabled: boolean;
 	dryRun: boolean;
@@ -223,6 +245,21 @@ export interface AssistantSettings {
 	};
 	/** Local checkout roots used to match GitHub Actions failures to a repo. */
 	repoRoots: string[];
+	/** Explicit remote→path mappings and keyword hints, checked before walking `repoRoots`. */
+	workspaces: WorkspaceConfig[];
+	/** Roots scanned for SKILL.md procedures that may apply to an auto task. */
+	skillRoots: string[];
+	/**
+	 * What counts as "my work". When `ownedRepos` is non-empty, GitHub Actions failures from other
+	 * repos are not reported at all; empty means "any repo with a local checkout".
+	 */
+	identity: { ownedRepos: string[] };
+	/** `ci`: only GitHub Actions repairs may commit and push; `all`; `off` (local edits only). */
+	autoPush: AutoPushMode;
+	/** A launched agent that stops beating for this long is considered dead and reclaimed. */
+	agentBeatTimeoutMinutes: number;
+	/** Send a bubble at start, key progress notes and outcome (`ton assistant notify --bubble`). */
+	autoBubble: boolean;
 	/** Terminal for "马上做" on zentao items; empty = $TERMINAL, then xfce4-terminal. */
 	terminal: string;
 	/**

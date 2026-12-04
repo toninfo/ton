@@ -27,6 +27,12 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `zentao.bugNewHours` | `24` |
 | `knowledge.collectorSyncMinutes` | `15` |
 | `repoRoots` | `[]` |
+| `workspaces` | `[]` |
+| `skillRoots` | `[]` |
+| `identity.ownedRepos` | `[]` |
+| `autoPush` | `"ci"` |
+| `agentBeatTimeoutMinutes` | `15` |
+| `autoBubble` | `true` |
 | `terminal` | `""` |
 | `codingAgent` | `"claude"` |
 | `autoHandle` | `true` |

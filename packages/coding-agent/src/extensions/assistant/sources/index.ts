@@ -4,6 +4,7 @@
  */
 
 import type { McpCaller } from "../mcp.ts";
+import { candidateSuppressed, listSuppressions } from "../suppress.ts";
 import type { AssistantSettings, Candidate, SourceSnapshot } from "../types.ts";
 import type { Discovery } from "./discover.ts";
 import { probeSources } from "./discover.ts";
@@ -31,7 +32,14 @@ export async function runSources(
 		Promise.resolve(probeWechat(agentDir, now)),
 		Promise.resolve(probeMail(agentDir, now, settings)),
 	]);
-	return [...snapshots, kb, memory, wechat, mail];
+	const rules = listSuppressions(agentDir);
+	return [...snapshots, kb, memory, wechat, mail].map((snapshot) => {
+		if (rules.length === 0 || snapshot.candidates.length === 0) return snapshot;
+		return {
+			...snapshot,
+			candidates: snapshot.candidates.filter((candidate) => !candidateSuppressed(rules, candidate)),
+		};
+	});
 }
 
 function sortKey(candidate: { urgencyHint: string }): string {

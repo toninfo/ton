@@ -1,24 +1,38 @@
 /** Generic auto-handle: a tool-enabled ton prompt for any inbox item triage marked `agent`. */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
+import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
+import { type GhRun, ghRunList } from "./github-runs.ts";
+import { acquireWorkspaceLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
+import { resolveWorkspace } from "./repo-match.ts";
+import { loadSettings } from "./settings.ts";
 import { AssistantStore } from "./store.ts";
-import type { ItemRow } from "./types.ts";
+import type { AssistantSettings, ItemRow } from "./types.ts";
 import { parsePayload, toView } from "./view.ts";
 
-export function autoTaskPrompt(item: ItemRow): string {
+function payloadText(payload: Record<string, unknown>, key: string): string {
+	const value = payload[key];
+	return typeof value === "string" ? value : "";
+}
+
+export function autoTaskPrompt(
+	item: ItemRow,
+	settings: AssistantSettings,
+	context: AutoContext,
+	answers: string[],
+): string {
 	const view = toView(item);
 	const payload = parsePayload(item);
 	const ci = payload.origin === "github-actions";
-	const repo = typeof payload.repo === "string" ? payload.repo : "";
-	const repoRoot = typeof payload.repoRoot === "string" ? payload.repoRoot : "";
-	const roots = Array.isArray(payload.repoRoots)
-		? payload.repoRoots.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
-		: [];
+	const repo = payloadText(payload, "repo");
+	const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
+	const roots = settings.repoRoots.filter(Boolean);
+	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
 	const lines = [
 		"你是 ton 的自动执行代理。替用户处理这条事项，先判断你能否在本地完成或准备好：",
 		"",
@@ -33,33 +47,56 @@ export function autoTaskPrompt(item: ItemRow): string {
 		lines.push(
 			"这是 GitHub Actions 失败自动修复任务。",
 			`仓库：${repo}`,
-			repoRoot ? `本地仓库：${repoRoot}` : "本地仓库尚未定位。",
+			workspace
+				? `本地仓库：${workspace.path}（匹配方式：${workspace.how}）`
+				: "本地仓库尚未定位，直接标记 blocked，不要猜目录。",
 			roots.length > 0
-				? `只能在以下根目录中按 git remote origin 精确匹配 ${repo}：${roots.join("、")}。不要修改不匹配的仓库。`
-				: "如果没有明确的本地仓库，直接标记 blocked，不要猜仓库。",
-			"允许在确认匹配的仓库中修改代码、运行测试、在当前分支 commit 并 push。",
-			"push 前必须运行相关测试/构建；测试失败不得 push；禁止 force push；禁止修改其他仓库或无关文件。",
-			"如果不能准确定位仓库或无法安全修复，标记 blocked 并说明缺少什么。",
+				? `如果需要在根目录里按 git remote origin 精确匹配 ${repo}：${roots.join("、")}。不要修改不匹配的仓库。`
+				: "",
+			"先确认这次失败是否仍然有效：在匹配的仓库里运行 `gh run list -R <repo> --workflow <workflow> --branch <branch> --limit 5`。",
+			"- 若失败之后已有成功的运行：不要改代码，直接回写 done，evidence 写“已恢复：<run URL>”。",
+			"- 若已有更新的运行还在进行：不要改代码，回写 verifying，evidence 写 run URL，等下一轮判断。",
+			"- 若最新结果仍是失败：继续修复。",
+			pushAllowed
+				? "允许在这个仓库修改代码、运行测试、在当前分支 commit 并 push。push 前必须运行相关测试/构建；测试失败不得 push；禁止 force push；禁止修改 CI 配置来绕过检查；禁止修改其他仓库。"
+				: "只允许本地修改和验证，不要 commit、不要 push；把改动和验证结果写清楚。",
+			"推送后必须跟踪这个 commit 的结果：`gh run list --commit <sha> --limit 1` 或 `gh run watch <run-id> --exit-status`。绿了再 done，evidence 写测试命令、commit sha 和 CI URL；红了继续修；等待超时或运行被取消（通常是有更新的提交）则回写 verifying 并给出 run URL。",
 		);
 	} else {
 		lines.push(
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
 			"- 不要发送任何消息，不要修改外部系统，不要做不可逆或对外的操作（推送、发布、删除远端数据等）；这些只写清楚需要用户做什么。",
-			"- 涉及代码时在配置的本地仓库根目录中找仓库，可改本地文件；不要推到远端。",
+			workspace
+				? `最可能的工作区：${workspace.path}（匹配方式：${workspace.how}）。动手前先用 git remote origin 核实。`
+				: "涉及代码时在配置的本地仓库里找；先用 git remote origin 精确匹配，不确定就 blocked，不要猜。",
+			"- 不要修改与任务无关的仓库或文件。",
 		);
 	}
 	lines.push(
 		"",
-		`结束时必须回写：ton assistant note ${item.id} --status done|blocked|failed|progress --message '<一句话：做了什么/准备了什么/还缺什么>'`,
-		"只有确实完成本地工作才用 done；需要用户或外部配合用 blocked。",
+		"工作方式：",
+		"- 先读下面的记忆/知识/技能线索并核实，再动手；它们可能过时。",
+		"- 关键节点用大气泡告知，不要每个命令都发：开始处理、定位到根因或形成计划、推送/等待外部结果、需要用户回答。命令：",
+		`  ton assistant notify --bubble --source auto --ref ${item.id} --title '<短标题>' --body '<一句话进展>' --urgency P3`,
+		"- 需要用户决策或提供信息时，不要猜：",
+		`  ton assistant note ${item.id} --status waiting_user --message '<具体问题>'`,
+		"  并同时发一条气泡说明在等回答。",
+		"- 结束时必须回写：",
+		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>'`,
+		"只有确实完成且有证据才用 done；需要用户或外部配合用 blocked/waiting_user；等待 CI/部署用 verifying；失败但可重试用 failed。",
 	);
+	if (answers.length > 0) {
+		lines.push("", "用户已经回答过的问题（继续处理，不要重复问）：");
+		for (const answer of answers) lines.push(`- ${answer}`);
+	}
+	const contextText = formatAutoContext(context);
+	if (contextText) lines.push("", contextText);
 	return lines.filter(Boolean).join("\n");
 }
 
 export function getAutoLogPath(agentDir: string, itemId: string): string {
 	const dir = join(getAssistantDir(agentDir), "auto");
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	return join(dir, `${itemId}.log`);
 }
 
@@ -77,12 +114,96 @@ export function spawnDetachedAuto(agentDir: string, itemId: string): void {
 	child.unref();
 }
 
+/** Write a note as the wrapper (never closes the item; fills gaps only). */
+function wrapperNote(
+	store: AssistantStore,
+	item: ItemRow,
+	status: "progress" | "blocked" | "failed" | "verifying" | "waiting_user",
+	message: string,
+	now: Date,
+): void {
+	if (item.state === "done" || item.state === "deleted") return;
+	const launch = store.db
+		.prepare(
+			`SELECT * FROM events WHERE item_id = ?
+			   AND action IN ('auto_handle', 'act_open_zentao')
+			   AND json_extract(detail, '$.result') = 'launched'
+			 ORDER BY id DESC LIMIT 1`,
+		)
+		.get(item.id) as { id: number; run_id: number | null; ts: string } | undefined;
+	const previous = launch ? store.notesForItem(item.id, launch.id).at(-1) : undefined;
+	if (previous) {
+		try {
+			const detail = JSON.parse(previous.detail ?? "{}") as { status?: string };
+			if (detail.status && detail.status !== "progress") return;
+		} catch {
+			// Old rows: treat as non-terminal.
+		}
+	}
+	store.event({
+		now,
+		actor: "agent",
+		action: "agent_note",
+		itemId: item.id,
+		runId: launch?.run_id ?? undefined,
+		detail: { status, message, wrapper: true },
+	});
+	if (status !== "verifying" && item.state === "working") {
+		store.setState(item.id, { to: "reported", now, actor: "system", reason: `agent_wrapper_${status}` });
+	}
+}
+
+function bubbleNotify(
+	agentDir: string,
+	settings: AssistantSettings,
+	item: ItemRow,
+	phase: string,
+	title: string,
+	body: string,
+	urgency: "P2" | "P3",
+): void {
+	notifyAutoTask({
+		title,
+		body,
+		urgency,
+		key: `auto-item-${item.id}-${phase}`,
+		source: "auto",
+		ref: item.id,
+		agentDir,
+		bubble: settings.autoBubble,
+	});
+}
+
+interface FailureAssessment {
+	state: "recovered" | "waiting" | "repair" | "unknown";
+	run?: GhRun;
+}
+
+/** Is the failure still current? A newer green run means the item is already resolved. */
+function assessFailure(payload: Record<string, unknown>): FailureAssessment {
+	const repo = payloadText(payload, "repo");
+	const workflow = payloadText(payload, "workflow");
+	const branch = payloadText(payload, "branch");
+	const observed = Date.parse(payloadText(payload, "observedAt"));
+	if (!repo || !workflow || !branch || !Number.isFinite(observed)) return { state: "unknown" };
+	const runs = ghRunList(repo, workflow, branch);
+	if (!runs || runs.length === 0) return { state: "unknown" };
+	const latest = runs[0];
+	const createdAt = latest.createdAt ? Date.parse(latest.createdAt) : Number.NaN;
+	if (!Number.isFinite(createdAt) || createdAt <= observed) return { state: "repair" };
+	if (latest.status !== "completed") return { state: "waiting", run: latest };
+	if (latest.conclusion === "success") return { state: "recovered", run: latest };
+	return { state: "repair", run: latest };
+}
+
 /** Run one auto task synchronously in the caller (the detached wrapper does this). */
 export async function executeAutoItem(
 	agentDir: string,
 	itemId: string,
 ): Promise<{ ok: boolean; status: string; error?: string }> {
 	const store = AssistantStore.open(agentDir);
+	const settings = loadSettings(agentDir).settings;
+	let interval: NodeJS.Timeout | undefined;
 	try {
 		const item = store.getItem(itemId);
 		if (!item) throw new Error(`unknown item ${itemId}`);
@@ -91,38 +212,155 @@ export async function executeAutoItem(
 			store.setState(item.id, { to: "working", now: new Date(), actor: "system", reason: "auto_item" });
 		}
 		const payload = parsePayload(item);
-		const repoRoot = typeof payload.repoRoot === "string" ? payload.repoRoot : "";
-		const result = await runAutoTask({
-			name: `auto:${item.title}`.slice(0, 60),
-			agentDir,
-			cwd: repoRoot && existsSync(repoRoot) ? repoRoot : (process.env.HOME ?? agentDir),
-			prompt: autoTaskPrompt(item),
-			timeoutSeconds: 1800,
-			logPath: getAutoLogPath(agentDir, item.id),
-		});
-		if (result.ok) {
-			notifyAutoTask({
-				title: `已自动处理：${item.title}`,
-				body: "本地能做的已完成或已准备好，详情见动态。",
-				urgency: "P3",
-				key: `auto-item-${item.id}-done`,
-				source: "auto",
-				ref: item.id,
-				agentDir,
-			});
-		} else {
-			notifyAutoTask({
-				title: `自动处理失败：${item.title}`,
-				body: `${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`,
-				urgency: "P2",
-				key: `auto-item-${item.id}-failed`,
-				source: "auto",
-				ref: item.id,
-				agentDir,
-			});
+		const now = new Date();
+
+		// 1. A failure that a newer commit already fixed needs no repair.
+		if (payload.origin === "github-actions") {
+			const assessment = assessFailure(payload);
+			if (assessment.state === "recovered") {
+				const evidence = assessment.run?.url ?? "";
+				store.event({
+					now,
+					actor: "system",
+					action: "agent_note",
+					itemId: item.id,
+					detail: { status: "done", message: "失败之后已有成功的运行，无需修复。", evidence },
+				});
+				store.setState(item.id, { to: "done", now, actor: "system", reason: "already_recovered" });
+				bubbleNotify(
+					agentDir,
+					settings,
+					item,
+					"recovered",
+					`已恢复：${item.title}`,
+					"这个失败已被更新的成功运行覆盖。",
+					"P3",
+				);
+				appendLesson(agentDir, `跳过 ${item.title}：更新的运行已成功 ${evidence}`);
+				return { ok: true, status: "already-recovered" };
+			}
+			if (assessment.state === "waiting") {
+				const evidence = assessment.run?.url ?? "";
+				store.event({
+					now,
+					actor: "system",
+					action: "agent_note",
+					itemId: item.id,
+					detail: { status: "verifying", message: "已有更新的运行在进行，等结果再决定是否修复。", evidence },
+				});
+				store.setState(item.id, { to: "reported", now, actor: "system", reason: "ci_waiting" });
+				bubbleNotify(
+					agentDir,
+					settings,
+					item,
+					"waiting-ci",
+					`等 CI：${item.title}`,
+					"已有更新的运行在进行。",
+					"P3",
+				);
+				return { ok: true, status: "waiting-ci" };
+			}
 		}
-		return result;
+
+		// 2. Context, workspace and the per-workspace lock.
+		const context = await gatherAutoContext(agentDir, settings, item);
+		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
+		const target = workspace?.path ?? homedir();
+		const lock = await acquireWorkspaceLock(agentDir, target, item.id);
+		if (!lock) {
+			wrapperNote(
+				store,
+				item,
+				"blocked",
+				"另一个自动任务正在使用同一个工作区，已放回待办，下一轮再试。",
+				new Date(),
+			);
+			return { ok: false, status: "workspace-busy" };
+		}
+		try {
+			bubbleNotify(
+				agentDir,
+				settings,
+				item,
+				"started",
+				`开始处理：${item.title}`,
+				"已接手，先核实情况再动手。",
+				"P3",
+			);
+			const answers = store
+				.eventsForItem(item.id)
+				.filter((event) => event.action === "answer")
+				.slice(-3)
+				.map((event) => {
+					try {
+						return String((JSON.parse(event.detail ?? "{}") as { text?: string }).text ?? "");
+					} catch {
+						return "";
+					}
+				})
+				.filter(Boolean);
+			// Heartbeat: liveness for the tick's stale-run reclaim, independent of model output.
+			interval = setInterval(() => {
+				try {
+					store.event({ now: new Date(), actor: "agent", action: "agent_beat", itemId: item.id });
+				} catch {
+					// The store may be closing; the wrapper note will still run.
+				}
+			}, 60_000);
+			const result = await runAutoTask({
+				name: `auto:${item.title}`.slice(0, 60),
+				agentDir,
+				cwd: target,
+				prompt: autoTaskPrompt(item, settings, context, answers),
+				timeoutSeconds: 1800,
+				logPath: getAutoLogPath(agentDir, item.id),
+				env: { TON_AUTO_ITEM: item.id },
+			});
+			clearInterval(interval);
+			interval = undefined;
+			if (result.ok) {
+				wrapperNote(
+					store,
+					item,
+					"blocked",
+					"编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。",
+					new Date(),
+				);
+				bubbleNotify(
+					agentDir,
+					settings,
+					item,
+					"done",
+					`自动处理结束：${item.title}`,
+					"本地工作已结束，详情见动态。",
+					"P3",
+				);
+				appendLesson(agentDir, `ok ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
+			} else {
+				wrapperNote(
+					store,
+					item,
+					"failed",
+					`自动处理失败：${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`,
+					new Date(),
+				);
+				bubbleNotify(
+					agentDir,
+					settings,
+					item,
+					"failed",
+					`自动处理失败：${item.title}`,
+					`${result.status}${result.error ? ` · ${result.error.slice(-160)}` : ""}`,
+					"P2",
+				);
+				appendLesson(agentDir, `failed ${item.title}：${result.status}`);
+			}
+			return result;
+		} finally {
+			lock.release();
+		}
 	} finally {
+		if (interval) clearInterval(interval);
 		store.close();
 	}
 }

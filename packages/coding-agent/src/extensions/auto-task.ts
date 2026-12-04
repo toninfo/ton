@@ -93,6 +93,8 @@ export interface AutoTaskNotice {
 	source: string;
 	ref?: string;
 	agentDir: string;
+	/** Also show the inbox item as a bubble (desktop watches the bubble queue). */
+	bubble?: boolean;
 }
 
 /** Fire-and-forget inbox notice for an auto task outcome. */
@@ -114,6 +116,7 @@ export function notifyAutoTask(notice: AutoTaskNotice): void {
 		notice.source,
 	];
 	if (notice.ref) args.push("--ref", notice.ref);
+	if (notice.bubble) args.push("--bubble");
 	const child = spawn(command, args, {
 		cwd: notice.agentDir,
 		stdio: "ignore",

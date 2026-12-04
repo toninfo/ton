@@ -3,11 +3,10 @@
  * The mail archive is already collected by the KB collector; this source only reads its Markdown.
  */
 
-import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { expandTildePath } from "../../../config.ts";
 import { loadArchiveRoot } from "../../kb/archive/layout.ts";
+import { findRepoRoot, normalizeGitHubRepo } from "../repo-match.ts";
 import type { AssistantSettings, Candidate, ScopeEntry, SourceSnapshot } from "../types.ts";
 import { clip } from "../util.ts";
 
@@ -60,65 +59,6 @@ function parseMail(path: string): MailRow | undefined {
 	return { path, subject, date, body };
 }
 
-function normalizeGitHubRepo(url: string): string {
-	let value = url.trim().replace(/\.git$/i, "");
-	value = value.replace(/^git@github\.com:/i, "github.com/");
-	value = value.replace(/^ssh:\/\/git@github\.com\//i, "github.com/");
-	value = value.replace(/^https?:\/\/github\.com\//i, "github.com/");
-	const index = value.toLowerCase().indexOf("github.com/");
-	return index >= 0 ? value.slice(index + "github.com/".length).toLowerCase() : "";
-}
-
-function findRepoRoot(roots: readonly string[], repo: string): string | undefined {
-	const wanted = repo.toLowerCase();
-	const seen = new Set<string>();
-	const walk = (dir: string, depth: number): string | undefined => {
-		if (depth > 3 || !existsSync(dir)) return undefined;
-		let real = dir;
-		try {
-			real = statSync(dir).isDirectory() ? dir : "";
-		} catch {
-			return undefined;
-		}
-		if (!real || seen.has(real)) return undefined;
-		seen.add(real);
-		if (existsSync(join(dir, ".git"))) {
-			const result = spawnSync("git", ["remote", "get-url", "origin"], {
-				cwd: dir,
-				encoding: "utf8",
-				timeout: 3000,
-				maxBuffer: 1024 * 1024,
-			});
-			if (result.status === 0 && normalizeGitHubRepo(result.stdout) === wanted) return dir;
-		}
-		let entries: string[];
-		try {
-			entries = readdirSync(dir);
-		} catch {
-			return undefined;
-		}
-		for (const name of entries) {
-			if (name.startsWith(".") || name === "node_modules") continue;
-			const abs = join(dir, name);
-			try {
-				if (!statSync(abs).isDirectory()) continue;
-			} catch {
-				continue;
-			}
-			const found = walk(abs, depth + 1);
-			if (found) return found;
-		}
-		return undefined;
-	};
-	for (const raw of roots) {
-		if (!raw.trim()) continue;
-		const root = expandTildePath(raw.trim());
-		const found = walk(root, 0);
-		if (found) return found;
-	}
-	return undefined;
-}
-
 export function probeMail(agentDir: string, now: Date, settings: AssistantSettings): SourceSnapshot {
 	const started = Date.now();
 	const archiveRoot = loadArchiveRoot(agentDir);
@@ -152,6 +92,7 @@ export function probeMail(agentDir: string, now: Date, settings: AssistantSettin
 		}
 
 		const repoRoots = settings.repoRoots ?? [];
+		const owned = (settings.identity?.ownedRepos ?? []).map((entry) => normalizeGitHubRepo(entry)).filter(Boolean);
 		const candidates: Candidate[] = [];
 		for (const mail of latest.values()) {
 			const match =
@@ -160,6 +101,9 @@ export function probeMail(agentDir: string, now: Date, settings: AssistantSettin
 				);
 			if (!match) continue;
 			const [, repo, workflow, branch, sha] = match;
+			// Ownership is a repo property: a workflow failure in a repo the user does not own is
+			// someone else's work, not an interrupt.
+			if (owned.length > 0 && !owned.includes(normalizeGitHubRepo(repo!))) continue;
 			const repoRoot = findRepoRoot(repoRoots, repo!);
 			candidates.push({
 				id: "",

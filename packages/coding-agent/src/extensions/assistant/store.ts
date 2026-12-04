@@ -121,16 +121,17 @@ export class AssistantStore {
 		itemId?: string;
 		runId?: number;
 		detail?: Record<string, unknown> | string;
-	}): void {
+	}): number {
 		const detail =
 			entry.detail === undefined
 				? null
 				: typeof entry.detail === "string"
 					? entry.detail
 					: JSON.stringify(entry.detail);
-		this.db
+		const result = this.db
 			.prepare("INSERT INTO events(ts, run_id, item_id, actor, action, detail) VALUES (?, ?, ?, ?, ?, ?)")
 			.run(toStored(entry.now), entry.runId ?? null, entry.itemId ?? null, entry.actor, entry.action, detail);
+		return Number(result.lastInsertRowid);
 	}
 
 	eventsForItem(itemId: string): EventRow[] {

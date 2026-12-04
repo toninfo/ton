@@ -28,6 +28,12 @@ export function defaultSettings(): AssistantSettings {
 		zentao: { taskDueHours: 48, bugNewHours: 24 },
 		knowledge: { collectorSyncMinutes: 15 },
 		repoRoots: [],
+		workspaces: [],
+		skillRoots: [],
+		identity: { ownedRepos: [] },
+		autoPush: "ci",
+		agentBeatTimeoutMinutes: 15,
+		autoBubble: true,
 		terminal: "",
 		codingAgent: "claude",
 		autoHandle: true,
@@ -52,8 +58,16 @@ function mergeInto(base: Record<string, unknown>, patch: Record<string, unknown>
 			if (isRecord(value)) mergeInto(current, value, where, errors);
 			else errors.push(`${where}: expected an object`);
 		} else if (Array.isArray(current)) {
-			if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) base[key] = value;
-			else errors.push(`${where}: expected an array of strings`);
+			if (!Array.isArray(value)) {
+				errors.push(`${where}: expected an array`);
+			} else if (key === "workspaces") {
+				// Validated after the merge: entries are objects, not strings.
+				base[key] = value;
+			} else if (value.every((entry) => typeof entry === "string")) {
+				base[key] = value;
+			} else {
+				errors.push(`${where}: expected an array of strings`);
+			}
 		} else if (typeof current === typeof value) {
 			base[key] = value;
 		} else {
@@ -67,6 +81,29 @@ export interface LoadedSettings {
 	path: string;
 	errors: string[];
 	created: boolean;
+}
+
+function sanitizeWorkspaces(value: unknown, errors: string[]): AssistantSettings["workspaces"] {
+	if (!Array.isArray(value)) {
+		errors.push("workspaces: expected an array");
+		return [];
+	}
+	const workspaces: AssistantSettings["workspaces"] = [];
+	value.forEach((entry, index) => {
+		if (!isRecord(entry) || typeof entry.path !== "string" || !entry.path.trim()) {
+			errors.push(`workspaces[${index}]: expected { path, remotes?, keywords?, name? }`);
+			return;
+		}
+		const strings = (field: string): string[] =>
+			Array.isArray(entry[field]) ? entry[field].filter((item): item is string => typeof item === "string") : [];
+		workspaces.push({
+			path: entry.path.trim(),
+			name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : undefined,
+			remotes: strings("remotes"),
+			keywords: strings("keywords"),
+		});
+	});
+	return workspaces;
 }
 
 /** Load settings.json, writing the defaults on first use. Invalid fields keep their defaults. */
@@ -92,6 +129,11 @@ export function loadSettings(agentDir: string): LoadedSettings {
 			errors.push(`quietHours.${key}: expected HH:mm`);
 			settings.quietHours[key] = defaultSettings().quietHours[key];
 		}
+	}
+	settings.workspaces = sanitizeWorkspaces(settings.workspaces, errors);
+	if (!["ci", "all", "off"].includes(settings.autoPush)) {
+		errors.push("autoPush: expected ci, all or off");
+		settings.autoPush = "ci";
 	}
 	return { settings, path, errors, created: false };
 }

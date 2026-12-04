@@ -14,6 +14,7 @@ import { APP_NAME, CONFIG_DIR_NAME, getPackageDir, VERSION } from "../../config.
 import { CliArgs, makeOutput } from "../cli.ts";
 import { formatLocalIso, parseTime, relativeZh, toStored, ulid } from "../time.ts";
 import { executeAutoItem, spawnDetachedAuto } from "./auto.ts";
+import { enqueueBubble } from "./bubble-queue.ts";
 import { loadMockFixture } from "./mock.ts";
 import { getPrefsPath, getSettingsPath, getStateDbPath } from "./paths.ts";
 import { AssistantError, AssistantService } from "./service.ts";
@@ -22,6 +23,7 @@ import { checkSources, type SourceCheck } from "./sources/discover.ts";
 import { KB_SERVER, probeKb } from "./sources/kb.ts";
 import type { Actor } from "./store.ts";
 import { AssistantStore } from "./store.ts";
+import { listSuppressions, removeSuppression } from "./suppress.ts";
 import { EXIT_FATAL, runTick } from "./tick.ts";
 import {
 	ACK_STATES,
@@ -36,6 +38,7 @@ import {
 	type Urgency,
 } from "./types.ts";
 import { clip, isRecord } from "./util.ts";
+import { toView } from "./view.ts";
 
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant tick [--json] [--dry-run] [--mock <file>] [--now <iso>] [--force] [--trigger <name>]
@@ -44,10 +47,12 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant ack <id...> [--state later|muted|done|working|reported] [--for <duration>] [--reason <text>]   (批量；一次最多 200 个)
   ${APP_NAME} assistant ack [<id...>] --undo     (without id: the most recent ack)
   ${APP_NAME} assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
-  ${APP_NAME} assistant note <id> --status progress|done|blocked|failed --message <text> [--json]
+  ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--json]
+  ${APP_NAME} assistant answer <id> --text <回答>     (回答代理的提问并继续处理)
   ${APP_NAME} assistant auto <id> [--detach] [--json]   本地自动完成/准备一条事项
   ${APP_NAME} assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3]
-      [--key <id>] [--ref <text>] [--source <text>] [--untrusted] [--json]
+      [--key <id>] [--ref <text>] [--source <text>] [--untrusted] [--bubble] [--json]
+  ${APP_NAME} assistant suppress list|rm <id>    (查看/删除「不是我的事」抑制规则)
   ${APP_NAME} assistant beat <id>               (终端包装脚本每 5 分钟一次：编码代理还活着)
   ${APP_NAME} assistant dismiss <id>            (不是我的事：通知来源取消这条并归档卡片)
   ${APP_NAME} assistant delete <item|activity|run> <id...>   (批量删除；一次最多 200 个)
@@ -197,6 +202,8 @@ const NOTE_LABEL: Record<string, string> = {
 	done: "已完成",
 	blocked: "被卡住",
 	failed: "失败",
+	verifying: "等待验证",
+	waiting_user: "等你回答",
 };
 
 const AGENT_STATUS_LABEL: Record<string, string> = {
@@ -704,6 +711,31 @@ async function dispatch(
 			);
 			return 0;
 		}
+		case "suppress": {
+			const parsed = parse(rest, { json: "flag" });
+			const [action, ref] = parsed.positionals;
+			if (action === "list") {
+				const rules = listSuppressions(service.agentDir);
+				out({ schema: 1, rules }, () =>
+					rules.length === 0
+						? "没有抑制规则"
+						: rules
+								.map(
+									(rule) =>
+										`${rule.id}  ${rule.source}${rule.repo ? ` ${rule.repo}` : ""}${rule.workflow ? ` ${rule.workflow}` : ""}${rule.peer ? ` ${rule.peer}` : ""}  ${rule.note ?? ""}`,
+								)
+								.join("\n"),
+				);
+				return 0;
+			}
+			if (action === "rm" && ref) {
+				const removed = removeSuppression(service.agentDir, ref);
+				if (!removed) throw new AssistantError(`no suppression "${ref}"`);
+				out({ schema: 1, ok: true, removed }, () => `已删除抑制规则：${removed.id}`);
+				return 0;
+			}
+			throw new AssistantError(`Usage: ${APP_NAME} assistant suppress list | rm <id>`);
+		}
 		case "delete": {
 			const parsed = parse(rest, { json: "flag", actor: "value" });
 			const [kind, ...rawIds] = parsed.positionals;
@@ -764,6 +796,7 @@ async function dispatch(
 				ref: "value",
 				source: "value",
 				untrusted: "flag",
+				bubble: "flag",
 			});
 			const title = text(parsed, "title")?.trim();
 			const body = text(parsed, "body")?.trim();
@@ -815,6 +848,11 @@ async function dispatch(
 			const item = service.store.insertItem(candidate, now);
 			service.store.updateItem(item.id, { why: clip(body, 300), reported_at: toStored(now) });
 			service.store.setState(item.id, { to: "reported", now, actor: "system", reason: "notify" });
+			const view = toView(service.store.getItem(item.id) ?? item);
+			// `--bubble` writes a queue file the desktop presents; the item stays clickable.
+			if (parsed.values.has("bubble") && service.settings.enabled && !service.settings.dryRun) {
+				enqueueBubble(service.agentDir, view);
+			}
 			const held =
 				service.settings.enabled === false
 					? "assistant disabled"
@@ -826,11 +864,17 @@ async function dispatch(
 			return 0;
 		}
 		case "note": {
-			const parsed = parse(rest, { json: "flag", status: "value", message: "value", wrapper: "flag" });
+			const parsed = parse(rest, {
+				json: "flag",
+				status: "value",
+				message: "value",
+				evidence: "value",
+				wrapper: "flag",
+			});
 			const [ref] = parsed.positionals;
 			if (!ref) {
 				throw new AssistantError(
-					`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text>`,
+					`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text> [--evidence <text>]`,
 				);
 			}
 			const status = text(parsed, "status");
@@ -841,7 +885,12 @@ async function dispatch(
 			if (!message?.trim()) throw new AssistantError("--message is required");
 			const result = service.note(
 				ref,
-				{ status: status as AgentNoteStatus, message, wrapper: parsed.values.get("wrapper") === true },
+				{
+					status: status as AgentNoteStatus,
+					message,
+					evidence: text(parsed, "evidence"),
+					wrapper: parsed.values.get("wrapper") === true,
+				},
 				new Date(),
 			);
 			out(result, () =>
@@ -849,6 +898,16 @@ async function dispatch(
 					"\n",
 				),
 			);
+			return 0;
+		}
+		case "answer": {
+			const parsed = parse(rest, { json: "flag", text: "value" });
+			const [ref] = parsed.positionals;
+			const answer = text(parsed, "text");
+			if (!ref || !answer?.trim())
+				throw new AssistantError(`Usage: ${APP_NAME} assistant answer <id> --text <回答>`);
+			const result = service.answer(ref, answer, new Date());
+			out({ schema: 1, ok: true, ...result }, () => `已记录回答，继续处理：${result.item.title}`);
 			return 0;
 		}
 		case "beat": {

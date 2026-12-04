@@ -523,9 +523,14 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 		} else {
 			try {
 				const complete = await options.completer();
+				const owned = settings.identity?.ownedRepos ?? [];
+				const identityPrefs =
+					owned.length > 0
+						? `我只负责这些仓库：${owned.join("、")}。其他仓库的失败或需求不是我的事，不要上报。`
+						: "";
 				const result = await runTriage({
 					candidates,
-					prefs: readPrefs(options.agentDir),
+					prefs: [readPrefs(options.agentDir), identityPrefs].filter(Boolean).join("\n"),
 					now,
 					timeoutMs: settings.maxTriageMs,
 					complete,
