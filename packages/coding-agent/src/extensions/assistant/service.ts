@@ -404,6 +404,8 @@ export class AssistantService {
 	private autoKind(item: ItemRow): "agent" | "draft" | "none" {
 		if (item.auto_kind === "agent" || item.auto_kind === "draft") return item.auto_kind;
 		const payload = parsePayload(item);
+		// A task explicitly tagged `auto-publish` is an instruction to act, not an advisory card.
+		if (item.server === MEMORY_SERVER && payload.allow_publish === true) return "agent";
 		// Zentao (including R&D stories) is delegated to the coding agent; it decides what it can do.
 		if (payload.origin === "zentao" || payload.origin === "github-actions") return "agent";
 		const doc = isRecord(payload.doc) ? payload.doc : undefined;

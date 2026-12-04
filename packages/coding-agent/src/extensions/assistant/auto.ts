@@ -76,6 +76,9 @@ export function autoTaskPrompt(
 				: "涉及代码时在配置的本地仓库里找；先用 git remote origin 精确匹配，不确定就 blocked，不要猜。",
 			"- 不要修改与任务无关的仓库或文件。",
 			"- 如果上下文不足以执行，先读 source_path 指向的任务文件，按里面的步骤做。",
+			allowPublish
+				? "- 如果任务要等构建/部署完成：每 60–120 秒轮询一次，最多等到本次代理超时前 5 分钟；成功就继续发布，失败或被中止就 blocked 并写明原因，不要只查一次就放弃。"
+				: "",
 		);
 	}
 	lines.push(
