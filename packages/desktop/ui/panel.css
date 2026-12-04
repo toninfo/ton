@@ -156,13 +156,15 @@ body {
 }
 
 #tick {
-	background: var(--accent);
-	color: #0b1220;
-	font-weight: 600;
-	box-shadow: 0 6px 16px rgba(96, 165, 250, 0.22);
+	background: rgba(255, 255, 255, 0.05);
+	border-color: rgba(122, 21, 26, 0.65);
+	color: var(--text);
+	font-weight: 500;
+	box-shadow: none;
 }
 #tick:hover {
-	background: #7ab3ff;
+	background: rgba(255, 255, 255, 0.1);
+	border-color: rgba(160, 27, 34, 0.8);
 }
 
 

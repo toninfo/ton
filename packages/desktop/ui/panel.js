@@ -2869,7 +2869,7 @@ async function renderCollector() {
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}
-	return el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard);
+	return [el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard)];
 }
 
 const TABS = {
