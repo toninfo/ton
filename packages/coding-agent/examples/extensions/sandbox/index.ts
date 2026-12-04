@@ -39,6 +39,10 @@
  * 2. Run `npm install` in ~/.pi/agent/extensions/sandbox/
  *
  * Linux also requires: bubblewrap, socat, ripgrep
+ *
+ * `@anthropic-ai/sandbox-runtime` is a devDependency on purpose: it pins zod 3 and
+ * keeps zod 3 in its type definitions, so it stays out of the production dependency
+ * graph that `npm audit --omit=dev` checks.
  */
 
 import { spawn } from "node:child_process";
