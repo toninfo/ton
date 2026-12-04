@@ -897,7 +897,7 @@ pre {
 .cards.settings .card {
 	display: flex;
 	flex-direction: column;
-	padding: 12px 14px;
+	padding: 16px 20px;
 }
 .cards.settings .card > textarea {
 	flex: 1;
@@ -907,10 +907,10 @@ pre {
 	padding-top: 8px;
 }
 .cards.settings .card-head {
-	margin-bottom: 8px;
+	margin-bottom: 12px;
 }
 .cards.settings .card-foot {
-	margin-top: 8px;
+	margin-top: 12px;
 }
 .cards.settings textarea {
 	min-height: 110px;
@@ -918,12 +918,11 @@ pre {
 .assistant-panel {
 	display: flex;
 	align-items: flex-start;
-	gap: 32px;
 }
 .assistant-panel .settings-grid {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 18px 56px;
+	gap: 38px 76px;
 }
 .assistant-panel .settings-grid .field:last-child {
 	width: 220px;
@@ -932,6 +931,7 @@ pre {
 	width: 72px;
 	height: 90px;
 	flex: none;
+	margin: 20px 72px 20px 20px;
 	object-fit: cover;
 	border-radius: 8px;
 	border: 1px solid var(--border);
@@ -945,12 +945,15 @@ pre {
 	.assistant-panel {
 		flex-direction: column;
 	}
+	.assistant-badge {
+		margin: 0 0 16px 0;
+	}
 }
 
 .settings-inline {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 20px;
 	flex-wrap: wrap;
 }
 .settings-inline .field-label {
@@ -961,11 +964,11 @@ pre {
 }
 
 .cards.settings .settings-grid {
-	margin-top: 6px;
-	gap: 8px 10px;
+	margin-top: 10px;
+	gap: 12px 18px;
 }
 .cards.settings .field {
-	gap: 3px;
+	gap: 6px;
 }
 .card-wide {
 	grid-column: 1 / -1;
