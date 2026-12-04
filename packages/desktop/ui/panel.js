@@ -1652,11 +1652,43 @@ function kbSourceConfig(c, cfg, meta) {
 	const id = c.id;
 	const details = el("details.kb-source-config");
 	const body = el("div.kb-source-form");
-	details.append(el("summary", { text: "连接信息" }), body);
+	details.append(el("summary", { text: id === "wechat" ? "采集黑名单" : "连接信息" }), body);
 
 	let collect = () => ({ patch: {} });
 	if (id === "wechat") {
-		body.append(el("p.kb-note", { text: "电脑登录微信后，直接点同步即可；这里不用填表。" }));
+		const current = cfg.wechat ?? {};
+		const names = el("textarea", {
+			rows: "4",
+			placeholder: "每行一个显示名，例如：某某群",
+		});
+		names.value = (current.blacklist ?? []).join("\n");
+		const ids = el("textarea", {
+			rows: "3",
+			placeholder: "每行一个 wxid / roomid；改名也生效",
+		});
+		ids.value = (current.blacklistIds ?? []).join("\n");
+		const mode = el(
+			"select",
+			{},
+			el("option", { value: "contains" }, "子串匹配（默认）"),
+			el("option", { value: "exact" }, "完全匹配"),
+		);
+		mode.value = current.blacklistNameMode === "exact" ? "exact" : "contains";
+		body.append(
+			el("p.kb-note", { text: "命中黑名单的会话不采集、不做 OCR/媒体。电脑登录微信后点同步即可。" }),
+			field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
+			field("黑名单 ID", "每行一个 wxid / roomid；改名也生效", ids),
+			field("名称匹配方式", null, mode),
+		);
+		collect = () => ({
+			patch: {
+				wechat: {
+					blacklist: names.value.split("\n").map((line) => line.trim()).filter(Boolean),
+					blacklistIds: ids.value.split("\n").map((line) => line.trim()).filter(Boolean),
+					blacklistNameMode: mode.value,
+				},
+			},
+		});
 		return { details, collect };
 	}
 
@@ -1984,10 +2016,10 @@ function kbSourceCard(c, cfg, meta, owner, node, hasArchive, last) {
 		),
 	];
 
-	if (enabled && c.id !== "wechat") {
+	if (enabled) {
 		const { details, body, collect } = kbSourceConfig(c, cfg, meta);
 		if (c.status === "needs-config" || c.status === "needs-login") details.open = true;
-		const saveButton = iconButton("save", "保存连接信息", () => void persist(false), "primary");
+		const saveButton = iconButton("save", c.id === "wechat" ? "保存黑名单" : "保存连接信息", () => void persist(false), "primary");
 		const persist = async (silent) => {
 			const payload = collect();
 			if (payload.error) {

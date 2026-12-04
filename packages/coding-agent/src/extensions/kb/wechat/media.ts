@@ -475,7 +475,7 @@ export function sweepAttachImages(
 	index: AttachIndex,
 	hash2name: Map<string, string>,
 	keys: Partial<V2Keys> | undefined,
-	resolveSessionDir: (talker: string) => string,
+	resolveSessionDir: (talker: string) => string | undefined,
 	limit = sweepLimit(),
 ): number {
 	if (limit <= 0) return 0;
@@ -484,6 +484,7 @@ export function sweepAttachImages(
 		const talker = hash2name.get(talkerHash);
 		if (!talker) continue;
 		const sessionDir = resolveSessionDir(talker);
+		if (!sessionDir) continue;
 		const imagesDir = join(sessionDir, "images");
 		for (const [md5, asset] of byMd5) {
 			if (saved >= limit) return saved;

@@ -71,6 +71,13 @@ export interface GitCollectorConfig {
 	repos?: GitRepoEntry[];
 }
 
+/** WeChat archive filters. IDs are exact peer ids; names are display names/aliases. */
+export interface WechatCollectorConfig {
+	blacklist?: string[];
+	blacklistIds?: string[];
+	blacklistNameMode?: "contains" | "exact";
+}
+
 /** 用户在 Settings 启用的采集来源；未启用的不挂 KB、不在列表里占一行 */
 export type CollectorEnabledMap = Partial<Record<ArchiveSlot, boolean>>;
 
@@ -81,6 +88,7 @@ export interface CollectorsConfig {
 	obsidian?: ObsidianCollectorConfig;
 	"tencent-docs"?: TencentDocsCollectorConfig;
 	git?: GitCollectorConfig;
+	wechat?: WechatCollectorConfig;
 }
 
 export function archiveSlotRootId(slot: ArchiveSlot): string {

@@ -38,6 +38,7 @@ import {
 } from "../wechat/media.ts";
 import { type ArchiveLayout, ensureArchiveLayout, isSpcWechatPath } from "./layout.ts";
 import { atomicRefreshFamily, listMessageDbNames } from "./snapshot.ts";
+import { loadWechatBlacklist, type WechatBlacklist } from "./wechat-blacklist.ts";
 
 const KEY_RE = /x'([0-9a-fA-F]{64})([0-9a-fA-F]{32})'/g;
 const MSG_TABLE_RE = /^Msg_[0-9a-fA-F_]+$/;
@@ -791,6 +792,26 @@ function loadRowsByTable(
 	return grouped;
 }
 
+/** Display names from contact.db (Linux sqlcipher path); empty on the Windows helper. */
+function loadContactNames(db: string | undefined, hits: KeyHit[], helper?: string): Map<string, string> {
+	const out = new Map<string, string>();
+	if (!db || helper) return out;
+	const key = keyForDb(db, hits);
+	if (!key) return out;
+	const result = sqlcipher(db, key, "SELECT username, quote(remark), quote(nick_name), quote(alias) FROM contact;");
+	if (!result.ok) return out;
+	const unquote = (value: string | undefined): string =>
+		(value ?? "").trim().replace(/^'|'$/g, "").replace(/''/g, "'").trim();
+	for (const line of result.stdout.split("\n")) {
+		const [usernameRaw, remark, nick, alias] = line.split("|");
+		const username = unquote(usernameRaw);
+		if (!username) continue;
+		const display = [unquote(remark), unquote(nick), unquote(alias)].find(Boolean) || username;
+		out.set(username, display);
+	}
+	return out;
+}
+
 function exportShard(
 	db: string,
 	encKey: string,
@@ -803,7 +824,9 @@ function exportShard(
 	archived: Map<string, string>,
 	daily: { stats: DailyStats; touched: Set<string> },
 	watermarks: Watermarks,
-	helper?: string,
+	helper: string | undefined,
+	blacklist: WechatBlacklist,
+	contactNames: Map<string, string>,
 ): number {
 	const rowidNames = new Map<number, string>();
 	for (const row of loadNameRows(db, encKey, helper)) {
@@ -816,6 +839,8 @@ function exportShard(
 	for (const [table, rows] of rowsByTable) {
 		const hash = table.slice(4);
 		const talker = names.get(hash) ?? hash;
+		const displayName = contactNames.get(talker) ?? "";
+		if (blacklist.match([talker, displayName], talker)) continue;
 		const sessionDir = resolveWechatSessionDir(wechatDir, talker);
 		const textDir = join(sessionDir, "text");
 		for (const row of rows) {
@@ -1148,9 +1173,14 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 		// 联系人库同样只留副本，当前导出会话名用消息库里的 Name2Id
 		contactSnap = atomicRefreshFamily(contactLive, join(snapRoot, "contact"), "contact.db").path;
 	}
-	void contactSnap;
 	const wechatConfig = loadWechatConfigFile(agentDir);
+	const blacklist = loadWechatBlacklist(agentDir);
 	const hits = scanWechatKeys(agentDir, messageDir, wechatConfig);
+	const contactNames = loadContactNames(contactSnap, hits, wechatConfig.helper);
+	const sessionDirFor = (talker: string): string | undefined =>
+		blacklist.match([talker, contactNames.get(talker) ?? ""], talker)
+			? undefined
+			: resolveWechatSessionDir(wechatDir, talker);
 	const which = wechatConfig.helper ? undefined : spawnSync("sqlcipher", ["-version"], { encoding: "utf8" });
 	if (!wechatConfig.helper && which?.status !== 0 && which?.error) {
 		return {
@@ -1174,14 +1204,15 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 			: buildAttachIndexCached(dirname(live), join(agentDir, "kb", "wechat-attach-index.json")),
 		keys: SKIP_MEDIA ? undefined : resolveImageKeys(dirname(live), selfIds),
 	};
-	const pending = loadPending(wechatDir);
+	const pending = loadPending(wechatDir).filter((entry) => {
+		const peer = peerIdOf(join(wechatDir, entry.session));
+		return !peer || !blacklist.match([peer, contactNames.get(peer) ?? ""], peer);
+	});
 	// 一次性媒体补扫：不重新导出消息，只按 attach 索引解密图片。
 	if (process.env.TON_WECHAT_SWEEP_ONLY === "1") {
 		const hashNames = new Map<string, string>();
 		addPeerHashNames(wechatDir, hashNames);
-		const swept = sweepAttachImages(media.index, hashNames, media.keys, (talker) =>
-			resolveWechatSessionDir(wechatDir, talker),
-		);
+		const swept = sweepAttachImages(media.index, hashNames, media.keys, sessionDirFor);
 		const remaining = retryPendingMedia(wechatDir, media, pending);
 		flushDayBuffers();
 		savePending(wechatDir, remaining);
@@ -1199,9 +1230,7 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 	if (pending.length === 0 && shards.every((shard) => isShardExported(wechatDir, shard))) {
 		const hashNames = new Map<string, string>();
 		addPeerHashNames(wechatDir, hashNames);
-		const swept = sweepAttachImages(media.index, hashNames, media.keys, (talker) =>
-			resolveWechatSessionDir(wechatDir, talker),
-		);
+		const swept = sweepAttachImages(media.index, hashNames, media.keys, sessionDirFor);
 		return {
 			archiveRoot: layout.root,
 			wechatDir,
@@ -1231,15 +1260,15 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 			daily,
 			watermarks,
 			wechatConfig.helper,
+			blacklist,
+			contactNames,
 		);
 		flushDayBuffers();
 		saveWatermarks(wechatDir, watermarks);
 		markShardExported(wechatDir, shard);
 	}
 	addPeerHashNames(wechatDir, talkers);
-	const swept = sweepAttachImages(media.index, talkers, media.keys, (talker) =>
-		resolveWechatSessionDir(wechatDir, talker),
-	);
+	const swept = sweepAttachImages(media.index, talkers, media.keys, sessionDirFor);
 	const remaining = retryPendingMedia(wechatDir, media, pending);
 	flushDayBuffers();
 	savePending(wechatDir, remaining);

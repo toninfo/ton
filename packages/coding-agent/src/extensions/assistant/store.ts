@@ -416,6 +416,7 @@ export class AssistantStore {
 				                 THEN 1 ELSE 0 END) AS negative
 				   FROM events JOIN items ON items.id = events.item_id
 				  WHERE events.ts >= ? AND items.server NOT IN ('system', 'legacy')
+				  AND NOT (items.server = 'ton' AND items.stream = 'notify')
 				  GROUP BY items.server, items.stream
 				  ORDER BY negative DESC`,
 			)

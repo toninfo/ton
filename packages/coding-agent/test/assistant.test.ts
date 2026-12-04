@@ -1292,6 +1292,21 @@ describe("cli", () => {
 		expect(itemAt(harness.store, "demo", "chat", "fresh").state).toBe("reported");
 	});
 
+	it("does not count deleted Aies notifications as source feedback", () => {
+		const harness = tickHarness();
+		for (let index = 0; index < 4; index++) {
+			const item = harness.store.insertItem(
+				cand(`note${index}`, { server: "ton", stream: "notify", itemKey: `note${index}` }),
+				NOW,
+			);
+			harness.store.event({ now: NOW, actor: "system", action: "notified", itemId: item.id, detail: {} });
+			harness.store.setState(item.id, { to: "reported", now: NOW, actor: "system", reason: "notify" });
+			harness.store.deleteItem(item.id, NOW, "user");
+		}
+		const signals = harness.store.streamSignals(at(-24));
+		expect(signals.find((signal) => signal.server === "ton" && signal.stream === "notify")).toBeUndefined();
+	});
+
 	it("lets P0 through a downranked stream and recovers after the window", async () => {
 		const harness = tickHarness();
 		for (let index = 0; index < 4; index++) {
