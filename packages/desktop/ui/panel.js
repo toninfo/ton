@@ -530,7 +530,7 @@ async function renderInbox() {
 							iconAckButton(item, "undo", "撤销", "已撤销", "--undo"),
 							iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
 							item.state === "muted"
-								? ackButton(item, "延长到 30 天", "静默 30 天", "--state", "muted", "--for", "30d")
+								? null
 								: ackButton(item, "改到明天", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 						]
 					: item.primary === "done"
@@ -546,10 +546,6 @@ async function renderInbox() {
 								ackButton(item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 							];
 		if (!item.simple && item.state !== "ignored" && !snoozed(item)) {
-			// A waiting person is not a noisy source: do not offer muting the conversation.
-			if (item.server !== "ton-wechat") {
-				buttons.push(ackButton(item, "静默 3 天", "3 天内不再提醒", "--state", "muted", "--for", "3d"));
-			}
 			// Only sources that implement ton_assistant_resolve can actually cancel upstream; for
 			// the others "not mine" is weaker than 删除 (which leaves a local tombstone).
 			if (item.resolvable) {
