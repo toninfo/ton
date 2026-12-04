@@ -535,7 +535,7 @@ async function renderInbox() {
 						]
 					: item.primary === "done"
 						? [
-								iconAckButton(item, "check", "完成", "已完成", "--state", "done"),
+								ackButton(item, "完成", "已完成", "--state", "done"),
 								ackButton(item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
 								ackButton(item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 							]
