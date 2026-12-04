@@ -42,7 +42,7 @@ export interface RunRow {
 	exit_code: number | null;
 }
 
-/** Fields restored by `undo`. */
+/** Previous state fields kept in ack events for audit. */
 interface StateSnapshot {
 	state: ItemState;
 	snooze_until: string | null;
@@ -296,7 +296,7 @@ export class AssistantStore {
 		this.db.prepare(sql).run(...entries.map(([, value]) => value as SQLInputValue), id);
 	}
 
-	/** Move an item to another state, logging the previous fields so `undo` can restore them. */
+	/** Move an item to another state, logging the previous fields for audit. */
 	setState(id: string, change: StateChange): ItemRow {
 		const item = this.getItem(id);
 		if (!item) throw new Error(`unknown item ${id}`);
@@ -348,57 +348,6 @@ export class AssistantStore {
 			.run(toStored(now), id);
 		this.event({ now, actor, action: "delete", itemId: id, detail: { from: item.state } });
 		return this.getItem(id)!;
-	}
-
-	/**
-	 * Revert the last un-undone ack of an item, or the state change that closed it
-	 * (e.g. triage dropped it, a reply closed it). Returns undefined when nothing to undo.
-	 */
-	undo(id: string, now: Date, actor: Actor): ItemRow | undefined {
-		const events = this.eventsForItem(id).reverse();
-		const undone = new Set<number>();
-		for (const event of events) {
-			// A deleted card has no history to return to; earlier acks must not resurrect it.
-			if (event.action === "delete") return undefined;
-			if (event.action === "undo" && event.detail) {
-				const target = (JSON.parse(event.detail) as { event?: number }).event;
-				if (typeof target === "number") undone.add(target);
-				continue;
-			}
-			if (undone.has(event.id) || !event.detail) continue;
-			let prev: StateSnapshot | undefined;
-			if (event.action === "ack") {
-				prev = (JSON.parse(event.detail) as { prev?: StateSnapshot }).prev;
-			} else if (event.action === "state") {
-				const detail = JSON.parse(event.detail) as { to?: ItemState; prev?: StateSnapshot };
-				if (!detail.prev || !detail.to || !CLOSED.includes(detail.to)) continue;
-				// 从未展示过的卡片（triage 直接从 new 丢弃）撤销后放回收件箱；
-				// 恢复成 new 的话不会出现在任何标签页。
-				prev = detail.prev.state === "new" ? { ...detail.prev, state: "reported" } : detail.prev;
-			}
-			if (!prev) continue;
-			this.db
-				.prepare(
-					"UPDATE items SET state = ?, snooze_until = ?, muted_until = ?, closed_at = ?, close_reason = ? WHERE id = ?",
-				)
-				.run(prev.state, prev.snooze_until, prev.muted_until, prev.closed_at, prev.close_reason, id);
-			this.event({ now, actor, action: "undo", itemId: id, detail: { event: event.id, restored: prev.state } });
-			return this.getItem(id);
-		}
-		return undefined;
-	}
-
-	/** The item of the most recent ack that has not been undone. */
-	lastAckedItemId(): string | undefined {
-		const row = this.db
-			.prepare(
-				`SELECT e.item_id FROM events e JOIN items i ON i.id = e.item_id
-				 WHERE e.action = 'ack' AND i.state <> 'deleted' AND NOT EXISTS (
-					SELECT 1 FROM events u WHERE u.action = 'undo' AND json_extract(u.detail, '$.event') = e.id
-				) ORDER BY e.id DESC LIMIT 1`,
-			)
-			.get() as { item_id: string } | undefined;
-		return row?.item_id;
 	}
 
 	/** Whether the user muted this source item and the mute still runs. */

@@ -23,8 +23,7 @@ const INBOX_USAGE = `/inbox                 列出待办（含稍后、静默、
 /inbox done <n>        第 n 条已处理（n 为序号或 id）
 /inbox later <n> [2h]  稍后再提醒
 /inbox mute <n> [3d]   这条静默几天
-/inbox working <n>     正在处理
-/inbox undo [id]       撤销最近一次操作`;
+/inbox working <n>     正在处理`;
 
 async function withService<T>(
 	agentDir: string,
@@ -73,9 +72,8 @@ function resolveRef(service: AssistantService, ref: string): string {
 }
 
 interface AckRequest {
-	/** Optional only for undo, which then reverts the most recent ack. */
 	ref?: string;
-	state: AckState | "undo";
+	state: AckState;
 	for?: string;
 	reason?: string;
 }
@@ -83,11 +81,6 @@ interface AckRequest {
 async function applyAck(agentDir: string, cwd: string, request: AckRequest): Promise<string> {
 	return withService(agentDir, cwd, async (service) => {
 		const now = new Date();
-		if (request.state === "undo") {
-			// A number would point at a different item once the acked one left the list.
-			const item = service.undo(request.ref && !/^\d{1,2}$/.test(request.ref) ? request.ref : undefined, now, "tui");
-			return `已撤销：${item.title}（现在是 ${item.state}）`;
-		}
 		if (!request.ref) throw new Error("需要指定第几条");
 		const result = await service.ack(resolveRef(service, request.ref), {
 			state: request.state,
@@ -109,17 +102,14 @@ async function applyAck(agentDir: string, cwd: string, request: AckRequest): Pro
 const inboxSchema = Type.Object({});
 
 const ackSchema = Type.Object({
-	item: Type.Optional(
-		Type.String({
-			description:
-				"Item number as listed by assistant_inbox (1-based), or the item id. Omit for undo to revert the most recent ack.",
-		}),
-	),
+	item: Type.String({
+		description: "Item number as listed by assistant_inbox (1-based), or the item id.",
+	}),
 	state: Type.Union(
-		[...ACK_STATES, "undo"].map((state) => Type.Literal(state)),
+		ACK_STATES.map((state) => Type.Literal(state)),
 		{
 			description:
-				"done = handled or not needed; later = remind again later; muted = stop reminding about this for days; working = in progress; undo = revert the previous ack",
+				"done = handled or not needed; later = remind again later; muted = stop reminding about this for days; working = in progress",
 		},
 	),
 	for: Type.Optional(Type.String({ description: "Duration for later/muted: 30m, 2h, 3d, today, tonight, tomorrow" })),
@@ -156,7 +146,7 @@ function createToolDefinitions(agentDir: string): ToolDefinition[] {
 			if (signal?.aborted) throw new Error("操作已中止");
 			const text = await applyAck(agentDir, ctx?.cwd ?? process.cwd(), {
 				ref: params.item,
-				state: params.state as AckState | "undo",
+				state: params.state as AckState,
 				for: params.for,
 			});
 			return { content: [{ type: "text", text }], details: undefined };
@@ -165,12 +155,11 @@ function createToolDefinitions(agentDir: string): ToolDefinition[] {
 	return [inbox, ack];
 }
 
-const COMMAND_STATES: Record<string, { state: AckState | "undo"; reason?: string }> = {
+const COMMAND_STATES: Record<string, { state: AckState; reason?: string }> = {
 	done: { state: "done" },
 	later: { state: "later" },
 	mute: { state: "muted" },
 	working: { state: "working" },
-	undo: { state: "undo" },
 };
 
 export function createAssistantExtension(options: AssistantExtensionOptions = {}): ExtensionFactory {
@@ -193,7 +182,7 @@ export function createAssistantExtension(options: AssistantExtensionOptions = {}
 		});
 
 		pi.registerCommand("inbox", {
-			description: "Proactive assistant inbox: list, done/later/mute/undo <n>",
+			description: "Proactive assistant inbox: list, done/later/mute <n>",
 			handler: async (args, ctx) => {
 				const [verb = "", ref, duration] = args.trim().split(/\s+/).filter(Boolean);
 				try {
@@ -208,7 +197,7 @@ export function createAssistantExtension(options: AssistantExtensionOptions = {}
 						return;
 					}
 					const mapped = COMMAND_STATES[verb];
-					if (!mapped || (!ref && mapped.state !== "undo")) {
+					if (!mapped || !ref) {
 						ctx.ui.notify(INBOX_USAGE, verb === "help" ? "info" : "warning");
 						return;
 					}

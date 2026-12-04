@@ -774,50 +774,6 @@ export class AssistantService {
 		this.store.setState(item.id, { to: "working", now, actor: "system", reason: "user_answer" });
 		return { item: toView(this.store.getItem(item.id) ?? item), answer };
 	}
-	undo(ref: string | undefined, now: Date, actor: Actor): ItemView {
-		const last = ref ?? this.store.lastAckedItemId();
-		if (!last) throw new AssistantError("nothing to undo");
-		const item = this.requireMutableItem(last);
-		const restored = this.store.undo(item.id, now, actor);
-		if (!restored) throw new AssistantError(`nothing to undo for ${item.id}`);
-		return toView(restored);
-	}
-
-	/** Batch undo behind the history tab's selection toolbar; an id without history is skipped. */
-	undoMany(
-		refs: readonly string[],
-		now: Date,
-		actor: Actor,
-	): { undone: ItemView[]; skipped: { id: string; reason: string }[] } {
-		if (refs.length > BULK_MAX_IDS) throw new AssistantError(`undo at most ${BULK_MAX_IDS} ids at once`);
-		const undone: ItemView[] = [];
-		const skipped: { id: string; reason: string }[] = [];
-		const seen = new Set<string>();
-		for (const ref of refs) {
-			const item = this.store.resolveItemId(ref);
-			if (!item) {
-				skipped.push({ id: ref, reason: "unknown" });
-				continue;
-			}
-			if (item.state === "deleted") {
-				skipped.push({ id: item.id, reason: "deleted" });
-				continue;
-			}
-			if (seen.has(item.id)) {
-				skipped.push({ id: item.id, reason: "duplicate" });
-				continue;
-			}
-			seen.add(item.id);
-			const restored = this.store.undo(item.id, now, actor);
-			if (!restored) {
-				skipped.push({ id: item.id, reason: "nothing_to_undo" });
-				continue;
-			}
-			undone.push(toView(restored));
-		}
-		return { undone, skipped };
-	}
-
 	async act(ref: string, action: ActionKind | undefined, now: Date, hint?: string): Promise<ActionResult> {
 		const item = this.requireMutableItem(ref);
 		return runAction(

@@ -257,28 +257,8 @@ async function ackMany(ids) {
 	await show(current);
 }
 
-/** Undo the last ack of each selected card, then reload the tab. */
-async function undoMany(ids) {
-	if (ids.length === 0) return;
-	let undone = 0;
-	let skipped = 0;
-	try {
-		for (let index = 0; index < ids.length; index += BULK_CHUNK) {
-			const result = await ton("ack", "--undo", ...ids.slice(index, index + BULK_CHUNK));
-			undone += result?.undone?.length ?? 0;
-			skipped += result?.skipped?.length ?? 0;
-		}
-	} catch (error) {
-		toast(`撤销失败：${errorText(error)}`);
-		return;
-	}
-	toast(skipped > 0 ? `已撤销 ${undone} 项，跳过 ${skipped} 项` : `已撤销 ${undone} 项`);
-	await show(current);
-}
-
-/** Batch actions of the selection toolbar: close what is pending, or reopen what history shows. */
+/** Batch action of the selection toolbar: close what is pending. */
 const BULK_ACK = { text: "已处理所选", confirm: "处理", run: ackMany };
-const BULK_UNDO = { text: "撤销所选", confirm: "撤销", run: undoMany };
 
 /**
  * One rendered list with selection state. `add` wraps every card with a checkbox; the toolbar
@@ -516,10 +496,7 @@ async function renderInbox() {
 		// Notification-like items are read-and-dismiss: one acknowledge button, no snooze/mute.
 		// Tasks have no act target, so their primary button acknowledges instead of a failing "马上做".
 		const buttons = item.simple
-			? [
-					...(snoozed(item) ? [iconAckButton(item, "undo", "撤销", "已撤销", "--undo")] : []),
-					ackButton(item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done"),
-				]
+			? [ackButton(item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done")]
 			: item.state === "ignored"
 				? [
 						ackButton(item, "转为待办", "已转回待办", "--state", "reported"),
@@ -527,7 +504,6 @@ async function renderInbox() {
 					]
 				: snoozed(item)
 					? [
-							iconAckButton(item, "undo", "撤销", "已撤销", "--undo"),
 							iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
 							item.state === "muted"
 								? null
@@ -584,9 +560,8 @@ async function renderHistory() {
 	const history = await ton("inbox", "--history", "--limit", String(PAGE), "--offset", "0", ...(query ? ["--query", query] : []));
 	const search = searchField("history", "搜索历史，回车");
 	if (history.items.length === 0) return [search, emptyState("list", query ? "没有匹配的历史" : "还没有历史")];
-	const list = selectableList("item", BULK_UNDO);
-	const node = (item) =>
-		list.add(itemNode(item, [iconAckButton(item, "undo", "撤销", "已撤销", "--undo"), () => deleteButton("item", item.id)]), item.id);
+	const list = selectableList("item", null);
+	const node = (item) => list.add(itemNode(item, [() => deleteButton("item", item.id)]), item.id);
 	const nodes = [search, list.toolbar, ...history.items.map(node)];
 	list.refresh();
 	if (history.items.length >= PAGE) {

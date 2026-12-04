@@ -185,7 +185,7 @@ new ──────────┼────────► reported ──
 | `muted` | 「别再说了」 | `muted_until = now + 3d` |
 | `done` | 已闭环 | 用户操作 或 自动闭环 |
 | `expired` | 长期无变化 | 7 天未闭环 |
-| `deleted` | 墓碑：用户删掉了卡片 | 列表里删除；不可撤销，`ack`/`undo` 均拒绝 |
+| `deleted` | 墓碑：用户删掉了卡片 | 列表里删除；`ack`/`note` 等写操作均拒绝 |
 
 补齐规则：
 
@@ -261,7 +261,6 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 ton assistant tick [--json] [--dry-run] [--mock <file>] [--now <iso>] [--force] [--trigger <name>]
 ton assistant inbox [--json] [--all] [--history [--limit <n>] [--offset <n>]]
 ton assistant ack <id...> [--state later|muted|done|working] [--for <duration>] [--reason <text>]
-ton assistant ack [<id...>] --undo
 ton assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
 ton assistant activity [--limit <n>] [--before <event_id>] [--json]
 ton assistant runs [--limit <n>] [--offset <n>] [--all] [--json]
@@ -418,11 +417,9 @@ ton assistant doctor [--json]
 - 同一工作区同时只跑一个自动代理：`tick` 派发前和包装器启动时都会检查 `assistant/locks/<hash>.json`（内容含 pid）。锁被占用时事项不消耗重试次数，保持 `reported` 等下一轮；占用者崩溃后 pid 不存活或锁超过 45 分钟会被清掉。`autoPush` 为 `ci` 时只有 GitHub Actions 修复可以 commit/push，`all` 放开给所有自动任务，`off` 只做本地修改。CI 修复推送后，`tick` 的 `verifyPending` 会继续查该 workflow/branch 的最新运行：成功关单，失败放回重试，仍在跑就等；被更新提交取消的运行不算失败。派发前还会先查失败之后是否已有成功运行，已恢复的直接关单，不重复修。
 - 手动「马上做」仍保留原来的防重复规则：`open_zentao` 启动前先看最新一次 `launched` 事件的后续 —— 有 15 分钟内的 `agent_beat`（或启动不足 2 分钟、首个心跳还没落地）且最新 note 不是终态时，说明代理还活着，直接返回「已在运行，没有重复派发」，不打开第二个终端；这次点击只写一条 `act_refused` 事件留痕，不进动态页。心跳过期、已有终态 note 或旧版启动（无心跳且超过 2 分钟）时允许重新派发。
 
-### ack 与 undo
+### ack
 
-`ton assistant ack <id...>`：批量批复，一次最多 200 个 id，重复 id 自动去重。输出 `{schema:1, ok:true, acked:[ItemView...], skipped:[{id, reason}]}`（`--undo` 时字段为 `undone`）；未知、已删除、重复、已处于目标状态（`unchanged`）的 id 进 `skipped`，不中断整批，部分跳过仍退出 0。`--state done` 时整批只扫描一次数据源再逐条回写（契约 §14），回写说明汇总在 `notes`。人类模式单条显示「已完成：标题」，多条一行汇总。
-
-`ack --undo` 不带 id 时撤销最近一次批复（`nothing to undo` 退出 1）；带 id 时逐个撤销，没有可撤销批复的 id 以 `nothing_to_undo` 进 `skipped`。
+`ton assistant ack <id...>`：批量批复，一次最多 200 个 id，重复 id 自动去重。输出 `{schema:1, ok:true, acked:[ItemView...], skipped:[{id, reason}]}`；未知、已删除、重复、已处于目标状态（`unchanged`）的 id 进 `skipped`，不中断整批，部分跳过仍退出 0。`--state done` 时整批只扫描一次数据源再逐条回写（契约 §14），回写说明汇总在 `notes`。人类模式单条显示「已完成：标题」，多条一行汇总。
 
 ### dismiss
 
@@ -432,7 +429,7 @@ ton assistant doctor [--json]
 
 `ton assistant delete <item|activity|run> <id...>`：批量删除，一次最多 200 个 id，超过报错；重复 id 自动去重。输出 `{schema:1, ok:true, deleted:[...], skipped:[{id, reason}]}`，人类模式一行汇总；部分跳过仍退出 0（否则面板整批失败），用法错误或未知 kind 退出 1。
 
-- `item`（待处理/静默/历史）：置 `state='deleted'` 墓碑，清空 `snooze_until`/`muted_until`，写 `delete` 事件（detail 带原状态）。之后所有列表、计数、tick 自动处理都看不到它，`(server, stream, item_key)` 命中墓碑后也不会重建。已删除的 id 再删返回 `deleted`；`ack`/`note`/`beat`/`act`/`undo` 对墓碑报 `item "..." was deleted`。
+- `item`（待处理/静默/历史）：置 `state='deleted'` 墓碑，清空 `snooze_until`/`muted_until`，写 `delete` 事件（detail 带原状态）。之后所有列表、计数、tick 自动处理都看不到它，`(server, stream, item_key)` 命中墓碑后也不会重建。已删除的 id 再删返回 `deleted`；`ack`/`note`/`beat`/`act` 对墓碑报 `item "..." was deleted`。
 - `activity`：只接受动态页会显示的条目（`auto_handle`，或没有同 ts 自动行的 `act_open_zentao`），置 `events.hidden=1` 并写 `activity_hide` 审计事件（不进动态流）。事件本身保留：回写归属、`reconcileLaunches`、包装脚本抑制、autoHandle 去重仍读它，所以隐藏一条启动不会引起二次派发。`trace` 仍能看到原始事件。
 - `run`（日志）：硬删 `runs` 行；事件不动（与 30 天 retention 一致）。未完成且启动不到 10 分钟的 run 是正在写的那轮，跳过。
 
@@ -463,22 +460,21 @@ ton assistant doctor [--json]
 
 | 按钮 | 命令 | 卡片行为 |
 |---|---|---|
-| 马上做 | `ton assistant ack <id> --state working` 然后 `ton assistant act <id>` | 展开结果区 |
-| 知道了 | `ton assistant ack <id> --state later --for 2h` | 立刻收起该卡，5 秒内可撤销 |
-| 别再说了 | `ton assistant ack <id> --state muted --for 3d` | 立刻收起该卡 |
+| 收到/完成/已处理 | `ton assistant ack <id> --state done` | 收起（通知、任务、邮件等按类型显示不同文案） |
+| 马上做 | `ton assistant ack <id> --state working` 然后 `ton assistant act <id>` | 展开结果区（仅可执行事项） |
+| 知道了（2 小时） | `ton assistant ack <id> --state later --for 2h` | 立刻收起该卡 |
+| 删除 | `ton assistant delete item <id>` | 收起 |
 | ⋯ → 已处理 | `ton assistant ack <id> --state done` | 收起 |
 | ⋯ → 推迟今晚/明天 | `ack --state later --for tonight\|tomorrow` | 收起 |
-| ⋯ → 永久静音此类 | `prefs add ...` + `ack --state muted --for 3650d` | 收起 |
 | ⋯ → 不是我的事 | `ton assistant dismiss <id>`（等价 `ack --state done --reason not_mine`，并向支持写回的来源回写 `cancel`）；只在来源支持写回时显示 | 收起 |
-| 撤销 | `ack <id> --undo` | 撤销最近一次批复；对 ton 自己关闭的卡片（triage 丢弃、回复/被取代关闭）恢复到关闭前状态，从未展示过的卡片放回待办 |
 | 底部「全部知道了」 | 对 batch 内每条执行 `later --for 2h` | 整窗收起 |
 
 - 桌面端不做本地缓存副本；每次打开面板都重新 `inbox --json`。气泡窗口的数据在创建时注入，操作后不再回读（除结果区）。
 
 「待办 / 历史 / 动态 / 日志」的列表操作：
 
-- 每个列表顶部有工具栏：「选择」进入多选，卡片前出现复选框；「全选已加载」只覆盖当前已加载的卡片，「删除所选 (N)」两段确认——第一次点击变成「确认删除 N 项？」，3 秒内再点才执行，没有模态框；单条删除用卡片上的「删除」，同样两段确认。切换标签或删除后自动退出多选。待办页另有「已处理所选」（`ack --state done`），历史页有「撤销所选」（`ack --undo`），确认与分块方式相同。
-- 删除走 `ton assistant delete ...`（见 §8），超过 200 个 id 按 200 分批；完成后 toast `已删除 N 项`（有跳过时附 `，跳过 M 项`）并整页重载当前标签。批量处理与撤销同理，跳过原因见 §8 `ack 与 undo`。
+- 每个列表顶部有工具栏：「选择」进入多选，卡片前出现复选框；「全选已加载」只覆盖当前已加载的卡片，「删除所选 (N)」两段确认——第一次点击变成「确认删除 N 项？」，3 秒内再点才执行，没有模态框；单条删除用卡片上的「删除」，同样两段确认。切换标签或删除后自动退出多选。待办页另有「已处理所选」（`ack --state done`），确认与分块方式相同。
+- 删除走 `ton assistant delete ...`（见 §8），超过 200 个 id 按 200 分批；完成后 toast `已删除 N 项`（有跳过时附 `，跳过 M 项`）并整页重载当前标签。批量处理同理，跳过原因见 §8 `ack`。
 - 历史与日志每页 50 条，「加载更多」用 `--offset` 追加；动态同样每页 50 条，但用 `--before <最后一条 event_id>` 游标追加——25 秒轮询会在顶部插入新事件，offset 会重复或漏条。
 - 日志默认隐藏空探测（见 §8 runs），底部一行「另有 N 次空探测（最近 HH:mm）· 显示」可切到 `--all` 全量；离开标签页即复位为默认过滤。
 - 动态页轮询：多选模式或已加载超过一页时，25 秒轮询与 `assistant-state` 只重拉 `activity --limit 1` 并原地替换顶部状态卡，已加载条目与选择状态保持不变；否则整页刷新，新事件照常实时出现。

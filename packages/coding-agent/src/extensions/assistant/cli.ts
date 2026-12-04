@@ -45,7 +45,6 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant inbox [--json] [--history [--limit <n>] [--offset <n>]]
   ${APP_NAME} assistant activity [--limit <n>] [--before <event_id>] [--json]
   ${APP_NAME} assistant ack <id...> [--state later|muted|done|working|reported] [--for <duration>] [--reason <text>]   (批量；一次最多 200 个)
-  ${APP_NAME} assistant ack [<id...>] --undo     (without id: the most recent ack)
   ${APP_NAME} assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
   ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--json]
   ${APP_NAME} assistant answer <id> --text <回答>     (回答代理的提问并继续处理)
@@ -646,7 +645,6 @@ async function dispatch(
 				state: "value",
 				for: "value",
 				reason: "value",
-				undo: "flag",
 				actor: "value",
 				now: "value",
 			});
@@ -656,19 +654,6 @@ async function dispatch(
 			if (!["user", "desktop", "tui"].includes(actorText))
 				throw new AssistantError("--actor must be user, desktop or tui");
 			const actor = actorText as Actor;
-			if (parsed.values.has("undo")) {
-				const result =
-					refs.length <= 1
-						? { undone: [service.undo(refs[0], now, actor)], skipped: [] }
-						: service.undoMany(refs, now, actor);
-				out({ schema: 1, ok: true, ...result }, () => {
-					const item = result.undone.length === 1 && result.skipped.length === 0 ? result.undone[0] : undefined;
-					return item
-						? `已撤销 → ${STATE_LABEL[item.state] ?? item.state}：${item.title}`
-						: `已撤销 ${result.undone.length} 项${skippedSuffix(result.skipped)}`;
-				});
-				return 0;
-			}
 			if (refs.length === 0) throw new AssistantError(`Usage: ${APP_NAME} assistant ack <id...> [--state ...]`);
 			const stateText = text(parsed, "state") ?? "done";
 			if (!ACK_STATES.includes(stateText as AckState)) {

@@ -3,7 +3,7 @@
 
 import { copyText, el, errorText, invoke, listen, relativeTime, ton } from "./common.js";
 
-const UNDO_MS = 5000;
+const TOAST_MS = 3000;
 const CLOSE_MS = 180;
 /** The breathing bubble: a small body in the sheet's own body strip, carrying the same tail.
  * Mirrors `MINI_SPAN`/`MINI_DEPTH`/`MINI_RADIUS` in position.rs. */
@@ -304,7 +304,7 @@ function placeMenu() {
 
 /** id → { item, node, draft } for cards on screen. */
 const cards = new Map();
-/** Closed cards still undoable; the shell keeps them until the undo window ends. */
+/** Closed cards stay hidden until the shell drops them. */
 const closing = new Set();
 let settings = { collapseMinutes: 10, p0MaxMinutes: 30 };
 let remainingMs = 0;
@@ -377,16 +377,16 @@ async function run(card, steps, retry) {
 	}
 }
 
-function showToast(text, onUndo) {
+function showToast(text) {
 	clearTimeout(toastTimer);
-	toastEl.replaceChildren(text, onUndo ? el("button.link", { onclick: onUndo, text: "撤销" }) : "");
+	toastEl.textContent = text;
 	toastEl.hidden = false;
 	toastTimer = setTimeout(() => {
 		toastEl.hidden = true;
-	}, UNDO_MS);
+	}, TOAST_MS);
 }
 
-/** Collapse a card; it can come back with 撤销 for 5 seconds, then the shell forgets it. */
+/** Collapse a card and tell the shell to forget it once the close animation ends. */
 function closeCard(card, label) {
 	card.node.classList.add("closing");
 	setTimeout(() => {
@@ -394,28 +394,13 @@ function closeCard(card, label) {
 	}, CLOSE_MS);
 	cards.delete(card.item.id);
 	closing.add(card.item.id);
-	// Nothing left to read: leave the screen now instead of waiting out the undo window.
+	// Nothing left to read: leave the screen now.
 	if (cards.size === 0) void invoke("bubble_close");
-	let undone = false;
-	showToast(`${label} · `, async () => {
-		undone = true;
-		toastEl.hidden = true;
-		try {
-			await ton("ack", card.item.id, "--undo");
-			closing.delete(card.item.id);
-			card.node.classList.remove("closing");
-			cards.set(card.item.id, card);
-			cardsEl.append(card.node);
-			resetDeadline();
-		} catch (error) {
-			showToast(`撤销失败：${errorText(error)}`);
-		}
-	});
+	showToast(`${label} · `);
 	setTimeout(() => {
-		if (undone) return;
 		closing.delete(card.item.id);
 		void invoke("bubble_card_closed", { id: card.item.id });
-	}, UNDO_MS);
+	}, CLOSE_MS);
 }
 
 async function ack(card, label, ...args) {

@@ -1176,12 +1176,6 @@ describe("cli", () => {
 		};
 		expect(repeated.acked).toHaveLength(0);
 		expect(repeated.skipped.map((row) => row.reason)).toEqual(["unchanged", "unchanged", "unchanged"]);
-
-		const undo = cliOptions(agentDir);
-		expect(await runAssistantCommand(["ack", "--undo", ...ids, "--json"], undo.options)).toBe(EXIT_OK);
-		const undone = JSON.parse(undo.lines.join("\n")) as { undone: { state: string }[]; skipped: unknown[] };
-		expect(undone.undone.map((item) => item.state)).toEqual(["reported", "reported", "reported"]);
-		expect(undone.skipped).toHaveLength(0);
 	});
 
 	it("shows overdue items with the payload deadline instead of a stale why", async () => {
