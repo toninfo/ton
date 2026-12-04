@@ -10,6 +10,8 @@
 	--p2: #3b82f6;
 	--p3: #6b7280;
 	--ok: #22c55e;
+	/* One vertical rhythm for top-level cards on every tab. */
+	--card-gap: 14px;
 	color-scheme: dark;
 }
 
@@ -873,7 +875,7 @@ pre {
 .cards {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
+	gap: var(--card-gap);
 }
 
 @media (max-width: 640px) {
@@ -884,7 +886,7 @@ pre {
 .cards.settings {
 	grid-template-columns: minmax(0, 1fr);
 	align-items: stretch;
-	gap: 10px;
+	gap: var(--card-gap);
 }
 .cards.settings .card {
 	display: flex;
@@ -921,6 +923,9 @@ pre {
 	.cards.settings {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
+}
+#content > .card + .card {
+	margin-top: var(--card-gap);
 }
 .card {
 	background: var(--panel);
@@ -2134,7 +2139,7 @@ button.primary.icon-button.failed {
 .collector-stack {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: var(--card-gap);
 }
 #tick,
 #pause {
