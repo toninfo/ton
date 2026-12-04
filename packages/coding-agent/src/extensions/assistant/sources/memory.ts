@@ -52,6 +52,8 @@ function toCandidate(item: MemoryItem, now: number): Candidate {
 			needs_action: item.needsAction,
 			why: clip(item.body.trim() || item.title, 300),
 			path: item.path,
+			tags: item.tags,
+			allow_publish: item.tags.includes("auto-publish"),
 		},
 	};
 }

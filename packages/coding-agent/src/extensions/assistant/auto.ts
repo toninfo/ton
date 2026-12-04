@@ -13,6 +13,7 @@ import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
 import { AssistantStore } from "./store.ts";
 import type { AssistantSettings, ItemRow } from "./types.ts";
+import { isRecord } from "./util.ts";
 import { parsePayload, toView } from "./view.ts";
 
 function payloadText(payload: Record<string, unknown>, key: string): string {
@@ -63,14 +64,18 @@ export function autoTaskPrompt(
 			"推送后必须跟踪这个 commit 的结果：`gh run list --commit <sha> --limit 1` 或 `gh run watch <run-id> --exit-status`。绿了再 done，evidence 写测试命令、commit sha 和 CI URL；红了继续修；等待超时或运行被取消（通常是有更新的提交）则回写 verifying 并给出 run URL。",
 		);
 	} else {
+		const allowPublish = payload.allow_publish === true;
 		lines.push(
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
-			"- 不要发送任何消息，不要修改外部系统，不要做不可逆或对外的操作（推送、发布、删除远端数据等）；这些只写清楚需要用户做什么。",
+			allowPublish
+				? "- 这条任务已获准执行任务说明里写明的对外发布动作（仅限该范围）；不要发送任何消息，不要改其他外部系统，不要做任务范围外的删除。"
+				: "- 不要发送任何消息，不要修改外部系统，不要做不可逆或对外的操作（推送、发布、删除远端数据等）；这些只写清楚需要用户做什么。",
 			workspace
 				? `最可能的工作区：${workspace.path}（匹配方式：${workspace.how}）。动手前先用 git remote origin 核实。`
 				: "涉及代码时在配置的本地仓库里找；先用 git remote origin 精确匹配，不确定就 blocked，不要猜。",
 			"- 不要修改与任务无关的仓库或文件。",
+			"- 如果上下文不足以执行，先读 source_path 指向的任务文件，按里面的步骤做。",
 		);
 	}
 	lines.push(
@@ -86,6 +91,11 @@ export function autoTaskPrompt(
 		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>'`,
 		"只有确实完成且有证据才用 done；需要用户或外部配合用 blocked/waiting_user；等待 CI/部署用 verifying；失败但可重试用 failed。",
 	);
+	if (item.server === "ton-memory" || (isRecord(payload.refs) && typeof payload.refs.memory_id === "string")) {
+		lines.push(
+			"这是 ton 的任务（memory）：成功完成后还要用 `ton assistant ack <item> --state done` 关闭并回写任务，确认 memory 里的任务变成 done。",
+		);
+	}
 	if (answers.length > 0) {
 		lines.push("", "用户已经回答过的问题（继续处理，不要重复问）：");
 		for (const answer of answers) lines.push(`- ${answer}`);
