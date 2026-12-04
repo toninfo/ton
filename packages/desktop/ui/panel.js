@@ -2931,7 +2931,7 @@ async function renderCollector() {
 			);
 		});
 		const fleetButtons = el(
-			"div.row",
+			"div.card-foot",
 			{},
 			iconButton("refresh", "拉取共享配置", async () => {
 				try {
