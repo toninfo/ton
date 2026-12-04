@@ -295,7 +295,12 @@ body.edge-right #bubble {
 .card header .source-icon {
 	display: inline-flex;
 	flex: none;
-	color: var(--muted);
+	color: #cbd5e1;
+}
+.card header .source-icon svg {
+	display: block;
+	width: 15px;
+	height: 15px;
 }
 
 .badge {
