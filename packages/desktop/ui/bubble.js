@@ -518,7 +518,7 @@ function renderCard(item) {
 			? el(
 					"div.card-main",
 					{},
-					el("img.assistant-avatar", { src: "assistant-avatar.svg", alt: "" }),
+					el("img.assistant-avatar", { src: "assistant-avatar.png", alt: "" }),
 					el(
 						"div.card-content",
 						{},

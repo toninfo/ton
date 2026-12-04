@@ -395,7 +395,7 @@ function itemNode(item, buttons) {
 			`div.tile${tone === "muted" ? "" : `.${tone}`}`,
 			{},
 			item.notify_by === "auto"
-				? el("img.tile-avatar", { src: "assistant-avatar.svg", alt: "" })
+				? el("img.tile-avatar", { src: "assistant-avatar.png", alt: "" })
 				: icon(sourceIcon(item), 17),
 		),
 		body,
