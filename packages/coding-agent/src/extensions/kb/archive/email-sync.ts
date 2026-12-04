@@ -9,6 +9,7 @@ import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { simpleParser } from "mailparser";
+import { loadCollectorConfig } from "../../collector/config.ts";
 import { resolveEmailPassword } from "./collector-secrets.ts";
 import {
 	type EmailAccountConfig,
@@ -80,30 +81,119 @@ function safeName(title: string, fallback: string): string {
 }
 
 const IMAP_TIMEOUT_MS = 60_000;
+const PROXY_CONNECT_TIMEOUT_MS = 20_000;
+
+interface HttpProxy {
+	host: string;
+	port: number;
+	authorization?: string;
+	secure: boolean;
+}
+
+function parseHttpProxy(raw?: string): HttpProxy | undefined {
+	const text = raw?.trim();
+	if (!text) return undefined;
+	let url: URL;
+	try {
+		url = new URL(text);
+	} catch {
+		throw new Error(`代理地址无效：${text}`);
+	}
+	if (url.protocol !== "http:" && url.protocol !== "https:") {
+		throw new Error("目前只支持 HTTP CONNECT 代理");
+	}
+	const username = decodeURIComponent(url.username);
+	const password = decodeURIComponent(url.password);
+	return {
+		host: url.hostname,
+		port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
+		authorization:
+			username || password ? `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` : undefined,
+		secure: url.protocol === "https:",
+	};
+}
+
+/** 通过 HTTP CONNECT 建隧道；返回的 socket 尚未 TLS。 */
+function openProxyTunnel(proxy: HttpProxy, host: string, port: number): Promise<Socket> {
+	return new Promise((resolve, reject) => {
+		const target = `${host}:${port}`;
+		const sock = proxy.secure
+			? tlsConnect({ host: proxy.host, port: proxy.port, servername: proxy.host })
+			: netConnect({ host: proxy.host, port: proxy.port });
+		let buffer = Buffer.alloc(0);
+		let settled = false;
+		const timer = setTimeout(() => {
+			sock.destroy();
+			reject(new Error("代理 CONNECT 超时"));
+		}, PROXY_CONNECT_TIMEOUT_MS);
+		const finish = (error?: Error) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			sock.off("data", onData);
+			if (error) {
+				sock.destroy();
+				reject(error);
+				return;
+			}
+			sock.pause();
+			resolve(sock);
+		};
+		const onData = (chunk: Buffer) => {
+			buffer = Buffer.concat([buffer, chunk]);
+			const end = buffer.indexOf("\r\n\r\n");
+			if (end < 0) return;
+			const head = buffer.subarray(0, end).toString("utf8");
+			const status = /^HTTP\/1\.[01]\s+(\d{3})/i.exec(head);
+			if (!status || Number(status[1]) !== 200) {
+				finish(new Error(`代理 CONNECT 失败：${head.split("\r\n")[0] ?? "无响应"}`));
+				return;
+			}
+			const extra = buffer.subarray(end + 4);
+			if (extra.length > 0) sock.unshift(extra);
+			finish();
+		};
+		sock.on("data", onData);
+		sock.once("error", (error) => finish(error));
+		const connectEvent = proxy.secure ? "secureConnect" : "connect";
+		sock.once(connectEvent, () => {
+			const lines = [`CONNECT ${target} HTTP/1.1`, `Host: ${target}`, "Proxy-Connection: keep-alive"];
+			if (proxy.authorization) lines.push(`Proxy-Authorization: ${proxy.authorization}`);
+			sock.write(`${lines.join("\r\n")}\r\n\r\n`);
+		});
+	});
+}
 
 class ImapSession {
 	private socket: Socket | undefined;
 	private buffer = "";
 	private tag = 0;
 
-	async connect(host: string, port: number, useTls = true): Promise<void> {
+	async connect(host: string, port: number, useTls = true, proxyRaw?: string): Promise<void> {
+		const proxy = parseHttpProxy(proxyRaw);
+		const tunnel = proxy ? await openProxyTunnel(proxy, host, port) : undefined;
 		this.socket = await new Promise((resolve, reject) => {
+			let sock: Socket | undefined;
 			const timer = setTimeout(() => {
-				sock.destroy();
+				sock?.destroy();
 				reject(new Error("IMAP 连接超时"));
 			}, 20_000);
-			const sock = useTls
-				? tlsConnect({ host, port, servername: host }, () => {
-						clearTimeout(timer);
-						resolve(sock);
-					})
-				: netConnect({ host, port }, () => {
-						clearTimeout(timer);
-						resolve(sock);
-					});
+			const onConnect = () => {
+				clearTimeout(timer);
+				if (sock) resolve(sock);
+				else reject(new Error("IMAP 连接失败"));
+			};
+			sock = tunnel
+				? useTls
+					? tlsConnect({ socket: tunnel, servername: host }, onConnect)
+					: tunnel
+				: useTls
+					? tlsConnect({ host, port, servername: host }, onConnect)
+					: netConnect({ host, port }, onConnect);
+			if (tunnel && !useTls) onConnect();
 			sock.setEncoding("utf8");
 			sock.setTimeout(IMAP_TIMEOUT_MS);
-			sock.on("timeout", () => sock.destroy(new Error("IMAP 连接空闲超时")));
+			sock.on("timeout", () => sock?.destroy(new Error("IMAP 连接空闲超时")));
 			sock.on("error", (error) => {
 				clearTimeout(timer);
 				reject(error);
@@ -342,7 +432,7 @@ async function syncEmailAccount(
 	let skipped = 0;
 	let mapChanged = false;
 	try {
-		await session.connect(host, port, account.tls !== false);
+		await session.connect(host, port, account.tls !== false, loadCollectorConfig(agentDir).proxy);
 		await session.login(user, password);
 		for (const folder of folders) {
 			await session.select(folder);

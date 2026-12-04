@@ -189,14 +189,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     pause_items.push(&pause_sep);
     pause_items.push(&resume);
     let pause = Submenu::with_items(app, "暂停", true, &pause_items)?;
-    let more_sep = PredefinedMenuItem::separator(app)?;
-    let more = Submenu::with_items(
+    let main_sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
         app,
-        "更多",
-        true,
-        &[&tick, &more_sep, &settings, &autostart, &quit],
+        &[&open, &activity, &pause, &tick, &main_sep, &settings, &autostart, &quit],
     )?;
-    let menu = Menu::with_items(app, &[&open, &activity, &pause, &more])?;
     let mut builder = TrayIconBuilder::with_id("ton")
         .icon(draw(None))
         .tooltip("Silen's Assistant")

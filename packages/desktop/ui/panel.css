@@ -2038,3 +2038,111 @@ button.primary.icon-button.failed {
 	border-color: rgba(239, 68, 68, 0.4);
 	background: rgba(239, 68, 68, 0.1);
 }
+
+/* Collector page: compact status, one-line details, chip summary */
+.collector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.collector-head .card-head {
+  margin-bottom: 0;
+}
+.collector-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.collector-status-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.collector-pid {
+  color: var(--muted);
+  font: 11.5px/1.4 ui-monospace, monospace;
+}
+.collector-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.metric {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.metric.warn {
+  background: rgba(245, 158, 11, 0.1);
+  color: #f3c46b;
+}
+.collector-error {
+  margin-top: 8px;
+  color: #ff9b9b;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collector-row {
+  padding: 3px 0;
+}
+.collector-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collector-head .collector-filter {
+  margin: 0;
+  height: auto;
+}
+.mirror-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 8px 0 10px;
+}
+.mirror-kv {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+}
+.mirror-k {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mirror-v {
+  max-width: 360px;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Collector page: consistent card rhythm and equal header buttons */
+.collector-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+#tick,
+#pause {
+	width: 30px;
+	height: 30px;
+	min-width: 30px;
+	padding: 0;
+	justify-content: center;
+	border-radius: 9px;
+}
+.pause-caret {
+	display: none;
+}

@@ -329,7 +329,7 @@ pub async fn collector(app: AppHandle, args: Vec<String>) -> Result<Value, Strin
     run_ton(
         &app,
         "collector",
-        &["status", "pause", "resume"],
+        &["status", "pause", "resume", "proxy"],
         args,
         None,
         Duration::from_secs(20),

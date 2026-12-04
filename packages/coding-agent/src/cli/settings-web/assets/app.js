@@ -660,17 +660,14 @@ function buildCollectorPayloadForSource(id) {
 	}
 	if (id === "git") {
 		const gitRaw = el.content.querySelector("#col-git-repos")?.value?.trim();
-		if (!gitRaw) return { emptyMessage: "请至少填一行 Git 地址或本机路径。" };
-		const repos = gitRaw
+		if (!gitRaw) return { emptyMessage: "请至少填一个在线 Git 地址。" };
+		const lines = gitRaw
 			.split("\n")
 			.map((line) => line.trim())
-			.filter(Boolean)
-			.map((line) =>
-				line.startsWith("/") || line.startsWith("~") || /^[A-Za-z]:[\\/]/.test(line)
-					? { path: line }
-					: { url: line },
-			);
-		patch.git = { repos };
+			.filter(Boolean);
+		const invalid = lines.find((line) => !/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/i.test(line));
+		if (invalid) return { emptyMessage: `只支持在线 Git 地址，不接受本地路径：${invalid}` };
+		patch.git = { repos: lines.map((url) => ({ url })) };
 		return { patch };
 	}
 	return { emptyMessage: "未知来源。" };
@@ -766,8 +763,8 @@ function renderSourceForm(id, cfg, meta) {
 			.join("\n");
 		return `
       <div class="field"><label>仓库列表</label>
-        <textarea class="control" id="col-git-repos" rows="4" placeholder="每行一个，例如：&#10;https://github.com/你的账号/笔记仓库.git&#10;D:\\\\notes\\\\my-repo">${escapeHtml(gitLines)}</textarea>
-        <span class="field-hint">同步后会出现在归档文件夹下的 git 子目录。</span></div>`;
+        <textarea class="control" id="col-git-repos" rows="4" placeholder="每行一个在线地址，例如：&#10;https://github.com/你的账号/笔记仓库.git">${escapeHtml(gitLines)}</textarea>
+        <span class="field-hint">各节点按 URL 自行 clone 到归档文件夹下的 git 子目录。</span></div>`;
 	}
 	return "";
 }

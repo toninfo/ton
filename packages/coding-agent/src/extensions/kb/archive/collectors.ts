@@ -174,7 +174,7 @@ export function listCollectors(agentDir: string, options?: ListCollectorsOptions
 			status: !hasRoot ? "idle" : gitReady(cfg) ? "ready" : "needs-config",
 			hint: gitReady(cfg)
 				? `已添加 ${cfg.git?.repos?.length ?? 0} 个仓库 · 点「同步」拉取/更新`
-				: "在下方每行填一个 Git 地址或本机仓库路径",
+				: "在下方每行填一个在线 Git 地址",
 			runnable: true,
 		}),
 	];

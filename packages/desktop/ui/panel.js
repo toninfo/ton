@@ -1888,30 +1888,22 @@ function kbSourceConfig(c, cfg, meta) {
 
 	if (id === "git") {
 		const repos = el("textarea.compact", {
-			placeholder: "每行一个 Git 地址或本机仓库路径",
+			placeholder: "每行一个在线 Git 地址，例如 https://github.com/org/repo.git",
 		});
 		repos.value = (cfg.git?.repos || [])
-			.map((entry) => entry.url || entry.path || "")
+			.map((entry) => entry.url || "")
 			.filter(Boolean)
 			.join("\n");
-		body.append(field("仓库列表", "同步后落在归档文件夹的 git 子目录", repos));
+		body.append(field("仓库列表", "各节点按 URL 自行 clone 到归档文件夹的 git 子目录", repos));
 		collect = () => {
 			const lines = repos.value
 				.split("\n")
 				.map((line) => line.trim())
 				.filter(Boolean);
-			if (lines.length === 0) return { error: "请至少填一行 Git 地址或本机路径。" };
-			return {
-				patch: {
-					git: {
-						repos: lines.map((line) =>
-							line.startsWith("/") || line.startsWith("~") || /^[A-Za-z]:[\\/]/.test(line)
-								? { path: line }
-								: { url: line },
-						),
-					},
-				},
-			};
+			if (lines.length === 0) return { error: "请至少填一个在线 Git 地址。" };
+			const invalid = lines.find((line) => !/^(https?:\/\/|ssh:\/\/|git@|file:\/\/)/i.test(line));
+			if (invalid) return { error: `只支持在线 Git 地址，不接受本地路径：${invalid}` };
+			return { patch: { git: { repos: lines.map((url) => ({ url })) } } };
 		};
 		return { details, body, collect };
 	}
@@ -2586,18 +2578,56 @@ async function renderCollector() {
 	const duration = typeof collector?.lastDurationMs === "number" ? ` · 耗时 ${(collector.lastDurationMs / 1000).toFixed(1)}s` : "";
 	const nextRun = collector?.nextRunAt ? ` · 下次 ${shortTime(collector.nextRunAt)}` : "";
 	const queues = collector?.queues;
-	const queueText = queues
-		? `OCR 待处理 ${queues.ocr ?? "-"} · 判官待判 ${queues.judge ?? "-"} · 媒体待补 ${queues.media ?? "-"}`
-		: "";
-	const statusCard = el(
-		"div.card",
+	const queueBits = [];
+	if (queues?.ocr) queueBits.push(`OCR ${queues.ocr}`);
+	if (queues?.judge) queueBits.push(`判官 ${queues.judge}`);
+	if (queues?.media) queueBits.push(`媒体 ${queues.media}`);
+	const proxyInput = el("input", {
+		type: "text",
+		spellcheck: "false",
+		value: collector?.config?.proxy ?? "",
+		placeholder: "例如 http://127.0.0.1:7890（留空直连）",
+	});
+	const saveProxy = iconButton("save", "保存代理", () => void persistProxy(), "primary");
+	const persistProxy = async () => {
+		await saveWith(saveProxy, "代理已保存", () =>
+			invoke("collector", { args: ["proxy", proxyInput.value.trim() || "clear"] }),
+		);
+	};
+	proxyInput.addEventListener("blur", () => void persistProxy());
+	const proxyDetails = el(
+		"details.card-more",
 		{},
-		el("div.card-title", { text: "归档采集服务" }),
-		el("p.muted", {}, el(`span.dot${collector?.lastOk === false ? ".bad" : running ? ".running" : ".off"}`), ` ${statusText}${running ? ` · pid ${state.pid ?? "-"}` : ""}`),
-		el("p.muted", { text: `${lastRun}${duration}${nextRun}` }),
-		queueText ? el("p.muted", { text: queueText }) : null,
-		state.lastError ? el("pre", { text: String(state.lastError) }) : null,
-		el("div.row", {}, ...actions),
+		el("summary", { text: "外网代理（Gmail / GitHub）" }),
+		el("div.kb-path-row", {}, proxyInput, saveProxy),
+	);
+	const statusCard = el(
+		"section.card",
+		{},
+		el(
+			"div.collector-head",
+			{},
+			cardHead("pulse", "采集服务"),
+			el("div.collector-head-actions", {}, ...actions),
+		),
+		el(
+			"div.collector-status-line",
+			{},
+			el(`span.dot${collector?.lastOk === false ? ".bad" : running ? ".running" : ".off"}`),
+			el("strong", { text: statusText }),
+			running ? el("span.collector-pid", { text: `pid ${state.pid ?? "-"}` }) : null,
+		),
+		el(
+			"div.collector-metrics",
+			{},
+			el("span.metric", { text: lastRun + duration }),
+			nextRun ? el("span.metric", { text: nextRun.replace(/^ · /, "") }) : null,
+			...queueBits.map((text) => el("span.metric.warn", { text })),
+		),
+		state.lastError
+			? el("div.collector-error", { text: String(state.lastError), title: String(state.lastError) })
+			: null,
+		proxyDetails,
 	);
 	const paused = new Set(collector?.config?.pausedSources ?? []);
 	const healthItems = (collector?.lastSources ?? []).slice();
@@ -2613,7 +2643,7 @@ async function renderCollector() {
 					{ "data-ok": item.ok ? "1" : "0" },
 					el(`span.health-dot.${item.ok ? "ok" : "bad"}`),
 					el("span.collector-id", { text: item.id }),
-					el("span.collector-note", { text: item.note }),
+					el("span.collector-note", { text: item.note, title: item.note }),
 					item.kind === "source"
 						? iconButton(
 								paused.has(item.id) ? "play" : "power",
@@ -2637,10 +2667,14 @@ async function renderCollector() {
 		},
 	});
 	const collectorCard = el(
-		"div.card",
+		"section.card",
 		{},
-		el("div.card-title", { text: "采集明细" }),
-		el("label.switch-row.collector-filter", {}, onlyErrors, el("span", { text: "只看异常" })),
+		el(
+			"div.collector-head",
+			{},
+			cardHead("list", "采集明细"),
+			el("label.switch-row.collector-filter", {}, onlyErrors, el("span", { text: "只看异常" })),
+		),
 		rowsWrap,
 	);
 	const logsPre = el("pre", { text: "展开后加载…" });
@@ -2664,7 +2698,7 @@ async function renderCollector() {
 				logsPre.textContent = `读取失败：${errorText(error)}`;
 			});
 	});
-	const logsCard = el("div.card", {}, el("div.card-title", { text: "采集日志" }), logsDetails);
+	const logsCard = el("section.card", {}, cardHead("note", "采集日志"), logsDetails);
 	let mirrorCard;
 	try {
 		const mirror = await invoke("mirror_status");
@@ -2673,15 +2707,8 @@ async function renderCollector() {
 		const node = mirror.node || "本机";
 		const tick = mirror.leases?.tick;
 		const last = mirror.last;
-		const rows = [
-			`本机：${node}`,
-			`对端：${config.peer?.host || "未配置"}${mirror.current?.note ? `（${mirror.current.note}）` : ""}`,
-			`主动助理：${tick?.node ? `${tick.node} 负责提醒` : "未分配"}`,
-			`同步方向：${config.sync?.initiator ? "本机主动拉取 / 推送" : "由对端发起"}`,
-			last ? `上次同步：${last.ok ? "成功" : "失败"}（${(last.results ?? []).length} 项）` : "上次同步：从未",
-		];
 		const sourceHint = el("div.card-hint", {
-			text: "每个来源同时只由一台机器采集；电源图标=释放，播放图标=接管，刷新=从对端重新拉取。",
+			text: "单源单采；电源释放，播放接管，刷新从对端拉取。",
 		});
 		const sourceRows = Object.entries(mirror.leases?.sources ?? {}).map(([source, entry]) => {
 			const ownedLocally = entry?.node === node;
@@ -2793,9 +2820,6 @@ async function renderCollector() {
 			"details.card-more",
 			{},
 			el("summary", { text: "网络与同步（高级）" }),
-			el("div.card-hint", {
-				text: "固定 IP 的机器保持「由本机发起同步」关闭；笔记本或 IP 不固定的机器打开，由它主动拉取对端归档，避免两端同时写。",
-			}),
 			el(
 				"div.settings-grid.sync-grid",
 				{},
@@ -2814,11 +2838,24 @@ async function renderCollector() {
 			el("span.card-path", { text: `本机归档：${mirror.localRoot ?? "见采集器配置"}` }),
 			el("div.card-foot", {}, saveSync, syncNow),
 		);
+		const summaryRows = [
+			["本机", node],
+			["对端", `${config.peer?.host || "未配置"}${mirror.current?.note ? ` · ${mirror.current.note}` : ""}`],
+			["提醒", tick?.node ? `${tick.node} 负责` : "未分配"],
+			["同步", config.sync?.initiator ? "本机主动" : "对端发起"],
+			["上次", last ? (last.ok ? "成功" : "失败") : "从未"],
+		];
 		mirrorCard = el(
-			"div.card",
+			"section.card",
 			{},
-			el("div.card-title", { text: "节点与同步" }),
-			el("pre", { text: rows.join("\n") }),
+			cardHead("refresh", "节点与同步"),
+			el(
+				"div.mirror-summary",
+				{},
+				...summaryRows.map(([key, value]) =>
+					el("span.mirror-kv", {}, el("span.mirror-k", { text: key }), el("span.mirror-v", { text: value })),
+				),
+			),
 			sourceHint,
 			...sourceRows,
 			syncSettings,
@@ -2832,7 +2869,7 @@ async function renderCollector() {
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}
-	return [statusCard, collectorCard, logsCard, mirrorCard];
+	return el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard);
 }
 
 const TABS = {

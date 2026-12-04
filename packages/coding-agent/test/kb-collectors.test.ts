@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { setEmailAccountPassword } from "../src/extensions/kb/archive/collector-secrets.ts";
 import { listCollectors } from "../src/extensions/kb/archive/collectors.ts";
@@ -144,7 +145,7 @@ describe("kb collectors", () => {
 		expect(git(["add", "."]).status).toBe(0);
 		expect(git(["commit", "-m", "init"]).status).toBe(0);
 		ensureArchiveLayout(agentDir, root);
-		patchCollectorsConfig(agentDir, { git: { repos: [{ path: src, name: "demo-repo" }] } });
+		patchCollectorsConfig(agentDir, { git: { repos: [{ url: pathToFileURL(src).href, name: "demo-repo" }] } });
 		const result = await syncGitArchive(agentDir, root);
 		expect(result.written).toBe(1);
 		expect(readFileSync(join(root, "git", "demo-repo", "README.md"), "utf8")).toContain("# demo");
@@ -173,7 +174,14 @@ describe("kb collectors", () => {
 			expect(git(["commit", "-m", "init"]).status).toBe(0);
 		}
 		ensureArchiveLayout(agentDir, root);
-		patchCollectorsConfig(agentDir, { git: { repos: [{ path: one }, { path: two }] } });
+		patchCollectorsConfig(agentDir, {
+			git: {
+				repos: [
+					{ url: pathToFileURL(one).href, name: "notes" },
+					{ url: pathToFileURL(two).href, name: "notes" },
+				],
+			},
+		});
 		const result = await syncGitArchive(agentDir, root);
 		expect(result.ok).toBe(true);
 		expect(result.written).toBe(2);
@@ -198,8 +206,8 @@ describe("kb collectors", () => {
 		patchCollectorsConfig(agentDir, {
 			git: {
 				repos: [
-					{ path: src, name: "good" },
-					{ path: join(src, "missing"), name: "bad" },
+					{ url: pathToFileURL(src).href, name: "good" },
+					{ url: pathToFileURL(join(src, "missing")).href, name: "bad" },
 				],
 			},
 		});
