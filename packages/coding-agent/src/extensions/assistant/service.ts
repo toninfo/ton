@@ -66,6 +66,16 @@ function isLaunchedAutoEvent(event: EventRow): boolean {
 	}
 }
 
+/** A wrapper that never got the workspace lock; it must not consume an attempt. */
+function isQueuedNote(event: EventRow): boolean {
+	if (event.action !== "agent_note" || !event.detail) return false;
+	try {
+		return (JSON.parse(event.detail) as { queued?: boolean }).queued === true;
+	} catch {
+		return false;
+	}
+}
+
 /** One tick never starts more automatic actions than this; the rest wait for the next tick. */
 const AUTO_HANDLE_PER_TICK = 3;
 /** Wall-clock budget for the automatic pass, so a slow model cannot stall the tick. */
@@ -262,6 +272,7 @@ export class AssistantService {
 			const observed = str(payload.observedAt) || item.first_seen_at;
 			const events = this.store.eventsForItem(item.id);
 			const launches = events.filter(isLaunchedAutoEvent);
+			const queued = events.filter(isQueuedNote).length;
 			const lastLaunch = launches.at(-1);
 			const lastNote = lastLaunch ? this.store.notesForItem(item.id, lastLaunch.id).at(-1) : undefined;
 			const noteStatus = lastNote ? str(parseDetail(lastNote.detail).status) : undefined;
@@ -274,7 +285,8 @@ export class AssistantService {
 				// CI gets one extra retry; a Zentao item opens a terminal for the user, so it is
 				// dispatched once rather than reopening windows on every wrapper failure.
 				const maxAttempts = payload.origin === "github-actions" ? 3 : payload.origin === "zentao" ? 1 : 2;
-				if (launches.length >= maxAttempts) continue;
+				// A launch that never got the workspace lock was queued, not attempted.
+				if (Math.max(0, launches.length - queued) >= maxAttempts) continue;
 				const workspace = resolveWorkspace(this.settings, payload, `${item.title}\n${item.context ?? ""}`);
 				if (workspace && inspectWorkspaceLock(this.agentDir, workspace.path)) continue;
 			}

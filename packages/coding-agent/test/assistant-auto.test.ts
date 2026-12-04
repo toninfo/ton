@@ -135,6 +135,27 @@ describe("auto dispatch", () => {
 		expect(launched).toHaveLength(3);
 	});
 
+	it("does not consume an attempt when the wrapper was queued for a busy workspace", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		store.event({
+			now: new Date(),
+			actor: "agent",
+			action: "agent_note",
+			itemId: item.id,
+			detail: { status: "progress", message: "排队中", wrapper: true, queued: true },
+		});
+		store.setState(item.id, { to: "reported", now: new Date(), actor: "system", reason: "test" });
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(2);
+	});
+
 	it("waits for the user when the agent asked a question, then resumes on answer", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);

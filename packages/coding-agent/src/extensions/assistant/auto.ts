@@ -121,6 +121,7 @@ function wrapperNote(
 	status: "progress" | "blocked" | "failed" | "verifying" | "waiting_user",
 	message: string,
 	now: Date,
+	extra: Record<string, unknown> = {},
 ): void {
 	if (item.state === "done" || item.state === "deleted") return;
 	const launch = store.db
@@ -146,7 +147,7 @@ function wrapperNote(
 		action: "agent_note",
 		itemId: item.id,
 		runId: launch?.run_id ?? undefined,
-		detail: { status, message, wrapper: true },
+		detail: { status, message, wrapper: true, ...extra },
 	});
 	if (status !== "verifying" && item.state === "working") {
 		store.setState(item.id, { to: "reported", now, actor: "system", reason: `agent_wrapper_${status}` });
@@ -268,13 +269,9 @@ export async function executeAutoItem(
 		const target = workspace?.path ?? homedir();
 		const lock = await acquireWorkspaceLock(agentDir, target, item.id);
 		if (!lock) {
-			wrapperNote(
-				store,
-				item,
-				"blocked",
-				"另一个自动任务正在使用同一个工作区，已放回待办，下一轮再试。",
-				new Date(),
-			);
+			wrapperNote(store, item, "progress", "另一个自动任务正在使用同一个工作区，已排队，下一轮再试。", new Date(), {
+				queued: true,
+			});
 			return { ok: false, status: "workspace-busy" };
 		}
 		try {
