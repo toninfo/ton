@@ -6,6 +6,7 @@ use crate::tray::{self, Health};
 use crate::{away, bubble};
 use rand::Rng;
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -88,11 +89,12 @@ fn update_assistant(app: &AppHandle, change: impl FnOnce(&mut AssistantState)) {
 }
 
 async fn round(app: &AppHandle) {
+    let force = app.state::<Shared>().force_tick.swap(false, Ordering::SeqCst);
     update_assistant(app, |state| {
         state.running = true;
         state.started_at_ms = now_ms();
     });
-    let outcome = tick_round(app).await;
+    let outcome = tick_round(app, force).await;
     let finished = now_ms();
     update_assistant(app, |state| {
         state.running = false;
@@ -103,7 +105,7 @@ async fn round(app: &AppHandle) {
     });
 }
 
-async fn tick_round(app: &AppHandle) -> RoundOutcome {
+async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
     let shared = app.state::<Shared>();
     let mut args: Vec<String> = vec![
         "tick".into(),
@@ -111,6 +113,9 @@ async fn tick_round(app: &AppHandle) -> RoundOutcome {
         "--trigger".into(),
         "desktop".into(),
     ];
+    if force {
+        args.push("--force".into());
+    }
     if let Mode::Mock(path) = &shared.mode {
         args.extend(["--mock".to_string(), path.clone()]);
     }

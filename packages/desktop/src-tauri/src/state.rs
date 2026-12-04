@@ -109,8 +109,10 @@ pub struct Shared {
     pub daemon_enabled: AtomicBool,
     /// Live child handle; the supervisor polls it and stop kills it here.
     pub daemon_child: Mutex<Option<tokio::process::Child>>,
-    /// "现在探测" wakes the assistant scheduler early.
+    /// "执行" wakes the assistant scheduler early and forces the next round past reminder throttles.
     pub wake: Notify,
+    /// Set by the manual 执行 button; the next round passes `--force` and clears it.
+    pub force_tick: AtomicBool,
     /// Schedule edits wake the due-job loop early.
     pub schedule_wake: Notify,
     /// Start/stop wakes the daemon supervisor immediately.
@@ -142,6 +144,7 @@ impl Shared {
             daemon_enabled: AtomicBool::new(true),
             daemon_child: Mutex::new(None),
             wake: Notify::new(),
+            force_tick: AtomicBool::new(false),
             schedule_wake: Notify::new(),
             daemon_wake: Notify::new(),
         }

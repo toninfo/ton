@@ -45,7 +45,9 @@ pub fn close_panel(app: AppHandle) {
 
 #[tauri::command]
 pub fn tick_now(app: AppHandle) {
-    app.state::<Shared>().wake.notify_one();
+    let shared = app.state::<Shared>();
+    shared.force_tick.store(true, std::sync::atomic::Ordering::SeqCst);
+    shared.wake.notify_one();
 }
 
 /// Snapshot for a newly opened panel; later changes arrive as `assistant-state` events.
