@@ -4,6 +4,14 @@ import { isRecord, str } from "./util.ts";
 
 /** Servers ton ships itself; every other server is shown under its own name. */
 const SERVER_LABELS: Record<string, string> = { ton: "系统", "ton-kb": "知识源" };
+/** Notification senders; the card says who asked for the user's attention. */
+const NOTIFY_LABELS: Record<string, string> = {
+	auto: "自动助理",
+	schedule: "定时任务",
+	collector: "采集器",
+	"desktop-test": "测试",
+	notify: "通知",
+};
 /** Streams with a human name; an unknown stream falls back to the server name. */
 const STREAM_LABELS: Record<string, string> = {
 	system: "系统",
@@ -34,6 +42,7 @@ export function streamLabel(stream: string): string {
 /** Card label for the item's origin: the server, or the stream when it says more. */
 export function sourceLabel(server: string, stream: string, payload: Record<string, unknown>): string {
 	if (payload.origin === "zentao") return "禅道";
+	if (server === "ton" && stream === "notify") return NOTIFY_LABELS[str(payload.source)] ?? "通知";
 	return SERVER_LABELS[server] ?? STREAM_LABELS[stream] ?? server;
 }
 
@@ -111,6 +120,7 @@ export function toView(item: ItemRow): ItemView {
 		stream: item.stream,
 		source_label: sourceLabel(item.server, item.stream, payload),
 		origin,
+		notify_by: item.server === "ton" && item.stream === "notify" ? str(payload.source) : "",
 		primary: canAct ? "act" : "done",
 		simple,
 		urgency: item.urgency,

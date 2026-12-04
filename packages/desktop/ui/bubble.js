@@ -5,6 +5,16 @@ import { copyText, el, errorText, invoke, listen, relativeTime, ton } from "./co
 
 const TOAST_MS = 3000;
 const CLOSE_MS = 180;
+/** Small header glyph for who sent a notification: the assistant, a schedule, a collector. */
+const NOTIFIER_ICONS = {
+	auto: [
+		"M10.8 4.6 12.4 9l4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4L4.8 10.6 9.2 9z",
+		"M17.6 15l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z",
+	],
+	schedule: ["M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z", "M12 7.4V12l3 1.9"],
+	collector: ["M20 12a8 8 0 1 1-2.4-5.7", "M20 4.5V10h-5.5"],
+	"desktop-test": ["M3.6 12.2h3.6l2.4-5.8 4 11.2 2.4-5.4h4.4"],
+};
 /** The breathing bubble: a small body in the sheet's own body strip, carrying the same tail.
  * Mirrors `MINI_SPAN`/`MINI_DEPTH`/`MINI_RADIUS` in position.rs. */
 const MINI_SPAN = 80;
@@ -510,6 +520,13 @@ function renderCard(item) {
 			"header",
 			{},
 			el("span.dot"),
+			item.notify_by
+				? el(
+						"span.source-icon",
+						{ title: `来自：${item.source_label ?? item.notify_by}` },
+						icon(NOTIFIER_ICONS[item.notify_by] ?? NOTIFIER_ICONS.auto, 13),
+					)
+				: null,
 			el("span.badge", { text: item.source_label ?? item.server ?? "事项" }),
 			el("span.context", { text: item.context ?? "" }),
 			el("time", { text: relativeTime(item.observed_at) }),

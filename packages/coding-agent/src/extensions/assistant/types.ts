@@ -148,6 +148,8 @@ export interface ItemView {
 	source_label: string;
 	/** Payload origin (`zentao`, `github-actions`, ...), empty for contract items. */
 	origin: string;
+	/** For `ton/notify` items: who sent it (`auto`, `schedule`, `collector`, ...). */
+	notify_by: string;
 	/** `act`: the primary button runs `act` (draft/open/terminal); `done`: it acknowledges. */
 	primary: "act" | "done";
 	/** Notification-like item: only acknowledge/delete make sense, no snooze or mute. */

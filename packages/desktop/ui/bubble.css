@@ -292,6 +292,12 @@ body.edge-right #bubble {
 	font-size: 12.5px;
 }
 
+.card header .source-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--muted);
+}
+
 .badge {
 	padding: 2px 9px;
 	border-radius: 999px;

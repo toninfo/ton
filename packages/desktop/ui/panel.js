@@ -743,7 +743,10 @@ const STREAM_ICON = {
 	notes: "book",
 };
 
+const NOTIFY_ICON = { auto: "sparkles", schedule: "clock", collector: "refresh", "desktop-test": "pulse" };
+
 function sourceIcon(item) {
+	if (item.notify_by) return NOTIFY_ICON[item.notify_by] ?? "inbox";
 	if (item.server === "ton") return "bolt";
 	if (item.server === "ton-kb") return "book";
 	return STREAM_ICON[item.stream] ?? "inbox";
