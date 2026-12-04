@@ -271,7 +271,9 @@ export class AssistantService {
 				// may be retried.
 				if (item.state === "working") continue;
 				if (noteStatus === "blocked" || noteStatus === "waiting_user" || noteStatus === "verifying") continue;
-				const maxAttempts = payload.origin === "github-actions" ? 3 : 2;
+				// CI gets one extra retry; a Zentao item opens a terminal for the user, so it is
+				// dispatched once rather than reopening windows on every wrapper failure.
+				const maxAttempts = payload.origin === "github-actions" ? 3 : payload.origin === "zentao" ? 1 : 2;
 				if (launches.length >= maxAttempts) continue;
 				const workspace = resolveWorkspace(this.settings, payload, `${item.title}\n${item.context ?? ""}`);
 				if (workspace && inspectWorkspaceLock(this.agentDir, workspace.path)) continue;
