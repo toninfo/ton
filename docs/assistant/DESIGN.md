@@ -265,8 +265,10 @@ ton assistant ack [<id...>] --undo
 ton assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
 ton assistant activity [--limit <n>] [--before <event_id>] [--json]
 ton assistant runs [--limit <n>] [--offset <n>] [--all] [--json]
-ton assistant note <id> --status progress|done|blocked|failed --message <text> [--json]
-ton assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3] [--json]
+ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--json]
+ton assistant answer <id> --text <回答>
+ton assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3] [--bubble] [--json]
+ton assistant suppress list|rm <id>
 ton assistant beat <id>
 ton assistant dismiss <id> [--json]
 ton assistant delete <item|activity|run> <id...> [--actor user|desktop|tui] [--json]
@@ -375,7 +377,7 @@ ton assistant doctor [--json]
 
 - `entries` 来自 `auto_handle` 事件，外加手动启动编码代理的 `act_open_zentao` 事件（`trigger: "manual"`）；按事件 id 倒序，`--limit` 默认 30、上限 100。`--before <event_id>` 只取严格更早的条目，是分页游标：轮询期间新事件插入不会让下一页重复或漏条（`--offset` 做不到）。隐藏（`hidden=1`）的条目不再返回，但仍参与回写归属、启动对账与 autoHandle 去重。
 - `kind`：`agent`（交给编码代理）或 `draft`（预起草回复，只有它带 `text`）。`result` 取值 `draft|launched|created|manual|failed`，只说明「启动」这一步。
-- `status`：编码代理条目的跟踪状态，draft 为 `null`。有回写时取最新一条 note 的状态（`progress|done|blocked|failed`）；没有回写且事项已被探针关闭为 `closed`；启动超过 `agentTimeoutHours` 仍未回写为 `timeout`；包装脚本在跑（15 分钟内有心跳）为 `running`；否则 `launched`。启动失败为 `failed`。
+- `status`：编码代理条目的跟踪状态，draft 为 `null`。有回写时取最新一条 note 的状态（`progress|done|blocked|failed|verifying|waiting_user`）；没有回写且事项已被探针关闭为 `closed`；心跳停止超过 `agentBeatTimeoutMinutes` 为 `timeout`；包装脚本在跑（15 分钟内有心跳）为 `running`；否则 `launched`。启动失败为 `failed`。
 - `notes` 只挂在同一事项最新的一条动作事件上，避免旧草稿/旧派发误挂后来的回写。
 - `summary_24h` 只统计 `auto_handle`（自动处理），不含手动启动；被隐藏（`hidden=1`）的条目不计入，动态页删掉一条启动后 24 小时数字跟着减。`ok` 只表示启动命令执行成功，不代表编码代理完成任务——代理结果看条目的 `status` 与回写 note。
 
@@ -389,11 +391,15 @@ ton assistant doctor [--json]
 
 ### note
 
-`ton assistant notify --title <text> --body <text> [--key <id>] [--source <text>] [--ref <text>] [--untrusted]`：往待办插入一条 `ton/notify` 系统条目，下一次 `tick` 按普通 `reported` 条目参与气泡策略；`--key` 幂等，`--untrusted` 会把 P0/P1 降为 P2。供定时 prompt、脚本或其他本地流程使用；内容由调用方决定，ton 不写死通知文案。
+`ton assistant notify --title <text> --body <text> [--key <id>] [--source <text>] [--ref <text>] [--untrusted] [--bubble]`：往待办插入一条 `ton/notify` 系统条目，下一次 `tick` 按普通 `reported` 条目参与气泡策略；`--key` 幂等，`--untrusted` 会把 P0/P1 降为 P2。`--bubble` 同时向 `assistant/bubbles/` 投一个 JSON 文件，桌面轮询后立刻用同一个气泡卡片展示（自动任务的关键节点用这个，不等下一轮 tick）；卡片按钮仍对该真实条目生效。供定时 prompt、脚本或其他本地流程使用；内容由调用方决定，ton 不写死通知文案。
 
-`ton assistant note <id> --status progress|done|blocked|failed --message <text>`：编码代理结束工作时回写一条结果，写 `agent_note` 事件（`actor: "agent"`），复制该事项最新 `auto_handle` 的 `run_id`。
+`ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>]`：编码代理结束工作时回写一条结果，写 `agent_note` 事件（`actor: "agent"`），复制该事项最新 `auto_handle` 的 `run_id`。
 
-`note` 记录并展示；代理自己报 `--status done` 时把待办自动关为 `done`（close_reason `agent_done`），终端包装脚本的 exit-code 回写带 `--wrapper`，只补空缺、不自动关单。`blocked`/`failed` 保持可见可重试；禅道状态仍由编码代理用 zentao MCP 回写。`message` 截断到 2000 字，事项不存在时退出码 1。
+`note` 记录并展示；状态同时改变事项状态：`done` 关为 `done`（close_reason `agent_done`），`progress` 保持/置为 `working`，`blocked`/`failed`/`verifying`/`waiting_user` 从 `working` 放回 `reported`，让它在收件箱里可见并交给下一轮策略（`verifying` 等 CI，`waiting_user` 等用户回答，`failed` 可重试，`blocked` 等外部条件）。`--evidence` 写进 event detail；自动任务（环境变量 `TON_AUTO_ITEM` 指向该事项）报 `done` 但没带 evidence 会被拒绝，避免「说完成了但没有证据」。终端包装脚本的 exit-code 回写带 `--wrapper`，只补空缺、不自动关单，也不会覆盖已有终态。禅道状态仍由编码代理用 zentao MCP 回写。`message`/`evidence` 截断到 2000 字，事项不存在时退出码 1。
+
+`ton assistant answer <id> --text <回答>`：记录用户对 `waiting_user` 问题的回答，把事项放回 `reported` 并立即重新派发一次；`autoTaskPrompt` 会把最近三条回答带进新 prompt，代理继续同一事项而不是重开。
+
+`ton assistant dismiss <id>`（等价 `ack --reason not_mine`）：除关闭条目外，按 payload 里稳定的键写一条抑制规则（GitHub Actions → 整个 repo；微信 → peer；邮件无稳定键时用标题关键词），存放在 `assistant/suppressions.json`。数据源在 triage 前过滤命中规则的候选；`ton assistant suppress list|rm <id>` 查看和删除。
 
 包装脚本用隐藏的 `--wrapper` 调用：同一轮启动如果已经有终态回写（`done`/`failed`/`blocked`），这次回写直接忽略。代理已经回报完成后，用户关终端产生的 exit 129 不该把成功的任务改成「失败」。
 
@@ -407,8 +413,9 @@ ton assistant doctor [--json]
 
 - shell 忽略 `HUP/INT/TERM`，所以关终端窗口、Ctrl-C、`kill` 都不会在回写前杀掉包装脚本；子进程（编码代理）照常收到信号退出，脚本按 `$?` 回写 `done`（exit 0）或 `failed`（exit ≥128 注明 129=终端关闭、130=Ctrl-C）。包装脚本的回写带 `--wrapper`，代理已经报过终态时不会覆盖（见 §8 `note`）。
 - 代理存活期间后台每 5 分钟 `beat` 一次（心跳在终端关闭后仍继续，直到包装脚本退出）。
-- 代理没回写、也没被包装脚本接住（`kill -9`、重启、卡死）时，`tick` 的 `reconcileLaunches` 在启动超过 `agentTimeoutHours`（默认 2，0 关闭）后自己写一条 `blocked` + `timeout: true` 的 `agent_note`；同一轮启动只补一次（note 本身就是标记），最新一条仍是超时的 `progress` 也算。心跳只证明进程活着，不满足这个检查。
-- 同一事项不会重复派发：`open_zentao` 启动前先看最新一次 `launched` 事件的后续 —— 有 15 分钟内的 `agent_beat`（或启动不足 2 分钟、首个心跳还没落地）且最新 note 不是终态（`done`/`failed`/`blocked`）时，说明代理还活着，直接返回「已在运行，没有重复派发」，不打开第二个终端；这次点击只写一条 `act_refused` 事件留痕，不进动态页。心跳过期、已有终态 note 或旧版启动（无心跳且超过 2 分钟）时允许重新派发。
+- 代理没回写、心跳也停了（`kill -9`、重启、卡死）时，`tick` 的 `reconcileLaunches` 在最后一次心跳/启动/回写之后超过 `agentBeatTimeoutMinutes`（默认 15，0 回退到 `agentTimeoutHours`）时，自己写一条 `blocked` + `timeout: true` 的 `agent_note` 并把事项放回 `reported`；之后按重试上限决定是否重新派发。通用自动执行器（`ton assistant auto`）自己每分钟写一次 `agent_beat`，所以这个判断不依赖终端包装脚本。
+- 同一工作区同时只跑一个自动代理：`tick` 派发前和包装器启动时都会检查 `assistant/locks/<hash>.json`（内容含 pid）。锁被占用时事项不消耗重试次数，保持 `reported` 等下一轮；占用者崩溃后 pid 不存活或锁超过 45 分钟会被清掉。`autoPush` 为 `ci` 时只有 GitHub Actions 修复可以 commit/push，`all` 放开给所有自动任务，`off` 只做本地修改。CI 修复推送后，`tick` 的 `verifyPending` 会继续查该 workflow/branch 的最新运行：成功关单，失败放回重试，仍在跑就等；被更新提交取消的运行不算失败。派发前还会先查失败之后是否已有成功运行，已恢复的直接关单，不重复修。
+- 手动「马上做」仍保留原来的防重复规则：`open_zentao` 启动前先看最新一次 `launched` 事件的后续 —— 有 15 分钟内的 `agent_beat`（或启动不足 2 分钟、首个心跳还没落地）且最新 note 不是终态时，说明代理还活着，直接返回「已在运行，没有重复派发」，不打开第二个终端；这次点击只写一条 `act_refused` 事件留痕，不进动态页。心跳过期、已有终态 note 或旧版启动（无心跳且超过 2 分钟）时允许重新派发。
 
 ### ack 与 undo
 
@@ -515,7 +522,7 @@ ton assistant doctor [--json]
 }
 ```
 
-数据源没有配置项：接哪些服务器、读哪些 stream 只由 `mcp.json` 与各服务器暴露的工具决定（见 [PROBES.md](./PROBES.md)），所以这里没有 `probes` / `servers` / `wechat` / `memory`。`zentao` 块只有适配器的两个时间阈值；「打开禅道」链接的 base URL 从检测到的 zentao MCP 端点自动推导（`https://host/mcp` → `https://host`），也不提供配置项。`knowledge.collectorSyncMinutes`（默认 15）控制 tick 前置启动归档采集器的最小间隔。`terminal` 留空时 `act open_zentao` 用系统默认终端。`codingAgent` 决定禅道事项交给谁处理：`claude`（Claude Code CLI，默认）或 `cursor`（cursor-agent），ton 自己不写代码。`autoHandle`（默认 `true`）打开 tick 内的自动处理。triage 给每条候选一个 `handle`：`draft` 起草回复、`agent` 交给通用自动执行器、`none` 只报告。禅道（含研发需求）仍走专用终端派发：bug 修完标记已解决、不关单；任务/需求由 Claude Code 判断能做就做、只能准备就准备好。契约条目的 `agent` 走 `ton assistant auto <id>`：后台 ton prompt 在本地完成或准备（代码/脚本/文档/查资料/数据整理），不发消息、不改外部系统、不做不可逆或对外操作，结束用 `note` 回写；完成后发 P3 通知，失败 P2。预起草只处理带 `reply` 块或非自动通知（`doc.automated=false`）的文档，从不发送；每 tick 最多 3 项、总预算约 25 秒，同一条目只处理一次（`auto_handle` 事件去重），草稿按 `observedAt` 版本去重。`agentTimeoutHours`（默认 2，0 关闭）是派发后的跟踪超时：启动超过这个时间仍没有结果回写（最新回写还停在 `progress` 也算），`tick` 会自己补一条「被卡住」的 note，避免终端被关掉后动态页永远显示「已启动」。字段类型不符时保留默认值并在 `tick` 的 stderr 报告。
+数据源没有配置项：接哪些服务器、读哪些 stream 只由 `mcp.json` 与各服务器暴露的工具决定（见 [PROBES.md](./PROBES.md)），所以这里没有 `probes` / `servers` / `wechat` / `memory`。`zentao` 块只有适配器的两个时间阈值；「打开禅道」链接的 base URL 从检测到的 zentao MCP 端点自动推导（`https://host/mcp` → `https://host`），也不提供配置项。`knowledge.collectorSyncMinutes`（默认 15）控制 tick 前置启动归档采集器的最小间隔。`terminal` 留空时 `act open_zentao` 用系统默认终端。`codingAgent` 决定禅道事项交给谁处理：`claude`（Claude Code CLI，默认）或 `cursor`（cursor-agent），ton 自己不写代码。`autoHandle`（默认 `true`）打开 tick 内的自动处理。triage 给每条候选一个 `handle`：`draft` 起草回复、`agent` 交给通用自动执行器、`none` 只报告。禅道（含研发需求）仍走专用终端派发：bug 修完标记已解决、不关单；任务/需求由 Claude Code 判断能做就做、只能准备就准备好。契约条目的 `agent` 走 `ton assistant auto <id>`：先查失败是否已恢复，再按 `workspaces`/`repoRoots` 的 remote 精确匹配工作区，拿锁、写心跳、预检索记忆/知识/技能，然后由后台 ton prompt 完成或准备；GitHub Actions 修复在 `autoPush` 允许时 commit/push 并跟踪 CI，其他任务只做本地工作，不发消息、不改外部系统、不做不可逆操作，结束用 `note --evidence` 回写；`verifying` 由 tick 继续验证，`waiting_user` 等 `answer`，`failed` 按上限重试。完成后发 P3 通知，失败 P2；`autoBubble`（默认 `true`）让开始/关键节点/结果同时发大气泡。预起草只处理带 `reply` 块或非自动通知（`doc.automated=false`）的文档，从不发送；每 tick 最多 3 项、总预算约 25 秒，自动条目按 `auto_handle` 的 launched 次数计重试（CI 3 次、通用 2 次、禅道 1 次），草稿按 `observedAt` 版本去重。`agentBeatTimeoutMinutes`（默认 15，0 回退到 `agentTimeoutHours`）是心跳超时：包装器停止心跳且没有终态回写时，`tick` 自己补一条「被卡住」的 note 并放回待办。`identity.ownedRepos` 非空时，只有这些仓库的 CI 失败会进收件箱；`skillRoots` 是自动任务预检索 SKILL.md 的目录。字段类型不符时保留默认值并在 `tick` 的 stderr 报告。
 
 没有「过期记忆自动取消」的配置：时间盒事项由数据源给 `expires_at`，过期后 ton 关闭并回写 `resolve(cancel)`（契约 §14）；数据源自己决定是否随之取消记忆。
 

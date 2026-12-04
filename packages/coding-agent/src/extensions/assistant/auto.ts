@@ -330,12 +330,12 @@ export async function executeAutoItem(
 					agentDir,
 					settings,
 					item,
-					"done",
+					"finished",
 					`自动处理结束：${item.title}`,
 					"本地工作已结束，详情见动态。",
 					"P3",
 				);
-				appendLesson(agentDir, `ok ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
+				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
 			} else {
 				wrapperNote(
 					store,

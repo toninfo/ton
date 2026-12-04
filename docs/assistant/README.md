@@ -45,8 +45,8 @@
 5. 桌面端用 **Tauri**（不用 Electron），常驻，负责定时、托盘、提醒。
 6. 提醒是**大口气泡**：随机屏幕边缘、随机位置滑入，不是 TUI 提示，也不是 spc 那种小气泡。无交互 **10 分钟**自动缩回，P0 用 30 分钟单独计时。
 7. 桌面端只负责定时/展示/按键；**状态只由 `ton` CLI 写**，桌面端不直接碰 `state.db`。
-8. 自动化边界（2026-11-23 修订）：**能替我做、能替我准备的，tick 里直接做掉，不等人点**（`settings.autoHandle`，默认 true；每 tick 最多 3 项）。禅道 bug/任务/待办交给**编码代理**（首选 Claude Code，`settings.codingAgent=cursor` 可切 cursor-agent），在 `/home/work/gitlab/` 找到/克隆仓库：bug 直接修、提交，然后把 Bug 标记为已解决并写备注（根因/改动/commit hash/分支），**不主动关单**，关闭留给测试；任务/待办由 Claude Code 自己判断，能做就做、只能准备就准备好（确实动手/完成才回写禅道状态）。研发需求（story）也交给编码代理判断和准备。契约条目由 triage 在每条上给出 `handle`：`draft` 起草回复（只起草不发送），`agent` 交给通用自动执行器在本地完成或准备（代码/脚本/文档/查资料/数据整理），`none` 只报告。自动执行器的边界：不发消息、不改外部系统、不做不可逆/对外操作，只做本地工作；结束时用 `ton assistant note` 回写，做完发一条完成通知。每 tick 最多 3 项，同一条目只处理一次；关掉自动处理用 `autoHandle=false`。
-9. 编码代理结束时用 `ton assistant note <id> --status ... --message ...` 把结果回写给 ton；ton 在「动态」页展示；代理自己报 `--status done` 时待办会自动关为已处理（包装脚本的 exit 0 不算），禅道状态仍由代理自己回写。漏写回写时只是动态页少一行，不影响流程。
+8. 自动化边界（2026-12-04 修订）：**能替我做、能替我准备的，tick 里直接做掉，不等人点**（`settings.autoHandle`，默认 true；每 tick 最多 3 项）。派活前先判断归属与工作区：`identity.ownedRepos` 非空时只接这些仓库的 CI 失败；本地仓库按 `git remote origin` 精确匹配（`workspaces` 可预映射），不按目录名猜。同一个工作区同时只跑一个自动代理（`locks/` 锁），一个事项最多重试 2 次（CI 3 次），禅道只派发一次。GitHub Actions 修复允许在匹配仓库 commit/push（`autoPush`：`ci|all|off`），push 前必须跑测试；其他自动任务只做本地工作、不发消息、不做不可逆或对外操作。结束时用 `ton assistant note` 回写，`done` 必须带 `--evidence`（测试/commit/URL）；等待 CI 用 `verifying`，需要用户回答用 `waiting_user`，tick 会继续跟踪或放回待办。关键节点（开始、计划、推送、等回答、结束）用 `ton assistant notify --bubble` 发大气泡。
+9. 编码代理用 `ton assistant note <id> --status ... --message ... [--evidence ...]` 回写结果；ton 在「动态」页展示。代理自己报 `--status done` 时待办自动关为已处理（包装脚本的 exit 0 不算），禅道状态仍由代理自己回写。代理没回写、心跳也停了（`agentBeatTimeoutMinutes`，默认 15）时，tick 补一条「被卡住」并放回待办；用户可以用 `ton assistant answer <id> --text ...` 回答代理的提问并继续同一事项。
 
 数据源只报告事实和活跃集合，是否打扰由 ton 决定；这条边界由契约保证，文档不重复展开。
 
