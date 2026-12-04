@@ -6,7 +6,7 @@ import { isRecord, str } from "./util.ts";
 const SERVER_LABELS: Record<string, string> = { ton: "系统", "ton-kb": "知识源" };
 /** Notification senders; the card says who asked for the user's attention. */
 const NOTIFY_LABELS: Record<string, string> = {
-	auto: "自动助理",
+	auto: "Aies",
 	schedule: "定时任务",
 	collector: "采集器",
 	"desktop-test": "测试",

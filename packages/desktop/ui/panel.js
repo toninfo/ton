@@ -2317,7 +2317,7 @@ async function renderSettings() {
 		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
 		void save(
 			null,
-			"助理设置已保存",
+			"Aies 设置已保存",
 			"settings",
 			"set",
 			`enabled=${assistantOn.checked}`,
@@ -2335,11 +2335,11 @@ async function renderSettings() {
 	const assistantCard = el(
 		"section.card.card-wide",
 		{},
-		cardHead("pulse", "主动助理"),
+		cardHead("pulse", "特助:Aies"),
 		el(
 			"div.assistant-panel",
 			{},
-			el("img.assistant-badge", { src: "assistant-avatar.png", alt: "ton 主动助理" }),
+			el("img.assistant-badge", { src: "assistant-avatar.png", alt: "Aies" }),
 			el(
 				"div.settings-grid",
 				{},
@@ -2548,7 +2548,7 @@ async function renderSettings() {
 					"details.card-more",
 					{},
 					el("summary", { text: `工具清单（${mcpTools.length}）` }),
-					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
+					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· Aies 待办" }),
 					el(
 						"div.mcp-tools",
 						{},
