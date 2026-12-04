@@ -66,7 +66,7 @@ function applyShell(state) {
 	shell = state;
 	const busy = Boolean(state?.running);
 	tickButton.disabled = busy;
-	tickButton.replaceChildren(icon(busy ? "pulse" : "refresh", 14));
+	tickButton.replaceChildren(icon(busy ? "pulse" : "play", 14));
 }
 
 function toast(text) {
@@ -2216,6 +2216,7 @@ async function renderSettings() {
 		mcp,
 		mcpInfo,
 		mcpClients,
+		autostartOn,
 	] =
 		await Promise.all([
 			ton("prefs"),
@@ -2224,6 +2225,7 @@ async function renderSettings() {
 			invoke("mcp_config").catch(() => null),
 			invoke("mcp_info", { args: ["info"] }).catch(() => null),
 			invoke("mcp_clients").catch(() => null),
+			invoke("autostart_state").catch(() => false),
 		]);
 	const settings = loaded.settings ?? {};
 	const area = el("textarea", { spellcheck: "false" });
@@ -2414,6 +2416,30 @@ async function renderSettings() {
 			}),
 		),
 	);
+	const autostartBox = el("input", { type: "checkbox" });
+	autostartBox.checked = autostartOn === true;
+	const autostartSwitch = el("label.switch", {}, autostartBox, el("span.switch-track"));
+	autostartBox.addEventListener("change", async (event) => {
+		const box = event.currentTarget;
+		box.disabled = true;
+		try {
+			const enabled = await invoke("set_autostart", { enabled: box.checked });
+			box.checked = enabled === true;
+			toast(enabled ? "已开启开机自启" : "已关闭开机自启");
+		} catch (error) {
+			box.checked = !box.checked;
+			toast(`失败：${errorText(error)}`);
+		} finally {
+			box.disabled = false;
+		}
+	});
+	const desktopCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("power", "桌面"),
+		el("div.settings-grid", {}, field("开机自启", null, autostartSwitch)),
+		el("div.card-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
+	);
 	const contractCard = el(
 		"section.card.card-wide",
 		{},
@@ -2526,7 +2552,7 @@ async function renderSettings() {
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
 	return [
 		settingsErrors,
-		el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, contractCard, mcpCard),
+		el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, desktopCard, contractCard, mcpCard),
 	].filter(Boolean);
 }
 

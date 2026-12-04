@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
 
 const ACT_TIMEOUT: Duration = Duration::from_secs(90);
 /// `contract` / `doctor` probe every source; 20 s cuts off slow MCP servers.
@@ -51,6 +52,23 @@ pub fn tick_now(app: AppHandle) {
 #[tauri::command]
 pub fn assistant_state(app: AppHandle) -> AssistantState {
     app.state::<Shared>().assistant_state()
+}
+
+#[tauri::command]
+pub fn autostart_state(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    let result = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    result.map_err(|error| error.to_string())?;
+    Ok(launcher.is_enabled().unwrap_or(enabled))
 }
 
 #[tauri::command]

@@ -80,6 +80,8 @@ fn main() {
             ipc::assistant_state,
             ipc::ton,
             ipc::schedule,
+            ipc::autostart_state,
+            ipc::set_autostart,
             ipc::daemon_state,
             ipc::daemon_start,
             ipc::daemon_stop,

@@ -262,20 +262,17 @@ gtk_window.set_type_hint(gdk::WindowTypeHint::Notification);
 
 ```text
 打开
-动态
 暂停 ▸
   1 小时 … 8 小时
   ─────────
   恢复
-更多 ▸
-  立即刷新
-  ─────────
-  设置…
-  开机自启 [✓]
-  退出
+执行
+─────────
+设置…
+退出
 ```
 
-「动态」打开面板的「动态」页：ton 最近自动处理了什么、代理回写了什么、此刻是否在刷新。
+「执行」立刻跑一轮 tick（原来的「立即刷新」）。开机自启不再放在托盘菜单，改到设置页「桌面」卡片里的开关。
 
 - 状态：
   - 正常：单色图标
@@ -289,7 +286,7 @@ gtk_window.set_type_hint(gdk::WindowTypeHint::Notification);
 
 - `tauri-plugin-autostart`，启动参数 `--hidden`：开机不弹面板，只挂托盘和定时器。
 - 单实例插件：第二次启动（不论参数）唤起已有实例的面板。
-- 注意：托盘里的「开机自启」开关会重写 `~/.config/autostart/ton-desktop.desktop`，不保留手工加的环境变量。用开发态 CLI（`TON_BIN=...`）时，关掉再打开会丢失该变量，需要手工补回。
+- 注意：设置页「桌面」卡片里的「开机自启」开关会重写 `~/.config/autostart/ton-desktop.desktop`，不保留手工加的环境变量。用开发态 CLI（`TON_BIN=...`）时，关掉再打开会丢失该变量，需要手工补回。
 
 ## 12. 资源目标
 

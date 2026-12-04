@@ -4,10 +4,9 @@
 use crate::state::{log, Shared};
 use crate::{panel, scheduler};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
-use tauri_plugin_autostart::ManagerExt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Health {
@@ -28,7 +27,6 @@ pub struct TrayStatus {
 
 pub struct Tray {
     icon: TrayIcon,
-    autostart: CheckMenuItem<Wry>,
 }
 
 /// The Ton red T logo, shared with the panel header and the web assets.
@@ -164,8 +162,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     #[cfg(target_os = "linux")]
     wait_for_host();
     let open = MenuItem::with_id(app, "open", "打开", true, None::<&str>)?;
-    let activity = MenuItem::with_id(app, "activity", "动态", true, None::<&str>)?;
-    let tick = MenuItem::with_id(app, "tick", "立即刷新", true, None::<&str>)?;
+    let tick = MenuItem::with_id(app, "tick", "执行", true, None::<&str>)?;
     let pause_hours = (1..=8)
         .map(|hours| {
             MenuItem::with_id(
@@ -178,9 +175,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
         })
         .collect::<tauri::Result<Vec<_>>>()?;
     let resume = MenuItem::with_id(app, "resume", "恢复", true, None::<&str>)?;
-    let enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    let autostart =
-        CheckMenuItem::with_id(app, "autostart", "开机自启", true, enabled, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let pause_sep = PredefinedMenuItem::separator(app)?;
@@ -192,7 +186,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     let main_sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &activity, &pause, &tick, &main_sep, &settings, &autostart, &quit],
+        &[&open, &pause, &tick, &main_sep, &settings, &quit],
     )?;
     let mut builder = TrayIconBuilder::with_id("ton")
         .icon(draw(None))
@@ -225,14 +219,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
         builder = builder.title("Silen's Assistant");
     }
     let icon = builder.build(app)?;
-    Ok(Tray { icon, autostart })
+    Ok(Tray { icon })
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
     let app = app.clone();
     match id {
         "open" => open_default(&app),
-        "activity" => panel::open(&app, Some("activity")),
         "settings" => panel::open(&app, Some("settings")),
         "tick" => app.state::<Shared>().wake.notify_one(),
         _ if id.starts_with("pause_h") => {
@@ -244,33 +237,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         "resume" => {
             tauri::async_runtime::spawn(async move { scheduler::pause(&app, None).await });
         }
-        "autostart" => toggle_autostart(&app),
         "quit" => app.exit(0),
         _ => {}
-    }
-}
-
-fn toggle_autostart(app: &AppHandle) {
-    let launcher = app.autolaunch();
-    let enabled = launcher.is_enabled().unwrap_or(false);
-    let result = if enabled {
-        launcher.disable()
-    } else {
-        launcher.enable()
-    };
-    if let Err(error) = result {
-        log(format!("autostart: {error}"));
-    }
-    let now = launcher.is_enabled().unwrap_or(enabled);
-    if let Some(tray) = app
-        .state::<Shared>()
-        .tray
-        .lock()
-        .ok()
-        .as_ref()
-        .and_then(|tray| tray.as_ref())
-    {
-        let _ = tray.autostart.set_checked(now);
     }
 }
 
