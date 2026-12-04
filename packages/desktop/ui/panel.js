@@ -1552,6 +1552,7 @@ async function renderSchedule() {
 		const checked = job.last_checked_at
 			? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 			: "";
+		const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
 		const output = el("pre.schedule-output", { hidden: true });
 		const detail = iconButton("list", "运行记录", async (event) => {
 				event.currentTarget.disabled = true;
@@ -1603,7 +1604,7 @@ async function renderSchedule() {
 			cardHead("clock", job.name),
 			el("div.schedule-meta", { text: `${job.kind === "gated" ? "脚本前置" : "直发"} · ${job.summary ?? job.cron} · ${job.enabled ? "启用" : "停用"}` }),
 			el("div.schedule-meta", { text: `下次 ${shortTime(job.next_run_at)} · 上次 ${runState}` }),
-			checked ? el("div.schedule-meta", { text: checked }) : null,
+			checked ? el(`div.schedule-meta${checkedTone}`, { text: checked }) : null,
 			el("div.item-actions", {}, run, detail, iconButton("pencil", "编辑", () => edit(job)), toggle, remove),
 			output,
 		);
@@ -1643,7 +1644,7 @@ function kbBadge(text, tone = "muted") {
 }
 
 function kbSourceHint(c, enabled, ownerOther, owner) {
-	if (ownerOther) return `由节点 ${owner || "另一节点"} 采集；打开开关可接管`;
+	if (ownerOther) return "打开开关可接管";
 	if (!enabled) return "未启用；打开开关后本机接管并同步";
 	return c.status === "ready" ? c.hint : c.hint || c.statusLabel;
 }
@@ -1674,9 +1675,9 @@ function kbSourceConfig(c, cfg, meta) {
 			el("option", { value: "exact" }, "完全匹配"),
 		);
 		mode.value = current.blacklistNameMode === "exact" ? "exact" : "contains";
-		const lookup = el("input", { type: "search", placeholder: "输入名称关键词，例如：特斯拉" });
-		const lookupResults = el("div.kb-contact-results");
-		const searchButton = el("button.small", { text: "搜索" });
+		const lookup = el("input", { type: "text", placeholder: "名称关键词" });
+		const popup = el("div.kb-contact-pop");
+		popup.hidden = true;
 		const addContact = (hit) => {
 			const lines = ids.value
 				.split("\n")
@@ -1691,41 +1692,99 @@ function kbSourceConfig(c, cfg, meta) {
 			ids.dispatchEvent(new Event("focusout", { bubbles: true }));
 			toast(`已加入黑名单：${hit.name}`);
 		};
+		let searchSeq = 0;
+		let searchTimer = 0;
+		let popupListening = false;
+		const onOutsidePointer = (event) => {
+			if (event.target === lookup || popup.contains(event.target)) return;
+			hidePopup();
+		};
+		const attachPopupListeners = () => {
+			if (popupListening) return;
+			popupListening = true;
+			document.addEventListener("pointerdown", onOutsidePointer, true);
+			window.addEventListener("scroll", placePopup, true);
+			window.addEventListener("resize", placePopup);
+		};
+		const detachPopupListeners = () => {
+			if (!popupListening) return;
+			popupListening = false;
+			document.removeEventListener("pointerdown", onOutsidePointer, true);
+			window.removeEventListener("scroll", placePopup, true);
+			window.removeEventListener("resize", placePopup);
+		};
+		const hidePopup = () => {
+			popup.hidden = true;
+			detachPopupListeners();
+		};
+		const placePopup = () => {
+			if (popup.hidden) return;
+			const rect = lookup.getBoundingClientRect();
+			if (rect.width === 0 || rect.bottom < 0 || rect.top > window.innerHeight) {
+				hidePopup();
+				return;
+			}
+			const left = Math.min(Math.max(8, rect.left), window.innerWidth - popup.offsetWidth - 8);
+			let top = rect.bottom + 6;
+			if (top + popup.offsetHeight > window.innerHeight - 8 && rect.top - popup.offsetHeight - 6 >= 8) {
+				top = rect.top - popup.offsetHeight - 6;
+			}
+			popup.style.left = `${Math.round(left)}px`;
+			popup.style.top = `${Math.round(top)}px`;
+		};
 		const search = async () => {
 			const q = lookup.value.trim();
-			if (!q) return;
-			searchButton.disabled = true;
-			lookupResults.replaceChildren();
+			const seq = ++searchSeq;
+			clearTimeout(searchTimer);
+			if (!q) {
+				hidePopup();
+				return;
+			}
 			try {
 				const result = await invoke("knowledge", { args: ["wechat-contacts", q] });
+				if (seq !== searchSeq) return;
 				const contacts = Array.isArray(result.contacts) ? result.contacts : [];
+				popup.replaceChildren();
 				if (contacts.length === 0) {
-					lookupResults.append(el("div.card-hint", { text: "没有匹配的联系人或群。" }));
-					return;
+					popup.append(el("div.kb-contact-empty", { text: "没有匹配的联系人或群。" }));
+				} else {
+					for (const hit of contacts) {
+						popup.append(
+							el(
+								"div.kb-contact-hit",
+								{},
+								el("span.kb-contact-name", { text: hit.name }),
+								el("span.kb-contact-id", { text: hit.id }),
+								el("button.small", { text: "加入", onclick: () => addContact(hit) }),
+							),
+						);
+					}
 				}
-				for (const hit of contacts) {
-					lookupResults.append(
-						el(
-							"div.kb-contact-hit",
-							{},
-							el("span.kb-contact-name", { text: hit.name }),
-							el("span.kb-contact-id", { text: hit.id }),
-							el("button.small", { text: "加入", onclick: () => addContact(hit) }),
-						),
-					);
-				}
+				popup.hidden = false;
+				attachPopupListeners();
+				placePopup();
 			} catch (error) {
-				lookupResults.append(el("div.card-hint", { text: `搜索失败：${errorText(error)}` }));
-			} finally {
-				searchButton.disabled = false;
+				if (seq !== searchSeq) return;
+				popup.replaceChildren(el("div.kb-contact-empty", { text: `搜索失败：${errorText(error)}` }));
+				popup.hidden = false;
+				attachPopupListeners();
+				placePopup();
 			}
 		};
-		searchButton.addEventListener("click", () => void search());
+		lookup.addEventListener("input", () => {
+			clearTimeout(searchTimer);
+			searchTimer = window.setTimeout(() => void search(), 250);
+		});
 		lookup.addEventListener("keydown", (event) => {
 			if (event.key === "Enter") {
 				event.preventDefault();
 				void search();
+			} else if (event.key === "Escape") {
+				hidePopup();
 			}
+		});
+		details.addEventListener("toggle", () => {
+			if (!details.open) hidePopup();
 		});
 		body.append(
 			el("p.kb-note", { text: "命中黑名单的会话不采集、不做 OCR/媒体。电脑登录微信后点同步即可。" }),
@@ -1736,19 +1795,14 @@ function kbSourceConfig(c, cfg, meta) {
 					"div.kb-blacklist-col",
 					{},
 					field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
-					el("label.field.kb-mode-row", {}, el("span.field-label", { text: "名称匹配方式" }), mode),
+					el("div.field.kb-mode-row", {}, mode),
 				),
 				el(
 					"div.kb-blacklist-col",
 					{},
 					field("黑名单 ID", "每行一个 wxid / roomid；改名也生效", ids),
-					el(
-						"div.kb-search-block",
-						{},
-						el("span.field-label", { text: "按名称搜索并加入 ID" }),
-						el("div.kb-contact-search", {}, lookup, searchButton),
-						lookupResults,
-					),
+					el("div.field.kb-search-row", {}, lookup),
+					popup,
 				),
 			),
 		);
@@ -2345,17 +2399,12 @@ async function renderSettings() {
 	const persistPrefs = (button) => save(button, "已保存", "prefs", "set", area.value);
 	const prefsSave = iconButton("save", "保存", (event) => void persistPrefs(event.currentTarget), "primary");
 	area.addEventListener("blur", () => void persistPrefs(prefsSave));
-	const prefsCard = el(
-		"section.card.card-wide",
+	const prefsSection = el(
+		"details.card-more.assistant-prefs",
 		{},
-		cardHead("sliders", "偏好"),
+		el("summary", { text: "偏好" }),
 		area,
-		el(
-			"details.card-more",
-			{},
-			el("summary", { text: "文件位置" }),
-			el("span.card-path", { text: prefs.path ?? "" }),
-		),
+		el("span.card-path", { text: prefs.path ?? "" }),
 		el("div.card-foot", {}, prefsSave),
 	);
 	const sourceList = el("div", {});
@@ -2452,6 +2501,7 @@ async function renderSettings() {
 				field("tick 间隔（分钟）", null, assistantTick),
 			),
 		),
+		prefsSection,
 	);
 	const away = settings.awayNotify ?? {};
 	const awayOn = el("input", { type: "checkbox" });
@@ -2567,7 +2617,7 @@ async function renderSettings() {
 		el(
 			"details.card-more",
 			{},
-			el("summary", { text: "数据源状态与契约 Schema" }),
+			el("summary", { text: "状态与契约" }),
 			el("div.card-hint", { text: "自动检测已启用的 MCP；契约 v1 即接入。" }),
 			sourceList,
 			schemaDetails,
@@ -2672,7 +2722,7 @@ async function renderSettings() {
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
 	return [
 		settingsErrors,
-		el("div.cards.settings", {}, prefsCard, assistantCard, awayCard, desktopCard, contractCard, mcpCard),
+		el("div.cards.settings", {}, assistantCard, awayCard, desktopCard, contractCard, mcpCard),
 	].filter(Boolean);
 }
 
@@ -2840,7 +2890,7 @@ async function renderCollector() {
 		const tick = mirror.leases?.tick;
 		const last = mirror.last;
 		const sourceHint = el("div.card-hint", {
-			text: "单源单采；电源释放，播放接管，刷新从对端拉取。",
+			text: "单源单采；本机离线时对端接管；同步从对端拉取。",
 		});
 		const sourceRows = Object.entries(mirror.leases?.sources ?? {}).map(([source, entry]) => {
 			const ownedLocally = entry?.node === node;

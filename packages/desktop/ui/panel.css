@@ -911,6 +911,18 @@ pre {
 }
 .cards.settings .card-foot {
 	margin-top: 12px;
+	justify-content: flex-end;
+}
+.assistant-prefs {
+	margin-top: 14px;
+	padding-top: 10px;
+	border-top: 1px solid var(--border);
+}
+.assistant-prefs > summary {
+	font-size: 12.5px;
+}
+.assistant-prefs textarea {
+	margin-top: 8px;
 }
 .cards.settings textarea {
 	min-height: 110px;
@@ -1405,6 +1417,10 @@ details.origin .origin-path {
   margin-top: 6px;
   color: var(--muted);
   font-size: 13px;
+}
+
+.schedule-card .schedule-meta.bad {
+  color: #f87171;
 }
 
 .schedule-card .item-actions {
@@ -1945,50 +1961,51 @@ button.copy-icon:hover {
 	gap: 12px;
 	min-width: 0;
 }
-.kb-search-block {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-}
-.kb-contact-search {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	max-width: 360px;
-}
-.kb-mode-row {
-	flex-direction: row;
-	align-items: center;
-	gap: 10px;
-}
-.kb-mode-row select {
+.kb-mode-row select,
+.kb-search-row input[type="text"] {
 	width: 150px;
 	min-width: 0;
+}
+.kb-search-row input[type="text"]::placeholder {
+	font-size: 12px;
+}
+.kb-contact-pop {
+	position: fixed;
+	z-index: 60;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 380px;
+	max-height: 300px;
+	overflow-y: auto;
+	padding: 5px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--panel);
+	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.kb-contact-pop[hidden] {
+	display: none;
+}
+.kb-contact-empty {
+	padding: 8px 10px;
+	color: var(--muted);
+	font-size: 12px;
 }
 @media (max-width: 900px) {
 	.kb-blacklist-cols {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
-.kb-contact-search input {
-	flex: 1;
-	min-width: 0;
-}
-.kb-contact-results {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	max-height: 190px;
-	overflow-y: auto;
-}
 .kb-contact-hit {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	padding: 8px 10px;
-	border: 1px solid var(--border);
-	border-radius: 8px;
-	background: rgba(255, 255, 255, 0.02);
+	padding: 6px 8px;
+	border-radius: 6px;
+}
+.kb-contact-hit:hover {
+	background: rgba(255, 255, 255, 0.05);
 }
 .kb-contact-name {
 	flex: 1;
@@ -2238,15 +2255,15 @@ button.primary.icon-button.failed {
   height: auto;
 }
 .mirror-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 8px 0 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 18px;
+  margin: 10px 0 12px;
 }
 .mirror-kv {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
   font-size: 12px;
 }
@@ -2255,7 +2272,6 @@ button.primary.icon-button.failed {
   font-size: 11px;
 }
 .mirror-v {
-  max-width: 360px;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;
