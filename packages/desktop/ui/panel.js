@@ -1689,7 +1689,7 @@ function kbSourceConfig(c, cfg, meta) {
 				},
 			},
 		});
-		return { details, collect };
+		return { details, body, collect };
 	}
 
 	if (id === "email") {
