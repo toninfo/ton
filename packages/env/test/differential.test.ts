@@ -348,7 +348,11 @@ describe("RemoteExecutionEnv against NodeExecutionEnv", () => {
 			[createReadTool(), { path: "bom.txt" }],
 			[createReadTool(), { path: "bad.txt" }],
 			[createReadTool(), { path: "missing.txt" }],
-			[createBashTool(), { command: "cat text.txt; echo err >&2; exit 0" }],
+			// stdout and stderr are separate pipes, and the daemon reads each on its own thread, so a command that writes to
+			// both reaches the caller in either order. A pause between the writes fixes the order in both environments: the
+			// first case covers stdout first, the second stderr first.
+			[createBashTool(), { command: "cat text.txt; sleep 0.2; echo err >&2; exit 0" }],
+			[createBashTool(), { command: "echo err >&2; sleep 0.2; cat text.txt; exit 0" }],
 			[createBashTool(), { command: "exit 3" }],
 			[createBashTool(), { command: "printf 'a\\nb'; ls" }],
 		];
