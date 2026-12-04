@@ -298,7 +298,8 @@ export class AssistantService {
 			}
 			// Contract items triage marked `agent`: let a detached ton prompt do or prepare the local
 			// work. Zentao keeps its specialised terminal dispatch below.
-			const genericAgent = item.auto_kind === "agent" || payload.origin === "github-actions";
+			const genericAgent =
+				item.auto_kind === "agent" || payload.origin === "github-actions" || payload.allow_publish === true;
 			if (kind === "agent" && genericAgent && payload.origin !== "zentao") {
 				try {
 					this.spawnAuto(item.id);
