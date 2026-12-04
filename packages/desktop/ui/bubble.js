@@ -535,27 +535,39 @@ function renderCard(item) {
 		el(
 			"div.actions",
 			{},
-			el("button.act.primary", {
-				title: "马上做",
-				"aria-label": "马上做",
-				onclick: () => void doNow(card),
-			}, icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true)),
-			el("button.act", {
-				title: "知道了（2 小时后再提醒）",
-				"aria-label": "知道了",
-				onclick: () => void ack(card, "2 小时后再提醒", "--state", "later", "--for", "2h"),
-			}, icon("M5 12.5 9.5 17 19 7")),
-			el("button.act", {
-				title: "别再说了（3 天内不再提醒）",
-				"aria-label": "别再说了",
-				onclick: () => void ack(card, "3 天内不再提醒", "--state", "muted", "--for", "3d"),
-			}, icon(["M6 9a6 6 0 0 1 10.2-4.2", "M18 9c0 5 2 6 2 6H4s2-1 2-6", "M3 3l18 18"])),
+			item.simple || item.primary === "done"
+				? el("button.act.primary", {
+						title: item.simple ? "收到" : "完成",
+						"aria-label": item.simple ? "收到" : "完成",
+						onclick: () => void ack(card, item.simple ? "收到" : "完成", "--state", "done"),
+					}, icon("M5 12.5 9.5 17 19 7"))
+				: el("button.act.primary", {
+						title: "马上做",
+						"aria-label": "马上做",
+						onclick: () => void doNow(card),
+					}, icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true)),
+			item.simple
+				? null
+				: el("button.act", {
+						title: "知道了（2 小时后再提醒）",
+						"aria-label": "知道了",
+						onclick: () => void ack(card, "2 小时后再提醒", "--state", "later", "--for", "2h"),
+					}, icon("M5 12.5 9.5 17 19 7")),
+			item.simple
+				? null
+				: el("button.act", {
+						title: "别再说了（3 天内不再提醒）",
+						"aria-label": "别再说了",
+						onclick: () => void ack(card, "3 天内不再提醒", "--state", "muted", "--for", "3d"),
+					}, icon(["M6 9a6 6 0 0 1 10.2-4.2", "M18 9c0 5 2 6 2 6H4s2-1 2-6", "M3 3l18 18"])),
 			el("button.act", {
 				title: "删除（不再出现）",
 				"aria-label": "删除",
 				onclick: () => void removeCard(card),
 			}, icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])),
-			el("button.act", { title: "更多", "aria-label": "更多", onclick: () => toggleMenu(card) }, "⋯"),
+			item.simple
+				? null
+				: el("button.act", { title: "更多", "aria-label": "更多", onclick: () => toggleMenu(card) }, "⋯"),
 		),
 	);
 	return card;

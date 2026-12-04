@@ -146,6 +146,12 @@ export interface ItemView {
 	stream: string;
 	/** Human label for the origin (微信 / 禅道 / 知识源 / server name), display only. */
 	source_label: string;
+	/** Payload origin (`zentao`, `github-actions`, ...), empty for contract items. */
+	origin: string;
+	/** `act`: the primary button runs `act` (draft/open/terminal); `done`: it acknowledges. */
+	primary: "act" | "done";
+	/** Notification-like item: only acknowledge/delete make sense, no snooze or mute. */
+	simple: boolean;
 	urgency: Urgency;
 	state: ItemState;
 	title: string;

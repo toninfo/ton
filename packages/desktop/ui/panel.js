@@ -513,8 +513,14 @@ async function renderInbox() {
 	/** Snoozed and muted items stay here; they only stop bubbling until their time is up. */
 	const snoozed = (item) => item.state === "later" || item.state === "muted";
 	const card = (item) => {
-		const buttons =
-			item.state === "ignored"
+		// Notification-like items are read-and-dismiss: one acknowledge button, no snooze/mute.
+		// Tasks have no act target, so their primary button acknowledges instead of a failing "马上做".
+		const buttons = item.simple
+			? [
+					...(snoozed(item) ? [iconAckButton(item, "undo", "撤销", "已撤销", "--undo")] : []),
+					ackButton(item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done"),
+				]
+			: item.state === "ignored"
 				? [
 						ackButton(item, "转为待办", "已转回待办", "--state", "reported"),
 						iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
@@ -527,13 +533,19 @@ async function renderInbox() {
 								? ackButton(item, "延长到 30 天", "静默 30 天", "--state", "muted", "--for", "30d")
 								: ackButton(item, "改到明天", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 						]
-					: [
-							doNowButton(item),
-							iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
-							ackButton(item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
-							ackButton(item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
-						];
-		if (item.state !== "ignored" && !snoozed(item)) {
+					: item.primary === "done"
+						? [
+								iconAckButton(item, "check", "完成", "已完成", "--state", "done"),
+								ackButton(item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
+								ackButton(item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
+							]
+						: [
+								doNowButton(item),
+								iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
+								ackButton(item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
+								ackButton(item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
+							];
+		if (!item.simple && item.state !== "ignored" && !snoozed(item)) {
 			buttons.push(ackButton(item, "静默 3 天", "3 天内不再提醒", "--state", "muted", "--for", "3d"));
 			// Only sources that implement ton_assistant_resolve can actually cancel upstream; for
 			// the others "not mine" is weaker than 删除 (which leaves a local tombstone).

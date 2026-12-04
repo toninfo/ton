@@ -92,11 +92,27 @@ function displayWhy(item: ItemRow, payload: Record<string, unknown>): string {
 export function toView(item: ItemRow): ItemView {
 	const payload = parsePayload(item);
 	const observed = typeof payload.observedAt === "string" ? payload.observedAt : item.first_seen_at;
+	const origin = str(payload.origin);
+	// Notification-like items are read-and-dismiss; offering "马上做 / 稍后 / 静默" invents work
+	// that does not exist. Tasks have no act target, so their primary button acknowledges instead
+	// of launching a failing "马上做".
+	const simple = item.stream === "notify" || item.stream === "system" || origin === "github-actions";
+	const canAct =
+		!simple &&
+		(origin === "zentao" ||
+			item.suggested === "draft_reply" ||
+			item.suggested === "open" ||
+			isRecord(payload.reply) ||
+			!!payload.url ||
+			!!payload.path);
 	return {
 		id: item.id,
 		server: item.server,
 		stream: item.stream,
 		source_label: sourceLabel(item.server, item.stream, payload),
+		origin,
+		primary: canAct ? "act" : "done",
+		simple,
 		urgency: item.urgency,
 		state: item.state,
 		title: item.title,
