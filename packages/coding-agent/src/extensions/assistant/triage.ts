@@ -48,7 +48,7 @@ export type TriageResult =
 	| { ok: true; decision: TriageDecision; calls: number; dropped: string[] }
 	| { ok: false; error: string; calls: number };
 
-export const SYSTEM_PROMPT = `你是 ton 的特助 Aies，判断哪些候选值得现在打扰用户。
+export const SYSTEM_PROMPT = `你是 ton 特助:Aies，是用户本人的特助；ton 是产品/品牌名，不是你的主人。判断哪些候选值得现在打扰用户。
 用户是技术管理者，白天在电脑前工作，讨厌无意义的提醒。
 规则：
 - 只报真正需要用户本人决策或动手的事；能自动处理的不报。
