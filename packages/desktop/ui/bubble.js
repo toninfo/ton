@@ -479,6 +479,7 @@ function toggleMenu(card) {
 	const existing = card.node.querySelector(".menu");
 	if (existing) {
 		existing.remove();
+		reportHeight();
 		return;
 	}
 	const item = card.item;
@@ -494,6 +495,9 @@ function toggleMenu(card) {
 		item.resolvable ? entry("不是我的事", () => void dismiss(card)) : null,
 	);
 	card.node.append(menu);
+	// ResizeObserver does not always see the card grow inside the clipped sheet; report now, which
+	// forces layout, so the window can grow before the second row falls outside the clickable shape.
+	reportHeight();
 }
 
 function renderCard(item) {
