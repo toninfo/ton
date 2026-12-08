@@ -1,0 +1,1185 @@
+// Bubble page: renders a batch of cards, runs the buttons through `ton assistant ack/act`, and
+// collapses itself after `collapseMinutes` without interaction (hover pauses; P0 waits longer).
+
+import { assistantAvatarSrc, copyText, el, errorText, invoke, listen, relativeTime, ton } from "./common.js";
+import { initI18n } from "./i18n.js";
+
+const TOAST_MS = 3000;
+const CLOSE_MS = 180;
+/** The breathing bubble: a small body in the sheet's own body strip, carrying the same tail.
+ * Mirrors `MINI_SPAN`/`MINI_DEPTH`/`MINI_RADIUS` in position.rs. */
+const MINI_SPAN = 80;
+/** The deepest the body gets; it pulses 16 px shallower, so the window's cut always covers it. */
+const MINI_DEPTH = 72;
+const MINI_RADIUS = 12;
+/** One breath in ms, the clock the CSS keyframes on the light inside the body run on too. */
+const BREATH_MS = 2800;
+/** Mini body → sheet, in ms. */
+const GROW_MS = 460;
+
+const cardsEl = document.getElementById("cards");
+initI18n();
+const bubbleEl = document.getElementById("bubble");
+const miniEl = document.getElementById("mini");
+const toastEl = document.getElementById("toast");
+const silhouetteEl = document.getElementById("silhouette");
+const edgeEl = document.getElementById("edge");
+
+// The bubble outline: a rounded body with a small curved tail on the side that faces the screen
+// edge. The X11 window is cut to the same outline (position.rs / platform.rs), so these constants
+// and the curve must match the Rust side, which also means every pixel inside the cut is painted:
+// an unpainted pixel in a shaped window shows the compositor's black.
+const TAIL = 30;
+const TAIL_WIDTH = 54;
+const RADIUS = 30;
+/** Radius of the tail's round tip: the tail ends in a cap, not a point. */
+const TAIL_CAP = 9;
+/** How far the flanks run inwards along the body edge before they lift, so the base has no kink. */
+const TAIL_FLARE = 10;
+/** Vertical reach of the flank's second control point above the cap start. */
+const TAIL_SHOULDER = 12;
+
+/**
+ * `d` for one bubble outline, `inset` px inside the window. `body` is the sheet's body
+ * (`center` and `span` along the side facing the screen edge, `depth` away from it, corner
+ * `radius`) and `tail` the tail's centre on that same axis; the tail always spans the fixed `TAIL`
+ * strip from the body out to the screen edge. Generated in "tail on top" coordinates and then
+ * mirrored onto the real edge, so there is one geometry to keep in sync with Rust.
+ *
+ * The mini bubble and the sheet are this same function with different numbers, which is what lets
+ * the page morph one into the other while the tail, drawn from the same `tail`, never moves.
+ */
+function silhouette(edge, width, height, tail, body, inset) {
+	const vertical = edge === "top" || edge === "bottom";
+	const span = vertical ? width : height;
+	const depth = vertical ? height : width;
+	const radius = Math.max(Math.min(body.radius, body.span / 2, body.depth / 2) - inset, 3);
+	const halfBase = Math.max(TAIL_WIDTH / 2 - inset, 2);
+	const cap = Math.max(TAIL_CAP - inset, 2);
+	const center = Math.min(Math.max(tail, TAIL_WIDTH / 2), span - TAIL_WIDTH / 2);
+	const left = body.center - body.span / 2 + inset;
+	const right = body.center + body.span / 2 - inset;
+	const start = left + radius;
+	const end = right - radius;
+	const far = TAIL + body.depth - inset;
+	const map =
+		edge === "top"
+			? (x, y) => [x, y]
+			: edge === "bottom"
+				? (x, y) => [x, depth - y]
+				: edge === "left"
+					? (x, y) => [y, x]
+					: (x, y) => [depth - y, x];
+	const points = [];
+	const push = (x, y) => {
+		const [px, py] = map(x, y);
+		points.push(`${Math.round(px * 10) / 10} ${Math.round(py * 10) / 10}`);
+	};
+	const arc = (cx, cy, from, to) => {
+		for (let i = 1; i <= 6; i += 1) {
+			const angle = ((from + ((to - from) * i) / 6) * Math.PI) / 180;
+			push(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle));
+		}
+	};
+	const cubic = (ax, ay, bx, by, cx, cy, dx, dy) => {
+		for (let i = 1; i <= 12; i += 1) {
+			const t = i / 12;
+			const u = 1 - t;
+			push(
+				u * u * u * ax + 3 * u * u * t * bx + 3 * u * t * t * cx + t * t * t * dx,
+				u * u * u * ay + 3 * u * u * t * by + 3 * u * t * t * cy + t * t * t * dy,
+			);
+		}
+	};
+	push(start, TAIL);
+	push(center - halfBase, TAIL);
+	// The tail: both flanks leave the body edge with a horizontal tangent, flare inwards and rise
+	// into a round cap at the tip, so neither the base nor the tip shows a corner. The XShape cutter
+	// in platform.rs inverts the same cubic (half-width per row), so keep the two in sync.
+	cubic(
+		center - halfBase,
+		TAIL,
+		center - halfBase + TAIL_FLARE,
+		TAIL,
+		center - cap,
+		TAIL_CAP + TAIL_SHOULDER,
+		center - cap,
+		TAIL_CAP,
+	);
+	for (let i = 1; i <= 8; i += 1) {
+		const angle = ((180 + (180 * i) / 8) * Math.PI) / 180;
+		push(center + cap * Math.cos(angle), TAIL_CAP + cap * Math.sin(angle));
+	}
+	cubic(
+		center + cap,
+		TAIL_CAP,
+		center + cap,
+		TAIL_CAP + TAIL_SHOULDER,
+		center + halfBase - TAIL_FLARE,
+		TAIL,
+		center + halfBase,
+		TAIL,
+	);
+	push(end, TAIL);
+	arc(end, TAIL + radius, 270, 360);
+	push(right, far - radius);
+	arc(end, far - radius, 0, 90);
+	push(start, far);
+	arc(start, far - radius, 90, 180);
+	push(left, TAIL + radius);
+	arc(start, TAIL + radius, 180, 270);
+	return `M${points[0]}L${points.slice(1).join("L")}Z`;
+}
+
+/** Wrap state → the tail position on the screen-edge side, 0..1. */
+let placement = { edge: "bottom", at: 0.5 };
+
+/**
+ * What the page paints inside the sheet's rectangle: `idle` (nothing), `breath` (the mini bubble
+ * around the tail), `grow` (the mini bubble widening into the sheet) or `shown` (the sheet). The
+ * shell drives `breath` and `shown`; `grow` is this page's own hand-off between them.
+ */
+let phase = "idle";
+/** Both pulses are drawn from their own start time; the CSS light runs on the same clock. */
+let breathStarted = 0;
+let growStarted = 0;
+/** Depth the body had on the last breath frame, so the morph starts exactly where it left off. */
+let growFromDepth = MINI_DEPTH;
+let outlineFrame = 0;
+
+function setPhase(next) {
+	if (next === phase) return;
+	phase = next;
+	cancelAnimationFrame(outlineFrame);
+	outlineFrame = 0;
+	// `breath` stays on through `grow`: the light inside the mini body fades out with the body.
+	document.body.classList.toggle("breath", next === "breath" || next === "grow");
+	document.body.classList.toggle("grow", next === "grow");
+	document.body.classList.toggle("shown", next === "shown");
+	if (next === "breath") {
+		breathStarted = performance.now();
+		const tick = () => {
+			drawShape();
+			outlineFrame = requestAnimationFrame(tick);
+		};
+		outlineFrame = requestAnimationFrame(tick);
+	}
+	drawShape();
+}
+
+/**
+ * Morph the mini bubble into the sheet. Nothing is moved or swapped: the outline is redrawn every
+ * frame from the mini body out to the sheet body around one unmoved tail, so the tail stays put
+ * and the small bubble visibly widens into the large one.
+ */
+function grow() {
+	// Tell the shell to stop passing clicks through as soon as the sheet starts appearing.
+	void invoke("bubble_grown");
+	const { span, depth } = frame();
+	growFromDepth = currentBody(span, depth, tailCenter(span)).depth;
+	growStarted = performance.now();
+	setPhase("grow");
+	const step = () => {
+		if (phase !== "grow") return;
+		drawShape();
+		if (performance.now() - growStarted >= GROW_MS) {
+			setPhase("shown");
+			return;
+		}
+		outlineFrame = requestAnimationFrame(step);
+	};
+	outlineFrame = requestAnimationFrame(step);
+}
+
+/** `cubic-bezier(0.16, 1, 0.3, 1)` at `t`: the y of the point whose x is `t`. */
+function ease(t) {
+	let lo = 0;
+	let hi = 1;
+	for (let i = 0; i < 16; i += 1) {
+		const mid = (lo + hi) / 2;
+		if (0.48 * mid - 0.06 * mid ** 2 + 0.58 * mid ** 3 < t) lo = mid;
+		else hi = mid;
+	}
+	return 1 - (1 - (lo + hi) / 2) ** 3;
+}
+
+/** The window in the page's own axes: `span` along the screen-edge side, `depth` away from it. */
+function frame() {
+	const vertical = placement.edge === "top" || placement.edge === "bottom";
+	return {
+		vertical,
+		span: vertical ? window.innerWidth : window.innerHeight,
+		depth: (vertical ? window.innerHeight : window.innerWidth) - TAIL,
+	};
+}
+
+/** The tail's centre along the screen-edge side, in CSS px; Rust clamps with the same rule. */
+function tailCenter(span) {
+	return Math.min(Math.max(placement.at * span, TAIL_WIDTH / 2), span - TAIL_WIDTH / 2);
+}
+
+/**
+ * The body the outline is drawn around right now. While breathing it is the mini bubble, centred
+ * on the tail and pulsing in depth only, so the straight run under the tail base never shrinks;
+ * `grow` takes it, centre and corners included, out to the sheet body; otherwise it is the sheet.
+ */
+function currentBody(span, depth, tail) {
+	if (phase === "breath") {
+		const pulse = 0.5 - 0.5 * Math.cos(((performance.now() - breathStarted) / BREATH_MS) * 2 * Math.PI);
+		return { center: tail, span: MINI_SPAN, depth: MINI_DEPTH - 16 + 16 * pulse, radius: MINI_RADIUS };
+	}
+	if (phase === "grow") {
+		const t = ease(Math.min((performance.now() - growStarted) / GROW_MS, 1));
+		const lerp = (from, to) => from + (to - from) * t;
+		return {
+			center: lerp(tail, span / 2),
+			span: lerp(MINI_SPAN, span),
+			depth: lerp(growFromDepth, depth),
+			radius: lerp(MINI_RADIUS, RADIUS),
+		};
+	}
+	return { center: span / 2, span, depth, radius: RADIUS };
+}
+
+function drawShape() {
+	const { vertical, span, depth } = frame();
+	if (span < 2 || depth < 2) return;
+	const tail = tailCenter(span);
+	const body = currentBody(span, depth, tail);
+	const width = window.innerWidth;
+	const height = window.innerHeight;
+	silhouetteEl.setAttribute("d", silhouette(placement.edge, width, height, tail, body, 0));
+	edgeEl.setAttribute("d", silhouette(placement.edge, width, height, tail, body, 0.9));
+	// The dot rides on the tail; the breathing light sits in the middle of the body. The body is
+	// measured from the screen edge (`across`) but CSS positions from the window's top/left, so
+	// mirror it for the bottom and right edges.
+	bubbleEl.style.setProperty("--tail-at", `${tail}px`);
+	const across = TAIL + body.depth / 2;
+	const x = vertical ? body.center : placement.edge === "left" ? across : width - across;
+	const y = vertical ? (placement.edge === "top" ? across : height - across) : body.center;
+	miniEl.style.setProperty("--mini-x", `${x}px`);
+	miniEl.style.setProperty("--mini-y", `${y}px`);
+}
+
+window.addEventListener("resize", drawShape);
+drawShape();
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** A 24×24 stroke icon: `d` paths joined, fills when `filled`. */
+function icon(paths, filled = false) {
+	const svg = document.createElementNS(SVG_NS, "svg");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("aria-hidden", "true");
+	svg.setAttribute("fill", filled ? "currentColor" : "none");
+	svg.setAttribute("stroke", filled ? "none" : "currentColor");
+	svg.setAttribute("stroke-width", "2");
+	svg.setAttribute("stroke-linecap", "round");
+	svg.setAttribute("stroke-linejoin", "round");
+	for (const d of [paths].flat()) {
+		const path = document.createElementNS(SVG_NS, "path");
+		path.setAttribute("d", d);
+		svg.append(path);
+	}
+	return svg;
+}
+
+/** The bubble stays out of the way: one dot on the tail opens the shell-wide actions. */
+const moreEl = document.getElementById("more");
+const moreMenuEl = document.getElementById("more-menu");
+
+function setMoreMenu(open) {
+	moreMenuEl.hidden = !open;
+	moreEl.setAttribute("aria-expanded", String(open));
+	if (open) placeMenu();
+}
+
+/** Centre the menu on the dot and keep it inside the sheet on the axis it can slide along. */
+function placeMenu() {
+	const vertical = placement.edge === "top" || placement.edge === "bottom";
+	const span = vertical ? window.innerWidth : window.innerHeight;
+	const half = (vertical ? moreMenuEl.offsetWidth : moreMenuEl.offsetHeight) / 2;
+	const center = Number.parseFloat(bubbleEl.style.getPropertyValue("--tail-at")) || span / 2;
+	const low = half + 8;
+	const high = span - half - 8;
+	const at = low > high ? span / 2 : Math.min(Math.max(center, low), high);
+	moreMenuEl.style.setProperty("--pop-at", `${at}px`);
+}
+
+/** id → { item, node, draft } for cards on screen. */
+const cards = new Map();
+/** Closed cards stay hidden until the shell drops them. */
+const closing = new Set();
+let settings = { collapseMinutes: 10, p0MaxMinutes: 30 };
+let remainingMs = 0;
+let hovering = false;
+let toastTimer;
+
+function resetDeadline() {
+	const urgent = [...cards.values()].some((card) => card.item.urgency === "P0");
+	remainingMs = (urgent ? settings.p0MaxMinutes : settings.collapseMinutes) * 60_000;
+}
+
+setInterval(() => {
+	if (hovering || cards.size === 0) return;
+	remainingMs -= 1000;
+	if (remainingMs <= 0) void invoke("bubble_close");
+}, 1000);
+
+bubbleEl.addEventListener("pointerenter", () => {
+	hovering = true;
+});
+bubbleEl.addEventListener("pointerleave", () => {
+	hovering = false;
+});
+
+/** Natural content height, independent of the current window size (which it determines). */
+function reportHeight() {
+	const style = getComputedStyle(cardsEl);
+	const kids = [...cardsEl.children];
+	const gap = Number.parseFloat(style.rowGap) || 0;
+	const content =
+		kids.reduce((sum, kid) => sum + kid.getBoundingClientRect().height, 0) +
+		gap * Math.max(0, kids.length - 1) +
+		Number.parseFloat(style.paddingTop) +
+		Number.parseFloat(style.paddingBottom);
+	void invoke("bubble_resize", {
+		height: Math.ceil(content + 2),
+		dpr: window.devicePixelRatio,
+	});
+}
+
+const sizeObserver = new ResizeObserver(() => reportHeight());
+sizeObserver.observe(cardsEl);
+new MutationObserver(() => {
+	for (const kid of cardsEl.children) sizeObserver.observe(kid);
+	reportHeight();
+}).observe(cardsEl, { childList: true });
+
+/** Run one or more ton commands for a card with the buttons disabled; mark the card on failure. */
+async function run(card, steps, retry) {
+	card.node.classList.add("busy");
+	card.node.classList.remove("failed");
+	card.node.querySelector(".error")?.remove();
+	try {
+		let result;
+		for (const args of steps) result = await ton(...args);
+		return result;
+	} catch (error) {
+		card.node.classList.add("failed");
+		card.node.append(
+			el(
+				"div.error",
+				{},
+				`操作失败：${errorText(error)} `,
+				el("button.link", { onclick: () => void retry(), text: "重试" }),
+			),
+		);
+		return undefined;
+	} finally {
+		card.node.classList.remove("busy");
+	}
+}
+
+function showToast(text) {
+	clearTimeout(toastTimer);
+	toastEl.textContent = text;
+	toastEl.hidden = false;
+	toastTimer = setTimeout(() => {
+		toastEl.hidden = true;
+	}, TOAST_MS);
+}
+
+/** Collapse a card and tell the shell to forget it once the close animation ends. */
+function clockTime(value) {
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return relativeTime(value);
+	const pad = (number) => String(number).padStart(2, "0");
+	const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+	const now = new Date();
+	const sameDay =
+		date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+	return sameDay ? clock : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+}
+
+function closeCard(card, label) {
+	hideSnooze();
+	card.node.classList.add("closing");
+	setTimeout(() => {
+		card.node.remove();
+	}, CLOSE_MS);
+	cards.delete(card.key);
+	for (const id of card.ids) closing.add(id);
+	// Nothing left to read: leave the screen now.
+	if (cards.size === 0) void invoke("bubble_close");
+	showToast(`${label} · `);
+	setTimeout(() => {
+		for (const id of card.ids) {
+			closing.delete(id);
+			void invoke("bubble_card_closed", { id });
+		}
+	}, CLOSE_MS);
+}
+
+async function ack(card, label, ...args) {
+	const retry = () => ack(card, label, ...args);
+	const steps = card.ids.map((id) => ["ack", id, ...args]);
+	const result = await run(card, steps, retry);
+	if (result) closeCard(card, label);
+}
+
+async function dismiss(card) {
+	const result = await run(card, [["dismiss", card.item.id]], () => dismiss(card));
+	if (result) closeCard(card, "已标为不是我的事");
+}
+
+/** Tombstone the card: it leaves every list now and the source cannot recreate the same key. */
+async function removeCard(card) {
+	hideSnooze();
+	const result = await run(card, [["delete", "item", ...card.ids]], () => removeCard(card));
+	if (!result) return;
+	if (!Array.isArray(result.deleted) || result.deleted.length === 0) {
+		showToast("删除失败：正在处理中");
+		return;
+	}
+	card.node.remove();
+	cards.delete(card.key);
+	for (const id of card.ids) closing.add(id);
+	showToast("已删除");
+	if (cards.size === 0) void invoke("bubble_close");
+	setTimeout(() => {
+		for (const id of card.ids) closing.delete(id);
+	}, 5000);
+}
+
+async function doNow(card) {
+	const retry = () => doNow(card);
+	const result = await run(
+		card,
+		[
+			["ack", card.item.id, "--state", "working"],
+			["act", card.item.id],
+		],
+		retry,
+	);
+	if (!result) return;
+	showResult(card, result);
+}
+
+async function openSource(card) {
+	const result = await run(card, [["act", card.item.id, "--action", "open"]], () => openSource(card));
+	if (result) showResult(card, result);
+}
+
+function showResult(card, result) {
+	card.node.querySelector(".result")?.remove();
+	const box = el("div.result");
+	if (result.text && result.result !== "launched") {
+		card.draft = result.text;
+		box.append(el("pre", { text: result.text }));
+	}
+	box.append(el("div", { text: result.message ?? "" }));
+	const row = el("div.row");
+	if (card.draft) {
+		row.append(
+			el("button.primary", {
+				text: "复制",
+				onclick: async (event) => {
+					event.currentTarget.textContent = (await copyText(card.draft)) ? "已复制" : "复制失败";
+				},
+			}),
+		);
+	}
+	row.append(el("button", { text: "完成", onclick: () => void ack(card, "已处理", "--state", "done") }));
+	box.append(row);
+	card.node.append(box);
+	resetDeadline();
+}
+
+let snoozePop = null;
+let snoozeHideTimer;
+
+function hideSnooze() {
+	clearTimeout(snoozeHideTimer);
+	snoozePop?.remove();
+	snoozePop = null;
+}
+
+function scheduleHideSnooze() {
+	clearTimeout(snoozeHideTimer);
+	snoozeHideTimer = setTimeout(hideSnooze, 160);
+}
+
+function showSnooze(card, anchor) {
+	hideSnooze();
+	const entry = (text, handler) =>
+		el("button", {
+			type: "button",
+			text,
+			onclick: (event) => {
+				event.stopPropagation();
+				hideSnooze();
+				handler();
+			},
+		});
+	const pop = el(
+		"div.snooze-pop",
+		{},
+		entry("2 小时后", () => void ack(card, "2 小时后再提醒", "--state", "later", "--for", "2h")),
+		entry("今晚", () => void ack(card, "推迟到今晚", "--state", "later", "--for", "tonight")),
+		entry("明天", () => void ack(card, "推迟到明天", "--state", "later", "--for", "tomorrow")),
+	);
+	pop.addEventListener("pointerenter", () => clearTimeout(snoozeHideTimer));
+	pop.addEventListener("pointerleave", scheduleHideSnooze);
+	document.body.append(pop);
+	const rect = anchor.getBoundingClientRect();
+	const width = pop.offsetWidth;
+	const height = pop.offsetHeight;
+	const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
+	let top = rect.top - height - 8;
+	if (top < 8) top = rect.bottom + 8;
+	pop.style.left = `${left}px`;
+	pop.style.top = `${top}px`;
+	snoozePop = pop;
+}
+
+function toggleSnooze(card, anchor) {
+	if (snoozePop) hideSnooze();
+	else showSnooze(card, anchor);
+}
+
+async function approveCard(card) {
+	const result = await run(card, [["approve", card.item.id]], () => approveCard(card));
+	if (result) closeCard(card, result.message ?? "已确认，继续执行");
+}
+
+async function rejectCard(card) {
+	const result = await run(card, [["reject", card.item.id, "--reason", "用户拒绝执行"]], () => rejectCard(card));
+	if (result) closeCard(card, "已拒绝");
+}
+
+function approveButton(card) {
+	let armed = false;
+	const button = el(
+		"button.act.primary",
+		{ title: "确认执行", "aria-label": "确认执行" },
+		icon(APPROVE_ICON),
+	);
+	button.addEventListener("click", (event) => {
+		event.stopPropagation();
+		if (!armed) {
+			armed = true;
+			button.classList.add("armed");
+			button.title = "再次点击确认";
+			button.replaceChildren(icon("M5 12.5 9.5 17 19 7"));
+			setTimeout(() => {
+				armed = false;
+				button.classList.remove("armed");
+				button.title = "确认执行";
+				button.replaceChildren(icon(APPROVE_ICON));
+			}, 3000);
+			return;
+		}
+		void approveCard(card);
+	});
+	return button;
+}
+
+function toggleAnswer(card, item) {
+	const existing = card.node.querySelector(".answer-box");
+	if (existing) {
+		existing.remove();
+		reportHeight();
+		return;
+	}
+	const input = el("input.answer-input", { placeholder: "输入回复，回车发送" });
+	const send = async () => {
+		const text = input.value.trim();
+		if (!text) return;
+		try {
+			await ton("answer", item.id, "--text", text);
+			closeCard(card, "已回复，助理继续处理");
+		} catch (error) {
+			showToast(`回复失败：${errorText(error)}`);
+		}
+	};
+	input.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter") return;
+		event.preventDefault();
+		void send();
+	});
+	const box = el(
+		"div.answer-box",
+		{},
+		input,
+		el("button.act", { title: "发送", "aria-label": "发送", onclick: send }, icon("M5 12.5 9.5 17 19 7")),
+		el("button.act", { title: "取消", "aria-label": "取消", onclick: () => { box.remove(); reportHeight(); } }, icon(["M6 6l12 12", "M18 6 6 18"])),
+	);
+	card.node.append(box);
+	input.focus();
+	reportHeight();
+}
+
+function replyActionButton(card, item) {
+	return el(
+		"button.act.primary",
+		{ title: "回复", "aria-label": "回复", onclick: () => toggleAnswer(card, item) },
+		icon("M4.5 5.5h15v10h-9l-3.5 3v-3H4.5z"),
+	);
+}
+
+const APPROVE_ICON = ["M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z", "M9 11.5l2 2 4-4.5"];
+
+function flowKey(item) {
+	return `flow:${item.ref}`;
+}
+
+function flowUpdate(item) {
+	return {
+		id: item.id,
+		title: item.title || "(无标题)",
+		body: item.why || "",
+		kind: item.notify_kind || "notice",
+		ts: item.observed_at,
+		urgency: item.urgency || "P3",
+		source: item.source_label || "",
+		needsApproval: item.ref_needs_approval === true,
+		needsAnswer: item.ref_needs_answer === true,
+	};
+}
+
+function typewrite(node, text) {
+	if (!node || !text) return;
+	if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+		node.textContent = text;
+		return;
+	}
+	node.textContent = text;
+	const height = node.offsetHeight;
+	node.textContent = "";
+	node.style.minHeight = `${height}px`;
+	node.classList.add("typing");
+	let index = 0;
+	const step = Math.max(2, Math.ceil(text.length / 70));
+	const timer = setInterval(() => {
+		index = Math.min(text.length, index + step);
+		node.textContent = text.slice(0, index);
+		if (index >= text.length) {
+			clearInterval(timer);
+			node.classList.remove("typing");
+			node.style.minHeight = "";
+		}
+	}, 16);
+}
+
+function typewriteLatest(card) {
+	const node = card.node.querySelector("[data-typewriter]");
+	if (node) typewrite(node, node.textContent || "");
+}
+
+function flowActions(card) {
+	const latest = card.updates[card.updates.length - 1];
+	const actions = el("div.actions");
+	const needsAnswer = card.actionState?.needsAnswer ?? latest.needsAnswer;
+	const needsApproval = card.actionState?.needsApproval ?? latest.needsApproval;
+	if (needsApproval === true && !card.handled) {
+		// fall through to the approval branch below
+	} else if (needsAnswer === true) {
+		actions.append(
+			el(
+				"button.act.primary",
+				{ title: "回复", "aria-label": "回复", onclick: () => void toggleFlowAnswer(card) },
+				icon("M4.5 5.5h15v10h-9l-3.5 3v-3H4.5z"),
+			),
+			el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
+				icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])),
+		);
+		return actions;
+	}
+	if (needsApproval === true && !card.handled) {
+		let armed = false;
+		const approve = el(
+			"button.act.primary",
+			{ title: "确认执行", "aria-label": "确认执行" },
+			icon(APPROVE_ICON),
+		);
+		const reject = el(
+			"button.act",
+			{ title: "拒绝", "aria-label": "拒绝" },
+			icon(["M6 6l12 12", "M18 6 6 18"]),
+		);
+		approve.addEventListener("click", async (event) => {
+			event.stopPropagation();
+			if (!armed) {
+				armed = true;
+				approve.classList.add("armed");
+				approve.title = "再次点击确认";
+				approve.replaceChildren(icon("M5 12.5 9.5 17 19 7"));
+				setTimeout(() => {
+					armed = false;
+					approve.classList.remove("armed");
+					approve.title = "确认执行";
+					approve.replaceChildren(icon(APPROVE_ICON));
+				}, 3000);
+				return;
+			}
+			approve.disabled = true;
+			reject.disabled = true;
+			const result = await run(card, [["approve", card.item.ref]], () => flowActions(card));
+			if (result) {
+				card.handled = true;
+				if (result.already) await ack(card, "已处理", "--state", "done");
+				else if (card.updates.length === 1) await ack(card, "已确认", "--state", "done");
+				else showToast(result.message ?? "已确认，继续执行");
+			} else {
+				approve.disabled = false;
+				reject.disabled = false;
+			}
+		});
+		reject.addEventListener("click", () => {
+			approve.disabled = true;
+			reject.disabled = true;
+			void rejectFlow(card);
+		});
+		actions.append(approve, reject, el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
+			icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])));
+		return actions;
+	}
+	actions.append(
+		el(
+			"button.act.primary",
+			{ title: "收到", "aria-label": "收到", onclick: () => void ack(card, "收到", "--state", "done") },
+			icon("M5 12.5 9.5 17 19 7"),
+		),
+		el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
+			icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])),
+	);
+	return actions;
+}
+
+function toggleFlowAnswer(card) {
+	const existing = card.node.querySelector(".answer-box");
+	if (existing) {
+		existing.remove();
+		reportHeight();
+		return;
+	}
+	const input = el("input.answer-input", { placeholder: "输入回复，回车发送" });
+	const send = async () => {
+		const text = input.value.trim();
+		if (!text) return;
+		const result = await run(card, [["answer", card.item.ref, "--text", text]], () => toggleFlowAnswer(card));
+		if (result) await ack(card, "已回复，助理继续处理", "--state", "done");
+	};
+	input.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter") return;
+		event.preventDefault();
+		void send();
+	});
+	const box = el(
+		"div.answer-box",
+		{},
+		input,
+		el("button.act", { title: "发送", "aria-label": "发送", onclick: send }, icon("M5 12.5 9.5 17 19 7")),
+		el("button.act", { title: "取消", "aria-label": "取消", onclick: () => { box.remove(); reportHeight(); } }, icon(["M6 6l12 12", "M18 6 6 18"])),
+	);
+	card.node.append(box);
+	input.focus();
+	reportHeight();
+}
+
+async function rejectFlow(card) {
+	const result = await run(card, [["reject", card.item.ref, "--reason", "用户拒绝执行"]], () => rejectFlow(card));
+	if (result) await ack(card, "已拒绝", "--state", "done");
+	else card.node.querySelectorAll(".actions button").forEach((button) => (button.disabled = false));
+}
+
+function buildFlowNode(card) {
+	const latest = card.updates[card.updates.length - 1];
+	const urgency = (latest.urgency || "P3").toLowerCase();
+	const kindLabel =
+		latest.kind === "approval" ? "需要你确认" : latest.kind === "question" ? "等你回复" : "流程更新";
+	return el(
+		`article.card.${urgency}.card-flow`,
+		{ dataset: { id: latest.id } },
+		el(
+			"header",
+			{},
+			el("span.dot"),
+			el("span.badge", { text: latest.source || "ton助理" }),
+			el("span.context", { text: `${kindLabel} · ${card.updates.length} 条` }),
+			el("time", { text: clockTime(latest.ts), title: latest.ts ?? "" }),
+			el(
+				"button.flow-close",
+				{
+					type: "button",
+					title: "关闭",
+					"aria-label": "关闭",
+					onclick: () => void ack(card, "已关闭", "--state", "done"),
+				},
+				"×",
+			),
+		),
+		el(
+			"div.card-main",
+			{},
+			el("img.assistant-avatar", { src: assistantAvatarSrc("assistant-avatar.png"), alt: "" }),
+			el(
+				"div.card-content",
+				{},
+				el("h2", {}, el("span", { text: card.flowTitle, title: card.flowTitle })),
+				card.updates.length > 1
+					? el(
+							"button.flow-expand",
+							{
+								type: "button",
+								onclick: () => {
+									card.expanded = !card.expanded;
+									const old = card.node;
+									card.node = buildFlowNode(card);
+									old.replaceWith(card.node);
+									reportHeight();
+									if (card.expanded) {
+										requestAnimationFrame(() => {
+											const box = card.node.querySelector(".flow-messages");
+											if (box) box.scrollTop = box.scrollHeight;
+										});
+									}
+								},
+							},
+							card.expanded ? "收起历史" : `展开全部 ${card.updates.length} 条`,
+						)
+					: null,
+				el(
+					`div.flow-messages${card.expanded ? ".expanded" : ""}`,
+					{},
+					...card.updates
+						.slice(card.expanded ? 0 : -1)
+						.map((update, index, list) => {
+							const last = index === list.length - 1;
+							return el(
+								`div.flow-msg${last ? ".latest" : ""}`,
+								{},
+								el(
+									"div.flow-msg-head",
+									{},
+									el("span.flow-when", { text: clockTime(update.ts) }),
+									el("span.flow-msg-title", { text: update.title }),
+								),
+								update.body
+									? el(
+											"div.flow-msg-body",
+											last ? { "data-typewriter": "1", text: update.body } : { text: update.body },
+										)
+									: null,
+							);
+						}),
+				),
+			),
+		),
+		flowActions(card),
+	);
+}
+
+function renderFlowCard(item) {
+	const card = {
+		key: flowKey(item),
+		ids: [item.id],
+		updates: [flowUpdate(item)],
+		flowTitle: item.flow_title || item.title || "(无标题)",
+		actionState: { needsApproval: item.ref_needs_approval === true, needsAnswer: item.ref_needs_answer === true },
+		expanded: false,
+		historyLoaded: false,
+		historyFetching: false,
+		item,
+		node: null,
+		draft: undefined,
+	};
+	card.node = buildFlowNode(card);
+	return card;
+}
+
+async function loadFlowHistory(card) {
+	if (card.historyLoaded || card.historyFetching || !card.item?.ref) return;
+	card.historyFetching = true;
+	try {
+		const result = await ton("flow", card.item.ref, "--limit", "20");
+		card.historyLoaded = true;
+		card.actionState = {
+			needsApproval: result.needs_approval === true,
+			needsAnswer: result.needs_answer === true,
+		};
+		if (typeof result.flow_title === "string" && result.flow_title) card.flowTitle = result.flow_title;
+		const seen = new Set(card.updates.map((update) => update.id));
+		let changed = false;
+		for (const entry of result.entries ?? []) {
+			if (seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			card.updates.push({
+				id: entry.id,
+				title: entry.title,
+				body: entry.body,
+				kind: entry.kind,
+				ts: entry.ts,
+				urgency: card.item.urgency || "P3",
+				source: card.item.source_label || "",
+				needsApproval: false,
+				needsAnswer: false,
+			});
+			changed = true;
+		}
+		card.updates.sort((left, right) => {
+			const a = Date.parse(left.ts) || 0;
+			const b = Date.parse(right.ts) || 0;
+			return a - b || String(left.id).localeCompare(String(right.id));
+		});
+		if (changed) {
+			const old = card.node;
+			card.node = buildFlowNode(card);
+			old.replaceWith(card.node);
+			reportHeight();
+		}
+	} catch {
+		// History is best-effort; the live card still works.
+	} finally {
+		card.historyFetching = false;
+	}
+}
+
+function updateFlowCard(card, item) {
+	if (card.ids.includes(item.id)) return;
+	card.ids.push(item.id);
+	card.flowTitle ||= item.flow_title || item.title || "(无标题)";
+	card.actionState = { needsApproval: item.ref_needs_approval === true, needsAnswer: item.ref_needs_answer === true };
+	card.item = item;
+	if (!card.updates.some((update) => update.id === item.id)) {
+		card.updates.push(flowUpdate(item));
+		card.updates.sort((left, right) => {
+			const a = Date.parse(left.ts) || 0;
+			const b = Date.parse(right.ts) || 0;
+			return a - b || String(left.id).localeCompare(String(right.id));
+		});
+		const old = card.node;
+		card.node = buildFlowNode(card);
+		old.replaceWith(card.node);
+		reportHeight();
+		requestAnimationFrame(() => typewriteLatest(card));
+	}
+}
+
+function renderCard(item) {
+	const urgency = (item.urgency ?? "P3").toLowerCase();
+	const card = { key: item.id, ids: [item.id], updates: [], item, node: null, draft: undefined };
+	card.node = el(
+		`article.card.${urgency}`,
+		{ dataset: { id: item.id } },
+		el(
+			"header",
+			{},
+			el("span.dot"),
+			el("span.badge", { text: item.source_label ?? item.server ?? "事项" }),
+			el("span.context", { text: item.context ?? "" }),
+			el("time", { text: clockTime(item.observed_at), title: item.observed_at ?? "" }),
+		),
+		item.notify_by === "auto"
+			? el(
+					"div.card-main",
+					{},
+					el("img.assistant-avatar", { src: assistantAvatarSrc("assistant-avatar.png"), alt: "" }),
+					el(
+						"div.card-content",
+						{},
+						el(
+							"h2",
+							{},
+							el("span", { text: item.title ?? "(无标题)", title: item.title ?? "" }),
+							item.auto_agent
+								? el(
+										"span.auto-badge",
+										{ title: "已授权自动执行", "aria-label": "已授权自动执行" },
+										icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true),
+									)
+								: null,
+						),
+						item.why ? el("p.why", { text: item.why, title: item.why }) : null,
+					),
+				)
+			: el(
+					"div.card-content",
+					{},
+					el(
+						"h2",
+						{},
+						el("span", { text: item.title ?? "(无标题)", title: item.title ?? "" }),
+						item.auto_agent
+							? el(
+									"span.auto-badge",
+									{ title: "已授权自动执行", "aria-label": "已授权自动执行" },
+									icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true),
+								)
+							: null,
+					),
+					item.why ? el("p.why", { text: item.why, title: item.why }) : null,
+				),
+		el(
+			"div.actions",
+			{},
+			item.needs_approval
+				? approveButton(card)
+				: item.needs_answer
+					? replyActionButton(card, item)
+					: item.simple || item.primary === "done"
+					? el("button.act.primary", {
+							title: item.simple ? "收到" : "完成",
+							"aria-label": item.simple ? "收到" : "完成",
+							onclick: () => void ack(card, item.simple ? "收到" : "完成", "--state", "done"),
+						}, icon("M5 12.5 9.5 17 19 7"))
+					: el("button.act.primary", {
+							title: "马上做",
+							"aria-label": "马上做",
+							onclick: () => void doNow(card),
+						}, icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true)),
+			item.simple || item.needs_approval
+				? null
+				: item.primary === "done"
+					? null
+					: el("button.act", {
+							title: "已处理",
+							"aria-label": "已处理",
+							onclick: () => void ack(card, "已处理", "--state", "done"),
+						}, icon("M5 12.5 9.5 17 19 7")),
+			item.simple || item.needs_approval
+				? null
+				: el("button.act.act-snooze", {
+						title: "推迟",
+						"aria-label": "推迟",
+						onclick: () => toggleSnooze(card),
+					}, icon(["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7v5l3 2"])),
+			item.simple || item.needs_approval
+				? null
+				: el("button.act", {
+						title: "打开来源",
+						"aria-label": "打开来源",
+						onclick: () => void openSource(card),
+					}, icon(["M14 4h6v6", "M20 4l-9 9", "M19 13v6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"])),
+			item.simple || item.needs_approval || !item.resolvable
+				? null
+				: el("button.act", {
+						title: "不是我的事",
+						"aria-label": "不是我的事",
+						onclick: () => void dismiss(card),
+					}, icon(["M6 6l12 12", "M18 6 6 18"])),
+			item.needs_approval
+				? el(
+						"button.act",
+						{ title: "拒绝", "aria-label": "拒绝", onclick: () => void rejectCard(card) },
+						icon(["M6 6l12 12", "M18 6 6 18"]),
+					)
+				: null,
+			el("button.act", {
+				title: "删除（不再出现）",
+				"aria-label": "删除",
+				onclick: () => void removeCard(card),
+			}, icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])),
+		),
+	);
+	const snoozeButton = card.node.querySelector(".act-snooze");
+	if (snoozeButton) {
+		snoozeButton.addEventListener("pointerenter", () => showSnooze(card, snoozeButton));
+		snoozeButton.addEventListener("pointerleave", scheduleHideSnooze);
+		snoozeButton.addEventListener("click", (event) => {
+			event.stopPropagation();
+			toggleSnooze(card, snoozeButton);
+		});
+	}
+	return card;
+}
+
+async function refresh() {
+	const state = await invoke("bubble_state");
+	settings = state;
+	placement = { edge: state.edge ?? "bottom", at: state.tail ?? 0.5 };
+	document.body.classList.toggle("opaque", !state.composited);
+	for (const name of ["top", "right", "bottom", "left"]) {
+		document.body.classList.toggle(`edge-${name}`, name === placement.edge);
+	}
+	const wanted = new Set(state.items.map((item) => (item.ref ? flowKey(item) : item.id)));
+	// A fresh show (the shell cleared its list) replaces whatever the page still had.
+	for (const [key, card] of cards) {
+		if (!wanted.has(key)) {
+			card.node.remove();
+			cards.delete(key);
+		}
+	}
+	for (const item of state.items) {
+		const key = item.ref ? flowKey(item) : item.id;
+		const existing = cards.get(key);
+		if (existing) {
+			if (item.ref) updateFlowCard(existing, item);
+			continue;
+		}
+		if (closing.has(item.id)) continue;
+		const card = item.ref ? renderFlowCard(item) : renderCard(item);
+		cards.set(card.key, card);
+		cardsEl.append(card.node);
+		if (item.ref) {
+			requestAnimationFrame(() => typewriteLatest(card));
+			void loadFlowHistory(card);
+		}
+	}
+	toastEl.hidden = cards.size > 0 ? toastEl.hidden : true;
+	resetDeadline();
+	// Cards exist before the body widens: the shell needs the real height while the mini bubble is
+	// still breathing, or the sheet would grow to a stale size and have to snap to the new one.
+	if (phase !== "grow") {
+		if (state.phase === "breath") setPhase("breath");
+		else if (phase === "breath") grow();
+		else setPhase(cards.size > 0 || state.items.length > 0 ? "shown" : "idle");
+	}
+	drawShape();
+	if (!moreMenuEl.hidden) placeMenu();
+}
+
+async function ackAllLater() {
+	const open = [...cards.values()];
+	await Promise.all(
+		open.flatMap((card) => card.ids.map((id) => ton("ack", id, "--state", "later", "--for", "2h").catch(() => undefined))),
+	);
+	await invoke("bubble_close");
+}
+
+async function pauseFor(duration) {
+	try {
+		await ton("pause", "--for", duration);
+		await invoke("bubble_close");
+	} catch (error) {
+		showToast(`暂停失败：${errorText(error)}`);
+	}
+}
+
+moreEl.addEventListener("click", () => setMoreMenu(moreMenuEl.hidden));
+moreMenuEl.addEventListener("click", (event) => {
+	const target = event.target.closest("button[data-action]");
+	if (!target) return;
+	setMoreMenu(false);
+	const action = target.dataset.action;
+	if (action === "all-later") void ackAllLater();
+	else if (action.startsWith("pause-")) void pauseFor(action.slice("pause-".length));
+});
+
+// The bubble never takes focus, so there is no blur to close the menu: any press outside closes it.
+document.addEventListener("pointerdown", (event) => {
+	if (!moreMenuEl.hidden && !moreMenuEl.contains(event.target) && !moreEl.contains(event.target)) setMoreMenu(false);
+	if (snoozePop && !snoozePop.contains(event.target) && !event.target.closest?.(".act-snooze")) {
+		hideSnooze();
+	}
+});
+
+document.addEventListener("keydown", (event) => {
+	if (event.key !== "Escape") return;
+	if (!moreMenuEl.hidden) setMoreMenu(false);
+	else void ackAllLater();
+});
+
+await listen("bubble-update", () => void refresh());
+await refresh();

@@ -1,0 +1,627 @@
+# 主动助理设计
+
+## 1. 目标
+
+把「主动看一眼、判断要不要打扰、被打扰后能逐条处置」做成 ton 的一项常驻能力，而不是一次性脚本。
+
+三条基本约束决定了整个设计：
+
+1. **不能频繁调用模型。** 15 分钟一轮，一天 96 轮；每轮都进 agent loop 既慢又贵。所以探测用代码，只有出现候选时才调一次廉价模型做判断。
+2. **判断必须可解释。** 用户会问「为什么这轮没报」。所有候选的产生、过滤、决策都要落库。
+3. **提醒要能闭环。** 报完之后，用户回复微信、处理禅道，事项要自己消失，不能靠手动勾选。
+
+## 2. 架构
+
+```text
+┌─────────────────────────────┐
+│ 桌面端 (Tauri, 常驻)         │
+│ timer 15min · tray · window │
+└──────────┬──────────────────┘
+           │ spawn + stdout JSON
+           ▼
+┌─────────────────────────────┐
+│ ton CLI  ton assistant tick │
+│                             │
+│ sources ──► triage ──► policy ──► state.db
+│ (代码)      (模型)     (代码)      (唯一写者)
+└──────────┬──────────────────┘
+           │ 只读
+     ┌─────┴───────────┬──────────────────┐
+     ▼                 ▼                  ▼
+ 契约 MCP 服务器     禅道 MCP            ton-kb
+ ton_assistant_items  get_my_*           归档索引
+ 如 spc-knowledge     内置适配器          无需 MCP
+```
+
+数据源不写配置：tick 读 `mcp.json`，按工具签名自动发现（[CONTRACT.md](./CONTRACT.md) §1）。ton 自己的健康事项与今日摘要作为内部 `ton` / `system` 流，与外部来源走同一套合并、关闭和策略。详见 [PROBES.md](./PROBES.md)。
+
+职责边界：
+
+- **ton CLI**：探测、判断、状态、动作执行。是 `state.db` 的唯一写者。
+- **桌面端**：定时、托盘、窗口、按键。不解析业务规则，不写库；它只做「到点了去问一次」和「把答案画出来」。
+- **TUI**：通过同一套 CLI 命令读写（`/inbox`、`ack`），与桌面端共享状态。
+
+这样拆的好处：桌面端崩了不影响数据；换掉桌面壳（虽然短期不会）不影响核心；核心可以单独在 cron/CI 里跑。
+
+## 3. 目录与文件
+
+```text
+packages/coding-agent/src/extensions/assistant/
+  paths.ts        路径解析（~/.ton/agent/assistant）
+  db.ts           node:sqlite 打开/迁移/WAL
+  store.ts        事项 CRUD、状态迁移、事件与游标
+  settings.ts     settings.json / identity.md / profile 读写与默认值合并
+  service.ts      静默、冷却、上限、时段（被 tick 调用）
+  tick.ts         一轮探测 → triage → 策略 → 落库的主流程
+  sources/
+    index.ts      合并、排序与系统快照
+    discover.ts   零配置发现、mtime 缓存、并行探测
+    contract.ts   `ton_assistant_items` 校验/归一化与 resolve 回写
+    zentao.ts     禅道 MCP 适配器
+    kb.ts         ton 本地归档索引适配器
+  archive-sync.ts 后台触发 `ton kb archive sync enabled`，给本地 kb 保温
+  mcp.ts          MCP 客户端与工具结果解析
+  triage.ts       completeSimple + JSON 校验 + 降级
+  model.ts        triage 模型选择
+  actions.ts      reply_draft / open_zentao / open
+  profile/        identity.md（人设）+ 用户画像（分析、合并、注入、每日触发）
+  cli.ts          `ton assistant ...` 参数解析与输出
+  cli.lazy.ts     懒加载入口
+  mock.ts         从 fixture 生成候选（桌面端联调用）
+  view.ts         人类可读输出
+  time.ts         本地日界、HH:mm、时长解析
+
+packages/desktop/
+  src-tauri/src/main.rs       tray / 插件 / 启动参数
+  src-tauri/src/scheduler.rs  按 tickMinutes（默认 15 分钟）循环、子进程、超时
+  src-tauri/src/bubble.rs / panel.rs / position.rs / platform.rs
+  ui/                         Bubble + Panel 前端（无构建步骤）
+
+~/.ton/agent/assistant/
+  settings.json
+  identity.md     Shui 的人设（背景/性格/语气/边界），注入所有 Shui prompt
+  profile/        用户画像：profile.json / profile.md / history/ / state.json
+  prefs.md        旧版提醒偏好（仅迁移与回退，UI 不再展示）
+  state.db
+```
+
+不新建 workspace package，沿用 kb 的做法：核心放 `packages/coding-agent/src/extensions/assistant/`，`main.ts` 早期分发 `assistant`，`cli.lazy.ts` 懒加载。桌面端是独立目录，不参与 npm workspaces 的发布。
+
+## 4. 数据模型
+
+`node:sqlite`（`DatabaseSync`），WAL 模式，`busy_timeout=5000`。
+
+```sql
+PRAGMA journal_mode=WAL;
+
+CREATE TABLE IF NOT EXISTS items (
+  id            TEXT PRIMARY KEY,          -- itm_<ulid>
+  server        TEXT NOT NULL,             -- MCP 服务器名 / ton-kb / ton
+  stream        TEXT NOT NULL,             -- 数据源声明的流（wechat/mail/bug/...）
+  item_key      TEXT NOT NULL,             -- 契约 id、禅道 id 或 kb 路径键；生命周期内稳定
+  title         TEXT NOT NULL,
+  why           TEXT NOT NULL,             -- 一句话解释为什么找你
+  context       TEXT,
+  urgency       TEXT NOT NULL DEFAULT 'P2',-- P0..P3
+  state         TEXT NOT NULL DEFAULT 'new',
+  suggested     TEXT,                      -- draft_reply | open | none
+  payload       TEXT NOT NULL,             -- 源数据快照 JSON（reply/doc/refs/attrs）
+  first_seen_at TEXT NOT NULL,
+  last_seen_at  TEXT NOT NULL,
+  reported_at   TEXT,
+  notified_at   TEXT,
+  snooze_until  TEXT,
+  muted_until   TEXT,
+  closed_at     TEXT,
+  close_reason  TEXT,
+  batch_id      TEXT                       -- 最近一次推送所在的批次
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_items_server_stream_key ON items(server, stream, item_key);
+CREATE INDEX IF NOT EXISTS idx_items_state ON items(state, urgency);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at  TEXT NOT NULL,
+  finished_at TEXT,
+  trigger     TEXT NOT NULL,               -- timer | manual | tui | desktop
+  probes      TEXT,                        -- JSON: 每源 ok/候选数/耗时
+  candidates  INTEGER NOT NULL DEFAULT 0,
+  model_calls INTEGER NOT NULL DEFAULT 0,
+  decision    TEXT,                        -- report | silent
+  reason      TEXT,
+  batch_id    TEXT,
+  error       TEXT,
+  truncated   INTEGER NOT NULL DEFAULT 0,
+  fallback    INTEGER NOT NULL DEFAULT 0,
+  exit_code   INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS cursors (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts      TEXT NOT NULL,
+  run_id  INTEGER,
+  item_id TEXT,
+  actor   TEXT NOT NULL,                   -- system | model | user | desktop | agent
+  action  TEXT NOT NULL,                   -- created | reported | ack | mute | done | delete | activity_hide | probe_error
+  detail  TEXT,
+  hidden  INTEGER NOT NULL DEFAULT 0       -- 动态页删除：1 表示用户已从动态流隐藏（schema v2）
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_item ON events(item_id, id);
+CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
+```
+
+schema 版本为 3：v2 给 `events` 加 `hidden`；v3 把 items 的身份从 `(fp, anchor)` 换成 `(server, stream, item_key)`，旧行 `kind` 改名 `stream`、`fp#anchor` 填入 `item_key`，归到人工服务器 `legacy` 下，仍打开的旧行统一以 `migrated` 关闭（没有数据源会报 `legacy`，所以新逻辑不会再碰它们）。历史保留，不会因为升级重建卡片。
+
+保留策略：`items` 中 `done/expired/dropped` 超过 30 天清理；`runs` 保留 30 天；`events` 保留 90 天。
+
+用户删除的事项是 `state='deleted'` 的墓碑，**不进清理**：它只有一行，长期留着才能让 `(server, stream, item_key)` 去重不再重建同一张卡。来源状态/截止时间变化不会换身份，因此同一件事的新进展仍会原位更新或重新打开。动态页删除只置 `events.hidden=1`，事件本身跟着 90 天保留期走。
+
+## 5. 状态机
+
+```text
+              ┌──────── triage 决定不打扰 ──► ignored（留在待办，不弹气泡）
+new ──────────┼────────► reported ──┬──► working ──► done
+ │                                  ├──► later ──(到期)──► reported
+ │                                  ├──► muted ──(到期)──► reported
+ │                                  └──► done (自动闭环)
+ └────────────────────────────────► expired (7 天无变化)
+```
+
+| 状态 | 含义 | 进入条件 |
+|---|---|---|
+| `new` | 本轮新建，等待 triage | 数据源产出候选 |
+| `ignored` | triage 判定现在不用打扰 | 候选未被判官选中；留在待办的低优先分组，不弹气泡 |
+| `dropped` | 旧版本 triage 拒绝后的关闭态 | 仅历史数据；新流程不再写入 |
+| `reported` | 已推送或在待办 | triage 接受且 policy 放行 |
+| `working` | 用户点了「马上做」 | 桌面端 ack `--state working` |
+| `later` | 「知道了」，暂时压住 | `snooze_until = now + 2h` |
+| `muted` | 「别再说了」 | `muted_until = now + 3d` |
+| `done` | 已闭环 | 用户操作 或 自动闭环 |
+| `expired` | 长期无变化 | 7 天未闭环 |
+| `deleted` | 墓碑：用户删掉了卡片 | 列表里删除；`ack`/`note` 等写操作均拒绝 |
+
+补齐规则：
+
+- 禅道候选（bug / task / todo / story）全部是 `direct`：来源返回的已经是指派给用户的工作（story 通过 `get_products` → `get_products_productID_stories(assignedtome)`），`wait` 表示「未开始」而不是「在等别人」。它们插入时直接进入 `reported`，不经过 triage，避免被模型以「没有截止 / 没有点名」静默丢弃；静默时段、每日上限与最小间隔仍由策略层执行。story 只提醒，不自动拆任务。
+- `later` 到期：若源事项仍成立 → `reported`（重新提醒一次），若已消失 → `done`。
+- `muted` 到期：若源事项仍成立 → `reported`，若消失 → `done`。静默只暂停气泡，条目始终留在待办；三天后恢复提醒节奏。
+- 同一 `(server, stream, item_key)` 的内容更新（`observed_at` 前进）原位更新，不新建卡片；条目被关闭后再次出现且 `observed_at` 前进时按 `reopened` 重新入库，受全局静默时段和每日上限约束。
+
+## 6. 身份与关闭
+
+条目身份是 `(server, stream, item_key)`：`server` 是 MCP 服务器名或 `ton-kb` / `ton`，`stream` 是数据源声明的流，`item_key` 是数据源给出的稳定 id。没有内容指纹，也没有 anchor：标题、正文、截止时间变化都不换身份，`observed_at` 前进只触发重新判断。
+
+| 来源 | item_key | 说明 |
+|---|---|---|
+| 契约服务器 | `items[].id` | 由数据源保证生命周期内稳定（契约 §4.4） |
+| 禅道 | bug / task / todo / story 的 id | 关闭或从列表消失即闭环 |
+| ton-kb | `<root_id>:<path>` | 文件 mtime 作为 observed_at |
+| 系统 | `system:probe:<server>` / `system:auth:<server>` | ton 自己生成 |
+
+关闭只按 [CONTRACT.md](./CONTRACT.md) §4.3：快照 `ok=true` 且非 skipped，对应 stream 的 `scope.complete` 与 `scope.fresh` 同时为 true，而 `item_key` 不在本次 `items` 中；或 `expires_at` 已过。任一条件不满足一律保活，不做推断。服务器从 `mcp.json` 删除或连接失败时，其名下条目全部保活，面板显示「未连接」。
+
+关闭判定按服务器和 stream 隔离；契约不做跨服务器去重——同一件事被两个服务器各报一次就会得到两张卡，应由数据源避免。`ton` 的 `system` 流走同一套规则，关闭原因分别为 `recovered` / `expired`。
+
+用户关闭的回写走契约 §14：`ack --state done` → `ton_assistant_resolve(done)`，「不是我的事」→ `cancel`，`expires_at` 到期 → `cancel`。来源没有该工具时只在本地关闭（界面也不显示「不是我的事」，避免按了没有效果）；回写失败不影响本地结果。旧的 `closeOnDone` 开关、`create_todo` 动作与 `doing`+P1 降级都已删除：记忆过期由数据源用 `expires_at` 表达，并在收到 `cancel` 时自行取消。
+
+## 7. 策略层（代码，不让模型决定）
+
+triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要求 why 使用绝对日期、不写「今天/刚刚」这类会过期的说法。
+
+模型只回答「这些候选里哪些值得现在打扰」。没被选中的候选不会被关闭，而是进入 `ignored`：仍留在待办（低优先分组），只是不弹气泡；用户可以手动「转为待办」。以下规则由代码执行，模型无权绕过（P0 除外）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `tickMinutes` | 15 | 桌面端定时周期，实际加 0–5 分钟抖动 |
+| `quietHours` | 23:00–07:30 | 静默时段，P0 例外 |
+| `dailyCap` | 200 | 每天最多推送的事项数，0 表示不封顶，P0 不计入 |
+| `cooldownHours` | 24 | 同一 item 已报未处置，24h 内不再重复弹 |
+| `minGapMinutes` | 15 | 两次气泡最小间隔，期间的批次合并 |
+| `snoozeHours` | 2 | 「知道了」 |
+| `muteDays` | 3 | 「别再说了」 |
+| `maxCardsPerWindow` | 3 | 单窗最多卡片数，超出进待办 |
+| `collapseMinutes` | 10 | 无交互自动缩回 |
+| `p0MaxMinutes` | 30 | P0 气泡的自动缩回时间，单独计时 |
+
+完整键与默认值见 `SETTINGS.md`（由 `defaultSettings()` 生成，`npm run check` 会拦截漂移）。下表只列策略层直接消费的参数。
+
+每日上限的计数口径：`notified_at` 落在当天且 `urgency != P0` 的 item 数。用 `notified_at` 而不是 `reported_at`，是为了让「生成了但没真正弹出来」的条目不占额度。
+
+静默时段处理：非 P0 候选入库后保持 `new`，不在静默时段调模型；早上第一轮再进入 triage。P0 不受静默时段限制，当轮照常判断与推送。
+
+### 离机通知
+
+- 触发：桌面端发现 `locked`（锁屏）或 `idle`（超过 `desktop.idleMinutes` 没输入）。全屏但人在电脑前不触发；暂停不产生批次，自然不会发。
+- 配置：`settings.awayNotify` —— `enabled`、`command`、`minUrgency`（默认 P1）。没有内置渠道，命令经 `sh -lc` 执行。
+- 输入：`TON_TITLE` / `TON_BODY` / `TON_TEXT` / `TON_URGENCY` / `TON_COUNT` / `TON_ITEMS_JSON` 环境变量，同一份 JSON 也写到 stdin。条目内容只进环境变量和 stdin，不拼进命令行。
+- 语义：只影响“人不在电脑前”这一种情况；气泡仍照常走锁定/空闲抑制。命令失败只记桌面日志，不阻塞 tick。
+- 限制：通知由桌面端发出；ton 没运行时不会发（这是本地进程，不是独立守护进程）。
+
+### 自动降级
+
+用户不需要点「判断错了」；同一个来源反复被静默或删除时，ton 自己降低它的打扰级别：
+
+- 信号：近 7 天同一 `(server, stream)` 的 `notified` 次数，以及负面动作（`muted`、删除、`not_mine`）。
+- 触发：`notified >= 4`、负面动作 `>= 3`、负面占比 `>= 50%`。
+- 效果：新候选直接进入 `ignored`（待办底部「低优先」分组），不调 triage、不弹气泡；P0 不受影响。写一条 `downranked` 事件，`ton assistant stats --json` 的 `downranked` 字段可见。
+- 恢复：规则按滚动窗口重算，负面事件 7 天后移出窗口，来源自动恢复正常。没有配置项。
+
+跨机：`state.db`、`schedule/state.db` 与日志都在本机 `~/.ton/agent` 下，不同步。两台机器都运行 Ton Desktop 时各自探测、各自提醒，确认与静默也只影响本机；`schedule` 任务只在创建它的机器上执行。`status.machine` / `doctor.machine` 返回主机名，用于区分通知来自哪台机器。
+
+## 8. CLI 契约
+
+```text
+ton assistant tick [--json] [--mock <file>] [--now <iso>] [--force] [--trigger <name>]
+ton assistant inbox [--json] [--all] [--history [--limit <n>] [--offset <n>]]
+ton assistant ack <id...> [--state later|muted|done|working] [--for <duration>] [--reason <text>]
+ton assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
+ton assistant retry <id> [--json]
+ton assistant flow <id> [--limit <n>] [--json]
+ton assistant approve <id> [--json]
+ton assistant reject <id> [--reason <text>] [--json]
+ton assistant activity [--limit <n>] [--before <event_id>] [--kind agent|draft] [--trigger auto|manual] [--hours <n>] [--query <text>] [--json]
+ton assistant trace <id> [--tail <n>] [--json]
+ton assistant runs [--limit <n>] [--offset <n>] [--all] [--json]
+ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--approval] [--json]
+ton assistant answer <id> --text <回答>
+ton assistant logs <id> [--lines <n>]
+ton assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3] [--bubble] [--json]
+ton assistant suppress list|rm <id>
+ton assistant beat <id>
+ton assistant dismiss <id> [--json]
+ton assistant delete <item|activity|run> <id...> [--actor user|desktop|tui] [--json]
+ton assistant status [--json]
+ton assistant contract check [<server>] [--json]
+ton assistant contract --schema [items|resolve]
+ton assistant trace <id> [--json]
+ton assistant stats [--days <n>] [--json]
+ton assistant pause --for <1h|today|tomorrow|duration>
+ton assistant resume
+ton assistant identity [show] | identity set --text <text>|--file <path> | identity reset
+ton assistant profile [show] | status | analyze [--full] [--detach] [--json]
+ton assistant profile history | rollback <id> | pause | resume
+ton assistant settings [--json]
+ton assistant settings set key=value ...
+ton assistant doctor [--json]
+```
+
+通用约定：
+
+- 人类模式输出简短中文；`--json` 输出单行 JSON（或 JSONL 事件），stdout 只放协议数据，日志走 stderr。
+- `duration` 支持 `30m` / `2h` / `3d` / `today` / `tomorrow`。
+- 幂等：`ack` 对同一 id 重复执行不报错。
+- 退出码：`0` 正常；`2` 降级（部分数据源失败，但仍产出了结果）；`1` 致命错误（DB 打不开、配置非法）；`3` 被暂停/静默时段跳过（`tick` 专用，桌面端据此不弹窗）。
+
+### 身份与用户画像
+
+- `identity.md` 是用户手写的人设（Shui 的背景、性格、语气、边界），所有面向 Shui 的 prompt 都注入；仓库内置通用模板，个人文件只在本机。
+- `profile.json` 是自动生成的用户画像（关于用户，不是 Shui）：分节事实、置信度、证据、pinned。`profile.md` 是只读渲染，`history/` 保留快照可回滚。
+- 每日触发：tick 在角色门与采集同步之后检查 `profile_due`（enabled、dailyHour、今天未成功、无退避、无锁），只写 request 并 detached spawn `ton assistant profile analyze --auto`；子进程做模型调用，不占 tick 的 120s 预算。
+- 增量只读水位后的微信/KB/记忆/行为证据；全量按会话批次继续，`baseline_cursor` 记录进度，受 `maxCallsPerRun` 限制。
+- triage 用身份卡 + 画像的提醒策略；auto/禅道注入身份卡与画像摘要；草稿只注入沟通/偏好/人物，保持用户本人的口吻。
+- 旧 `prefs.md` 只用于首次迁移（pinned）与无画像时的回退；有画像后不再读取。
+
+### tick 输出（schema v1）
+
+```json
+{
+  "schema": 1,
+  "run_id": 42,
+  "started_at": "2026-11-13T09:30:00+08:00",
+  "finished_at": "2026-11-13T09:30:04+08:00",
+  "trigger": "timer",
+  "probes": {
+    "spc-knowledge": { "ok": true, "candidates": 3, "ms": 820 },
+    "zentao": { "ok": true, "candidates": 2, "ms": 310 },
+    "ton-kb": { "ok": false, "error": "知识索引读取失败", "ms": 12 }
+  },
+  "model_calls": 1,
+  "decision": "report",
+  "reason": "2 条需要今天处理",
+  "batch": {
+    "id": "b_01J...",
+    "items": [
+      {
+        "id": "itm_01J...",
+        "server": "spc-knowledge",
+        "stream": "wechat",
+        "urgency": "P1",
+        "title": "王老师问周五家长会能不能到",
+        "why": "3 小时前发的，明天上午截止，你还没回",
+        "context": "私聊 · 王老师",
+        "suggested": "draft_reply",
+        "actions": ["now", "later", "mute", "more"],
+        "anchor_label": "打开会话"
+      }
+    ]
+  },
+  "degraded": ["ton-kb"],
+  "exit_code": 2,
+  "pending": 4
+}
+```
+
+`decision=silent` 时 `batch` 为 `null`。`pending` 是本轮结束时真正需要处理的 `reported + working` 条数，供托盘角标使用；`counts.open` 才是待办页的全部条目（含 `later`/`muted`）。`probes` 以 server 名为键；失败项只有 `{ok:false,error,ms}`；因没有 root 等原因跳过的数据源带 `skipped:true`。
+
+`--mock <file>` 用 fixture 替代所有数据源与 triage，条目仍走真实的 store 与策略；桌面端在没有核心实现时用它开发。mock 词表与示例在 `packages/coding-agent/test/fixtures/assistant/batch.json`，格式以 `src/extensions/assistant/mock.ts` 头注释为准。
+
+### inbox 输出
+
+```json
+{ "schema": 1, "items": [ ... ], "counts": { "open": 6, "pending": 3, "later": 1, "muted": 2 } }
+```
+
+### activity 输出（schema v1）
+
+自动处理与回写的工作动态，桌面「动态」页的数据源：
+
+```json
+{
+  "schema": 1,
+  "now": "2026-11-19T15:00:00+08:00",
+  "settings": { "enabled": true, "auto_handle": true,
+                "coding_agent": "claude", "agent_timeout_hours": 2,
+                "tick_minutes": 15, "paused_until": null },
+  "last_run": { "id": 142, "started_at": "...", "decision": "report", "reason": "...", "...": "runView 原样" },
+  "filters": { "kind": "agent", "trigger": "auto", "hours": 24 },
+  "summary_24h": {
+    "agent": { "total": 2, "ok": 1, "failed": 1, "attempts": 3 },
+    "draft": { "total": 1, "ok": 1, "failed": 0, "skipped": 8, "attempts": 9 }
+  },
+  "entries": [
+    {
+      "event_id": 201, "ts": "...", "run_id": 142,
+      "trigger": "auto", "kind": "agent", "ok": true, "result": "launched",
+      "status": "running",
+      "message": "已在 xfce4-terminal 打开 Claude Code",
+      "text": null, "skip_reason": null, "failure_kind": null,
+      "verification": { "verdict": "done", "reason": "测试通过", "ts": "..." },
+      "can_retry": false,
+      "item": "ItemView 原样；事项已被清理时为 null",
+      "notes": [ { "id": 203, "ts": "...", "status": "done", "message": "已修复并提交 abc123",
+                   "evidence": "npm test; abc1234", "wrapper": false, "verified": true, "queued": false } ]
+    }
+  ]
+}
+```
+
+- 过滤参数：`--kind agent|draft`、`--trigger auto|manual`、`--hours <n>`（如 24）；`filters` 原样回显。`entries` 来自 `auto_handle`，外加手动启动编码代理的 `act_open_zentao`（`trigger: "manual"`）；按事件 id 倒序，`--limit` 默认 30、上限 100。`--before <event_id>` 是分页游标。
+- `kind`：`agent` 或 `draft`。`result` 取值 `draft|launched|created|manual|failed|skipped`。
+- `summary_24h` 按**事项去重**：重试只增加 `attempts`，不增加 `total`；取每个事项最新的可见自动锚点判定成功/失败。`draft.skipped`（上下文不足、未调用模型）单独计数，既不算 `total` 也不算 `failed`。
+- 旧版本把「没有可起草的会话或邮件」记为失败；读取时按 `skipped` 重新归类，避免历史 24 小时数字继续污染。
+- `status`：编码代理条目的跟踪状态，draft 为 `null`。有回写时取最新 note 状态；无回写且事项已关闭为 `closed`；心跳超时为 `timeout`；15 分钟内有心跳为 `running`；否则 `launched`；启动失败为 `failed`。
+- `verification`：该轮最近一条 `agent_verified` 的结论（`done|blocked|needs_user`），没有则为 `null`。
+- `can_rerun`：编码代理事项且不在运行中（`running/launched/progress/verifying`）时为 true。`ton assistant retry <id>` 对通用任务重新拉起 detached auto runner，对禅道重新打开终端；运行中会拒绝。
+- `notes` 只挂在同一事项的一轮动作内，避免旧草稿/旧派发误挂后来的回写。
+
+### trace 输出（schema v1）
+
+`ton assistant trace <item> [--tail <n>]` 返回 `{schema, item, server, stream, item_key, payload, events, work, runs}`。`work` 是给面板「查看过程」用的归一化结构：
+
+```jsonc
+{ "work": {
+  "kind": "agent", "trigger": "auto", "status": "done",
+  "attempts": [{ "event_id": 201, "ts": "...", "run_id": 142, "result": "launched",
+                 "status": "done", "message": "...", "notes": [], "answers": [],
+                 "beats": { "count": 6, "last_ts": "..." },
+                 "verification": { "verdict": "done", "reason": "...", "ts": "..." },
+                 "text": null, "skip_reason": null, "failure_kind": null }],
+  "logs": { "auto": { "path": "...", "exists": true, "bytes": 51234, "lines": 120,
+                      "truncated": false, "text": "..." },
+            "verify": { "path": "...", "exists": false, "bytes": 0, "lines": 0,
+                        "truncated": false, "text": "" } }
+} }
+```
+
+- 每次启动（`auto_handle` / `act_open_zentao`）是一个 attempt；两次启动之间的 `agent_note`、`answer`、`agent_beat`、`agent_verified` 归属前一次。
+- `--tail` 默认 0，表示不读日志；最多 500 行 / 64 KiB，只读文件尾部，缺失文件返回 `exists:false`，不抛错。
+- 原始 `events` / `payload` 仍然返回，供「原始事件」折叠查看。
+
+### 通知消息
+
+`ton assistant flow <item> --limit <n> --json` 返回同一 `ref` 的最近通知历史（`entries[]`：id/title/body/kind/ts）、固定 `flow_title` 以及当前任务的 `needs_approval/needs_answer`。气泡在流程卡首次出现和重新打开时拉取这份历史，关闭只 ack 当前通知，历史仍能从命令取回。
+
+`ton assistant notify` 的 payload 带 `ref`（关联任务）和 `kind`（progress / approval / question / done）。气泡端按 `ref` 合并为一张流程卡，时间线追加消息；审批/回复按钮直接作用于 `ref` 指向的任务，而不是通知本身。
+
+### 高风险审批流程
+
+- 只读动作（知识库/禅道/Jenkins/CI 查询、git log/status、只读 SQL、SSH 只读排查、curl GET）和可回滚的对外动作直接执行。
+- 发消息/邮件、删除远端数据、force push、支付、生产库写入/迁移、权限/凭证变更属于高风险：代理必须先停下，写 `agent_note`，带 `status=waiting_user`、`approval=true`、具体命令/目标/影响/回滚方式。
+- 事项进入 `needs_approval=1`，面板和气泡卡片显示「需确认」，提供「确认执行」（两段确认）和「拒绝」。
+- 普通 `waiting_user`（不是高风险审批）进入 `needs_answer=1`，面板和气泡卡片显示「回复」输入框；提交后调用 `answer` 继续处理。
+- `approve` 写一次性 `approval` 事件并重新派发；下一次运行时提示词会带上「用户已确认本次高风险动作」，只对这一次有效。`reject` 写 `approval_rejected` 并回写 blocked，不再派发。
+- 任务授权标签统一为 `auto-approved`（memory 源映射为 `allow_publish=true`）；不再识别 `auto-publish`。
+
+### runs 输出（schema v1）
+
+桌面「日志」页的数据源：`{ schema: 1, runs: [runView + events], empty: { total, last_at } }`。`--limit` 默认 20、上限 100；`--offset` 对过滤后的结果分页。
+
+- 空探测：`decision='silent'`、`error IS NULL`、且没有任何 `events.run_id` 指向它。定时器空转一次只留这一行，默认不返回；`--all` 才返回。`empty.total` / `empty.last_at` 是不受分页影响的全量计数与最近时间，面板用它渲染底部「另有 N 次空探测」汇总行。
+- 非 `silent`、带 `error`、以及尚未完成（`decision` 为 NULL）的行始终返回。SQL 里要写成正向「保留」条件而不是 `decision <> 'silent'`：`COALESCE(decision,'') <> 'silent' OR error IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE run_id = runs.id)`，否则三值逻辑会把未完成行一起滤掉。
+- 空探测照常落库：`runs` 行是 `events.run_id`、轨迹、`status.last_run`/`last_probes`、autoHandle 归属的锚点，只在列表层隐藏。
+
+### note
+
+`ton assistant notify --title <text> --body <text> [--key <id>] [--source <text>] [--ref <text>] [--untrusted] [--bubble]`：往待办插入一条 `ton/notify` 系统条目，下一次 `tick` 按普通 `reported` 条目参与气泡策略；`--key` 幂等，`--untrusted` 会把 P0/P1 降为 P2。`--bubble` 同时向 `assistant/bubbles/` 投一个 JSON 文件，桌面轮询后立刻用同一个气泡卡片展示（自动任务的关键节点用这个，不等下一轮 tick）；卡片按钮仍对该真实条目生效。供定时 prompt、脚本或其他本地流程使用；内容由调用方决定，ton 不写死通知文案。
+
+`ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>]`：编码代理结束工作时回写一条结果，写 `agent_note` 事件（`actor: "agent"`），复制该事项最新 `auto_handle` 的 `run_id`。
+
+`note` 记录并展示；状态同时改变事项状态：`done` 关为 `done`（close_reason `agent_done`），`progress` 保持/置为 `working`，`blocked`/`failed`/`verifying`/`waiting_user` 从 `working` 放回 `reported`，让它在收件箱里可见并交给下一轮策略（`verifying` 等 CI，`waiting_user` 等用户回答，`failed` 可重试，`blocked` 等外部条件）。`--evidence` 写进 event detail；自动任务（环境变量 `TON_AUTO_ITEM` 指向该事项）报 `done` 但没带 evidence 会被拒绝，避免「说完成了但没有证据」。终端包装脚本的 exit-code 回写带 `--wrapper`，只补空缺、不自动关单，也不会覆盖已有终态。禅道状态仍由编码代理用 zentao MCP 回写。`message`/`evidence` 截断到 2000 字，事项不存在时退出码 1。
+
+`ton assistant answer <id> --text <回答>`：记录用户对 `waiting_user` 问题的回答，把事项放回 `reported` 并立即重新派发一次；`autoTaskPrompt` 会把最近三条回答带进新 prompt，代理继续同一事项而不是重开。
+
+`ton assistant dismiss <id>`（等价 `ack --reason not_mine`）：除关闭条目外，按 payload 里稳定的键写一条抑制规则（GitHub Actions → 整个 repo；微信 → peer；邮件无稳定键时用标题关键词），存放在 `assistant/suppressions.json`。数据源在 triage 前过滤命中规则的候选；`ton assistant suppress list|rm <id>` 查看和删除。
+
+包装脚本用隐藏的 `--wrapper` 调用：同一轮启动如果已经有终态回写（`done`/`failed`/`blocked`），这次回写直接忽略。代理已经回报完成后，用户关终端产生的 exit 129 不该把成功的任务改成「失败」。
+
+### beat
+
+`ton assistant beat <id>`：终端包装脚本在代理存活期间每 5 分钟调一次，写 `agent_beat` 事件（`actor: "agent"`，无 detail）。它只表示「进程还活着」，不展示为 note，动态页用它把「已启动」升级为「运行中」。
+
+### 启动后的跟踪
+
+`open_zentao` 的命令包了一层 shell：
+
+- shell 忽略 `HUP/INT/TERM`，所以关终端窗口、Ctrl-C、`kill` 都不会在回写前杀掉包装脚本；子进程（编码代理）照常收到信号退出，脚本按 `$?` 回写 `done`（exit 0）或 `failed`（exit ≥128 注明 129=终端关闭、130=Ctrl-C）。包装脚本的回写带 `--wrapper`，代理已经报过终态时不会覆盖（见 §8 `note`）。
+- 代理存活期间后台每 5 分钟 `beat` 一次（心跳在终端关闭后仍继续，直到包装脚本退出）。
+- 代理没回写、心跳也停了（`kill -9`、重启、卡死）时，`tick` 的 `reconcileLaunches` 在最后一次心跳/启动/回写之后超过 `agentBeatTimeoutMinutes`（默认 15，0 回退到 `agentTimeoutHours`）时，自己写一条 `blocked` + `timeout: true` 的 `agent_note` 并把事项放回 `reported`；之后按重试上限决定是否重新派发。通用自动执行器（`ton assistant auto`）自己每分钟写一次 `agent_beat`，所以这个判断不依赖终端包装脚本。
+- 同一工作区同时只跑一个自动代理：`tick` 派发前和包装器启动时都会检查 `assistant/locks/<hash>.json`（内容含 pid）。锁被占用时事项不消耗重试次数，保持 `reported` 等下一轮；占用者崩溃后 pid 不存活或锁超过 45 分钟会被清掉。`autoPush` 为 `ci` 时只有 GitHub Actions 修复可以 commit/push，`all` 放开给所有自动任务，`off` 只做本地修改。CI 修复推送后，`tick` 的 `verifyPending` 会继续查该 workflow/branch 的最新运行：成功关单，失败放回重试，仍在跑就等；被更新提交取消的运行不算失败。派发前还会先查失败之后是否已有成功运行，已恢复的直接关单，不重复修。
+- 手动「马上做」仍保留原来的防重复规则：`open_zentao` 启动前先看最新一次 `launched` 事件的后续 —— 有 15 分钟内的 `agent_beat`（或启动不足 2 分钟、首个心跳还没落地）且最新 note 不是终态时，说明代理还活着，直接返回「已在运行，没有重复派发」，不打开第二个终端；这次点击只写一条 `act_refused` 事件留痕，不进动态页。心跳过期、已有终态 note 或旧版启动（无心跳且超过 2 分钟）时允许重新派发。
+
+### ack
+
+`ton assistant ack <id...>`：批量批复，一次最多 200 个 id，重复 id 自动去重。输出 `{schema:1, ok:true, acked:[ItemView...], skipped:[{id, reason}]}`；未知、已删除、重复、已处于目标状态（`unchanged`）的 id 进 `skipped`，不中断整批，部分跳过仍退出 0。`--state done` 时整批只扫描一次数据源再逐条回写（契约 §14），回写说明汇总在 `notes`。人类模式单条显示「已完成：标题」，多条一行汇总。
+
+### dismiss
+
+`ton assistant dismiss <id>` 等价于 `ack <id> --state done --reason not_mine`：本地标为已处理并关闭（`state=done`, `close_reason=not_mine`）。若该条目的服务器实现了 `ton_assistant_resolve`，同时回写 `cancel`（契约 §14），由数据源决定落地方式（例如 spc 取消记忆）；没有写回工具的来源只关 ton 自己的卡片。写回失败、超时或 `ok=false` 只记 `resolve_failed` 警告，不回滚本地关闭。
+
+### delete
+
+`ton assistant delete <item|activity|run> <id...>`：批量删除，一次最多 200 个 id，超过报错；重复 id 自动去重。输出 `{schema:1, ok:true, deleted:[...], skipped:[{id, reason}]}`，人类模式一行汇总；部分跳过仍退出 0（否则面板整批失败），用法错误或未知 kind 退出 1。
+
+- `item`（待处理/静默/历史）：置 `state='deleted'` 墓碑，清空 `snooze_until`/`muted_until`，写 `delete` 事件（detail 带原状态）。之后所有列表、计数、tick 自动处理都看不到它，`(server, stream, item_key)` 命中墓碑后也不会重建。已删除的 id 再删返回 `deleted`；`ack`/`note`/`beat`/`act` 对墓碑报 `item "..." was deleted`。
+- `activity`：只接受动态页会显示的条目（`auto_handle`，或没有同 ts 自动行的 `act_open_zentao`），置 `events.hidden=1` 并写 `activity_hide` 审计事件（不进动态流）。事件本身保留：回写归属、`reconcileLaunches`、包装脚本抑制、autoHandle 去重仍读它，所以隐藏一条启动不会引起二次派发。`trace` 仍能看到原始事件。
+- `run`（日志）：硬删 `runs` 行；事件不动（与 30 天 retention 一致）。未完成且启动不到 10 分钟的 run 是正在写的那轮，跳过。
+
+存活守卫：事项或动态条目的最新启动仍有存活代理（15 分钟内心跳，或启动不足 2 分钟且无终态 note）时跳过，reason=`agent_running`；run 未完成且年轻则 reason=`running`。其余跳过原因：`unknown`、`deleted`、`not_entry`。
+
+### settings
+
+`ton assistant settings` 打印解析后的生效设置、路径与 `errors`；`settings set key=value ...` 深合并写回 `settings.json`（保留用户手写的未知键）。键必须是默认设置里存在的点分路径（如 `zentao.taskDueHours=24`），值按 JSON 解析（`["a","b"]`、`true`、`3`），类型不符报错退出。数据源没有配置键：接哪些服务器只由 `mcp.json` 决定，不存在 `servers` / `probes` 之类字段。桌面「设置」页用它保存离机通知等设置。
+
+### doctor
+
+`ton assistant doctor [--json]`：自检运行环境，不写任何状态。报告字段：
+
+- `schema`/`version`/`commit`/`source`/`binary`：当前二进制来自哪里（源码启动器还是独立二进制）、提交号；
+- `path_ton`/`path_ton_matches`：PATH 上的 `ton` 是否与当前运行的是同一份。比对面包含启动器脚本（shebang 指向同一入口也算匹配），避免桌面壳与 CLI 用不同版本互相打架；
+- `runtime`：state.db 路径、大小、各状态计数；
+- `settings`：`enabled` / `auto_handle` / `tick_minutes` / `coding_agent` / `paused_until`；
+- `sources`：并行探测所有数据源（契约、禅道、ton-kb，各受 `maxProbeMs` 约束；桌面给 `doctor` 20s 总预算），外加 `failed` 列出工具列表都读不到的服务器。每项 `{server, kind, ok, skipped, ms, streams, items, warnings, error}`；`skipped` 表示该来源无事可做（如 ton-kb 没有配置 root）。
+
+桌面「概览」页用同一份 JSON 渲染「自检」卡：PATH 不一致时给 `path_ton` 加红点；`skipped` 显示「跳过（未配置）」；失败显示错误摘要。
+
+## 9. 桌面端契约
+
+- 定时器归桌面端。它 spawn：`ton assistant tick --json`，超时 120s。
+- 只读 stdout 的 JSON；stderr 只写日志。
+- 退出码 `2`：正常展示，但托盘显示黄色状态；`1`/超时：不弹窗，托盘红色，菜单里可见错误摘要。
+- 按钮 → 命令映射：
+
+| 按钮 | 命令 | 卡片行为 |
+|---|---|---|
+| 收到/完成/已处理 | `ton assistant ack <id> --state done` | 收起（通知、任务、邮件等按类型显示不同文案） |
+| 马上做 | `ton assistant ack <id> --state working` 然后 `ton assistant act <id>` | 展开结果区（仅可执行事项） |
+| 知道了（2 小时） | `ton assistant ack <id> --state later --for 2h` | 立刻收起该卡 |
+| 删除 | `ton assistant delete item <id>` | 收起 |
+| ⋯ → 已处理 | `ton assistant ack <id> --state done` | 收起 |
+| ⋯ → 推迟今晚/明天 | `ack --state later --for tonight\|tomorrow` | 收起 |
+| ⋯ → 不是我的事 | `ton assistant dismiss <id>`（等价 `ack --state done --reason not_mine`，并向支持写回的来源回写 `cancel`）；只在来源支持写回时显示 | 收起 |
+| 底部「全部知道了」 | 对 batch 内每条执行 `later --for 2h` | 整窗收起 |
+
+- 桌面端不做本地缓存副本；每次打开面板都重新 `inbox --json`。气泡窗口的数据在创建时注入，操作后不再回读（除结果区）。
+
+「待办 / 历史 / 动态 / 日志」的列表操作：
+
+- 每个列表顶部有工具栏：「选择」进入多选，卡片前出现复选框；「全选已加载」只覆盖当前已加载的卡片，「删除所选 (N)」两段确认——第一次点击变成「确认删除 N 项？」，3 秒内再点才执行，没有模态框；单条删除用卡片上的「删除」，同样两段确认。切换标签或删除后自动退出多选。待办页另有「已处理所选」（`ack --state done`），确认与分块方式相同。
+- 删除走 `ton assistant delete ...`（见 §8），超过 200 个 id 按 200 分批；完成后 toast `已删除 N 项`（有跳过时附 `，跳过 M 项`）并整页重载当前标签。批量处理同理，跳过原因见 §8 `ack`。
+- 历史与日志每页 50 条，「加载更多」用 `--offset` 追加；动态同样每页 50 条，但用 `--before <最后一条 event_id>` 游标追加——25 秒轮询会在顶部插入新事件，offset 会重复或漏条。
+- 日志默认隐藏空探测（见 §8 runs），底部一行「另有 N 次空探测（最近 HH:mm）· 显示」可切到 `--all` 全量；离开标签页即复位为默认过滤。
+- 动态页轮询：多选模式或已加载超过一页时，25 秒轮询与 `assistant-state` 只重拉 `activity --limit 1` 并原地替换顶部状态卡，已加载条目与选择状态保持不变；否则整页刷新，新事件照常实时出现。
+
+「动态」标签页：
+
+- 数据来自 `ton assistant activity --json`（见 §8），面板打开期间每 25 秒轮询一次；
+- 运行态不进数据库：调度器真正执行 tick 时把 `running/started_at/last_*` 写进 Rust 内存，并通过 Tauri 事件 `assistant-state` 推给前端；面板打开时用 `assistant_state` 命令补一次快照；
+- 事件载荷与 `assistant_state` 返回值一致：`{running, started_at_ms, last_finished_at_ms, last_exit_code, last_decision, last_reason, demo}`；
+- 编码代理的 `note` / `beat` 回写不经过桌面端（代理和包装脚本在自己的终端里调 CLI），桌面只读 `activity` 展示。徽标用条目的 `status`（已启动/运行中/进行中/已完成/失败/被卡住/已关闭/超时未回报），不再只看启动结果；长时间无回写会由 `tick` 补超时 note（见 §8「启动后的跟踪」）。
+
+## 10. 配置
+
+`~/.ton/agent/assistant/settings.json`（首次 `tick` 自动生成默认值）：
+
+```json
+{
+  "enabled": true,
+  "tickMinutes": 15,
+  "quietHours": { "start": "23:00", "end": "07:30" },
+  "dailyCap": 200,
+  "minGapMinutes": 15,
+  "cooldownHours": 24,
+  "snoozeHours": 2,
+  "muteDays": 3,
+  "maxCardsPerWindow": 3,
+  "collapseMinutes": 10,
+  "p0MaxMinutes": 30,
+  "expireDays": 7,
+  "triageModel": "deepseek-flash",
+  "maxCandidates": 30,
+  "maxProbeMs": 20000,
+  "maxTriageMs": 45000,
+  "zentao": { "taskDueHours": 48, "bugNewHours": 24 },
+  "knowledge": { "collectorSyncMinutes": 15 },
+  "terminal": "",
+  "codingAgent": "claude",
+  "autoHandle": true,
+  "agentTimeoutHours": 2,
+  "desktop": { "idleMinutes": 10, "suppressFullscreen": true, "suppressLocked": true }
+}
+```
+
+数据源没有配置项：接哪些服务器、读哪些 stream 只由 `mcp.json` 与各服务器暴露的工具决定（见 [PROBES.md](./PROBES.md)），所以这里没有 `probes` / `servers` / `wechat` / `memory`。`zentao` 块只有适配器的两个时间阈值；「打开禅道」链接的 base URL 从检测到的 zentao MCP 端点自动推导（`https://host/mcp` → `https://host`），也不提供配置项。`knowledge.collectorSyncMinutes`（默认 15）控制 tick 前置启动归档采集器的最小间隔。`terminal` 留空时 `act open_zentao` 用系统默认终端。`codingAgent` 决定禅道事项交给谁处理：`claude`（Claude Code CLI，默认）或 `cursor`（cursor-agent），ton 自己不写代码。`autoHandle`（默认 `true`）打开 tick 内的自动处理。triage 给每条候选一个 `handle`：`draft` 起草回复、`agent` 交给通用自动执行器、`none` 只报告。禅道（含研发需求）仍走专用终端派发：bug 修完标记已解决、不关单；任务/需求由 Claude Code 判断能做就做、只能准备就准备好。契约条目的 `agent` 走 `ton assistant auto <id>`：先查失败是否已恢复，再按 `workspaces`/`repoRoots` 的 remote 精确匹配工作区，拿锁、写心跳、预检索记忆/知识/技能，然后由后台 ton prompt 完成或准备；GitHub Actions 修复在 `autoPush` 允许时 commit/push 并跟踪 CI，其他任务只做本地工作，不发消息、不改外部系统、不做不可逆操作，结束用 `note --evidence` 回写；`verifying` 由 tick 继续验证，`waiting_user` 等 `answer`，`failed` 按上限重试。完成后发 P3 通知，失败 P2；`autoBubble`（默认 `true`）让开始/关键节点/结果同时发大气泡。预起草只处理带 `reply` 块或非自动通知（`doc.automated=false`）的文档，从不发送；每 tick 最多 3 项、总预算约 25 秒，自动条目按 `auto_handle` 的 launched 次数计重试（CI 3 次、通用 2 次、禅道 1 次），草稿按 `observedAt` 版本去重。`agentBeatTimeoutMinutes`（默认 15，0 回退到 `agentTimeoutHours`）是心跳超时：包装器停止心跳且没有终态回写时，`tick` 自己补一条「被卡住」的 note 并放回待办。`identity.ownedRepos` 非空时，只有这些仓库的 CI 失败会进收件箱；`skillRoots` 是自动任务预检索 SKILL.md 的目录。字段类型不符时保留默认值并在 `tick` 的 stderr 报告。
+
+没有「过期记忆自动取消」的配置：时间盒事项由数据源给 `expires_at`，过期后 ton 关闭并回写 `resolve(cancel)`（契约 §14）；数据源自己决定是否随之取消记忆。
+
+提醒规则现在来自用户画像的 `reminders` 节：由每日分析结合 `prefs.md`（首次迁移为 pinned）、静音/删除/降级反馈和抑制规则生成；triage 只读画像，没有画像时才回退旧的 `prefs.md`，长度 2KB。面板不再编辑 `prefs.md`，身份卡 `identity.md` 只写 Shui 的人设，不写用户偏好。
+
+## 11. 模型调用
+
+- 复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`，不要另写 provider 解析与鉴权。
+- 用 `completeSimple(model, context, { maxTokens: 1200 })`，不建会话、不带工具、不落 session 文件。
+- 模型来自 `settings.triageModel`（默认 `deepseek-flash`）；解析失败时回退 `settings.defaultModel`。
+- 单轮最多 1 次调用；候选超过 30 条时截断（按 urgency/时间排序取前 30），并在 `runs` 里标记 `truncated`。
+- 输出无法解析时只重试 1 次，第二次 prompt 追加「只输出 JSON」的提示。
+- 传输错误或超过 `maxTriageMs` 不重试：本轮进入 fallback，P0/P1 候选按原文展示，其余留到下一轮；原始候选列表写进 `events`，面板里可见。
+
+## 12. 错误处理与降级
+
+| 场景 | 行为 |
+|---|---|
+| 单个数据源失败 | 其余照常；`degraded` 列出该 server；退出码 2；其名下条目保活；同一 server 连续 3 轮失败 → 一条 `system` P1 |
+| 契约响应非法 / `schema≠1` | 整份响应作废、条目保活；`schema≠1` 的服务器直接跳过；单个非法条目只丢该条并记 warning |
+| 禅道鉴权失败 | `authError=true` 立即生成「鉴权失效」P1 系统事项，不等 streak；同一 key 受默认 24h 冷却约束 |
+| 数据源 `skipped` | 不算失败：不记 streak、不进 `degraded`、不拉退出码 |
+| 模型超时/解析失败 | 解析失败重试 1 次；仍失败则本轮 fallback：P0/P1 按原文展示，其余留到下轮；记录原始候选；连续 3 轮 → 系统事项 |
+| DB 锁 | 5s 超时；仍失败则退出码 1，桌面端红点 |
+| 桌面端未运行 | 不影响：手动跑 tick 仍可入库，下次启动待办可见 |
+
+## 13. 隐私与安全
+
+- 所有数据只在本地：`state.db` 存各数据源条目的标题、摘要与 `payload` 片段，不外传。
+- 发给模型的只有候选摘要（标题、来源、时间、是否需要回复），不整段贴聊天记录或邮件正文；`payload` 里的原文只落本地库。
+- 各数据源的 MCP token、归档路径只写在 `~/.ton/agent/mcp.json` 或数据源自己的配置里，绝不进仓库。
+- 桌面端不加远程接口，不监听端口；与核心只通过子进程 stdout 通信。
+
+## 14. 测试
+
+- 单元测试（vitest）：策略全分支、状态迁移、按 `(server, stream, item_key)` 去重、`id` 稳定性、关闭条件、ack 幂等，见 `packages/coding-agent/test/assistant.test.ts`。
+- 数据源契约测试：用假 MCP caller 覆盖发现与缓存、`schema≠1`、非法条目、`complete`/`fresh` 与 `expires_at` 关闭、`ton_assistant_resolve` 回写及失败不阻塞。
+- 回放测试：`test/fixtures/assistant/*.json` 固定候选集，断言 triage 输入构造与输出校验；模型用 faux provider，不打真实 API。
+- 端到端（手动）：`--mock` fixture 驱动桌面端（示例见 `test/fixtures/assistant/batch.json`）；真实环境已从 2026-11-13 起直接正式运行，按实际记录校准。
+- 时间相关逻辑一律注入 `now`，不直接读系统时间（`--now` 参数用于测试）。
+
+## 15. 开放问题
+
+1. 契约请求的默认窗口（`since=now-72h`、`limit=200`）是否适配所有数据源，按实现方规模校准。
+2. 多个契约服务器报同一真实事件时按契约不做跨服务器去重；是否需要提供人工合并/遮盖，等实际出现再定。
+3. 「马上做」拉起 TUI 的终端选择：优先 `$TERMINAL`，回退 `xfce4-terminal`。
+4. 是否需要在 ton TUI 里常驻一个「助理状态」角标，等 M5 再定。

@@ -1,0 +1,115 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
+import { runWechatJudge, shouldJudge } from "../src/extensions/kb/wechat/judge.ts";
+import { createMemoryService } from "../src/extensions/memory/service.ts";
+
+function setup() {
+	const agentDir = mkdtempSync(join(tmpdir(), "ton-judge-agent-"));
+	mkdirSync(join(agentDir, "kb"), { recursive: true });
+	const root = mkdtempSync(join(tmpdir(), "ton-judge-archive-"));
+	const dm = join(root, "dm", "zhangsan.张三__wxid_abc", "text");
+	mkdirSync(dm, { recursive: true });
+	writeFileSync(
+		join(dm, "2026-12-02.md"),
+		["[09:00:00] 我: 早", "[09:05:00] 张三: 周五前把审计报告发我一下", "[09:06:00] 李四: 收到"].join("\n"),
+		"utf8",
+	);
+	const index = new WechatArchiveIndex(root, join(agentDir, "kb", "wechat-index.sqlite"));
+	index.sync();
+	index.close();
+	writeFileSync(
+		join(agentDir, "kb", "judge.json"),
+		JSON.stringify({ enabled: true, baseUrl: "http://mock", model: "m", limitPerRun: 10 }),
+		"utf8",
+	);
+	return { agentDir, root };
+}
+
+const judgeFetch: typeof fetch = async (_url, init) => {
+	const body = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ role: string; content: string }> };
+	const payload = JSON.parse(body.messages?.[1]?.content ?? "[]") as Array<{ id: number }>;
+	const results = payload.map((item) => ({
+		id: item.id,
+		needs_action: true,
+		due: "2026-12-05",
+		kind: "todo",
+		title: "回复审计报告",
+	}));
+	return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(results) } }] }), {
+		status: 200,
+		headers: { "content-type": "application/json" },
+	});
+};
+
+describe("wechat judge", () => {
+	it("filters noise and self messages", () => {
+		const base = { id: 1, day: "2026-12-02", session: "s", kind: "dm", peer: "p", ts: "2026-12-02T09:00:00Z" };
+		expect(shouldJudge({ ...base, who: "我", text: "周五前发报告" }, 900)).toBe(false);
+		expect(shouldJudge({ ...base, who: "silengao", text: "周五前发报告" }, 900, new Set(["silengao"]))).toBe(false);
+		expect(shouldJudge({ ...base, who: "图片OCR", text: "发票金额 100 元" }, 900)).toBe(false);
+		expect(shouldJudge({ ...base, who: "张三", text: "收到" }, 900)).toBe(false);
+		expect(shouldJudge({ ...base, who: "张三", text: "周五前把审计报告发我一下" }, 900)).toBe(true);
+	});
+
+	it("writes a task for action items and advances the cursor", async () => {
+		const { agentDir } = setup();
+		const now = new Date("2026-12-05T00:00:00Z");
+		const first = await runWechatJudge(agentDir, { fetchImpl: judgeFetch, now });
+		expect(first.memories).toBe(1);
+		const tasks = await createMemoryService(agentDir).listTasks({ status: "active" });
+		expect(tasks).toHaveLength(1);
+		expect(tasks[0]?.title).toBe("回复审计报告");
+		expect(tasks[0]?.due).toBe("2026-12-05");
+		const second = await runWechatJudge(agentDir, { fetchImpl: judgeFetch, now });
+		expect(second.memories).toBe(0);
+		expect(second.note).toContain("没有新消息");
+	});
+
+	it("does not judge the user's own account name", async () => {
+		const { agentDir } = setup();
+		writeFileSync(join(agentDir, "kb", "wechat.json"), JSON.stringify({ selfIds: ["张三"] }), "utf8");
+		let calls = 0;
+		const failFetch: typeof fetch = async () => {
+			calls += 1;
+			throw new Error("模型不应被调用");
+		};
+		const result = await runWechatJudge(agentDir, {
+			fetchImpl: failFetch,
+			now: new Date("2026-12-05T00:00:00Z"),
+		});
+		expect(calls).toBe(0);
+		expect(result.memories).toBe(0);
+	});
+
+	it("does not judge or call the model for messages older than maxAgeDays", async () => {
+		const { agentDir } = setup();
+		writeFileSync(
+			join(agentDir, "kb", "judge.json"),
+			JSON.stringify({ enabled: true, baseUrl: "http://mock", model: "m", limitPerRun: 10, maxAgeDays: 1 }),
+			"utf8",
+		);
+		let calls = 0;
+		const failFetch: typeof fetch = async () => {
+			calls += 1;
+			throw new Error("模型不应被调用");
+		};
+		const result = await runWechatJudge(agentDir, {
+			fetchImpl: failFetch,
+			now: new Date("2026-12-10T00:00:00Z"),
+		});
+		expect(calls).toBe(0);
+		expect(result.memories).toBe(0);
+		expect(result.note).toContain("没有近 1 天");
+		expect(await createMemoryService(agentDir).listTasks({ status: "active" })).toHaveLength(0);
+	});
+
+	it("does nothing when disabled", async () => {
+		const { agentDir } = setup();
+		writeFileSync(join(agentDir, "kb", "judge.json"), JSON.stringify({ enabled: false }), "utf8");
+		const result = await runWechatJudge(agentDir, { fetchImpl: judgeFetch });
+		expect(result.note).toContain("未启用");
+	});
+});

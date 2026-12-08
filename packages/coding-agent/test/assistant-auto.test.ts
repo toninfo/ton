@@ -1,0 +1,282 @@
+/**
+ * Auto-handled work: dispatch limits, note state transitions, the user-answer loop, workspace
+ * locks, suppression learning and the bubble queue. No network and no real coding agent.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { enqueueBubble, getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
+import { acquireWorkspaceLock, inspectWorkspaceLock } from "../src/extensions/assistant/locks.ts";
+import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
+import { findRepoRoot, normalizeGitHubRepo, resolveWorkspace } from "../src/extensions/assistant/repo-match.ts";
+import { AssistantError, AssistantService } from "../src/extensions/assistant/service.ts";
+import { defaultSettings } from "../src/extensions/assistant/settings.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+import { addSuppression, candidateSuppressed, listSuppressions } from "../src/extensions/assistant/suppress.ts";
+import type { Candidate, TickOutput } from "../src/extensions/assistant/types.ts";
+
+const NOW = new Date("2026-12-04T10:00:00+08:00");
+const dirs: string[] = [];
+const stores: AssistantStore[] = [];
+const services: AssistantService[] = [];
+
+afterEach(async () => {
+	for (const service of services.splice(0)) await service.close();
+	for (const store of stores.splice(0)) store.close();
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	delete process.env.TON_AUTO_ITEM;
+});
+
+function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	dirs.push(dir);
+	return dir;
+}
+
+function agentDirWith(overrides: Record<string, unknown> = {}): string {
+	const dir = tempDir("ton-auto-");
+	mkdirSync(join(dir, "assistant"), { recursive: true });
+	writeFileSync(getSettingsPath(dir), JSON.stringify({ ...defaultSettings(), ...overrides }, null, 2));
+	return dir;
+}
+
+function candidate(key: string, over: Partial<Candidate> = {}): Candidate {
+	return {
+		id: `c-${key}`,
+		server: "ton-mail",
+		stream: "mail",
+		itemKey: `github-actions:toninfo/ton:CI:main:${key}`,
+		title: `修复 CI：toninfo/ton CI (${key})`,
+		context: "构建失败",
+		urgencyHint: "P1",
+		observedAt: NOW.toISOString(),
+		suggested: "none",
+		direct: true,
+		payload: {
+			origin: "github-actions",
+			repo: "toninfo/ton",
+			workflow: "CI",
+			branch: "main",
+			sha: key,
+			observedAt: NOW.toISOString(),
+		},
+		...over,
+	};
+}
+
+function reportedItem(store: AssistantStore, key = "abcdef1") {
+	const item = store.insertItem(candidate(key), NOW);
+	store.updateItem(item.id, { why: "CI 失败", reported_at: NOW.toISOString(), auto_kind: "agent" });
+	store.setState(item.id, { to: "reported", now: NOW, actor: "system", reason: "test" });
+	return store.getItem(item.id)!;
+}
+
+function tickOutput(store: AssistantStore): TickOutput {
+	return {
+		schema: 1,
+		run_id: store.startRun(new Date(), "test"),
+		started_at: NOW.toISOString(),
+		finished_at: NOW.toISOString(),
+		trigger: "test",
+		probes: {},
+		model_calls: 0,
+		decision: "silent",
+		reason: "",
+		batch: null,
+		degraded: [],
+		exit_code: 0,
+		pending: 0,
+	};
+}
+
+function serviceWith(agentDir: string, launched: string[]): AssistantService {
+	const service = new AssistantService({
+		agentDir,
+		cwd: agentDir,
+		spawnAuto: (id) => launched.push(id),
+	});
+	services.push(service);
+	return service;
+}
+
+describe("auto dispatch", () => {
+	it("launches once, retries after a failed note, and stops at the attempt limit", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toEqual([item.id]);
+		expect(store.getItem(item.id)!.state).toBe("working");
+
+		// Still running: no second launch.
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(1);
+
+		service.note(item.id, { status: "failed", message: "测试失败" }, new Date());
+		expect(store.getItem(item.id)!.state).toBe("reported");
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(2);
+
+		service.note(item.id, { status: "failed", message: "还是失败" }, new Date());
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(3);
+
+		service.note(item.id, { status: "failed", message: "第三次失败" }, new Date());
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(3);
+	});
+
+	it("does not consume an attempt when the wrapper was queued for a busy workspace", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		store.event({
+			now: new Date(),
+			actor: "agent",
+			action: "agent_note",
+			itemId: item.id,
+			detail: { status: "progress", message: "排队中", wrapper: true, queued: true },
+		});
+		store.setState(item.id, { to: "reported", now: new Date(), actor: "system", reason: "test" });
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(2);
+	});
+
+	it("waits for the user when the agent asked a question, then resumes on answer", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		service.note(item.id, { status: "waiting_user", message: "要改哪个分支？" }, new Date());
+		expect(store.getItem(item.id)!.state).toBe("reported");
+
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(1);
+
+		service.answer(item.id, "main", new Date());
+		expect(launched).toEqual([item.id, item.id]);
+		expect(store.getItem(item.id)!.state).toBe("working");
+	});
+
+	it("requires evidence before an auto run may claim done", () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		writeFileSync(join(agentDir, "assistant", "placeholder"), "");
+		const service = serviceWith(agentDir, []);
+		process.env.TON_AUTO_ITEM = item.id;
+		expect(() => service.note(item.id, { status: "done", message: "改好了" }, new Date())).toThrow(AssistantError);
+		const result = service.note(
+			item.id,
+			{ status: "done", message: "改好了", evidence: "npm run check; commit abc1234" },
+			new Date(),
+		);
+		expect(result.evidence).toContain("abc1234");
+		expect(store.getItem(item.id)!.state).toBe("done");
+	});
+});
+
+describe("verification note", () => {
+	it("keeps the item in the inbox while waiting", () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const service = serviceWith(agentDir, []);
+		store.setState(item.id, { to: "working", now: NOW, actor: "system", reason: "test" });
+		service.note(
+			item.id,
+			{ status: "verifying", message: "等 CI", evidence: "https://example.test/run" },
+			new Date(),
+		);
+		expect(store.getItem(item.id)!.state).toBe("reported");
+	});
+});
+
+describe("workspace locks", () => {
+	it("serializes a workspace and clears after release", async () => {
+		const agentDir = agentDirWith();
+		const workspace = tempDir("ton-ws-");
+		const first = await acquireWorkspaceLock(agentDir, workspace, "item-1", 50);
+		expect(first).toBeDefined();
+		expect(inspectWorkspaceLock(agentDir, workspace)?.itemId).toBe("item-1");
+		const second = await acquireWorkspaceLock(agentDir, workspace, "item-2", 100);
+		expect(second).toBeUndefined();
+		first!.release();
+		expect(inspectWorkspaceLock(agentDir, workspace)).toBeUndefined();
+		const third = await acquireWorkspaceLock(agentDir, workspace, "item-3", 50);
+		expect(third).toBeDefined();
+		third!.release();
+	});
+});
+
+describe("repository matching", () => {
+	it("normalizes remotes and matches only an exact origin", () => {
+		expect(normalizeGitHubRepo("git@github.com:TonInfo/Ton.git")).toBe("toninfo/ton");
+		expect(normalizeGitHubRepo("https://github.com/toninfo/ton")).toBe("toninfo/ton");
+		const root = tempDir("ton-repos-");
+		const repo = join(root, "some-random-name");
+		mkdirSync(repo, { recursive: true });
+		execFileSync("git", ["init", "-q"], { cwd: repo });
+		execFileSync("git", ["remote", "add", "origin", "git@github.com:toninfo/ton.git"], { cwd: repo });
+		const other = join(root, "ton");
+		mkdirSync(other, { recursive: true });
+		execFileSync("git", ["init", "-q"], { cwd: other });
+		execFileSync("git", ["remote", "add", "origin", "git@github.com:someone/else.git"], { cwd: other });
+		expect(findRepoRoot([root], "toninfo/ton")).toBe(repo);
+		const resolved = resolveWorkspace(
+			{
+				repoRoots: [root],
+				workspaces: [{ path: repo, remotes: ["toninfo/ton"], keywords: [] }],
+			},
+			{ repo: "toninfo/ton" },
+			"",
+		);
+		expect(resolved?.path).toBe(repo);
+		expect(resolved?.how).toBe("remote");
+	});
+});
+
+describe("suppression learning", () => {
+	it("stores a not-mine repo rule and filters matching candidates", () => {
+		const agentDir = agentDirWith();
+		const added = addSuppression(agentDir, { source: "ton-mail", repo: "toninfo/ton" });
+		expect(added).toBeDefined();
+		expect(listSuppressions(agentDir)).toHaveLength(1);
+		expect(candidateSuppressed(listSuppressions(agentDir), candidate("abcdef1"))).toBe(true);
+		expect(
+			candidateSuppressed(
+				listSuppressions(agentDir),
+				candidate("abcdef1", { payload: { origin: "github-actions", repo: "owner/other" } }),
+			),
+		).toBe(false);
+	});
+});
+
+describe("bubble queue", () => {
+	it("writes one JSON file per queued bubble", () => {
+		const agentDir = agentDirWith();
+		enqueueBubble(agentDir, { id: "itm_1", title: "开始处理" });
+		const files = readdirSync(getBubbleDir(agentDir)).filter((name) => name.endsWith(".json"));
+		expect(files).toHaveLength(1);
+		expect(existsSync(join(getBubbleDir(agentDir), files[0]))).toBe(true);
+	});
+});
