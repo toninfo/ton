@@ -1,0 +1,247 @@
+/**
+ * Acceptance for autonomous work. The worker's `done` note is evidence, not proof:
+ * deterministic checks run first; Ton (the base agent) reviews the remaining ambiguity read-only.
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { runAutoTask } from "../auto-task.ts";
+import { ghRunList } from "./github-runs.ts";
+import { getAssistantDir } from "./paths.ts";
+import { resolveWorkspace } from "./repo-match.ts";
+import { loadSettings } from "./settings.ts";
+import { AssistantStore, type EventRow } from "./store.ts";
+import { isRecord } from "./util.ts";
+import { parsePayload } from "./view.ts";
+
+export type VerifyVerdict = "done" | "blocked" | "needs_user" | "unknown";
+
+export interface VerifyResult {
+	/** False means there was nothing to verify (no launch, no `done` note, or already verified). */
+	checked: boolean;
+	verdict?: VerifyVerdict;
+	reason?: string;
+	model?: boolean;
+}
+
+const VERIFY_TIMEOUT_SECONDS = 300;
+const LOG_TAIL = 8_000;
+
+function detailOf(event: EventRow): Record<string, unknown> {
+	try {
+		const parsed = JSON.parse(event.detail ?? "{}");
+		return isRecord(parsed) ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+function launchFor(store: AssistantStore, itemId: string): EventRow | undefined {
+	return store.db
+		.prepare(
+			`SELECT * FROM events WHERE item_id = ?
+			   AND action IN ('auto_handle', 'act_open_zentao')
+			   AND json_extract(detail, '$.result') = 'launched'
+			 ORDER BY id DESC LIMIT 1`,
+		)
+		.get(itemId) as EventRow | undefined;
+}
+
+function readTail(path: string): string {
+	try {
+		const text = readFileSync(path, "utf8");
+		return text.slice(-LOG_TAIL);
+	} catch {
+		return "";
+	}
+}
+
+function gitSnapshot(cwd: string): string {
+	const run = (args: string[]): string => {
+		const result = spawnSync("git", ["-C", cwd, ...args], {
+			encoding: "utf8",
+			timeout: 3000,
+			windowsHide: true,
+		});
+		return result.status === 0 ? String(result.stdout ?? "").trim() : "";
+	};
+	const status = run(["status", "--short"]);
+	const commit = run(["log", "-1", "--oneline"]);
+	return [commit ? `HEAD ${commit}` : "", status ? `未提交改动:\n${status}` : "工作区干净"].filter(Boolean).join("\n");
+}
+
+function deterministic(payload: Record<string, unknown>, evidence: string): VerifyResult | undefined {
+	if (!evidence.trim()) {
+		return { checked: true, verdict: "blocked", reason: "工作 Agent 标记完成但没有提供证据" };
+	}
+	if (payload.origin === "github-actions") {
+		const repo = typeof payload.repo === "string" ? payload.repo : "";
+		const workflow = typeof payload.workflow === "string" ? payload.workflow : "";
+		const branch = typeof payload.branch === "string" ? payload.branch : "";
+		const observed = Date.parse(typeof payload.observedAt === "string" ? payload.observedAt : "");
+		if (repo && workflow && branch && Number.isFinite(observed)) {
+			const latest = (ghRunList(repo, workflow, branch) ?? [])[0];
+			if (latest) {
+				const createdAt = latest.createdAt ? Date.parse(latest.createdAt) : Number.NaN;
+				if (Number.isFinite(createdAt) && createdAt > observed) {
+					if (latest.status !== "completed") {
+						return { checked: true, verdict: "needs_user", reason: `最新 CI 仍在运行：${latest.url ?? ""}` };
+					}
+					if (latest.conclusion === "success") {
+						return { checked: true, verdict: "done", reason: `最新 CI 已成功：${latest.url ?? ""}` };
+					}
+					return { checked: true, verdict: "blocked", reason: `最新 CI 仍失败：${latest.url ?? ""}` };
+				}
+			}
+		}
+	}
+	return undefined;
+}
+
+function parseVerdict(text: string): { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined {
+	const matches = [...text.matchAll(/\{[\s\S]*?\}/g)];
+	for (const match of matches.reverse()) {
+		try {
+			const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+			const verdict = parsed.verdict;
+			if (verdict === "done" || verdict === "blocked" || verdict === "needs_user") {
+				return {
+					verdict,
+					reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "",
+					evidence: typeof parsed.evidence === "string" ? parsed.evidence.slice(0, 1000) : undefined,
+				};
+			}
+		} catch {
+			// Keep scanning older JSON-looking fragments.
+		}
+	}
+	return undefined;
+}
+
+export async function verifyAgentItem(agentDir: string, itemId: string): Promise<VerifyResult> {
+	const store = AssistantStore.open(agentDir);
+	try {
+		const item = store.getItem(itemId);
+		if (!item || item.state === "deleted") return { checked: false };
+		const launch = launchFor(store, item.id);
+		if (!launch) return { checked: false };
+		const notes = store.notesForItem(item.id, launch.id);
+		const latest = notes.at(-1);
+		if (!latest) return { checked: false };
+		const note = detailOf(latest);
+		if (note.status !== "done") return { checked: false };
+		const already = store.db
+			.prepare("SELECT 1 FROM events WHERE item_id = ? AND action = 'agent_verified' AND id > ? LIMIT 1")
+			.get(item.id, launch.id);
+		if (already) return { checked: false };
+
+		const payload = parsePayload(item);
+		const evidence = typeof note.evidence === "string" ? note.evidence : "";
+		const quick = deterministic(payload, evidence);
+		if (quick?.verdict) {
+			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "");
+			return quick;
+		}
+
+		const settings = loadSettings(agentDir).settings;
+		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
+		const prompt = [
+			"你是 ton 的验收员。只读核验，不要修改文件、不要改外部系统、不要发送消息。",
+			"工作 Agent 声称任务已完成，但它的“done”只是证据，不是结论。",
+			"",
+			`事项：${item.title}`,
+			`说明：${item.why}`,
+			item.context ? `上下文：${item.context}` : "",
+			`工作 Agent 回报：${String(note.message ?? "")}`,
+			`证据：${evidence || "（无）"}`,
+			workspace ? `工作区：${workspace.path}` : "工作区：未定位",
+			workspace ? gitSnapshot(workspace.path) : "",
+			"",
+			"自动任务日志尾部：",
+			readTail(join(getAssistantDir(agentDir), "auto", `${item.id}.log`)) || "（无日志）",
+			"",
+			"判断是否真的完成：必须有可复核的证据（测试/构建、commit、CI、禅道回写、文件或数据结果）。",
+			"证据缺失、与日志矛盾、或只有口头声明，判 blocked/needs_user，不要勉强 done。",
+			'只输出一个 JSON 对象，不要 Markdown：{"verdict":"done|blocked|needs_user","reason":"...","evidence":"..."}',
+		]
+			.filter(Boolean)
+			.join("\n");
+		const result = await runAutoTask({
+			name: `verify:${item.title}`.slice(0, 60),
+			agentDir,
+			cwd: workspace?.path ?? homedir(),
+			prompt,
+			timeoutSeconds: VERIFY_TIMEOUT_SECONDS,
+			logPath: join(getAssistantDir(agentDir), "auto", `${item.id}.verify.log`),
+			env: { TON_VERIFY_ITEM: item.id },
+		});
+		const parsed = parseVerdict(
+			`${readTail(join(getAssistantDir(agentDir), "auto", `${item.id}.verify.log`))}\n${result.error ?? ""}`,
+		);
+		if (!parsed) {
+			// A verifier that could not produce a verdict is not proof that the work failed. Keep the
+			// item as-is (usually done) and record the unknown verdict for audit.
+			const reason = result.ok ? "验收 Agent 没有给出可解析的结论" : `验收 Agent 运行失败：${result.status}`;
+			store.event({
+				now: new Date(),
+				actor: "system",
+				action: "agent_verified",
+				itemId: item.id,
+				detail: { verdict: "unknown", reason: reason.slice(0, 1000) },
+			});
+			return { checked: true, verdict: "unknown", reason, model: true };
+		}
+		await applyVerdict(store, item.id, parsed.verdict, parsed.reason);
+		return { checked: true, verdict: parsed.verdict, reason: parsed.reason, model: true };
+	} finally {
+		store.close();
+	}
+}
+
+async function applyVerdict(
+	store: AssistantStore,
+	itemId: string,
+	verdict: VerifyVerdict,
+	reason: string,
+): Promise<void> {
+	const item = store.getItem(itemId);
+	if (!item || item.state === "deleted") return;
+	store.event({
+		now: new Date(),
+		actor: "system",
+		action: "agent_verified",
+		itemId,
+		detail: { verdict, reason: reason.slice(0, 1000) },
+	});
+	if (verdict === "done" || verdict === "unknown") {
+		if (verdict === "done" && item.state !== "done") {
+			store.setState(itemId, { to: "done", now: new Date(), actor: "system", reason: "verified" });
+		}
+		return;
+	}
+	store.event({
+		now: new Date(),
+		actor: "system",
+		action: "agent_note",
+		itemId,
+		detail: {
+			status: verdict === "blocked" ? "blocked" : "waiting_user",
+			message: `验收未通过：${reason.slice(0, 500)}`,
+			verified: true,
+		},
+	});
+	if (item.state !== "reported") {
+		store.setState(itemId, { to: "reported", now: new Date(), actor: "system", reason: "verification_failed" });
+	}
+}
+
+/** Convenience for the desktop/CLI: verify only when a done note exists. */
+export function verifyLogPath(agentDir: string, itemId: string): string {
+	return join(getAssistantDir(agentDir), "auto", `${itemId}.verify.log`);
+}
+
+export function hasVerifyLog(agentDir: string, itemId: string): boolean {
+	return existsSync(verifyLogPath(agentDir, itemId));
+}
