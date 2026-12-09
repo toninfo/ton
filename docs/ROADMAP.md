@@ -32,7 +32,7 @@
 
 ## 不做（当前）
 
-- 回连上游 `pi.dev`
+- 回连上游服务
 - Electron 桌面壳（使用 Tauri）
 - 重写 TUI / 换 UI 框架
 - 合并 ton 引擎
