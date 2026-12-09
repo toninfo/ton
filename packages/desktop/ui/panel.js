@@ -3894,14 +3894,6 @@ async function renderSettings() {
 				)
 			: null,
 	);
-	const storedLimits =
-		settings.usageLimits && typeof settings.usageLimits === "object" ? settings.usageLimits : {};
-	const effectiveLimits = new Map((usageStats?.limits ?? []).map((entry) => [entry.key, entry]));
-	const usageModelKeys = new Set(Object.keys(storedLimits));
-	for (const model of usageStats?.models ?? []) usageModelKeys.add(model.key);
-	for (const entry of usageStats?.limits ?? []) usageModelKeys.add(entry.key);
-	const todayByModel = new Map((usageStats?.today?.models ?? []).map((model) => [model.key, model.totalTokens]));
-	const usageLimitRows = el("div.usage-limit-settings");
 	const costLimitInput = el("input.usage-limit-input", {
 		type: "number",
 		min: "0",
@@ -3910,7 +3902,49 @@ async function renderSettings() {
 		value: String(Number(settings.dailyCostLimit) || 0),
 		"aria-label": "每日成本上限（美元）",
 	});
-	usageLimitRows.append(
+	const costLimitStatus = el("span.field-hint", { text: "改动自动保存" });
+	let costSaveTimer;
+	let costSaving = false;
+	const persistCostLimit = async () => {
+		if (costSaving) {
+			costSaveTimer = setTimeout(() => void persistCostLimit(), 300);
+			return;
+		}
+		const raw = costLimitInput.value.trim();
+		const cost = raw === "" ? 0 : Number(raw);
+		if (!Number.isFinite(cost) || cost < 0) {
+			costLimitStatus.textContent = "成本上限必须是非负数";
+			return;
+		}
+		costSaving = true;
+		try {
+			await ton("settings", "set", `dailyCostLimit=${cost}`);
+			costLimitStatus.textContent = "已保存";
+			setTimeout(() => {
+				if (costLimitStatus.textContent === "已保存") costLimitStatus.textContent = "改动自动保存";
+			}, 2000);
+		} catch (error) {
+			costLimitStatus.textContent = `保存失败：${errorText(error)}`;
+		} finally {
+			costSaving = false;
+		}
+	};
+	const queueCostLimit = () => {
+		clearTimeout(costSaveTimer);
+		costSaveTimer = setTimeout(() => void persistCostLimit(), 400);
+	};
+	costLimitInput.addEventListener("input", queueCostLimit);
+	costLimitInput.addEventListener("change", () => {
+		clearTimeout(costSaveTimer);
+		void persistCostLimit();
+	});
+	const usageLimitCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("chart", "每日上限"),
+		el("div.card-hint", {
+			text: "按当天所有模型与外部 Agent 的实际花费拦截；0 = 不限。达到上限后，ton 会在发起下一次模型调用前拒绝。",
+		}),
 		el(
 			"label.usage-limit-setting",
 			{},
@@ -3918,88 +3952,10 @@ async function renderSettings() {
 				"span.usage-limit-setting-main",
 				{},
 				el("span.usage-limit-setting-name", { text: "每日成本上限（美元）" }),
-				el("span.field-hint", {
-					text: "设了就按金额拦截（含外部 Agent）；0 = 不限，改按下面的分模型 tokens 上限",
-				}),
+				costLimitStatus,
 			),
 			costLimitInput,
 		),
-	);
-	for (const key of [...usageModelKeys].sort((a, b) => a.localeCompare(b))) {
-		const configured = Object.hasOwn(storedLimits, key);
-		const limit = configured ? Number(storedLimits[key]) || 0 : 0;
-		const effective = effectiveLimits.get(key);
-		const defaultLimit = effective?.source === "default" ? Number(effective.limit) || 0 : 0;
-		const used = todayByModel.get(key) ?? 0;
-		const usedHint = used > 0 ? `今日已用 ${formatCount(used)} tokens` : "今日未用";
-		const hint = configured
-			? limit > 0
-				? usedHint
-				: `0 = 不限 · ${usedHint}`
-			: defaultLimit > 0
-				? `默认＝近期日均 ×2，可覆盖 · ${usedHint}`
-				: usedHint;
-		const input = el("input.usage-limit-input", {
-			type: "number",
-			min: "0",
-			step: "1000",
-			inputmode: "numeric",
-			placeholder: defaultLimit > 0 ? String(defaultLimit) : "不限",
-			value: configured ? String(limit) : "",
-			"aria-label": `${key} 每日 tokens 上限`,
-		});
-		input.dataset.model = key;
-		usageLimitRows.append(
-			el(
-				"label.usage-limit-setting",
-				{},
-				el(
-					"span.usage-limit-setting-main",
-					{},
-					el("span.usage-limit-setting-name", { text: key, title: key }),
-					el("span.field-hint", { text: hint }),
-				),
-				input,
-			),
-		);
-	}
-	const saveUsageLimits = iconButton(
-		"save",
-		"保存每日上限",
-		async () => {
-			const costText = costLimitInput.value.trim();
-			const cost = costText === "" ? 0 : Number(costText);
-			if (!Number.isFinite(cost) || cost < 0) throw new Error("成本上限必须是非负数");
-			const limits = {};
-			for (const input of usageLimitRows.querySelectorAll("input[data-model]")) {
-				const raw = input.value.trim();
-				if (raw === "") continue;
-				const value = Number(raw);
-				if (Number.isFinite(value) && value >= 0) limits[input.dataset.model] = Math.floor(value);
-			}
-			await saveWith(saveUsageLimits, "每日上限已保存", async () => {
-				await ton("settings", "set", `dailyCostLimit=${cost}`);
-				await ton("usage", "limits", "set", JSON.stringify(limits));
-			});
-		},
-		"primary",
-	);
-	const usageLimitCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("chart", "每日上限"),
-		el("div.card-hint", {
-			text: "成本上限按当天所有模型与外部 Agent 的实际花费拦截，优先于分模型 tokens 上限；成本上限为 0 时才使用下面的 tokens 上限。达到上限后，ton 会在发起下一次模型调用前拒绝，并提示已用和上限。",
-		}),
-		usageStats === null
-			? el("div.card-hint", { text: "最近 30 天的用量读取失败；仍可编辑已保存的上限。" })
-			: null,
-		usageLimitRows.children.length > 0
-			? usageLimitRows
-			: usageStats === null
-				? null
-				: el("div.card-hint", { text: "最近 30 天没有模型调用记录；运行一次会话后再回来设置。" }),
-		el("div.card-foot", {}, saveUsageLimits),
 	);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
