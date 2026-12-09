@@ -1642,10 +1642,11 @@ function runCard(run) {
 	return card;
 }
 
-const KIND_LABEL = { contract: "契约", zentao: "禅道", kb: "知识源" };
+const KIND_LABEL = { contract: "契约源", zentao: "禅道适配器", kb: "内置知识源" };
 
 /** `doctor` / `contract check` source rows, shared by the overview and settings tabs. */
 function sourceRows(checks, failed) {
+	const hasContract = checks.some((entry) => entry.kind === "contract");
 	return [
 		...checks.flatMap((entry) => {
 			const state = entry.skipped ? "off" : entry.ok ? "" : "bad";
@@ -1659,6 +1660,12 @@ function sourceRows(checks, failed) {
 				el("dd", { text: value }),
 			];
 		}),
+		...(hasContract
+			? []
+			: [
+					el("dt", {}, el("span.dot.off"), "契约源"),
+					el("dd", { text: "暂无；MCP 实现 ton_assistant_items 后自动出现" }),
+				]),
 		...failed.flatMap((entry) => [
 			el("dt", {}, el("span.dot.bad"), entry.server),
 			el("dd", { text: `工具列表读取失败 · ${entry.error}` }),
@@ -3794,7 +3801,9 @@ async function renderSettings() {
 			"details.card-more",
 			{},
 			el("summary", { text: "状态与契约" }),
-			el("div.card-hint", { text: "自动检测已启用的 MCP；契约 v1 即接入。" }),
+			el("div.card-hint", {
+				text: "自动检测已启用的 MCP；实现契约的标为「契约源」，禅道走内置适配器，知识库是内置源。",
+			}),
 			sourceList,
 			schemaDetails,
 			el("div.card-foot", {}, checkButton),
