@@ -3938,16 +3938,22 @@ async function renderSettings() {
 		clearTimeout(costSaveTimer);
 		void persistCostLimit();
 	});
-	const usageLimitHead = cardHead("chart", "每日上限");
-	usageLimitHead.append(
+	const usageLimitCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("chart", "每日上限"),
 		el(
-			"label.cost-limit-inline",
-			{ title: "0 = 不限" },
-			el("span.cost-limit-unit", { text: "$" }),
-			costLimitInput,
+			"label.cost-limit-row",
+			{},
+			el("span.cost-limit-label", { text: "每日花费上限（所有模型 + 外部 Agent）" }),
+			el(
+				"span.cost-limit-inline",
+				{ title: "0 = 不限" },
+				el("span.cost-limit-unit", { text: "$" }),
+				costLimitInput,
+			),
 		),
 	);
-	const usageLimitCard = el("section.card.card-wide", {}, usageLimitHead);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
 	return [
