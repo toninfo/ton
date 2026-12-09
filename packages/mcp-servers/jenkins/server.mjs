@@ -583,7 +583,7 @@ const TOOLS = [
 		description: "Read one job: description, state, last builds and declared parameters.",
 		inputSchema: {
 			type: "object",
-			properties: { path: { type: "string", description: "e.g. folder-d/job-d" } },
+			properties: { path: { type: "string", description: "e.g. folder/job" } },
 			required: ["path"],
 			additionalProperties: false,
 		},
