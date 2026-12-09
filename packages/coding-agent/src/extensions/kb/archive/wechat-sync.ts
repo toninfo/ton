@@ -22,6 +22,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
+import { getKbDir } from "../paths.ts";
 import { createKbService } from "../service.ts";
 import {
 	type AttachIndex,
@@ -809,6 +810,22 @@ function loadContactNames(db: string | undefined, hits: KeyHit[], helper?: strin
 	return out;
 }
 
+/** Persist the username → display map for the judge and the assistant (contact.db is SQLCipher). */
+function writeContactNames(agentDir: string, names: Map<string, string>): void {
+	if (names.size === 0) return;
+	try {
+		const path = join(getKbDir(agentDir), "wechat-names.json");
+		const tmp = `${path}.tmp-${process.pid}`;
+		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+		writeFileSync(tmp, `${JSON.stringify({ at: Date.now(), names: Object.fromEntries(names) })}\n`, {
+			mode: 0o600,
+		});
+		renameSync(tmp, path);
+	} catch {
+		// Cache failure must not block archiving.
+	}
+}
+
 function exportShard(
 	db: string,
 	encKey: string,
@@ -1202,6 +1219,7 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 	const blacklist = loadWechatBlacklist(agentDir);
 	const hits = scanWechatKeys(agentDir, messageDir, wechatConfig);
 	const contactNames = loadContactNames(contactSnap, hits, wechatConfig.helper);
+	writeContactNames(agentDir, contactNames);
 	const sessionDirFor = (talker: string): string | undefined =>
 		blacklist.match([talker, contactNames.get(talker) ?? ""], talker)
 			? undefined

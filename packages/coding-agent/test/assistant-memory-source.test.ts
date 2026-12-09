@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -82,6 +82,56 @@ describe("assistant memory source", () => {
 		expect(snapshot.candidates.find((candidate) => candidate.title === "只有日期")?.observedAt).toBe(
 			new Date("2026-12-09T00:00:00").toISOString(),
 		);
+	});
+
+	it("shows the cached group and sender names for judge tasks", async () => {
+		const agentDir = tempAgentDir();
+		mkdirSync(join(agentDir, "kb"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "kb", "wechat-names.json"),
+			JSON.stringify({
+				names: { "17200631199@chatroom": "新征程", jyanrong: "J.Y.R" },
+			}),
+		);
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		const session = "群_17200631199@chatroom__17200631199@chatroom";
+		await service.write({
+			title: "开会",
+			body: `${session} jyanrong: 开会咯`,
+			session,
+			peer: session,
+			kind: "todo",
+			needsAction: true,
+			writer: "judge",
+			meta: { wechat_day: "2026-12-09", wechat_peer: "17200631199@chatroom" },
+		});
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
+		const candidate = snapshot.candidates.find((entry) => entry.title === "开会");
+		expect(candidate?.context).toContain("新征程");
+		expect(candidate?.context).toContain("J.Y.R");
+		expect(candidate?.context).not.toContain("群_17200631199");
+	});
+
+	it("uses names stored on the item for new judge tasks", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		await service.write({
+			title: "注册飞书",
+			body: "新征程 J.Y.R: 请李老师注册飞书",
+			kind: "todo",
+			needsAction: true,
+			writer: "judge",
+			meta: {
+				wechat_day: "2026-12-09",
+				wechat_text: "请李老师注册飞书",
+				wechat_session_name: "新征程",
+				wechat_who_name: "J.Y.R",
+			},
+		});
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
+		expect(snapshot.candidates[0]?.context).toBe("[消息 2026-12-09] 新征程 J.Y.R: 请李老师注册飞书");
 	});
 
 	it("writes back done/cancel through the resolve writer", async () => {
