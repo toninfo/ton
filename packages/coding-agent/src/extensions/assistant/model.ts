@@ -2,6 +2,7 @@ import type { Api, Model } from "@ton/pi-ai";
 import { resolveCliModel } from "../../core/model-resolver.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { recordUsage } from "../../core/usage-ledger.ts";
 import { assertWithinDailyTokenLimit } from "../../core/usage-limits.ts";
 import type { Completer } from "./triage.ts";
 
@@ -30,6 +31,19 @@ export async function createModelCompleter(options: {
 		);
 		if (message.stopReason === "error" || message.stopReason === "aborted") {
 			throw new Error(message.errorMessage ?? `model ${message.stopReason}`);
+		}
+		// Triage bypasses AgentSession, so its spend must be recorded explicitly.
+		try {
+			if (message.usage.totalTokens > 0 || message.usage.cost.total > 0) {
+				recordUsage(options.agentDir, {
+					provider: model.provider,
+					model: model.id,
+					usage: message.usage,
+					source: "triage",
+				});
+			}
+		} catch {
+			// Usage accounting must never break triage.
 		}
 		return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 	};

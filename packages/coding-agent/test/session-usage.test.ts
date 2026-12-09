@@ -205,6 +205,30 @@ describe("collectSessionUsage", () => {
 		expect(report.totals.totalTokens).toBe(15);
 	});
 
+	it("counts usage records from the ledger (triage/print/external agents)", () => {
+		const agentDir = tempAgentDir();
+		const dir = join(agentDir, "usage");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "usage.jsonl"),
+			`${JSON.stringify({
+				type: "usage",
+				id: "ledger-1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: usage({ input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110, cost: 0.01 }),
+				source: "triage",
+			})}\n`,
+		);
+
+		const report = collectSessionUsage({ agentDir, from: DAY2, to: DAY2, now: NOW });
+		expect(report.totals.calls).toBe(1);
+		expect(report.totals.totalTokens).toBe(110);
+		expect(report.today.totals.totalTokens).toBe(110);
+		expect(report.today.models[0]?.key).toBe("deepseek/deepseek-flash");
+	});
+
 	it("computes today's usage separately when the range ends in the past", () => {
 		const agentDir = tempAgentDir();
 		writeSession(agentDir, "today.jsonl", [

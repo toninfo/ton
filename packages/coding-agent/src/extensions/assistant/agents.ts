@@ -139,6 +139,8 @@ export interface InvocationOptions {
 	env?: NodeJS.ProcessEnv;
 	/** Claude Code only: pre-approve these tools for the unattended Zentao flow. */
 	allowedTools?: readonly string[];
+	/** Headless auto task: request machine-readable output so token usage can be recorded. */
+	usageJson?: boolean;
 }
 
 /** Build a one-shot, unattended invocation for the configured agent. */
@@ -147,6 +149,7 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 	switch (id) {
 		case "claude": {
 			const args = ["-p", "--permission-mode", "auto", "--no-session-persistence"];
+			if (options.usageJson) args.push("--output-format", "json");
 			if (options.allowedTools && options.allowedTools.length > 0) {
 				args.push(`--allowedTools=${options.allowedTools.join(",")}`);
 			}
@@ -156,12 +159,27 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 		case "codex":
 			return {
 				file: BINARIES.codex,
-				args: ["-a", "never", "-s", "workspace-write", "exec", "--skip-git-repo-check", prompt],
+				args: [
+					"-a",
+					"never",
+					"-s",
+					"workspace-write",
+					"exec",
+					"--skip-git-repo-check",
+					...(options.usageJson ? ["--json"] : []),
+					prompt,
+				],
 			};
 		case "opencode":
-			return { file: BINARIES.opencode, args: ["run", "--auto", prompt] };
+			return {
+				file: BINARIES.opencode,
+				args: ["run", "--auto", ...(options.usageJson ? ["--format", "json"] : []), prompt],
+			};
 		case "cursor":
-			return { file: BINARIES.cursor, args: ["-p", "--force", prompt] };
+			return {
+				file: BINARIES.cursor,
+				args: ["-p", "--force", ...(options.usageJson ? ["--output-format", "json"] : []), prompt],
+			};
 		case "ton": {
 			const [file, ...prefix] = tonCommand(env);
 			return { file, args: [...prefix, "-p", "--no-session", "--no-approve", prompt] };
