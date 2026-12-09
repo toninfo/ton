@@ -8,7 +8,7 @@
 //! during the breath without dragging the tail out from under the growing bubble.
 
 use crate::platform;
-use crate::position::{self, Edge, Placement, Rect};
+use crate::position::{self, DragAnchor, Edge, Placement, Rect};
 use crate::state::{log, Shared};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -70,10 +70,23 @@ pub enum Phase {
     Grown,
 }
 
+/// An in-flight pointer drag. The pointer's screen position is read from the OS on every move;
+/// `grab` is the offset from the anchor frame (body top-left or mini centre) to the pointer at
+/// drag start, in CSS px.
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    anchor: DragAnchor,
+    grab: (f64, f64),
+    tail_fraction: f64,
+    screen: Screen,
+    snapped: Option<Edge>,
+}
+
 #[derive(Default)]
 pub struct BubbleState {
     pub items: Vec<Value>,
     placement: Option<Placement>,
+    drag: Option<Drag>,
     screen: Option<Screen>,
     /// Where the window belongs once it stops moving, in CSS px.
     target: Option<Rect>,
@@ -138,14 +151,19 @@ pub fn snapshot(shared: &Shared) -> Value {
     let Ok(state) = shared.bubble.lock() else {
         return json!({ "items": [] });
     };
-    let placement = state.placement.unwrap_or(Placement {
+    let placement = state.placement.unwrap_or(Placement::Edge {
         edge: Edge::Bottom,
         along: 0.5,
     });
+    let (mode, edge, tail) = match placement {
+        Placement::Edge { edge, .. } => ("edge", Some(edge), placement.tail()),
+        Placement::Free { .. } => ("free", None, None),
+    };
     json!({
         "items": state.items,
-        "edge": placement.edge,
-        "tail": placement.tail(),
+        "mode": mode,
+        "edge": edge,
+        "tail": tail,
         "composited": shared.composited(),
         "phase": match state.phase {
             Phase::Breath => "breath",
@@ -254,36 +272,72 @@ fn apply_phase_shape(
     placement: Placement,
     phase: Phase,
 ) {
-    let tail_center = position::tail_center(placement.edge, size, placement);
-    let (body, center, radius) = match phase {
-        Phase::Breath => (
-            (position::MINI_SPAN, position::MINI_DEPTH),
-            tail_center,
-            position::MINI_RADIUS,
-        ),
-        Phase::Grown => {
-            let (span, depth) = match placement.edge {
-                Edge::Top | Edge::Bottom => (size.0, size.1 - position::TAIL),
-                Edge::Left | Edge::Right => (size.1, size.0 - position::TAIL),
+    let pixels = screen.pixels(size);
+    let (edge, outline) = match placement {
+        Placement::Edge { edge, .. } => {
+            let tail_center = position::tail_center(edge, size, placement.along());
+            let (span, depth, center, radius) = match phase {
+                Phase::Breath => (
+                    position::MINI_SPAN,
+                    position::MINI_DEPTH,
+                    tail_center,
+                    position::MINI_RADIUS,
+                ),
+                Phase::Grown => match edge {
+                    Edge::Top | Edge::Bottom => (size.0, size.1 - position::TAIL, size.0 / 2.0, RADIUS),
+                    Edge::Left | Edge::Right => {
+                        (size.1, size.0 - position::TAIL, size.1 / 2.0, RADIUS)
+                    }
+                },
             };
-            ((span, depth), span / 2.0, RADIUS)
+            (
+                edge,
+                platform::Outline {
+                    span: span * screen.dpr,
+                    depth: depth * screen.dpr,
+                    center: center * screen.dpr,
+                    radius: radius * screen.dpr,
+                    tail: position::TAIL * screen.dpr,
+                    tail_width: position::TAIL_WIDTH * screen.dpr,
+                    tail_center: tail_center * screen.dpr,
+                    offset: 0.0,
+                },
+            )
+        }
+        Placement::Free { .. } => {
+            // No tail: the window is the body. The breathing mini sits in the middle so the sheet
+            // grows out of it without moving the window.
+            let (span, depth, center, radius, offset) = match phase {
+                Phase::Breath => (
+                    position::MINI_SPAN,
+                    position::MINI_DEPTH,
+                    size.0 / 2.0,
+                    position::MINI_RADIUS,
+                    (size.1 - position::MINI_DEPTH) / 2.0,
+                ),
+                Phase::Grown => (size.0, size.1, size.0 / 2.0, RADIUS, 0.0),
+            };
+            (
+                Edge::Top,
+                platform::Outline {
+                    span: span * screen.dpr,
+                    depth: depth * screen.dpr,
+                    center: center * screen.dpr,
+                    radius: radius * screen.dpr,
+                    tail: 0.0,
+                    tail_width: position::TAIL_WIDTH * screen.dpr,
+                    tail_center: 0.0,
+                    offset: offset * screen.dpr,
+                },
+            )
         }
     };
-    let pixels = screen.pixels(size);
     platform::apply_shape(
         window,
         shared.composited(),
         (pixels.width as f64, pixels.height as f64),
-        placement.edge,
-        platform::Outline {
-            span: body.0 * screen.dpr,
-            depth: body.1 * screen.dpr,
-            center: center * screen.dpr,
-            radius: radius * screen.dpr,
-            tail: position::TAIL * screen.dpr,
-            tail_width: position::TAIL_WIDTH * screen.dpr,
-            tail_center: tail_center * screen.dpr,
-        },
+        edge,
+        outline,
     );
     // Never make the bubble window input-transparent. The breathing sheet is sheet-sized but
     // transparent; swallowing a click for a moment is better than a visible card whose buttons
@@ -336,18 +390,21 @@ pub async fn present(app: &AppHandle, items: Vec<Value>) {
             Some(cursor),
             state.last_edges.get(&name).copied(),
         );
-        state.last_edges.insert(name.clone(), placement.edge);
+        let edge = placement.edge().unwrap_or(Edge::Bottom);
+        state.last_edges.insert(name.clone(), edge);
         state.placement = Some(placement);
+        state.drag = None;
         state.screen = Some(screen);
         state.body_height = height;
         state.visible = true;
         state.phase = Phase::Breath;
         state.generation += 1;
-        let size = position::window_size(placement.edge, height);
+        let size = position::window_size_for(placement, height);
         let tail = position::tail_screen(
             position::final_rect(screen.work(), size, placement),
             placement,
-        );
+        )
+        .unwrap_or(0.0);
         let target = position::place(screen.work(), size, placement, tail);
         state.tail_screen = Some(tail);
         state.target = Some(target);
@@ -371,11 +428,14 @@ pub async fn present(app: &AppHandle, items: Vec<Value>) {
             return;
         }
     };
-    let size = position::window_size(placement.edge, height);
+    let size = position::window_size_for(placement, height);
+    let edge_label = placement
+        .edge()
+        .map(|edge| format!("{edge:?}"))
+        .unwrap_or_else(|| "free".into());
     log(format!(
-        "bubble breath: edge {:?} along {:.2}, tail at {:.0} -> sheet {}x{} at ({:.0},{:.0}) on {name} work {}x{} at ({:.0},{:.0})",
-        placement.edge,
-        placement.along,
+        "bubble breath: {edge_label} along {:.2}, tail at {:.0} -> sheet {}x{} at ({:.0},{:.0}) on {name} work {}x{} at ({:.0},{:.0})",
+        placement.along(),
         tail,
         (size.0 * screen.dpr).round(),
         (size.1 * screen.dpr).round(),
@@ -391,19 +451,57 @@ pub async fn present(app: &AppHandle, items: Vec<Value>) {
     apply_phase_shape(&window, &shared, screen, size, placement, Phase::Breath);
     let _ = app.emit_to(LABEL, "bubble-update", ());
     let _ = window.show();
-    tokio::time::sleep(BREATH).await;
-    {
+    // Breathe for BREATH, but pause while the user is dragging the mini; the countdown resumes
+    // on release. Hidden or replaced generations stop here without growing.
+    let mut remaining = BREATH;
+    while remaining > Duration::ZERO {
+        let (visible, current, dragging) = match shared.bubble.lock() {
+            Ok(state) => (state.visible, state.generation == generation, state.drag.is_some()),
+            Err(_) => return,
+        };
+        if !visible || !current {
+            return;
+        }
+        if dragging {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        let step = remaining.min(Duration::from_millis(200));
+        tokio::time::sleep(step).await;
+        remaining = remaining.saturating_sub(step);
+    }
+    let (grown_screen, grown_placement, grown_height, grown_target) = {
         let Ok(mut state) = shared.bubble.lock() else {
             return;
         };
-        // Hidden (or replaced) while the mini bubble was on screen: nothing to grow.
         if !state.visible || state.generation != generation {
             return;
         }
+        let (Some(screen), Some(placement), Some(target)) =
+            (state.screen, state.placement, state.target)
+        else {
+            return;
+        };
         state.phase = Phase::Grown;
-    }
-    // Same rect: the page morphs its own outline out to the sheet inside it.
-    apply_phase_shape(&window, &shared, screen, size, placement, Phase::Grown);
+        (screen, placement, state.body_height, target)
+    };
+    // The drag may have moved/resized the window while it breathed; apply the grown shape against
+    // the latest placement and rect instead of the ones captured before the show.
+    let grown_size = position::window_size_for(grown_placement, grown_height);
+    log(format!(
+        "bubble grow: {grown_placement:?} target ({:.0},{:.0}) size {:.0}x{:.0}",
+        grown_target.x, grown_target.y, grown_size.0, grown_size.1
+    ));
+    let _ = window.set_size(grown_screen.pixels(grown_size));
+    let _ = window.set_position(grown_screen.physical(grown_target.x, grown_target.y));
+    apply_phase_shape(
+        &window,
+        &shared,
+        grown_screen,
+        grown_size,
+        grown_placement,
+        Phase::Grown,
+    );
     let _ = app.emit_to(LABEL, "bubble-update", ());
     settle(app);
 }
@@ -426,7 +524,7 @@ pub async fn present(app: &AppHandle, items: Vec<Value>) {
             };
             (screen, placement, state.body_height)
         };
-        let size = position::window_size(placement.edge, height);
+        let size = position::window_size_for(placement, height);
         if let Ok(window) = window(app) {
             apply_phase_shape(&window, &shared, screen, size, placement, Phase::Grown);
         }
@@ -442,7 +540,7 @@ pub fn resize(app: &AppHandle, body_height: f64, dpr: Option<f64>) {
         return;
     };
     let shared = app.state::<Shared>();
-    let (screen, placement, height, phase, tail) = {
+    let (screen, placement, height, phase, tail, dragging) = {
         let Ok(mut state) = shared.bubble.lock() else {
             return;
         };
@@ -467,19 +565,47 @@ pub fn resize(app: &AppHandle, body_height: f64, dpr: Option<f64>) {
             return;
         }
         state.body_height = height;
-        // Present() always freezes this; without it there is nothing to anchor to.
-        let Some(tail) = state.tail_screen else {
-            return;
-        };
-        (screen, placement, height, state.phase, tail)
+        (
+            screen,
+            placement,
+            height,
+            state.phase,
+            state.tail_screen,
+            state.drag.is_some(),
+        )
     };
-    let size = position::window_size(placement.edge, height);
+    if dragging {
+        // The drag owns the rect; recompute it from the same pointer with the new body height.
+        drag_move_now(app);
+        return;
+    }
+    let size = position::window_size_for(placement, height);
     // The window already holds the sheet's rectangle while the mini bubble breathes, and the page
     // lays itself out at that width either way, so a height report is good in both phases.
-    let target = position::place(screen.work(), size, placement, tail);
+    let target = match placement {
+        Placement::Edge { .. } => {
+            let Some(tail) = tail else {
+                return;
+            };
+            position::place(screen.work(), size, placement, tail)
+        }
+        Placement::Free { x, y } => {
+            position::final_rect(screen.work(), size, Placement::Free { x, y })
+        }
+    };
+    let applied = match placement {
+        Placement::Free { .. } => Placement::Free {
+            x: target.x,
+            y: target.y,
+        },
+        Placement::Edge { .. } => placement,
+    };
     if let Ok(mut state) = shared.bubble.lock() {
         if state.visible {
             state.target = Some(target);
+            if matches!(applied, Placement::Free { .. }) {
+                state.placement = Some(applied);
+            }
         }
     }
     log(format!(
@@ -492,7 +618,7 @@ pub fn resize(app: &AppHandle, body_height: f64, dpr: Option<f64>) {
     ));
     let _ = window.set_size(screen.pixels(size));
     let _ = window.set_position(screen.physical(target.x, target.y));
-    apply_phase_shape(&window, &shared, screen, size, placement, phase);
+    apply_phase_shape(&window, &shared, screen, size, applied, phase);
     // GTK applies the size request on its next configure, after the move has already been sent, so
     // a shrinking `Bottom` bubble hangs over the edge until then. Check once it has landed.
     let app = app.clone();
@@ -519,6 +645,7 @@ fn settle(app: &AppHandle) {
             return;
         };
         if !state.visible
+            || state.drag.is_some()
             || state
                 .slide_until
                 .is_some_and(|until| Instant::now() < until)
@@ -563,14 +690,30 @@ fn settle(app: &AppHandle) {
             return;
         };
         let height = position::clamp_height(height, next.work());
-        let size = position::window_size(placement.edge, height);
+        let size = position::window_size_for(placement, height);
         // The old anchor is a coordinate on a screen that no longer exists; pick a fresh one there
-        // and keep using it for later height changes.
-        let tail = position::tail_screen(
-            position::final_rect(next.work(), size, placement),
-            placement,
-        );
-        let target = position::place(next.work(), size, placement, tail);
+        // and keep using it for later height changes. A free body keeps its shape, clamped into the
+        // new work area.
+        let (placement, target) = match placement {
+            Placement::Edge { .. } => {
+                let tail = position::tail_screen(
+                    position::final_rect(next.work(), size, placement),
+                    placement,
+                )
+                .unwrap_or(0.0);
+                (placement, position::place(next.work(), size, placement, tail))
+            }
+            Placement::Free { x, y } => {
+                let target = position::final_rect(next.work(), size, Placement::Free { x, y });
+                (
+                    Placement::Free {
+                        x: target.x,
+                        y: target.y,
+                    },
+                    target,
+                )
+            }
+        };
         log(format!(
             "bubble re-place: monitor at ({:.0},{:.0}) {}x{} is gone, bubble to {name} at ({:.0},{:.0})",
             screen.area.x, screen.area.y, screen.area.w, screen.area.h, target.x, target.y
@@ -579,7 +722,8 @@ fn settle(app: &AppHandle) {
             state.screen = Some(next);
             state.body_height = height;
             state.target = Some(target);
-            state.tail_screen = Some(tail);
+            state.placement = Some(placement);
+            state.tail_screen = position::tail_screen(target, placement);
         }
         apply_phase_shape(&window, &shared, next, size, placement, phase);
         let _ = window.set_size(next.pixels(size));
@@ -587,7 +731,7 @@ fn settle(app: &AppHandle) {
         return;
     }
 
-    let size = screen.pixels(position::window_size(placement.edge, height));
+    let size = screen.pixels(position::window_size_for(placement, height));
     let wanted = screen.physical(target.x, target.y);
     let moved = (position.x - wanted.x).abs() > 1 || (position.y - wanted.y).abs() > 1;
     if actual == size && !moved {
@@ -615,6 +759,210 @@ fn settle(app: &AppHandle) {
     }
     let _ = window.set_size(size);
     let _ = window.set_position(wanted);
+}
+
+/// Screen position of the point the drag grabbed: the body's top-left or the mini's centre, in CSS
+/// px on the window's screen.
+fn drag_origin(target: Rect, placement: Placement, anchor: DragAnchor) -> (f64, f64) {
+    match anchor {
+        DragAnchor::Body => {
+            let body = position::body_rect(target, placement);
+            (body.x, body.y)
+        }
+        DragAnchor::Mini => {
+            let (x, y) = match placement {
+                Placement::Free { .. } => (target.w / 2.0, target.h / 2.0),
+                Placement::Edge { edge, .. } => {
+                    let center =
+                        position::tail_center(edge, (target.w, target.h), placement.along());
+                    match edge {
+                        Edge::Top => (center, position::TAIL + position::MINI_DEPTH / 2.0),
+                        Edge::Bottom => (
+                            center,
+                            target.h - position::TAIL - position::MINI_DEPTH / 2.0,
+                        ),
+                        Edge::Left => (position::TAIL + position::MINI_DEPTH / 2.0, center),
+                        Edge::Right => (
+                            target.w - position::TAIL - position::MINI_DEPTH / 2.0,
+                            center,
+                        ),
+                    }
+                }
+            };
+            (target.x + x, target.y + y)
+        }
+    }
+}
+
+/// Pointer-down on the page: remember the grab offset. `x/y` are the pointer's client CSS px.
+pub fn drag_start(app: &AppHandle, x: f64, y: f64, anchor: &str) -> Result<(), String> {
+    let shared = app.state::<Shared>();
+    let mut state = shared
+        .bubble
+        .lock()
+        .map_err(|_| "bubble state busy".to_string())?;
+    if !state.visible {
+        return Err("bubble is not shown".into());
+    }
+    let (Some(screen), Some(placement), Some(target)) = (state.screen, state.placement, state.target)
+    else {
+        return Err("bubble has no placement".into());
+    };
+    let anchor = if anchor == "mini" {
+        DragAnchor::Mini
+    } else {
+        DragAnchor::Body
+    };
+    let origin = drag_origin(target, placement, anchor);
+    let pointer = (target.x + x, target.y + y);
+    state.drag = Some(Drag {
+        anchor,
+        grab: (pointer.0 - origin.0, pointer.1 - origin.1),
+        tail_fraction: placement.tail_fraction(),
+        screen,
+        snapped: placement.edge(),
+    });
+    Ok(())
+}
+
+/// One drag frame: read the global pointer, resolve snap/free placement, move (and re-shape when
+/// the mode or edge changed) the window. Pointer movements are coalesced by the page, so this runs
+/// at most once per animation frame.
+fn drag_move_now(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let Ok(cursor) = app.cursor_position() else {
+        return;
+    };
+    let (
+        drag,
+        generation,
+        visible,
+        body_height,
+        phase,
+        old_edge,
+        old_size,
+    ) = {
+        let Ok(state) = shared.bubble.lock() else {
+            return;
+        };
+        let (Some(drag), Some(placement)) = (state.drag, state.placement) else {
+            return;
+        };
+        (
+            drag,
+            state.generation,
+            state.visible,
+            state.body_height,
+            state.phase,
+            placement.edge(),
+            position::window_size_for(placement, state.body_height),
+        )
+    };
+    if !visible {
+        return;
+    }
+    // Cross-monitor drags snap against the monitor under the pointer; the page dpr is global on
+    // the Xft-DPI desktops this window supports, so it is carried over.
+    let screen = match app.monitor_from_point(cursor.x, cursor.y) {
+        Ok(Some(monitor)) => {
+            let area = monitor.work_area();
+            Screen {
+                area: Rect {
+                    x: area.position.x as f64,
+                    y: area.position.y as f64,
+                    w: area.size.width as f64,
+                    h: area.size.height as f64,
+                },
+                dpr: drag.screen.dpr,
+            }
+        }
+        _ => drag.screen,
+    };
+    let pointer = (cursor.x / screen.dpr, cursor.y / screen.dpr);
+    let frame = (pointer.0 - drag.grab.0, pointer.1 - drag.grab.1);
+    let height = position::clamp_height(body_height, screen.work());
+    let geom = position::drag_geometry(
+        drag.anchor,
+        frame,
+        (position::WIDTH, height),
+        screen.work(),
+        drag.snapped,
+        drag.tail_fraction,
+    );
+    let placement = match geom.snapped {
+        Some(edge) => Placement::Edge {
+            edge,
+            along: ((drag.tail_fraction - 0.2) / 0.6).clamp(0.0, 1.0),
+        },
+        None => Placement::Free {
+            x: geom.body.x,
+            y: geom.body.y,
+        },
+    };
+    let size = position::window_size_for(placement, height);
+    let target = position::window_rect(geom.body, placement);
+    let tail = geom.snapped.map(|edge| match edge {
+        Edge::Top | Edge::Bottom => geom.body.x + drag.tail_fraction * geom.body.w,
+        Edge::Left | Edge::Right => geom.body.y + drag.tail_fraction * geom.body.h,
+    });
+
+    {
+        let Ok(mut state) = shared.bubble.lock() else {
+            return;
+        };
+        if !state.visible || state.generation != generation {
+            return;
+        }
+        state.placement = Some(placement);
+        state.screen = Some(screen);
+        state.body_height = height;
+        state.target = Some(target);
+        state.tail_screen = tail;
+        if let Some(current) = &mut state.drag {
+            current.screen = screen;
+            current.snapped = geom.snapped;
+        }
+    }
+
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let shaped = old_edge != geom.snapped
+        || (old_size.0 - size.0).abs() > 0.5
+        || (old_size.1 - size.1).abs() > 0.5;
+    if shaped {
+        let _ = window.set_size(screen.pixels(size));
+        apply_phase_shape(&window, &shared, screen, size, placement, phase);
+    }
+    let _ = window.set_position(screen.physical(target.x, target.y));
+    if shaped {
+        log(format!(
+            "bubble drag: {placement:?} target ({:.0},{:.0}) size {:.0}x{:.0}",
+            target.x, target.y, size.0, size.1
+        ));
+        // Mode/edge changed: the page redraws its silhouette and swaps the edge classes.
+        let _ = app.emit_to(LABEL, "bubble-update", ());
+    }
+}
+
+pub fn drag_move(app: &AppHandle) {
+    drag_move_now(app);
+}
+
+pub fn drag_end(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    if let Ok(mut state) = shared.bubble.lock() {
+        state.drag = None;
+        log(format!(
+            "bubble drag end: {:?} target {:?}",
+            state.placement, state.target
+        ));
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        settle(&app);
+    });
 }
 
 /// One card was handled in the page; close the bubble when none are left.
@@ -647,6 +995,7 @@ pub async fn hide(app: &AppHandle) {
             return;
         };
         state.visible = false;
+        state.drag = None;
         state.items.clear();
         state.target = None;
         state.tail_screen = None;
@@ -661,11 +1010,14 @@ pub async fn hide(app: &AppHandle) {
     };
     // The mini bubble is already at the edge; it has no sheet to slide out of.
     if !breathing {
+        let edge = placement
+            .edge()
+            .unwrap_or_else(|| position::nearest_edge(target, screen.work()));
         animate(
             &window,
             screen,
             target,
-            position::start_rect(target, placement.edge),
+            position::start_rect(target, edge),
             SLIDE_OUT,
         )
         .await;

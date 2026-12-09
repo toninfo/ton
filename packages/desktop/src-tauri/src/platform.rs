@@ -19,6 +19,9 @@ pub struct Outline {
     pub tail: f64,
     pub tail_width: f64,
     pub tail_center: f64,
+    /// Perpendicular offset of the body from the window side, used by the free-mode mini bubble
+    /// (centred in the sheet-sized window). Zero for every edge placement.
+    pub offset: f64,
 }
 
 /// Whether the desktop shell should hold a bubble back (fullscreen app, locked screen, user away).
@@ -169,16 +172,18 @@ mod imp {
                 return;
             }
             let (w, h) = (size.0.round() as i32, size.1.round() as i32);
-            let t = outline.tail.round().max(1.0) as i32;
+            let t = outline.tail.round().max(0.0) as i32;
+            let off = outline.offset.round() as i32;
             let r = outline.radius.round().max(0.0) as i32;
             let span = outline.span.round().max(1.0) as i32;
             let depth = outline.depth.round().max(1.0) as i32;
             let along = outline.center.round() as i32 - span / 2;
-            // Near edge of the body, on the screen's side.
+            // Near edge of the body, on the screen's side; a free mini body is offset into the
+            // sheet-sized window instead of hugging the edge.
             let near = match edge {
-                Edge::Top | Edge::Left => t,
-                Edge::Bottom => h - t - depth,
-                Edge::Right => w - t - depth,
+                Edge::Top | Edge::Left => t + off,
+                Edge::Bottom => h - t - depth - off,
+                Edge::Right => w - t - depth - off,
             };
             // Horizontal (or vertical) inset of a corner circle of radius r at `dy` off its centre.
             let inset = |dy: f64| r - ((r as f64).powi(2) - dy * dy).max(0.0).sqrt().round() as i32;
@@ -205,6 +210,10 @@ mod imp {
             // rise into a round cap at the tip (`silhouette()` in bubble.js). Rows repeat that
             // outline so the window cut and the painted silhouette line up; the CSS constants are
             // scaled by `tail / TAIL`, i.e. the device pixel ratio.
+            if t == 0 {
+                gtk_window.shape_combine_region(Some(&region));
+                return;
+            }
             let tw = outline.tail_width.round().max(2.0) as i32;
             let (window_span, base) = match edge {
                 Edge::Top | Edge::Bottom => (w, outline.tail_center),
