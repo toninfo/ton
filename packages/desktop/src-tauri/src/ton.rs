@@ -253,7 +253,7 @@ impl Ton {
 /// Subcommands the windows may run. MCP access stays in the terminal.
 /// `note` is deliberately absent: only the coding agent writes back, from its own terminal.
 pub const ALLOWED: &[&str] = &[
-    "inbox", "ack", "act", "dismiss", "delete", "status", "pause", "resume", "runs", "trace",
+    "inbox", "ack", "skip", "act", "dismiss", "delete", "status", "pause", "resume", "runs", "trace",
     "stats", "usage", "prefs", "settings", "activity", "doctor", "contract", "identity", "profile",
     "agents", "verify", "review", "retry", "approve", "reject", "answer", "flow",
 ];
