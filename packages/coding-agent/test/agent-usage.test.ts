@@ -16,7 +16,8 @@ describe("external agent usage", () => {
 			modelUsage: { "deepseek-v4-flash": {} },
 		};
 		const [entry] = parseAgentUsage("claude", `${JSON.stringify(result)}\n`);
-		expect(entry?.model).toBe("deepseek-v4-flash");
+		expect(entry?.provider).toBe("deepseek");
+		expect(entry?.model).toBe("deepseek-flash");
 		// 289658*0.3 + 9202*1.2 + 4595968*0.006, per million tokens.
 		expect(entry?.usage.cost.total).toBeCloseTo(0.1255156, 6);
 	});

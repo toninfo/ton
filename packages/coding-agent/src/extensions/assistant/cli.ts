@@ -505,6 +505,8 @@ function formatDoctor(report: Record<string, unknown>): string {
 type UsagePayload = SessionUsageReport & {
 	schema: 1;
 	limits: EffectiveUsageLimit[];
+	/** Global daily cost cap in USD; 0 means the token caps apply instead. */
+	dailyCostLimit: number;
 	assistant: { runs: number; model_calls: number };
 };
 
@@ -536,6 +538,10 @@ function formatUsage(report: UsagePayload): string {
 	];
 	if (report.models.length === 0) lines.push("没有用量记录");
 	else lines.push("", ...report.models.map(modelLine));
+	const costLine =
+		report.dailyCostLimit > 0
+			? `今日成本上限：$${formatCost(report.today.totals.cost)} / $${report.dailyCostLimit.toFixed(2)}`
+			: "今日成本上限：未设置（按分模型 tokens 上限）";
 	const limits =
 		report.limits.length > 0
 			? `今日上限：${report.limits
@@ -546,7 +552,7 @@ function formatUsage(report: UsagePayload): string {
 					})
 					.join(" · ")}`
 			: "今日上限：未设置";
-	lines.push("", limits);
+	lines.push("", costLine, limits);
 	if (report.assistant.model_calls > 0) {
 		lines.push(`助理：${report.assistant.runs} 轮 · 模型调用 ${report.assistant.model_calls} 次`);
 	}
@@ -1331,6 +1337,7 @@ async function dispatch(
 				schema: 1,
 				...collectSessionUsage({ agentDir: service.agentDir, from, to, now }),
 				limits: resolveModelUsageLimits(service.settings.usageLimits),
+				dailyCostLimit: service.settings.dailyCostLimit,
 				assistant: assistantRunUsage(service, from, to),
 			};
 			out(report, () => formatUsage(report));

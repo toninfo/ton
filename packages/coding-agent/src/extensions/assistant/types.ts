@@ -326,6 +326,12 @@ export interface AssistantSettings {
 	 * that default. Enforced before a model request is sent.
 	 */
 	usageLimits: Record<string, number>;
+	/**
+	 * Global daily cost cap in USD, counting every model call including external agents. When set
+	 * (> 0) it takes precedence over `usageLimits`: cached tokens are cheap, so a token cap would
+	 * reject calls that cost almost nothing. 0 means unlimited (token caps apply instead).
+	 */
+	dailyCostLimit: number;
 	/** Daily user-profile analysis (about the user, not Shui's persona). */
 	profile: {
 		enabled: boolean;

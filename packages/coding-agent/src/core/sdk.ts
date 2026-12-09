@@ -38,7 +38,7 @@ import {
 	createWriteTool,
 	withFileMutationQueue,
 } from "./tools/index.ts";
-import { assertWithinDailyTokenLimit } from "./usage-limits.ts";
+import { assertWithinDailyLimit } from "./usage-limits.ts";
 import { getBranchSelection } from "./virtual-models.ts";
 
 // Preserve the pre-0.81 fallback for extensions that construct Agent instances
@@ -337,8 +337,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		sessionManager,
 		() => settingsManager.getCacheWarmingMode(),
 		async (event) => extensionRunnerRef.current?.emitCacheWarmingDecision(event) ?? event.action,
-		// Warming is a real model request; stop it once the model's daily cap is exhausted.
-		(model) => assertWithinDailyTokenLimit(model, agentDir),
+		// Warming is a real model request; stop it once the daily limit is reached.
+		(model) => assertWithinDailyLimit(model, agentDir),
 	);
 	const buildRequestOptions = (
 		requestModel: Model<any>,
@@ -421,8 +421,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		},
 		convertToLlm: convertToLlmWithBlockImages,
 		streamFn: async (model, context, options) => {
-			// Refuse before the request leaves the process when this model's daily cap is used up.
-			assertWithinDailyTokenLimit(model, agentDir);
+			// Refuse before the request leaves the process when the daily limit is used up.
+			assertWithinDailyLimit(model, agentDir);
 			const requestOptions = buildRequestOptions(model, options);
 			// Compaction and summaries use their own routing ids; only session requests
 			// replace the cache entry, so warming restarts from them. Keep warming while

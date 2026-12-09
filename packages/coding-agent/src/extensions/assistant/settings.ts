@@ -44,6 +44,7 @@ export function defaultSettings(): AssistantSettings {
 		awayNotify: { enabled: false, command: "", minUrgency: "P1" },
 		/** `provider/model` → daily token cap; absent uses the built-in default, 0 means unlimited. */
 		usageLimits: {},
+		dailyCostLimit: 0,
 		profile: {
 			enabled: false,
 			dailyHour: 4,
@@ -218,6 +219,14 @@ export function loadSettings(agentDir: string): LoadedSettings {
 	}
 	settings.workspaces = sanitizeWorkspaces(settings.workspaces, errors);
 	settings.usageLimits = sanitizeUsageLimits(rawUsageLimits, errors);
+	if (
+		typeof settings.dailyCostLimit !== "number" ||
+		!Number.isFinite(settings.dailyCostLimit) ||
+		settings.dailyCostLimit < 0
+	) {
+		errors.push("dailyCostLimit: expected a non-negative number");
+		settings.dailyCostLimit = 0;
+	}
 	sanitizeProfile(settings.profile, errors);
 	if (!Number.isInteger(settings.review.hour) || settings.review.hour < 0 || settings.review.hour > 23) {
 		errors.push("review.hour: expected an integer 0-23");

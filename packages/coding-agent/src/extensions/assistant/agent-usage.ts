@@ -27,6 +27,29 @@ function number(value: unknown): number {
 }
 
 /**
+ * Map an external agent's model id to the provider/model that owns its daily limit. Claude Code
+ * reports `deepseek-v4-flash` while ton's catalog calls the same model `deepseek-flash`; recording
+ * the catalog key makes external runs count against the same cap as ton's own calls.
+ */
+function normalizeModel(
+	agent: CodingAgentId,
+	modelId: string,
+	providerHint?: string,
+): { provider: string; model: string } {
+	const normalized = modelId
+		.trim()
+		.toLowerCase()
+		.replace(/\[.*\]$/, "");
+	const alias = normalized === "deepseek-v4-flash" ? "deepseek-flash" : normalized;
+	const catalog = DEEPSEEK_MODELS as unknown as Record<string, unknown>;
+	if (alias in catalog || normalized.startsWith("deepseek")) {
+		return { provider: "deepseek", model: alias };
+	}
+	if (normalized.startsWith("claude")) return { provider: "anthropic", model: normalized };
+	return { provider: providerHint || agent, model: modelId };
+}
+
+/**
  * Catalog price for a model id, in USD. Claude Code does not recognise the DeepSeek models it is
  * pointed at (it logs `unrecognized_model` and falls back to a default price), so its
  * `total_cost_usd` is not trustworthy for them; the catalog rates are.
@@ -106,10 +129,11 @@ function parseClaude(objects: JsonObject[]): ParsedAgentUsage[] {
 	const computed = catalogCost(model, parsed);
 	if (computed !== undefined) parsed.cost.total = computed;
 	else parsed.cost.total = number(result.total_cost_usd);
+	const mapped = normalizeModel("claude", model);
 	return [
 		{
-			provider: "claude",
-			model,
+			provider: mapped.provider,
+			model: mapped.model,
 			usage: parsed,
 			...(typeof result.session_id === "string" ? { id: `claude:${result.session_id}` } : {}),
 		},
@@ -172,10 +196,11 @@ function parseOpenCode(objects: JsonObject[]): ParsedAgentUsage[] {
 		if (typeof info.modelID === "string") model = info.modelID;
 	}
 	if (messages.size === 0) return [];
+	const mapped = normalizeModel("opencode", model, provider);
 	return [
 		{
-			provider,
-			model,
+			provider: mapped.provider,
+			model: mapped.model,
 			usage: usage(total.input, total.output, total.cacheRead, total.cacheWrite, total.reasoning, total.cost),
 		},
 	];
