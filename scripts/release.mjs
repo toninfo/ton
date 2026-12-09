@@ -236,13 +236,6 @@ console.log("  Working directory clean\n");
 // 2. Verify npm package registration before modifying the worktree.
 assertPackagesAreRegisteredWithNpm();
 
-// Release tags are immutable, so the tagged Nix pin must already build the
-// release. Refresh it before the version bump, while pi.dev still knows the
-// current version, so it lands in the release commit.
-console.log("Refreshing the Nix model catalog pin if stale...");
-run("node scripts/update-model-catalog-pin.mjs --if-stale");
-console.log();
-
 // 3. Bump or set version
 const version = bumpOrSetVersion(RELEASE_TARGET);
 console.log(`  New version: ${version}\n`);
