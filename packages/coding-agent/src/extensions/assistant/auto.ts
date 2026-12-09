@@ -1,10 +1,13 @@
 /** Generic auto-handle: a tool-enabled ton prompt for any inbox item triage marked `agent`. */
 
 import { spawn } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { recordUsage } from "../../core/usage-ledger.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
+import { parseAgentUsage } from "./agent-usage.ts";
 import { agentInvocation, resolveCodingAgent } from "./agents.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
 import { type GhRun, ghRunList } from "./github-runs.ts";
@@ -379,19 +382,42 @@ export async function executeAutoItem(
 				}
 			}
 			const prompt = autoTaskPrompt(item, settings, context, answers, persona, approval);
-			const invocation = agent.id === "ton" ? undefined : agentInvocation(agent.id, prompt);
+			const invocation = agent.id === "ton" ? undefined : agentInvocation(agent.id, prompt, { usageJson: true });
+			const logPath = getAutoLogPath(agentDir, item.id);
+			let logOffset = 0;
+			try {
+				logOffset = statSync(logPath).size;
+			} catch {
+				// First run for this item.
+			}
 			const result = await runAutoTask({
 				name: `auto:${item.title}`.slice(0, 60),
 				agentDir,
 				cwd: target,
 				prompt,
 				timeoutSeconds: 1800,
-				logPath: getAutoLogPath(agentDir, item.id),
+				logPath,
 				env: { TON_AUTO_ITEM: item.id },
 				...(invocation
 					? { command: { file: invocation.file, args: invocation.args, promptMode: "arg" as const } }
 					: {}),
 			});
+			// External agents report tokens in their JSON output; ton records its own print run.
+			if (invocation) {
+				try {
+					const output = readFileSync(logPath, "utf8").slice(logOffset);
+					for (const entry of parseAgentUsage(agent.id, output)) {
+						recordUsage(agentDir, {
+							...entry,
+							source: "agent",
+							agent: agent.id,
+							itemId: item.id,
+						});
+					}
+				} catch {
+					// Usage accounting must never fail the task.
+				}
+			}
 			clearInterval(interval);
 			interval = undefined;
 			const verification = result.ok ? await verifyAgentItem(agentDir, item.id) : undefined;

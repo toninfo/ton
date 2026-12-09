@@ -1,0 +1,190 @@
+/**
+ * Best-effort usage extraction from external coding-agent output.
+ *
+ * ton runs these CLIs with their JSON output mode. Each one reports tokens in a different shape,
+ * and some do not report a model at all; unknown fields stay zero so the call still shows up.
+ */
+
+import type { Usage } from "@ton/pi-ai";
+import type { CodingAgentId } from "./agents.ts";
+
+export interface ParsedAgentUsage {
+	provider: string;
+	model: string;
+	usage: Usage;
+	id?: string;
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isObject(value: unknown): value is JsonObject {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function number(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function usage(input: number, output: number, cacheRead: number, cacheWrite: number, reasoning = 0, cost = 0): Usage {
+	return {
+		input,
+		output,
+		cacheRead,
+		cacheWrite,
+		...(reasoning > 0 ? { reasoning } : {}),
+		totalTokens: input + output + cacheRead + cacheWrite,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+	};
+}
+
+function jsonObjects(text: string): JsonObject[] {
+	const objects: JsonObject[] = [];
+	const whole = text.trim();
+	if (whole.startsWith("{")) {
+		try {
+			const parsed: unknown = JSON.parse(whole);
+			if (isObject(parsed)) objects.push(parsed);
+		} catch {
+			// Mixed output (progress lines, a single result object at the end); scan lines below.
+		}
+	}
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("{")) continue;
+		try {
+			const parsed: unknown = JSON.parse(trimmed);
+			if (isObject(parsed)) objects.push(parsed);
+		} catch {
+			// Not a JSON line.
+		}
+	}
+	return objects;
+}
+
+/** Claude Code `--output-format json`: one `result` object with Anthropic-style token names. */
+function parseClaude(objects: JsonObject[]): ParsedAgentUsage[] {
+	const result = objects.findLast((object) => object.type === "result") ?? objects.at(-1);
+	if (!result) return [];
+	const raw = isObject(result.usage) ? result.usage : {};
+	// `modelUsage` keys name the models; its per-model fields are camelCase, so tokens come from
+	// the top-level `usage` and only the model name is taken from here.
+	const modelUsage = isObject(result.modelUsage) ? Object.keys(result.modelUsage) : [];
+	const model = modelUsage[0] ?? (typeof result.model === "string" ? result.model : "claude-code");
+	return [
+		{
+			provider: "claude",
+			model,
+			usage: usage(
+				number(raw.input_tokens),
+				number(raw.output_tokens),
+				number(raw.cache_read_input_tokens),
+				number(raw.cache_creation_input_tokens),
+				0,
+				number(result.total_cost_usd),
+			),
+			...(typeof result.session_id === "string" ? { id: `claude:${result.session_id}` } : {}),
+		},
+	];
+}
+
+/** Codex `exec --json`: cumulative `token_count` events. */
+function parseCodex(objects: JsonObject[]): ParsedAgentUsage[] {
+	let last: JsonObject | undefined;
+	for (const object of objects) {
+		if (object.type !== "token_count" || !isObject(object.info)) continue;
+		if (isObject(object.info.total_token_usage)) last = object.info.total_token_usage;
+	}
+	if (!last) return [];
+	return [
+		{
+			provider: "codex",
+			model: "exec",
+			usage: usage(
+				number(last.input_tokens),
+				number(last.output_tokens),
+				number(last.cached_input_tokens),
+				0,
+				number(last.reasoning_output_tokens),
+			),
+		},
+	];
+}
+
+/** OpenCode `run --format json`: assistant message updates, one entry per message id. */
+function parseOpenCode(objects: JsonObject[]): ParsedAgentUsage[] {
+	const messages = new Map<string, JsonObject>();
+	for (const object of objects) {
+		const properties = isObject(object.properties) ? object.properties : undefined;
+		const info = properties && isObject(properties.info) ? properties.info : undefined;
+		if (!info || info.role !== "assistant" || !isObject(info.tokens)) continue;
+		const id = typeof info.id === "string" ? info.id : JSON.stringify(info.tokens);
+		messages.set(id, info);
+	}
+	const total: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+		reasoning: number;
+		cost: number;
+	} = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0 };
+	let provider = "opencode";
+	let model = "run";
+	for (const info of messages.values()) {
+		const tokens = isObject(info.tokens) ? info.tokens : {};
+		const cache = isObject(tokens.cache) ? tokens.cache : {};
+		total.input += number(tokens.input);
+		total.output += number(tokens.output);
+		total.reasoning += number(tokens.reasoning);
+		total.cacheRead += number(cache.read);
+		total.cacheWrite += number(cache.write);
+		total.cost += number(info.cost);
+		if (typeof info.providerID === "string") provider = info.providerID;
+		if (typeof info.modelID === "string") model = info.modelID;
+	}
+	if (messages.size === 0) return [];
+	return [
+		{
+			provider,
+			model,
+			usage: usage(total.input, total.output, total.cacheRead, total.cacheWrite, total.reasoning, total.cost),
+		},
+	];
+}
+
+/** Cursor Agent `--output-format json`: result object, usage fields when present. */
+function parseCursor(objects: JsonObject[]): ParsedAgentUsage[] {
+	const result = objects.findLast((object) => isObject(object.usage));
+	if (!result || !isObject(result.usage)) return [];
+	const raw = result.usage;
+	return [
+		{
+			provider: "cursor",
+			model: "agent",
+			usage: usage(
+				number(raw.input_tokens),
+				number(raw.output_tokens),
+				number(raw.cache_read_input_tokens),
+				number(raw.cache_creation_input_tokens),
+			),
+		},
+	];
+}
+
+/** Parse the tail of an external agent's log. Unknown or absent usage yields an empty list. */
+export function parseAgentUsage(agent: CodingAgentId, output: string): ParsedAgentUsage[] {
+	const objects = jsonObjects(output);
+	switch (agent) {
+		case "claude":
+			return parseClaude(objects);
+		case "codex":
+			return parseCodex(objects);
+		case "opencode":
+			return parseOpenCode(objects);
+		case "cursor":
+			return parseCursor(objects);
+		case "ton":
+			// ton records its own print-mode usage in the ledger.
+			return [];
+	}
+}

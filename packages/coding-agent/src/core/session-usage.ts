@@ -257,7 +257,8 @@ function addRecord(window: UsageWindow, record: UsageRecord, dateKey: string): v
 function scanSessionWindow(agentDir: string, fromMs: number, toMs: number): UsageWindow {
 	const window: UsageWindow = { overall: new Map(), byDay: new Map() };
 	const seen = new Set<string>();
-	for (const file of listSessionFiles(join(agentDir, "sessions"))) {
+	const files = [...listSessionFiles(join(agentDir, "sessions")), ...listSessionFiles(join(agentDir, "usage"))];
+	for (const file of files) {
 		let stats: ReturnType<typeof statSync>;
 		try {
 			stats = statSync(file);

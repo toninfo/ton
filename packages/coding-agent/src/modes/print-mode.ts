@@ -7,8 +7,10 @@
  */
 
 import type { AssistantMessage, ImageContent } from "@ton/pi-ai";
+import type { AgentSession } from "../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
 import { flushRawStdout, waitForRawStdoutBackpressure, writeRawStdout } from "../core/output-guard.ts";
+import { recordUsage } from "../core/usage-ledger.ts";
 import { killTrackedDetachedChildren } from "../utils/shell.ts";
 import { toJsonEvent } from "./json-event.ts";
 
@@ -136,6 +138,9 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 			await session.prompt(message);
 		}
 
+		// `--no-session` runs have no JSONL for the usage report to scan; record their spend here.
+		if (!session.sessionManager.isPersisted()) recordPrintUsage(session, runtimeHost.services.agentDir);
+
 		if (mode === "text") {
 			const state = session.state;
 			const lastMessage = state.messages[state.messages.length - 1];
@@ -165,5 +170,30 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		}
 		await disposeRuntime();
 		await flushRawStdout();
+	}
+}
+
+/** Record usage for print runs without a persisted session file. */
+function recordPrintUsage(session: AgentSession, agentDir: string): void {
+	const seen = new Set<string>();
+	for (const message of session.state.messages) {
+		if (message.role !== "assistant") continue;
+		const assistant = message as AssistantMessage;
+		if (assistant.usage.totalTokens <= 0 && assistant.usage.cost.total <= 0) continue;
+		if (assistant.responseId) {
+			if (seen.has(assistant.responseId)) continue;
+			seen.add(assistant.responseId);
+		}
+		try {
+			recordUsage(agentDir, {
+				provider: assistant.provider,
+				model: assistant.model,
+				usage: assistant.usage,
+				source: "print",
+				id: assistant.responseId,
+			});
+		} catch {
+			// Usage accounting must never fail the run.
+		}
 	}
 }
