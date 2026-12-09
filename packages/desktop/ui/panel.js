@@ -3943,15 +3943,16 @@ async function renderSettings() {
 		{},
 		cardHead("chart", "每日上限"),
 		el(
-			"label.cost-limit-row",
+			"div.settings-inline",
 			{},
-			el("span.cost-limit-label", { text: "每日花费上限（所有模型 + 外部 Agent）" }),
+			el("span.field-label", { text: "每日花费上限" }),
 			el(
 				"span.cost-limit-inline",
 				{ title: "0 = 不限" },
 				el("span.cost-limit-unit", { text: "$" }),
 				costLimitInput,
 			),
+			el("span.field-hint", { text: "所有模型 + 外部 Agent；0 = 不限。" }),
 		),
 	);
 	const settingsErrors =
