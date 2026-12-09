@@ -59,6 +59,31 @@ describe("assistant memory source", () => {
 		expect(snapshot.candidates[0]?.title).toBe("最近的待办");
 	});
 
+	it("observes the message time when the judge recorded one", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		await service.write({
+			title: "带时间",
+			kind: "todo",
+			needsAction: true,
+			meta: { wechat_day: "2026-12-09", wechat_ts: "2026-12-09T02:00:21.000Z" },
+		});
+		await service.write({
+			title: "只有日期",
+			kind: "todo",
+			needsAction: true,
+			meta: { wechat_day: "2026-12-09" },
+		});
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
+		expect(snapshot.candidates.find((candidate) => candidate.title === "带时间")?.observedAt).toBe(
+			"2026-12-09T02:00:21.000Z",
+		);
+		expect(snapshot.candidates.find((candidate) => candidate.title === "只有日期")?.observedAt).toBe(
+			new Date("2026-12-09T00:00:00").toISOString(),
+		);
+	});
+
 	it("writes back done/cancel through the resolve writer", async () => {
 		const agentDir = tempAgentDir();
 		const service = createMemoryService(agentDir);

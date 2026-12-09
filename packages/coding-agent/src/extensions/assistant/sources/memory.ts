@@ -27,7 +27,14 @@ function toCandidate(item: MemoryItem, now: number): Candidate {
 	if (item.remindBeforeHours !== undefined) remind.before_hours = item.remindBeforeHours;
 	if (item.remindEveryHours !== undefined) remind.every_hours = item.remindEveryHours;
 	const messageDay = typeof item.meta.wechat_day === "string" ? item.meta.wechat_day.trim() : "";
-	const messageMs = messageDay ? new Date(`${messageDay}T00:00:00`).getTime() : Number.NaN;
+	// New judge-written tasks carry the message's exact time; older ones only have the day, whose
+	// midnight sentinel must not be shown as a clock time.
+	const messageTs = typeof item.meta.wechat_ts === "string" ? Date.parse(item.meta.wechat_ts) : Number.NaN;
+	const messageMs = Number.isFinite(messageTs)
+		? messageTs
+		: messageDay
+			? new Date(`${messageDay}T00:00:00`).getTime()
+			: Number.NaN;
 	const observedAt = Number.isFinite(messageMs)
 		? new Date(messageMs).toISOString()
 		: Number.isFinite(dueMs(item.due))
