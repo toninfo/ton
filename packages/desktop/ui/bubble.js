@@ -1175,6 +1175,14 @@ document.addEventListener("pointerdown", (event) => {
 	}
 });
 
+// Double-click the mini bubble: skip this batch. The shell clears it and the pending grow aborts,
+// so the sheet stays hidden until the next poll brings a new batch.
+document.addEventListener("dblclick", (event) => {
+	if (phase !== "breath" && phase !== "grow") return;
+	event.preventDefault();
+	void invoke("bubble_close");
+});
+
 document.addEventListener("keydown", (event) => {
 	if (event.key !== "Escape") return;
 	if (!moreMenuEl.hidden) setMoreMenu(false);
