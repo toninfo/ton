@@ -1837,8 +1837,30 @@ function usageTable(report, byDay) {
 }
 
 function usageLimitProgress(report) {
+	const costLimit = Number(report.dailyCostLimit) || 0;
+	const block = el(
+		"div.usage-limit-block",
+		{},
+		el("div.usage-limit-title", { text: costLimit > 0 ? "今日成本 / 上限" : "今日用量 / 上限" }),
+	);
+	if (costLimit > 0) {
+		const used = Number(report.today?.totals?.cost) || 0;
+		const ratio = costLimit > 0 ? used / costLimit : 0;
+		const tone = used >= costLimit ? "bad" : ratio >= 0.8 ? "warn" : "ok";
+		const width = Math.min(100, Math.max(used > 0 ? 2 : 0, ratio * 100));
+		block.append(
+			el(
+				"div.usage-limit-row",
+				{},
+				el("span.usage-limit-name", { text: "今日成本", title: "所有模型与外部 Agent 的当日累计成本" }),
+				el("div.usage-progress", {}, el(`div.usage-progress-fill.${tone}`, { style: `width:${width}%` })),
+				el("span.usage-limit-value", { text: `${formatCost(used)} / $${costLimit.toFixed(2)}` }),
+				el(`span.badge.${tone}`, { text: used >= costLimit ? "已达上限" : `${Math.round(ratio * 100)}%` }),
+			),
+		);
+		return block;
+	}
 	const limits = (report.limits ?? []).filter((entry) => Number(entry.limit) > 0);
-	const block = el("div.usage-limit-block", {}, el("div.usage-limit-title", { text: "今日用量 / 上限" }));
 	if (limits.length === 0) {
 		block.append(
 			el(
@@ -3880,6 +3902,29 @@ async function renderSettings() {
 	for (const entry of usageStats?.limits ?? []) usageModelKeys.add(entry.key);
 	const todayByModel = new Map((usageStats?.today?.models ?? []).map((model) => [model.key, model.totalTokens]));
 	const usageLimitRows = el("div.usage-limit-settings");
+	const costLimitInput = el("input.usage-limit-input", {
+		type: "number",
+		min: "0",
+		step: "0.01",
+		inputmode: "decimal",
+		value: String(Number(settings.dailyCostLimit) || 0),
+		"aria-label": "每日成本上限（美元）",
+	});
+	usageLimitRows.append(
+		el(
+			"label.usage-limit-setting",
+			{},
+			el(
+				"span.usage-limit-setting-main",
+				{},
+				el("span.usage-limit-setting-name", { text: "每日成本上限（美元）" }),
+				el("span.field-hint", {
+					text: "设了就按金额拦截（含外部 Agent）；0 = 不限，改按下面的分模型 tokens 上限",
+				}),
+			),
+			costLimitInput,
+		),
+	);
 	for (const key of [...usageModelKeys].sort((a, b) => a.localeCompare(b))) {
 		const configured = Object.hasOwn(storedLimits, key);
 		const limit = configured ? Number(storedLimits[key]) || 0 : 0;
@@ -3920,8 +3965,11 @@ async function renderSettings() {
 	}
 	const saveUsageLimits = iconButton(
 		"save",
-		"保存模型上限",
+		"保存每日上限",
 		async () => {
+			const costText = costLimitInput.value.trim();
+			const cost = costText === "" ? 0 : Number(costText);
+			if (!Number.isFinite(cost) || cost < 0) throw new Error("成本上限必须是非负数");
 			const limits = {};
 			for (const input of usageLimitRows.querySelectorAll("input[data-model]")) {
 				const raw = input.value.trim();
@@ -3929,18 +3977,19 @@ async function renderSettings() {
 				const value = Number(raw);
 				if (Number.isFinite(value) && value >= 0) limits[input.dataset.model] = Math.floor(value);
 			}
-			await saveWith(saveUsageLimits, "模型 tokens 上限已保存", () =>
-				ton("usage", "limits", "set", JSON.stringify(limits)),
-			);
+			await saveWith(saveUsageLimits, "每日上限已保存", async () => {
+				await ton("settings", "set", `dailyCostLimit=${cost}`);
+				await ton("usage", "limits", "set", JSON.stringify(limits));
+			});
 		},
 		"primary",
 	);
 	const usageLimitCard = el(
 		"section.card.card-wide",
 		{},
-		cardHead("chart", "分模型 tokens 日上限"),
+		cardHead("chart", "每日上限"),
 		el("div.card-hint", {
-			text: "每个模型一行；留空使用默认上限（无默认即不限），填 0 表示不限。达到上限后，ton 会在发起下一次模型调用前拒绝，并提示模型、已用和上限。",
+			text: "成本上限按当天所有模型与外部 Agent 的实际花费拦截，优先于分模型 tokens 上限；成本上限为 0 时才使用下面的 tokens 上限。达到上限后，ton 会在发起下一次模型调用前拒绝，并提示已用和上限。",
 		}),
 		usageStats === null
 			? el("div.card-hint", { text: "最近 30 天的用量读取失败；仍可编辑已保存的上限。" })

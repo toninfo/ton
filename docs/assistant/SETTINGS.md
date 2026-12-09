@@ -46,6 +46,7 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `awayNotify.command` | `""` |
 | `awayNotify.minUrgency` | `"P1"` |
 | `usageLimits` | `{}` |
+| `dailyCostLimit` | `0` |
 | `profile.enabled` | `false` |
 | `profile.dailyHour` | `4` |
 | `profile.model` | `""` |

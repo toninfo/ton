@@ -3,7 +3,7 @@ import { resolveCliModel } from "../../core/model-resolver.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
-import { assertWithinDailyTokenLimit } from "../../core/usage-limits.ts";
+import { assertWithinDailyLimit } from "../../core/usage-limits.ts";
 import type { Completer } from "./triage.ts";
 
 const MAX_TOKENS = 1200;
@@ -23,7 +23,7 @@ export async function createModelCompleter(options: {
 	const maxTokens = options.maxTokens ?? MAX_TOKENS;
 	const complete: Completer = async (system, user, signal) => {
 		// Triage calls bypass AgentSession; apply the same daily cap before sending.
-		assertWithinDailyTokenLimit(model, options.agentDir);
+		assertWithinDailyLimit(model, options.agentDir);
 		const message = await runtime.completeSimple(
 			model,
 			{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },

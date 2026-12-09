@@ -16,9 +16,13 @@ import {
 } from "../src/core/session-usage.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import {
+	assertWithinDailyCostLimit,
+	assertWithinDailyLimit,
 	assertWithinDailyTokenLimit,
+	DailyCostLimitError,
 	DailyTokenLimitError,
 	DEFAULT_MODEL_DAILY_LIMITS,
+	readDailyCostLimit,
 	readModelUsageLimits,
 	resolveModelUsageLimit,
 	resolveModelUsageLimits,
@@ -327,6 +331,67 @@ describe("daily token limits", () => {
 				"usageLimits.bad: expected a non-negative integer",
 				"usageLimits.worse: expected a non-negative integer",
 			]),
+		);
+	});
+});
+
+describe("daily cost limit", () => {
+	it("blocks at the cost cap even when the token cap has room", () => {
+		const agentDir = tempAgentDir();
+		writeSession(agentDir, "today.jsonl", [
+			{ type: "session", version: 3, id: "s1", timestamp: DAY2.toISOString(), cwd: "/tmp" },
+			assistantEntry({
+				id: "m1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110, cost: 0.5 },
+			}),
+		]);
+		mkdirSync(join(agentDir, "assistant"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "assistant", "settings.json"),
+			JSON.stringify({
+				...defaultSettings(),
+				dailyCostLimit: 0.4,
+				usageLimits: { "deepseek/deepseek-flash": 1_000_000 },
+			}),
+		);
+		clearSessionUsageCache();
+
+		expect(readDailyCostLimit(agentDir)).toBe(0.4);
+		expect(() => assertWithinDailyCostLimit(agentDir, NOW)).toThrow(DailyCostLimitError);
+		expect(() => assertWithinDailyLimit({ provider: "deepseek", id: "deepseek-flash" }, agentDir, NOW)).toThrow(
+			/每日成本上限/,
+		);
+	});
+
+	it("falls back to the token caps when the cost cap is 0", () => {
+		const agentDir = tempAgentDir();
+		writeSession(agentDir, "today.jsonl", [
+			{ type: "session", version: 3, id: "s1", timestamp: DAY2.toISOString(), cwd: "/tmp" },
+			assistantEntry({
+				id: "m1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: { input: 900, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 900, cost: 0.01 },
+			}),
+		]);
+		mkdirSync(join(agentDir, "assistant"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "assistant", "settings.json"),
+			JSON.stringify({
+				...defaultSettings(),
+				dailyCostLimit: 0,
+				usageLimits: { "deepseek/deepseek-flash": 100 },
+			}),
+		);
+		clearSessionUsageCache();
+
+		expect(() => assertWithinDailyCostLimit(agentDir, NOW)).not.toThrow();
+		expect(() => assertWithinDailyLimit({ provider: "deepseek", id: "deepseek-flash" }, agentDir, NOW)).toThrow(
+			DailyTokenLimitError,
 		);
 	});
 });

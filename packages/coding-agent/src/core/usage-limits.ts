@@ -39,6 +39,7 @@ interface LimitsCache {
 	mtimeMs: number;
 	size: number;
 	limits: Record<string, number>;
+	dailyCostLimit: number;
 }
 
 let limitsCache: LimitsCache | undefined;
@@ -64,14 +65,13 @@ function normalizeLimits(raw: unknown): Record<string, number> {
 	return limits;
 }
 
-/** Read caps without creating the settings file. Re-parses only when the file changed. */
-export function readModelUsageLimits(agentDir: string): Record<string, number> {
+function readLimitsFile(agentDir: string): { limits: Record<string, number>; dailyCostLimit: number } {
 	const path = join(agentDir, "assistant", "settings.json");
 	let stats: ReturnType<typeof statSync>;
 	try {
 		stats = statSync(path);
 	} catch {
-		return {};
+		return { limits: {}, dailyCostLimit: 0 };
 	}
 	if (
 		limitsCache &&
@@ -79,16 +79,28 @@ export function readModelUsageLimits(agentDir: string): Record<string, number> {
 		limitsCache.mtimeMs === stats.mtimeMs &&
 		limitsCache.size === stats.size
 	) {
-		return limitsCache.limits;
+		return { limits: limitsCache.limits, dailyCostLimit: limitsCache.dailyCostLimit };
 	}
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
 		const limits = normalizeLimits(isRecord(parsed) ? parsed.usageLimits : undefined);
-		limitsCache = { path, mtimeMs: stats.mtimeMs, size: stats.size, limits };
-		return limits;
+		const rawCost = isRecord(parsed) ? parsed.dailyCostLimit : undefined;
+		const dailyCostLimit = typeof rawCost === "number" && Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 0;
+		limitsCache = { path, mtimeMs: stats.mtimeMs, size: stats.size, limits, dailyCostLimit };
+		return { limits, dailyCostLimit };
 	} catch {
-		return {};
+		return { limits: {}, dailyCostLimit: 0 };
 	}
+}
+
+/** Read caps without creating the settings file. Re-parses only when the file changed. */
+export function readModelUsageLimits(agentDir: string): Record<string, number> {
+	return readLimitsFile(agentDir).limits;
+}
+
+/** Global daily cost cap in USD; 0 means unset (the per-model token caps apply). */
+export function readDailyCostLimit(agentDir: string): number {
+	return readLimitsFile(agentDir).dailyCostLimit;
 }
 
 /**
@@ -158,4 +170,41 @@ export function assertWithinDailyTokenLimit(model: UsageLimitModel, agentDir: st
 	if (!effective) return;
 	const used = todayModelTokenUsage(model, agentDir, now);
 	if (used >= effective.limit) throw new DailyTokenLimitError(key, used, effective.limit, effective.source);
+}
+
+/** Today's total spend and the configured cost cap (0 = no cost cap). */
+export function todayCostUsage(agentDir: string, now = new Date()): { used: number; limit: number } {
+	const today = startOfLocalDay(now);
+	const report = collectSessionUsage({ agentDir, from: today, to: today, now });
+	return { used: report.today.totals.cost, limit: readDailyCostLimit(agentDir) };
+}
+
+export class DailyCostLimitError extends Error {
+	readonly used: number;
+	readonly limit: number;
+
+	constructor(used: number, limit: number) {
+		super(
+			`今日模型调用已花费 $${used.toFixed(3)}，达到每日成本上限 $${limit.toFixed(2)}。` +
+				"请求已在发送前拒绝；请在设置页调整成本上限，或明天再试。",
+		);
+		this.name = "DailyCostLimitError";
+		this.used = used;
+		this.limit = limit;
+	}
+}
+
+/** Throw before sending when today's total cost already reached the global cap. */
+export function assertWithinDailyCostLimit(agentDir: string, now = new Date()): void {
+	const { used, limit } = todayCostUsage(agentDir, now);
+	if (limit > 0 && used >= limit) throw new DailyCostLimitError(used, limit);
+}
+
+/** The global cost cap wins when set; otherwise the per-model token caps apply. */
+export function assertWithinDailyLimit(model: UsageLimitModel, agentDir: string, now = new Date()): void {
+	if (readDailyCostLimit(agentDir) > 0) {
+		assertWithinDailyCostLimit(agentDir, now);
+		return;
+	}
+	assertWithinDailyTokenLimit(model, agentDir, now);
 }
