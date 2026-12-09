@@ -1175,12 +1175,14 @@ document.addEventListener("pointerdown", (event) => {
 	}
 });
 
-// Double-click the mini bubble: skip this batch. The shell clears it and the pending grow aborts,
-// so the sheet stays hidden until the next poll brings a new batch.
+// Double-click the mini bubble: skip this batch. Clear the notification mark so the next poll
+// offers it again, then hide; the pending grow aborts on the generation bump.
 document.addEventListener("dblclick", (event) => {
 	if (phase !== "breath" && phase !== "grow") return;
 	event.preventDefault();
+	const ids = [...new Set([...cards.values()].flatMap((card) => card.ids))];
 	void invoke("bubble_close");
+	if (ids.length > 0) void ton("skip", ...ids).catch(() => undefined);
 });
 
 document.addEventListener("keydown", (event) => {

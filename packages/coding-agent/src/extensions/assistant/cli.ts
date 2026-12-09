@@ -78,6 +78,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant auto <id> [--detach] [--json]   本地自动完成/准备一条事项
   ${APP_NAME} assistant notify --title <text> --body <text> [--context <text>] [--urgency P0|P1|P2|P3]
       [--key <id>] [--ref <text>] [--source <text>] [--untrusted] [--bubble] [--json]
+  ${APP_NAME} assistant skip <id...>             (跳过本次气泡，下一轮轮询再提醒)
   ${APP_NAME} assistant suppress list|rm <id>    (查看/删除「不是我的事」抑制规则)
   ${APP_NAME} assistant beat <id>               (终端包装脚本每 5 分钟一次：编码代理还活着)
   ${APP_NAME} assistant dismiss <id>            (不是我的事：通知来源取消这条并归档卡片)
@@ -798,6 +799,29 @@ async function dispatch(
 					: `已处理 ${result.acked.length} 项${skippedSuffix(result.skipped)}`;
 				return [head, ...result.notes].join("\n");
 			});
+			return 0;
+		}
+		case "skip": {
+			const parsed = parse(rest, { json: "flag", actor: "value", now: "value" });
+			const refs = [...new Set(parsed.positionals)];
+			if (refs.length === 0) throw new AssistantError(`Usage: ${APP_NAME} assistant skip <id...>`);
+			const now = parseNow(parsed);
+			const actorText = text(parsed, "actor") ?? "user";
+			if (!["user", "desktop", "tui"].includes(actorText)) {
+				throw new AssistantError("--actor must be user, desktop or tui");
+			}
+			const actor = actorText as Actor;
+			const skipped: string[] = [];
+			for (const ref of refs) {
+				const item = service.store.getItem(ref);
+				if (!item) continue;
+				// Forget the notification mark so the next tick batches it again instead of waiting
+				// out the 24h cooldown. The inbox state is unchanged.
+				service.store.updateItem(item.id, { notified_at: null });
+				service.store.event({ now, actor, action: "bubble_skip", itemId: item.id });
+				skipped.push(item.id);
+			}
+			out({ schema: 1, ok: true, skipped }, () => `已跳过 ${skipped.length} 项的本次提醒，下一轮重新判断`);
 			return 0;
 		}
 		case "act": {
