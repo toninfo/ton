@@ -144,7 +144,8 @@ gtk_window.set_type_hint(gdk::WindowTypeHint::Notification);
 而 WebKitGTK 上报的自然尺寸就是页面当前布局高度，等于窗口当时的高度。第一次按内容 `set_size` 之后提示
 就被钉住，之后 WM 把每次缩放钳回旧值：Bottom 边气泡删掉一张卡时，位置已按新高度下移、窗口却没变矮，
 下半截就挂到屏幕外（实测卡在 938x460，页面要的是 938x276，`xprop WM_NORMAL_HINTS` 可见 min=max）。
-窗口无边框、不获焦点、尺寸每次由内容重设，用户也拖不动它。
+窗口无边框、不获焦点、尺寸每次由内容重设；拖动由页面手势 + `bubble_drag_*` 命令接管（见 §6.1），
+仍然不抢焦点。
 
 ## 6. 位置与多屏
 
@@ -154,6 +155,16 @@ gtk_window.set_type_hint(gdk::WindowTypeHint::Notification);
 - 贴边方向决定气泡尾巴朝向（尾巴指向屏幕边）。
 - 越界钳制：窗口矩形必须完整落在 workarea 内，放不下就缩高度。
 - HiDPI：Tauri 的 `work_area()`/`cursor_position()` 是物理像素，页面和 `position.rs` 是 CSS 像素；两者之间的唯一换算是 WebView 的 `devicePixelRatio`（见 §5）。不要用 `monitor.scale_factor()` 换算，它在 Xft-DPI 桌面上不等于 WebKit 的缩放比。
+
+### 6.1 拖动与自由位置
+
+- 按卡片空白处拖动（按钮/输入框/链接/滚动条/代码块不触发）；小气泡按中间圆点拖动。移动超过 4px 才进入拖动；拖完 350ms 内的 `click` 和双击跳过都被抑制。
+- 页面只在 pointerdown 时上报一次 client 坐标；热路径由 Rust 每帧读 `cursor_position()`（物理像素）换算成 CSS 像素，避免窗口在指针下移动造成坐标反馈。
+- 放置模型：`Placement::Edge { edge, along }` 或 `Placement::Free { x, y }`。贴边时窗口含 30px 尾巴条、尾巴尖端贴 workarea 边；自由时窗口就是本体、无尾巴。
+- 吸附：距边 40px 内进入，当前边放宽到 56px 才退出（滞回）；允许跨显示器，按指针所在屏的 workarea 计算。
+- 拖动只对当前气泡生效，不持久化；下一批通知重新按 §6 随机选边。
+- 拖动小气泡时 10s 呼吸计时暂停，松手后继续剩余时间；计时结束按当前位置展开。
+- 拖动期间 `settle()` 直接返回，松手 80ms 后再校正 WM 漂移。
 
 ## 7. 视觉
 
@@ -165,11 +176,19 @@ gtk_window.set_type_hint(gdk::WindowTypeHint::Notification);
 - 没有 footer 行：卡片区四边 padding 一致（16px），尾巴中间（沿尾巴出去一半）一个 5px 小圆点（26px 圆形热区），默认透明，悬停才显色；四条边都跟着尾巴走；点开朝纸面内侧弹出深色圆角菜单（`#1e2329`）：全部知道了（2 小时后再提醒）、暂停 1 / 2 / 4 小时。点菜单外或按 Esc 关闭菜单。
 - 轮廓：整张气泡（圆角本体 + 圆帽尾巴）是页面里一条 SVG path（`#silhouette`）填色。有合成器时它就是唯一可见的轮廓（浏览器抗锯齿）；没有合成器时 X11 窗口再按同一条轮廓 XShape 裁形。两边共用 `TAIL`/`TAIL_WIDTH`/`TAIL_CAP`/`TAIL_FLARE`/`TAIL_SHOULDER`/`RADIUS`，改一边必须同步另一边（`position.rs`、`bubble.js`、`platform.rs` 三处）。
 - 出现动效：窗口**从头到尾就是整张气泡的矩形**，位置由尾巴尖的屏幕坐标钉住（`position::tail_screen` / `place`），页面只换轮廓——先在尾巴上画一个 80×72 的小本体（同一套圆角与尾巴），里面是 logo 红呼吸灯（内核缩放 0.76–1.24，光晕同步起伏，两道错峰扩散的圆环，2.8 s 一轮），本体自己也沿纵深 56–72 px 起伏，`BREATH` 10 s；收到 `phase: grown` 后 `bubble.js` 每帧把本体从 80×72 连续插值到整张纸面（460 ms，`cubic-bezier(0.16,1,0.3,1)`），尾巴的路径和坐标完全不变。页面不换类、不缩放整层，所以视觉上只有「小气泡被吹大」，没有一隐一现。
-- 窗口在呼吸阶段就已是纸面大小，多出来的透明区域在 `phase: breath` 期间让指针穿透（`gtk_window.input_shape_combine_region` 设空）；没有合成器时 XShape 的裁形本身就是输入区域，不需要这一步。
+- 窗口在呼吸阶段就已是纸面大小；页面在 `breath`/`grow` 期间给 `#cards`、`#more` 设 `pointer-events:none`，避免透明卡片截获小气泡拖动。有合成器时窗口矩形仍会接收指针事件（不再设空 input shape）；没有合成器时 XShape 裁形是可见/输入区域。
+- 自由模式：页面画无尾圆角矩形（`roundRect`），XShape 用 `Edge::Top` + `tail=0` + 居中 `offset` 裁同一条轮廓；`#more` 移到底部居中，呼吸/展开的小气泡居中显示。
 - 动画只动轮廓、`transform` 和 `opacity`；收起仍是窗口滑出（180ms），呼吸阶段收起不滑（小气泡本来就在边上）。
 - 处理完最后一张卡片立刻 `bubble_close` 滑出。
 
 ## 8. 交互
+
+### 拖动
+
+- 卡片空白处按住拖动整个气泡；按钮、输入、链接、滚动条不触发。
+- 小气泡（呼吸态）按中间的圆点拖动；拖动时呼吸计时暂停，松手后继续。
+- 靠近屏幕边缘自动吸附并显示尾巴；拖离边缘变成无尾浮动卡片；可跨显示器。
+- 拖完不会误触卡片按钮，也不会触发小气泡的双击跳过。
 
 ### 按钮
 

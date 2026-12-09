@@ -30,6 +30,22 @@ pub fn bubble_resize(app: AppHandle, height: f64, dpr: Option<f64>) {
     bubble::resize(&app, height, dpr);
 }
 
+/// `x/y` are the pointer-down client CSS px; the shell reads the global pointer afterwards.
+#[tauri::command]
+pub fn bubble_drag_start(app: AppHandle, x: f64, y: f64, anchor: String) -> Result<(), String> {
+    bubble::drag_start(&app, x, y, &anchor)
+}
+
+#[tauri::command]
+pub fn bubble_drag_move(app: AppHandle) {
+    bubble::drag_move(&app);
+}
+
+#[tauri::command]
+pub fn bubble_drag_end(app: AppHandle) {
+    bubble::drag_end(&app);
+}
+
 #[tauri::command]
 pub async fn bubble_card_closed(app: AppHandle, id: String) {
     bubble::card_closed(&app, &id).await;

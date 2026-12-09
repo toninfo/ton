@@ -132,7 +132,7 @@ function silhouette(edge, width, height, tail, body, inset) {
 }
 
 /** Wrap state → the tail position on the screen-edge side, 0..1. */
-let placement = { edge: "bottom", at: 0.5 };
+let placement = { mode: "edge", edge: "bottom", at: 0.5 };
 
 /**
  * What the page paints inside the sheet's rectangle: `idle` (nothing), `breath` (the mini bubble
@@ -145,6 +145,10 @@ let breathStarted = 0;
 let growStarted = 0;
 /** Depth the body had on the last breath frame, so the morph starts exactly where it left off. */
 let growFromDepth = MINI_DEPTH;
+/** Free mode: the centred mini body's size when the morph began. */
+let growFromFree = null;
+/** Where the mini bubble sits inside the window, CSS px; the drag hit test uses it. */
+let miniAt = { x: 0, y: 0 };
 let outlineFrame = 0;
 
 function setPhase(next) {
@@ -175,8 +179,13 @@ function setPhase(next) {
 function grow() {
 	// Tell the shell to stop passing clicks through as soon as the sheet starts appearing.
 	void invoke("bubble_grown");
-	const { span, depth } = frame();
-	growFromDepth = currentBody(span, depth, tailCenter(span)).depth;
+	if (placement.mode === "free") {
+		const body = freeBody();
+		growFromFree = { span: body.span, depth: body.depth, radius: body.radius };
+	} else {
+		const { span, depth } = frame();
+		growFromDepth = currentBody(span, depth, tailCenter(span)).depth;
+	}
 	growStarted = performance.now();
 	setPhase("grow");
 	const step = () => {
@@ -241,13 +250,62 @@ function currentBody(span, depth, tail) {
 	return { center: span / 2, span, depth, radius: RADIUS };
 }
 
+/** The free-mode body: a centred rounded rect that pulses, then widens into the whole window. */
+function freeBody() {
+	const width = window.innerWidth;
+	const height = window.innerHeight;
+	if (phase === "breath") {
+		const pulse = 0.5 - 0.5 * Math.cos(((performance.now() - breathStarted) / BREATH_MS) * 2 * Math.PI);
+		return { span: MINI_SPAN, depth: MINI_DEPTH - 16 + 16 * pulse, radius: MINI_RADIUS };
+	}
+	if (phase === "grow") {
+		const t = ease(Math.min((performance.now() - growStarted) / GROW_MS, 1));
+		const from = growFromFree ?? { span: MINI_SPAN, depth: MINI_DEPTH, radius: MINI_RADIUS };
+		const lerp = (a, b) => a + (b - a) * t;
+		return { span: lerp(from.span, width), depth: lerp(from.depth, height), radius: lerp(from.radius, RADIUS) };
+	}
+	return { span: width, depth: height, radius: RADIUS };
+}
+
+/** A rounded rectangle in window coordinates; free mode has no tail or edge strip. */
+function roundRect(width, height, body, inset) {
+	const radius = Math.max(Math.min(body.radius, body.span / 2, body.depth / 2) - inset, 3);
+	const x = (width - body.span) / 2 + inset;
+	const y = (height - body.depth) / 2 + inset;
+	const w = body.span - inset * 2;
+	const h = body.depth - inset * 2;
+	const points = [];
+	const push = (px, py) => points.push(`${Math.round(px * 10) / 10} ${Math.round(py * 10) / 10}`);
+	const arc = (cx, cy, from, to) => {
+		for (let i = 0; i <= 6; i += 1) {
+			const angle = ((from + ((to - from) * i) / 6) * Math.PI) / 180;
+			push(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle));
+		}
+	};
+	arc(x + w - radius, y + radius, -90, 0);
+	arc(x + w - radius, y + h - radius, 0, 90);
+	arc(x + radius, y + h - radius, 90, 180);
+	arc(x + radius, y + radius, 180, 270);
+	return `${points.map((point, index) => `${index === 0 ? "M" : "L"}${point}`).join(" ")} Z`;
+}
+
 function drawShape() {
+	const width = window.innerWidth;
+	const height = window.innerHeight;
+	if (placement.mode === "free") {
+		if (width < 2 || height < 2) return;
+		const body = freeBody();
+		silhouetteEl.setAttribute("d", roundRect(width, height, body, 0));
+		edgeEl.setAttribute("d", roundRect(width, height, body, 0.9));
+		miniAt = { x: width / 2, y: height / 2 };
+		miniEl.style.setProperty("--mini-x", `${miniAt.x}px`);
+		miniEl.style.setProperty("--mini-y", `${miniAt.y}px`);
+		return;
+	}
 	const { vertical, span, depth } = frame();
 	if (span < 2 || depth < 2) return;
 	const tail = tailCenter(span);
 	const body = currentBody(span, depth, tail);
-	const width = window.innerWidth;
-	const height = window.innerHeight;
 	silhouetteEl.setAttribute("d", silhouette(placement.edge, width, height, tail, body, 0));
 	edgeEl.setAttribute("d", silhouette(placement.edge, width, height, tail, body, 0.9));
 	// The dot rides on the tail; the breathing light sits in the middle of the body. The body is
@@ -257,6 +315,7 @@ function drawShape() {
 	const across = TAIL + body.depth / 2;
 	const x = vertical ? body.center : placement.edge === "left" ? across : width - across;
 	const y = vertical ? (placement.edge === "top" ? across : height - across) : body.center;
+	miniAt = { x, y };
 	miniEl.style.setProperty("--mini-x", `${x}px`);
 	miniEl.style.setProperty("--mini-y", `${y}px`);
 }
@@ -1102,10 +1161,12 @@ function renderCard(item) {
 async function refresh() {
 	const state = await invoke("bubble_state");
 	settings = state;
-	placement = { edge: state.edge ?? "bottom", at: state.tail ?? 0.5 };
+	const free = state.mode === "free" || !state.edge;
+	placement = free ? { mode: "free" } : { mode: "edge", edge: state.edge, at: state.tail ?? 0.5 };
 	document.body.classList.toggle("opaque", !state.composited);
+	document.body.classList.toggle("free", free);
 	for (const name of ["top", "right", "bottom", "left"]) {
-		document.body.classList.toggle(`edge-${name}`, name === placement.edge);
+		document.body.classList.toggle(`edge-${name}`, !free && name === placement.edge);
 	}
 	const wanted = new Set(state.items.map((item) => (item.ref ? flowKey(item) : item.id)));
 	// A fresh show (the shell cleared its list) replaces whatever the page still had.
@@ -1179,9 +1240,133 @@ document.addEventListener("pointerdown", (event) => {
 	}
 });
 
+/* ---- Drag: press on the card background (or the mini dot), move past a few px, then let the
+   shell follow the global pointer. A drag suppresses the click and the double-click skip. ---- */
+const DRAG_SLOP = 4;
+const MINI_HIT = 24;
+let gesture = null;
+let dragging = false;
+let moveInFlight = false;
+let moveDirty = false;
+let suppressClickUntil = 0;
+
+function requestMove() {
+	if (moveInFlight) {
+		moveDirty = true;
+		return;
+	}
+	moveInFlight = true;
+	void invoke("bubble_drag_move")
+		.catch(() => {})
+		.finally(() => {
+			moveInFlight = false;
+			if (moveDirty) {
+				moveDirty = false;
+				requestMove();
+			}
+		});
+}
+
+function finishGesture(dragged) {
+	const current = gesture;
+	gesture = null;
+	dragging = false;
+	document.body.classList.remove("dragging");
+	if (current?.target?.hasPointerCapture?.(current.pointerId)) {
+		try {
+			current.target.releasePointerCapture(current.pointerId);
+		} catch {
+			// Already released.
+		}
+	}
+	if (dragged) {
+		suppressClickUntil = performance.now() + 350;
+		void invoke("bubble_drag_end").catch(() => {});
+	}
+}
+
+document.addEventListener("pointerdown", (event) => {
+	if (event.button !== 0 || !event.isPrimary) return;
+	if (performance.now() < suppressClickUntil) return;
+	let anchor;
+	if (
+		(phase === "breath" || phase === "grow") &&
+		Math.hypot(event.clientX - miniAt.x, event.clientY - miniAt.y) <= MINI_HIT
+	) {
+		anchor = "mini";
+	} else if (phase === "shown" && event.target instanceof Element) {
+		if (!event.target.closest("#cards")) return;
+		if (
+			event.target.closest(
+				"button, a, input, textarea, select, [contenteditable], [role='button'], #more, #more-menu, .snooze-pop, pre, code",
+			)
+		) {
+			return;
+		}
+		const cardsRect = cardsEl.getBoundingClientRect();
+		if (event.clientX - cardsRect.left >= cardsEl.clientWidth) return;
+		anchor = "body";
+	} else {
+		return;
+	}
+	gesture = {
+		pointerId: event.pointerId,
+		startX: event.clientX,
+		startY: event.clientY,
+		anchor,
+		target: event.target,
+	};
+});
+
+document.addEventListener("pointermove", (event) => {
+	if (!gesture || event.pointerId !== gesture.pointerId) return;
+	if (!dragging) {
+		if (Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < DRAG_SLOP) return;
+		dragging = true;
+		document.body.classList.add("dragging");
+		gesture.target.setPointerCapture?.(gesture.pointerId);
+		void invoke("bubble_drag_start", { x: gesture.startX, y: gesture.startY, anchor: gesture.anchor })
+			.then(() => requestMove())
+			.catch(() => finishGesture(false));
+		return;
+	}
+	if (event.buttons === 0) {
+		finishGesture(true);
+		return;
+	}
+	requestMove();
+});
+
+document.addEventListener("pointerup", (event) => {
+	if (!gesture || event.pointerId !== gesture.pointerId) return;
+	finishGesture(dragging);
+});
+document.addEventListener("pointercancel", (event) => {
+	if (!gesture || event.pointerId !== gesture.pointerId) return;
+	finishGesture(dragging);
+});
+document.addEventListener("lostpointercapture", (event) => {
+	if (!gesture || event.pointerId !== gesture.pointerId) return;
+	finishGesture(dragging);
+});
+
+document.addEventListener(
+	"click",
+	(event) => {
+		if (performance.now() < suppressClickUntil) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	},
+	true,
+);
+
+document.addEventListener("dragstart", (event) => event.preventDefault());
+
 // Double-click the mini bubble: skip this batch. Clear the notification mark so the next poll
 // offers it again, then hide; the pending grow aborts on the generation bump.
 document.addEventListener("dblclick", (event) => {
+	if (performance.now() < suppressClickUntil) return;
 	if (phase !== "breath" && phase !== "grow") return;
 	event.preventDefault();
 	const ids = [...new Set([...cards.values()].flatMap((card) => card.ids))];

@@ -775,3 +775,36 @@ body.edge-top .pop {
 [hidden] {
 	display: none !important;
 }
+
+/* Free mode: the window is the body, so the action dot lives inside the sheet instead of in the
+   tail strip. Bottom-centre keeps it away from the cards' top-aligned titles and right-aligned
+   actions. */
+body.free #more {
+	left: 50%;
+	bottom: 3px;
+	transform: translateX(-50%);
+}
+body.free #more-menu {
+	left: 50%;
+	bottom: 33px;
+	transform: translateX(-50%);
+	max-height: calc(100% - 56px);
+}
+
+/* The breathing sheet is laid out for its height but invisible; the cards and the dot must not
+   swallow the mini bubble's drag. */
+body.breath #cards,
+body.grow #cards,
+body.breath #more,
+body.grow #more {
+	pointer-events: none;
+}
+
+img {
+	-webkit-user-drag: none;
+}
+
+body.dragging,
+body.dragging * {
+	cursor: grabbing !important;
+}
