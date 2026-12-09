@@ -6,6 +6,7 @@
  */
 
 import type { Usage } from "@ton/pi-ai";
+import { DEEPSEEK_MODELS } from "@ton/pi-ai/providers/deepseek.models";
 import type { CodingAgentId } from "./agents.ts";
 
 export interface ParsedAgentUsage {
@@ -23,6 +24,32 @@ function isObject(value: unknown): value is JsonObject {
 
 function number(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Catalog price for a model id, in USD. Claude Code does not recognise the DeepSeek models it is
+ * pointed at (it logs `unrecognized_model` and falls back to a default price), so its
+ * `total_cost_usd` is not trustworthy for them; the catalog rates are.
+ */
+function catalogCost(modelId: string, costUsage: Usage): number | undefined {
+	const normalized = modelId
+		.trim()
+		.toLowerCase()
+		.replace(/\[.*\]$/, "");
+	const alias = normalized === "deepseek-v4-flash" ? "deepseek-flash" : normalized;
+	const catalog = DEEPSEEK_MODELS as unknown as Record<
+		string,
+		{ cost?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+	>;
+	const rates = catalog[alias]?.cost;
+	if (!rates) return undefined;
+	return (
+		(costUsage.input * rates.input +
+			costUsage.output * rates.output +
+			costUsage.cacheRead * rates.cacheRead +
+			costUsage.cacheWrite * rates.cacheWrite) /
+		1_000_000
+	);
 }
 
 function usage(input: number, output: number, cacheRead: number, cacheWrite: number, reasoning = 0, cost = 0): Usage {
@@ -70,18 +97,20 @@ function parseClaude(objects: JsonObject[]): ParsedAgentUsage[] {
 	// the top-level `usage` and only the model name is taken from here.
 	const modelUsage = isObject(result.modelUsage) ? Object.keys(result.modelUsage) : [];
 	const model = modelUsage[0] ?? (typeof result.model === "string" ? result.model : "claude-code");
+	const parsed = usage(
+		number(raw.input_tokens),
+		number(raw.output_tokens),
+		number(raw.cache_read_input_tokens),
+		number(raw.cache_creation_input_tokens),
+	);
+	const computed = catalogCost(model, parsed);
+	if (computed !== undefined) parsed.cost.total = computed;
+	else parsed.cost.total = number(result.total_cost_usd);
 	return [
 		{
 			provider: "claude",
 			model,
-			usage: usage(
-				number(raw.input_tokens),
-				number(raw.output_tokens),
-				number(raw.cache_read_input_tokens),
-				number(raw.cache_creation_input_tokens),
-				0,
-				number(result.total_cost_usd),
-			),
+			usage: parsed,
 			...(typeof result.session_id === "string" ? { id: `claude:${result.session_id}` } : {}),
 		},
 	];
