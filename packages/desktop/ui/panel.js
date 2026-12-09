@@ -3894,15 +3894,15 @@ async function renderSettings() {
 				)
 			: null,
 	);
-	const costLimitInput = el("input.usage-limit-input", {
+	const costLimitInput = el("input.cost-limit-input", {
 		type: "number",
 		min: "0",
 		step: "0.01",
 		inputmode: "decimal",
 		value: String(Number(settings.dailyCostLimit) || 0),
-		"aria-label": "每日成本上限（美元）",
+		title: "0 = 不限",
+		"aria-label": "每日成本上限（美元，0 = 不限）",
 	});
-	const costLimitStatus = el("span.field-hint", { text: "改动自动保存" });
 	let costSaveTimer;
 	let costSaving = false;
 	const persistCostLimit = async () => {
@@ -3913,18 +3913,18 @@ async function renderSettings() {
 		const raw = costLimitInput.value.trim();
 		const cost = raw === "" ? 0 : Number(raw);
 		if (!Number.isFinite(cost) || cost < 0) {
-			costLimitStatus.textContent = "成本上限必须是非负数";
+			toast("成本上限必须是非负数");
 			return;
 		}
 		costSaving = true;
 		try {
 			await ton("settings", "set", `dailyCostLimit=${cost}`);
-			costLimitStatus.textContent = "已保存";
-			setTimeout(() => {
-				if (costLimitStatus.textContent === "已保存") costLimitStatus.textContent = "改动自动保存";
-			}, 2000);
+			costLimitInput.classList.remove("failed");
+			costLimitInput.classList.add("saved");
+			setTimeout(() => costLimitInput.classList.remove("saved"), 1200);
 		} catch (error) {
-			costLimitStatus.textContent = `保存失败：${errorText(error)}`;
+			costLimitInput.classList.add("failed");
+			toast(`保存失败：${errorText(error)}`);
 		} finally {
 			costSaving = false;
 		}
@@ -3938,25 +3938,16 @@ async function renderSettings() {
 		clearTimeout(costSaveTimer);
 		void persistCostLimit();
 	});
-	const usageLimitCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("chart", "每日上限"),
-		el("div.card-hint", {
-			text: "按当天所有模型与外部 Agent 的实际花费拦截；0 = 不限。达到上限后，ton 会在发起下一次模型调用前拒绝。",
-		}),
+	const usageLimitHead = cardHead("chart", "每日上限");
+	usageLimitHead.append(
 		el(
-			"label.usage-limit-setting",
-			{},
-			el(
-				"span.usage-limit-setting-main",
-				{},
-				el("span.usage-limit-setting-name", { text: "每日成本上限（美元）" }),
-				costLimitStatus,
-			),
+			"label.cost-limit-inline",
+			{ title: "0 = 不限" },
+			el("span.cost-limit-unit", { text: "$" }),
 			costLimitInput,
 		),
 	);
+	const usageLimitCard = el("section.card.card-wide", {}, usageLimitHead);
 	const settingsErrors =
 		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
 	return [

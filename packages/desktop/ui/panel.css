@@ -3145,3 +3145,42 @@ button.primary.icon-button.failed {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Daily cost cap: a compact $ amount beside the card title, saved on change. */
+.cost-limit-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	margin-left: 2px;
+}
+.cost-limit-unit {
+	color: var(--muted);
+	font-size: 12px;
+}
+.cost-limit-input {
+	width: 72px;
+	height: 26px;
+	padding: 0 7px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	background: rgba(0, 0, 0, 0.22);
+	color: var(--text);
+	font: inherit;
+	font-size: 12.5px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	transition:
+		border-color 150ms ease,
+		box-shadow 150ms ease;
+}
+.cost-limit-input:focus {
+	outline: none;
+	border-color: rgba(96, 165, 250, 0.45);
+	box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12);
+}
+.cost-limit-input.saved {
+	border-color: #3fb950;
+}
+.cost-limit-input.failed {
+	border-color: #ef4444;
+}
