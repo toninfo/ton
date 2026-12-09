@@ -399,7 +399,11 @@ function clockTime(value) {
 	const now = new Date();
 	const sameDay =
 		date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-	return sameDay ? clock : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+	const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+	// Date-only sources (judge-written WeChat tasks used to carry only the day) land on midnight;
+	// showing 00:00:00 invents a time that does not exist.
+	if (date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0) return day;
+	return sameDay ? clock : `${day} ${clock}`;
 }
 
 function closeCard(card, label) {

@@ -281,7 +281,13 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			session: line.session,
 			writer: "judge",
 			idempotencyKey: `wechat-judge:${messageKey}`,
-			meta: { msg_id: line.id, msg_key: messageKey, wechat_day: line.day, wechat_peer: line.peer },
+			meta: {
+				msg_id: line.id,
+				msg_key: messageKey,
+				wechat_day: line.day,
+				wechat_ts: line.ts,
+				wechat_peer: line.peer,
+			},
 		});
 		memories += 1;
 	}
