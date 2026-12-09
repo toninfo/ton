@@ -120,6 +120,8 @@ export const STATIC_EN = {
   "每日成本上限（美元）": "Daily cost limit (USD)",
   "设了就按金额拦截（含外部 Agent）；0 = 不限，改按下面的分模型 tokens 上限": "When set, calls are blocked by cost (external agents included); 0 = unlimited and the per-model token limits below apply",
   "每日上限": "Daily Limits",
+  "改动自动保存": "Changes save automatically",
+  "按当天所有模型与外部 Agent 的实际花费拦截；0 = 不限。达到上限后，ton 会在发起下一次模型调用前拒绝。": "Blocks calls by today's actual spend across all models and external agents; 0 = unlimited. Once reached, ton refuses the next model request before sending it.",
   "保存每日上限": "Save daily limits",
   "每日上限已保存": "Daily limits saved",
   "成本上限必须是非负数": "The cost limit must be a non-negative number",
