@@ -25,6 +25,10 @@ import type { ActionKind, AssistantSettings, ItemRow } from "./types.ts";
 import { clip, isRecord, str } from "./util.ts";
 import { parsePayload } from "./view.ts";
 
+/** GitLab base and working root for auto-fix prompts; override with TON_GITLAB_URL / TON_AGENT_CWD. */
+const GITLAB_BASE = process.env.TON_GITLAB_URL ?? "https://gitlab.example.com";
+const AGENT_CWD = process.env.TON_AGENT_CWD ?? process.env.HOME ?? process.env.USERPROFILE ?? ".";
+
 export type DraftFailureKind = "empty_response" | "timeout" | "model_error" | "unavailable";
 
 function errorMessage(error: unknown): string {
@@ -146,7 +150,7 @@ function zentaoPrompt(
 		lines.push(
 			"",
 			"按下面的流程一次做完，不要停在给方案，也不要等我确认：",
-			`1. 在 GitLab（https://gitlab.example.com）找到对应仓库。/path/to/gitlab/ 下已有克隆就直接复用（先 git pull），没有就 clone 到 /path/to/gitlab/<repo>。`,
+			`1. 在 GitLab（${GITLAB_BASE}）找到对应仓库。${AGENT_CWD} 下已有克隆就直接复用（先 git pull），没有就 clone 到 ${AGENT_CWD}/<repo>。`,
 			`2. 从最新主干切修复分支 bug/${id}-<简短英文>，只改与这个 bug 相关的代码。`,
 			"3. 改完跑该仓库最基本的构建或测试；跑不起来就在汇报里说明原因。",
 			`4. 提交代码：第一行写 fix: <bug 标题摘要>（禅道 #${id}），正文写根因和改了哪些文件。`,
@@ -159,7 +163,7 @@ function zentaoPrompt(
 		lines.push(
 			"",
 			"先判断这件事你能不能替用户做掉或准备好；判断不了也按你的判断先做能做的，不要停下来问用户：",
-			"- 能直接做的（改代码、写脚本、整理文档、查资料、跑数据）：直接做完。涉及代码就在 GitLab（https://gitlab.example.com）定位仓库，/path/to/gitlab/ 有克隆就复用（先 git pull），没有就 clone；需要入库就切分支、提交并推送。",
+			`- 能直接做的（改代码、写脚本、整理文档、查资料、跑数据）：直接做完。涉及代码就在 GitLab（${GITLAB_BASE}）定位仓库，${AGENT_CWD} 有克隆就复用（先 git pull），没有就 clone；需要入库就切分支、提交并推送。`,
 			"- 只能准备的（需要用户本人出面、需要外部沟通或信息不足）：把能准备的部分都准备好（方案、草稿、清单、数据），最后说明还差什么、需要用户做什么。",
 			"- 判断下来不该做或做不了：说明原因和依据，不要猜。",
 			`- 禅道回写：任务确实开始动手时用 zentao MCP 的 put_tasks_taskID_start 把进展写进 comment；确实做完了才 put_tasks_taskID_finish。只是准备方案或拿不准时不要改状态。环境里没有对应 MCP 工具就把要写的备注全文打印出来。`,
@@ -445,7 +449,7 @@ export async function runAction(
 					: [
 							"bash",
 							"-lc",
-							`trap '' HUP INT TERM; cd /path/to/gitlab || exit 1; ${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}exit $ec`,
+							`trap '' HUP INT TERM; cd ${shellQuote(AGENT_CWD)} || exit 1; ${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}exit $ec`,
 							coder,
 							...coderArgs,
 						];
