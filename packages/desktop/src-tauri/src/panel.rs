@@ -82,12 +82,17 @@ pub fn open(app: &AppHandle, tab: Option<&str>) {
         None => "panel.html".to_string(),
     };
     let geometry = restore(app);
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
+    // Match the tray: the Ton red T, not the generic bundle icon.
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../../ui/logo-64.png")).ok();
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
         .title("Silen's Assistant")
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
         .min_inner_size(680.0, 480.0)
-        .center()
-        .build();
+        .center();
+    let built = match icon {
+        Some(icon) => builder.icon(icon).and_then(|builder| builder.build()),
+        None => builder.build(),
+    };
     let window = match built {
         Ok(window) => window,
         Err(error) => {
