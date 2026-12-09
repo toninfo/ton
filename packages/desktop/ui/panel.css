@@ -3146,17 +3146,7 @@ button.primary.icon-button.failed {
   }
 }
 
-/* Daily cost cap: one labelled row, a compact $ amount, saved on change. */
-.cost-limit-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-}
-.cost-limit-label {
-	color: var(--text);
-	font-size: 12.5px;
-}
+/* Daily cost cap: label, compact $ amount and hint inline, like the desktop card. */
 .cost-limit-inline {
 	display: inline-flex;
 	align-items: center;
