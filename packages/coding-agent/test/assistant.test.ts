@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { runAction, terminalArgs } from "../src/extensions/assistant/actions.ts";
 import type { CodingAgentInfo } from "../src/extensions/assistant/agents.ts";
@@ -41,6 +41,15 @@ import { EXIT_DEGRADED, EXIT_OK, EXIT_SKIPPED, runTick, setPause } from "../src/
 import { type Completer, validateDecision } from "../src/extensions/assistant/triage.ts";
 import type { Candidate, ItemRow, SourceSnapshot, TickOutput } from "../src/extensions/assistant/types.ts";
 import { inQuietHours, parseDuration } from "../src/extensions/time.ts";
+
+// actions.ts resolves the agent working root once at import time, so pin it before that import
+// runs: a developer machine may export TON_AGENT_CWD while CI only has HOME, and the launched
+// wrapper embeds the value.
+const AGENT_CWD = vi.hoisted(() => {
+	const dir = "/tmp/ton-agent-cwd";
+	process.env.TON_AGENT_CWD = dir;
+	return dir;
+});
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const fixture = (name: string): string => join(HERE, "fixtures", "assistant", name);
@@ -1013,7 +1022,7 @@ describe("assistant service", () => {
 		const [launched] = launches;
 		expect(launched.command).toBe("xfce4-terminal");
 		expect(launched.args.slice(0, 3)).toEqual(["-x", "bash", "-lc"]);
-		expect(launched.args[3]).toMatch(/^trap '' HUP INT TERM; cd \/home\/work\/gitlab \|\| exit 1; /);
+		expect(launched.args[3].startsWith(`trap '' HUP INT TERM; cd '${AGENT_CWD}' || exit 1; `)).toBe(true);
 		expect(launched.args[4]).toBe("claude");
 		expect(launched.args.slice(5, 8)).toEqual(["-p", "--permission-mode", "auto"]);
 		const allowed = String(launched.args.find((arg) => arg.startsWith("--allowedTools=")));
