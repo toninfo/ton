@@ -5,6 +5,7 @@
 
 import { cutoffDay, dayString } from "../../kb/date.ts";
 import { loadJudgeConfig } from "../../kb/wechat/judge-config.ts";
+import { loadWechatNames, sessionPeer } from "../../kb/wechat/names.ts";
 import { createMemoryService, dueMs } from "../../memory/service.ts";
 import type { MemoryItem } from "../../memory/types.ts";
 import type { Candidate, ResolveWriter, ScopeEntry, SourceSnapshot, Urgency } from "../types.ts";
@@ -22,7 +23,31 @@ function urgencyOf(item: MemoryItem, now: number): Urgency {
 	return "P2";
 }
 
-function toCandidate(item: MemoryItem, now: number): Candidate {
+/** The message text with the group name and sender display name when the cache has them. */
+function displayBody(item: MemoryItem, names: Map<string, string>): string {
+	const stored = typeof item.meta.wechat_text === "string" ? item.meta.wechat_text.trim() : "";
+	const metaPeer = typeof item.meta.wechat_peer === "string" ? item.meta.wechat_peer.trim() : "";
+	const storedSession = typeof item.meta.wechat_session_name === "string" ? item.meta.wechat_session_name.trim() : "";
+	const storedWho = typeof item.meta.wechat_who_name === "string" ? item.meta.wechat_who_name.trim() : "";
+	const sessionName = storedSession || names.get(metaPeer) || names.get(sessionPeer(item.session)) || item.session;
+	const body = item.body.trim() || item.title;
+	if (stored) {
+		return `${sessionName}${storedWho ? ` ${storedWho}` : ""}: ${stored}`;
+	}
+	// Older judge items store `${rawSession} ${rawWho}: ${text}`; resolve those raw parts.
+	let rest = body;
+	const rawSession = item.session.trim();
+	if (rawSession && rest.startsWith(`${rawSession} `)) rest = rest.slice(rawSession.length + 1);
+	const sep = rest.indexOf(": ");
+	if (sep > 0 && sep <= 80) {
+		const rawWho = rest.slice(0, sep).trim();
+		const who = storedWho || names.get(rawWho) || rawWho;
+		return `${sessionName} ${who}: ${rest.slice(sep + 2)}`;
+	}
+	return body;
+}
+
+function toCandidate(item: MemoryItem, now: number, names: Map<string, string>): Candidate {
 	const remind: Record<string, number> = {};
 	if (item.remindBeforeHours !== undefined) remind.before_hours = item.remindBeforeHours;
 	if (item.remindEveryHours !== undefined) remind.every_hours = item.remindEveryHours;
@@ -46,10 +71,7 @@ function toCandidate(item: MemoryItem, now: number): Candidate {
 		stream: "tasks",
 		itemKey: `task:${item.id}`,
 		title: clip(item.title, 120),
-		context: clip(
-			messageDay ? `[消息 ${messageDay}] ${item.body.trim() || item.title}` : item.body.trim() || item.title,
-			300,
-		),
+		context: clip(messageDay ? `[消息 ${messageDay}] ${displayBody(item, names)}` : displayBody(item, names), 300),
 		urgencyHint: urgencyOf(item, now),
 		observedAt,
 		suggested: "none",
@@ -59,7 +81,7 @@ function toCandidate(item: MemoryItem, now: number): Candidate {
 			remind: Object.keys(remind).length ? remind : undefined,
 			refs: { memory_id: item.id, direction: item.direction, peer: item.peer, session: item.session },
 			needs_action: item.needsAction,
-			why: clip(item.body.trim() || item.title, 300),
+			why: clip(displayBody(item, names), 300),
 			path: item.path,
 			tags: item.tags,
 			allow_publish: item.tags.includes("auto-approved"),
@@ -86,13 +108,14 @@ export async function probeMemory(agentDir: string, now: Date): Promise<SourceSn
 			return true;
 		});
 		const scope: ScopeEntry[] = [{ stream: "tasks", complete: tasks.length < MAX_TASKS, fresh: true }];
+		const names = loadWechatNames(agentDir);
 		return {
 			server: MEMORY_SERVER,
 			kind: "memory",
 			ok: true,
 			ms: Date.now() - started,
 			scope,
-			candidates: items.map((item) => toCandidate(item, now.getTime())),
+			candidates: items.map((item) => toCandidate(item, now.getTime(), names)),
 			resolve: resolveMemoryWriter(agentDir),
 		};
 	} catch (error) {

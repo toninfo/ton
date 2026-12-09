@@ -11,6 +11,7 @@ import { createMemoryService } from "../../memory/service.ts";
 import { cutoffDay } from "../date.ts";
 import { getKbDir } from "../paths.ts";
 import { loadJudgeConfig, type WechatJudgeConfig } from "./judge-config.ts";
+import { loadWechatNames, sessionPeer } from "./names.ts";
 import { loadWechatSelfIds } from "./self-ids.ts";
 
 export { loadJudgeConfig, type WechatJudgeConfig } from "./judge-config.ts";
@@ -104,17 +105,23 @@ function extractJsonArray(text: string): unknown[] {
 	}
 }
 
+interface LineLabel {
+	session: string;
+	who: string;
+}
+
 async function judgeBatch(
 	lines: JudgedLine[],
 	config: WechatJudgeConfig,
 	fetchImpl: typeof fetch,
+	labels: Map<number, LineLabel>,
 ): Promise<Map<number, JudgeResult>> {
 	const results = new Map<number, JudgeResult>();
 	const payload = lines.map((line) => ({
 		id: line.id,
 		time: line.ts,
-		session: line.session,
-		from: line.who,
+		session: labels.get(line.id)?.session ?? line.session,
+		from: labels.get(line.id)?.who ?? line.who,
 		text: line.text,
 	}));
 	const headers: Record<string, string> = { "content-type": "application/json" };
@@ -244,13 +251,22 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	}
 	const candidates = lines.filter((line) => shouldJudge(line, config.maxChars, selfIds));
 	const skipped = lines.length - candidates.length;
+	const names = loadWechatNames(agentDir);
+	const labels = new Map<number, LineLabel>();
+	for (const line of candidates) {
+		const peerKey = line.peer.trim() || sessionPeer(line.session);
+		labels.set(line.id, {
+			session: names.get(peerKey) ?? names.get(sessionPeer(line.session)) ?? line.session,
+			who: names.get(line.who.trim()) ?? line.who,
+		});
+	}
 	if (candidates.length === 0) {
 		writeCursor(agentDir, lines[lines.length - 1]!.id);
 		return { processed: lines.length, memories: 0, skipped, failed: 0, note: "全部被规则跳过" };
 	}
 	let judged: Map<number, JudgeResult>;
 	try {
-		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch);
+		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels);
 	} catch (error) {
 		return {
 			processed: 0,
@@ -271,9 +287,12 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		const messageKey = createHash("sha1")
 			.update([line.session, line.day, line.ts, line.who, line.text].join("\u0000"))
 			.digest("hex");
+		const label = labels.get(line.id);
+		const sessionLabel = label?.session || line.session;
+		const whoLabel = label?.who || line.who;
 		await memory.write({
 			title: result.title?.trim() || line.text.slice(0, 60),
-			body: `${line.session} ${line.who}: ${line.text}`,
+			body: `${sessionLabel} ${whoLabel}: ${line.text}`,
 			kind: "todo",
 			due: result.due?.trim() || undefined,
 			needsAction: true,
@@ -287,6 +306,9 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 				wechat_day: line.day,
 				wechat_ts: line.ts,
 				wechat_peer: line.peer,
+				wechat_session_name: sessionLabel,
+				wechat_who_name: whoLabel,
+				wechat_text: line.text,
 			},
 		});
 		memories += 1;
