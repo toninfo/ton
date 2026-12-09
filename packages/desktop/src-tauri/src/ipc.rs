@@ -309,6 +309,44 @@ fn json_has_ton_servers(value: &Value) -> bool {
     false
 }
 
+/// Codex keeps MCP servers in TOML, where `command` and `args` are separate keys. Check each
+/// `[mcp_servers.*]` block for a `ton` (or `cli.js`) command with `mcp serve` arguments; the
+/// server name is arbitrary (`ton-knowledge`, for example).
+fn toml_has_ton_server(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let is_ton = |command: &str, args: &str| {
+        let command = command.to_lowercase();
+        let args = args.to_lowercase();
+        args.contains("mcp") && args.contains("serve") && (command.contains("ton") || command.contains("cli.js"))
+    };
+    let mut in_server = false;
+    let mut command = String::new();
+    let mut args = String::new();
+    for line in lower.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            if in_server && is_ton(&command, &args) {
+                return true;
+            }
+            in_server = line.starts_with("[mcp_servers.");
+            command.clear();
+            args.clear();
+            continue;
+        }
+        if !in_server {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("command") {
+            if let Some((_, value)) = rest.split_once('=') {
+                command = value.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+            }
+        } else if line.starts_with("args") {
+            args = line.to_string();
+        }
+    }
+    in_server && is_ton(&command, &args)
+}
+
 fn mcp_client_status(file: &McpClientFile) -> Value {
     if !file.path.is_file() {
         return json!({
@@ -321,14 +359,7 @@ fn mcp_client_status(file: &McpClientFile) -> Value {
     }
     let text = std::fs::read_to_string(&file.path).unwrap_or_default();
     if file.kind == "toml" {
-        let lower = text.to_lowercase();
-        let configured = lower.contains("[mcp_servers.ton]")
-            || lower.contains("[mcp_servers.\"ton\"]")
-            || (lower.contains("mcp_servers")
-                && lower.contains("cli.js")
-                && lower.contains("mcp")
-                && lower.contains("serve"))
-            || (lower.contains("mcp_servers") && lower.contains("ton mcp serve"));
+        let configured = toml_has_ton_server(&text);
         return json!({
             "id": file.id,
             "name": file.name,
@@ -638,5 +669,45 @@ mod mcp_tests {
             }
         });
         assert!(!json_has_ton_servers(&config));
+    }
+
+    #[test]
+    fn detects_ton_mcp_in_a_codex_toml_section() {
+        let text = r#"
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+
+[mcp_servers.ton-knowledge]
+command = "/home/user/.local/bin/ton"
+args = ["mcp", "serve"]
+
+[projects."/home/user/Documents"]
+trust_level = "trusted"
+"#;
+        assert!(toml_has_ton_server(text));
+    }
+
+    #[test]
+    fn ignores_codex_toml_without_a_ton_server() {
+        let text = r#"
+[mcp_servers.zentao]
+url = "http://zentao.example/mcp"
+
+[mcp_servers.other]
+command = "npx"
+args = ["-y", "other-mcp", "serve"]
+"#;
+        assert!(!toml_has_ton_server(text));
+    }
+
+    #[test]
+    fn detects_a_windows_ton_exe_command() {
+        let text = r#"
+[mcp_servers.ton]
+command = "D:\\Working\\ton-runtime\\ton.cmd"
+args = ["mcp", "serve"]
+"#;
+        assert!(toml_has_ton_server(text));
     }
 }
