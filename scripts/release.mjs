@@ -17,7 +17,7 @@
  * 7. Commit and tag the release
  * 8. Add new [Unreleased] section to changelogs
  * 9. Commit next-cycle changelog updates
- * 10. Push main and the tag to trigger CI publication and verified pi.dev announcement
+ * 10. Push main and the tag to trigger the CI release build
  */
 
 import { execSync, spawnSync } from "node:child_process";
@@ -79,7 +79,7 @@ function assertPackagesAreRegisteredWithNpm() {
 	}
 
 	if (unregisteredPackages.length > 0) {
-		// ton 私有 fork：@ton/* 不上公共 npm，只发 GitHub Release 二进制；仍要求其它公开包已注册
+		// ton fork：@ton/* 不上公共 npm，只发 GitHub Release 二进制；仍要求其它公开包已注册
 		const tonPrivate = unregisteredPackages.filter((name) => name.startsWith("@ton/"));
 		const required = unregisteredPackages.filter((name) => !name.startsWith("@ton/"));
 		if (tonPrivate.length > 0) {
@@ -299,4 +299,4 @@ run("git push origin main");
 run(`git push origin v${version}`);
 console.log();
 
-console.log(`=== Prepared release v${version}; CI publication and pi.dev announcement start after the tag push ===`);
+console.log(`=== Prepared release v${version}; the CI release build starts after the tag push ===`);

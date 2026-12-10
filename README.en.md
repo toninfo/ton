@@ -71,6 +71,6 @@ Config and indexes live in `~/.ton/agent/`; project extensions in `.ton/`.
 
 Product site: [ton.ren](https://ton.ren/)
 
-More: [knowledge base](packages/coding-agent/docs/kb.md) · [product line](docs/PRODUCT_LINE.md) · [roadmap](docs/ROADMAP.md)
+More: [knowledge base](packages/coding-agent/docs/kb.md) · [product line](docs/PRODUCT_LINE.md) · [roadmap](docs/ROADMAP.md) · [security](SECURITY.md)
 
 [MIT](LICENSE)
