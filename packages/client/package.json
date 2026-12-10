@@ -51,7 +51,7 @@
 		"@ton/pi-protocol": "^1.1.5"
 	},
 	"devDependencies": {
-		"shx": "0.3.4",
+		"shx": "0.4.0",
 		"vitest": "4.1.11"
 	}
 }
