@@ -26,6 +26,7 @@ import { CODING_AGENT_ORDER, detectCodingAgents, resolveCodingAgent } from "./ag
 import { executeAutoItem, spawnDetachedAuto } from "./auto.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { loadMockFixture } from "./mock.ts";
+import { createModelCompleter } from "./model.ts";
 import {
 	getIdentityPath,
 	getPrefsPath,
@@ -38,6 +39,8 @@ import { profileStatus, rollbackProfile, runProfileAnalysis, spawnDetachedProfil
 import { readIdentity, resetIdentity, writeIdentity } from "./profile/identity.ts";
 import { listHistory, loadProfile, renderProfileMarkdown } from "./profile/store.ts";
 import { runReview } from "./review.ts";
+import { getSelfPath, loadSelf, renderSelfForPrompt } from "./self.ts";
+import { runSelfReview } from "./self-review.ts";
 import { AssistantError, AssistantService } from "./service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs, writeUsageLimits } from "./settings.ts";
 import { checkSources, type SourceCheck } from "./sources/discover.ts";
@@ -97,6 +100,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant identity [show] | identity set --text <text>|--file <path> | identity reset
   ${APP_NAME} assistant profile [show] | status | analyze [--full] [--detach] [--json]
   ${APP_NAME} assistant profile history | rollback <id> | pause | resume
+  ${APP_NAME} assistant self [show] | review [--json]
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)
@@ -1468,6 +1472,47 @@ async function dispatch(
 				return 0;
 			}
 			throw new AssistantError(`unknown identity action "${action}"`);
+		}
+		case "self": {
+			const parsed = parse(rest, { json: "flag" });
+			const [action = "show"] = parsed.positionals;
+			if (action === "show") {
+				const self = loadSelf(service.agentDir);
+				const markdown = renderSelfForPrompt(service.agentDir);
+				out(
+					{ schema: 1, path: getSelfPath(service.agentDir), self, markdown },
+					() => markdown || "还没有自我模型；运行 `ton assistant self review` 生成。",
+				);
+				return 0;
+			}
+			if (action === "review") {
+				const { complete } = await createModelCompleter({
+					agentDir: service.agentDir,
+					cwd: service.cwd,
+					modelRef: service.settings.triageModel,
+				});
+				const result = await runSelfReview({
+					agentDir: service.agentDir,
+					store: service.store,
+					complete,
+					now: new Date(),
+					timeoutMs: service.settings.maxTriageMs,
+				});
+				const markdown = renderSelfForPrompt(service.agentDir);
+				out(
+					{
+						schema: 1,
+						ok: result.ok,
+						calls: result.calls,
+						error: result.error,
+						self: loadSelf(service.agentDir),
+						markdown,
+					},
+					() => (result.ok ? `自省完成（${result.calls} 次调用）\n\n${markdown}` : `自省失败：${result.error}`),
+				);
+				return result.ok ? 0 : 1;
+			}
+			throw new AssistantError(`unknown self action "${action}"`);
 		}
 		case "profile": {
 			const parsed = parse(rest, {
