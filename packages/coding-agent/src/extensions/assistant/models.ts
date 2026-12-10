@@ -26,6 +26,8 @@ export interface TextModelEntry {
 export interface ImageModelEntry {
 	label: string;
 	provider: "agnes";
+	/** OpenAI-compatible image API base URL. */
+	baseUrl: string;
 	/** Literal key, or `env:NAME`, `file:/path`. */
 	apiKey?: string;
 }
@@ -67,11 +69,13 @@ const DEFAULT_IMAGE_MODELS: Record<string, ImageModelEntry> = {
 	"agnes-image-2.1-flash": {
 		label: "Agnes 生图",
 		provider: "agnes",
+		baseUrl: "https://apihub.agnes-ai.com/v1",
 		apiKey: "file:~/.config/ton/agnes-key",
 	},
 	"agnes-image-2.0-flash": {
 		label: "Agnes 编图",
 		provider: "agnes",
+		baseUrl: "https://apihub.agnes-ai.com/v1",
 		apiKey: "file:~/.config/ton/agnes-key",
 	},
 };
@@ -123,27 +127,52 @@ function parseImageModel(value: unknown): ImageModelEntry | undefined {
 	return {
 		label,
 		provider: "agnes",
+		baseUrl: typeof value.baseUrl === "string" ? value.baseUrl.trim() : "",
 		apiKey: typeof value.apiKey === "string" && value.apiKey.trim() ? value.apiKey.trim() : undefined,
 	};
 }
 
+function fillQwenBaseUrl(agentDir: string, textModels: Record<string, TextModelEntry>): void {
+	if (!textModels.qwen || textModels.qwen.baseUrl) return;
+	try {
+		const judge = JSON.parse(readFileSync(join(agentDir, "kb", "judge.json"), "utf8")) as { baseUrl?: string };
+		if (typeof judge.baseUrl === "string" && judge.baseUrl.trim()) {
+			textModels.qwen = { ...textModels.qwen, baseUrl: judge.baseUrl.trim() };
+		}
+	} catch {
+		// Keep the entry empty when the judge config is unavailable.
+	}
+}
+
 export function loadModels(agentDir: string): AssistantModels {
 	const path = modelsPath(agentDir);
-	if (!existsSync(path)) return structuredClone(DEFAULT_MODELS);
+	if (!existsSync(path)) {
+		const models = structuredClone(DEFAULT_MODELS);
+		fillQwenBaseUrl(agentDir, models.textModels);
+		return models;
+	}
 	try {
 		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 		const textModels: Record<string, TextModelEntry> = { ...DEFAULT_TEXT_MODELS };
 		if (isRecord(raw.textModels)) {
 			for (const [id, value] of Object.entries(raw.textModels)) {
 				const entry = parseTextModel(value);
-				if (entry) textModels[id] = entry;
+				if (entry) {
+					if (!entry.baseUrl && DEFAULT_TEXT_MODELS[id]?.baseUrl) entry.baseUrl = DEFAULT_TEXT_MODELS[id].baseUrl;
+					textModels[id] = entry;
+				}
 			}
 		}
+		fillQwenBaseUrl(agentDir, textModels);
 		const imageModels: Record<string, ImageModelEntry> = { ...DEFAULT_IMAGE_MODELS };
 		if (isRecord(raw.imageModels)) {
 			for (const [id, value] of Object.entries(raw.imageModels)) {
 				const entry = parseImageModel(value);
-				if (entry) imageModels[id] = entry;
+				if (entry) {
+					if (!entry.baseUrl)
+						entry.baseUrl = DEFAULT_IMAGE_MODELS[id]?.baseUrl ?? "https://apihub.agnes-ai.com/v1";
+					imageModels[id] = entry;
+				}
 			}
 		}
 		const pick = (value: unknown, catalog: Record<string, unknown>, fallback: string): string =>

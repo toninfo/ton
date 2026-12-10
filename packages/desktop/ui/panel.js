@@ -3960,8 +3960,20 @@ async function renderSettings() {
 	}
 	if (imageCatalog.length === 0) {
 		imageCatalog.push(
-			{ id: "agnes-image-2.1-flash", label: "Agnes 生图", provider: "agnes", apiKey: "file:~/.config/ton/agnes-key" },
-			{ id: "agnes-image-2.0-flash", label: "Agnes 编图", provider: "agnes", apiKey: "file:~/.config/ton/agnes-key" },
+			{
+				id: "agnes-image-2.1-flash",
+				label: "Agnes 生图",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "file:~/.config/ton/agnes-key",
+			},
+			{
+				id: "agnes-image-2.0-flash",
+				label: "Agnes 编图",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "file:~/.config/ton/agnes-key",
+			},
 		);
 	}
 	const modelChoices = (value, entries) =>
@@ -3987,7 +3999,17 @@ async function renderSettings() {
 		const id = el("input", { type: "text", value: entry.id ?? "" });
 		const baseUrl = el("input", { type: "text", value: entry.baseUrl ?? "", placeholder: "https://…" });
 		const model = el("input", { type: "text", value: entry.model ?? "" });
-		const key = el("input", { type: "password", placeholder: entry.apiKey ? "已配置，留空不改" : "Key" });
+		const key = el("input", { type: "text", value: entry.apiKey ? "*****" : "", placeholder: "Key" });
+		let keyDirty = false;
+		key.addEventListener("focus", () => {
+			if (!keyDirty) key.value = "";
+		});
+		key.addEventListener("input", () => {
+			keyDirty = true;
+		});
+		key.addEventListener("blur", () => {
+			if (!keyDirty) key.value = entry.apiKey ? "*****" : "";
+		});
 		const runtime = el(
 			"select",
 			{},
@@ -3997,12 +4019,12 @@ async function renderSettings() {
 		const bind = () => {
 			entry.id = id.value.trim();
 			entry.label = label.value.trim();
+			entry.baseUrl = baseUrl.value.trim();
 			if (kind === "text") {
-				entry.baseUrl = baseUrl.value.trim();
 				entry.model = model.value.trim();
 				entry.runtime = runtime.value === "ton" ? "ton" : "openai";
 			}
-			if (key.value.trim()) entry.apiKey = key.value.trim();
+			if (keyDirty && key.value.trim()) entry.apiKey = key.value.trim();
 		};
 		for (const input of [label, id, baseUrl, model, key, runtime]) {
 			input.addEventListener("input", bind);
@@ -4031,7 +4053,7 @@ async function renderSettings() {
 						field("Key", null, key),
 						field("接入", null, runtime),
 					]
-				: [field("名称", null, label), field("模型 ID", null, id), field("Key", null, key)];
+				: [field("名称", null, label), field("模型 ID", null, id), field("接口", null, baseUrl), field("Key", null, key)];
 		return el("details.model-item", {}, summary, el("div.settings-grid", {}, ...fields, remove));
 	};
 	const renderModelList = () => {
@@ -4040,7 +4062,13 @@ async function renderSettings() {
 			renderModelList();
 		});
 		const addImage = iconButton("plus", "添加图片模型", () => {
-			imageCatalog.push({ id: `image-${Date.now()}`, label: "新图片模型", provider: "agnes", apiKey: "" });
+			imageCatalog.push({
+				id: `image-${Date.now()}`,
+				label: "新图片模型",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "",
+			});
 			renderModelList();
 		});
 		const saveCatalog = iconButton(

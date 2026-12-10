@@ -21,7 +21,10 @@ export interface PortraitState {
 	look: string;
 }
 
-const AGNES_ENDPOINT = "https://apihub.agnes-ai.com/v1/images/generations";
+function imageEndpoint(baseUrl: string): string {
+	const trimmed = baseUrl.replace(/\/+$/, "");
+	return /\/v1$/.test(trimmed) ? `${trimmed}/images/generations` : `${trimmed}/v1/images/generations`;
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function portraitStatePath(agentDir: string): string {
@@ -133,6 +136,8 @@ export async function refreshPortrait(
 	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number } = {},
 ): Promise<PortraitRefreshResult> {
 	const models = loadModels(agentDir);
+	const entry = models.imageModels[models.imageEdit];
+	const endpoint = imageEndpoint(entry?.baseUrl || "https://apihub.agnes-ai.com/v1");
 	const key = agnesKey(agentDir, models.imageEdit);
 	if (!key) return { ok: false, error: "Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）" };
 	const self = loadSelf(agentDir);
@@ -144,7 +149,7 @@ export async function refreshPortrait(
 	const prompt = buildPrompt(agentDir, mood);
 	let response: Response;
 	try {
-		response = await fetch(AGNES_ENDPOINT, {
+		response = await fetch(endpoint, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
 			body: JSON.stringify({
