@@ -1534,9 +1534,6 @@ async function dispatch(
 						case "portrait.maxDays":
 							models.portrait.maxDays = Math.max(0, Math.floor(Number(value) || 0));
 							break;
-						case "portrait.baseUrl":
-							models.portrait.baseUrl = value;
-							break;
 						default:
 							throw new AssistantError(`unknown models key "${key}"`);
 					}

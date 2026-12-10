@@ -4,8 +4,9 @@
  * clothes, accessories, makeup and tattoos. A changed face is accepted (no face-swap step).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { getPackageDir } from "../../config.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { readProfilePromptOrPrefs } from "./profile/prompt.ts";
@@ -29,6 +30,38 @@ export function portraitStatePath(agentDir: string): string {
 
 export function portraitImagePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "portrait.png");
+}
+
+export function portraitBasePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "portrait-base.png");
+}
+
+/** The packaged default portrait, or a user-selected base saved by the desktop. */
+export function ensurePortraitBase(agentDir: string): string {
+	const base = portraitBasePath(agentDir);
+	if (existsSync(base)) return base;
+	const pending = `${base}.b64`;
+	if (existsSync(pending)) {
+		const raw = readFileSync(pending, "utf8");
+		const data = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw;
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		writeFileSync(base, Buffer.from(data, "base64"), { mode: 0o600 });
+		rmSync(pending, { force: true });
+		return base;
+	}
+	const root = getPackageDir();
+	for (const dir of ["dist", "src"]) {
+		const asset = join(root, dir, "extensions", "assistant", "assets", "shui-portrait.png");
+		if (!existsSync(asset)) continue;
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		copyFileSync(asset, base);
+		return base;
+	}
+	throw new Error("找不到内置基础肖像");
+}
+
+function dataUrlFor(path: string): string {
+	return `data:image/png;base64,${readFileSync(path).toString("base64")}`;
 }
 
 export function loadPortraitState(agentDir: string): PortraitState | undefined {
@@ -104,9 +137,10 @@ export async function refreshPortrait(
 	if (!key) return { ok: false, error: "Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）" };
 	const self = loadSelf(agentDir);
 	const mood = (options.mood ?? self?.mood ?? "平静").trim();
-	const state = loadPortraitState(agentDir);
-	const images = [models.portrait.baseUrl];
-	if (state?.latest_url.startsWith("https://")) images.push(state.latest_url);
+	const base = ensurePortraitBase(agentDir);
+	const images = [dataUrlFor(base)];
+	const current = portraitImagePath(agentDir);
+	if (existsSync(current)) images.push(dataUrlFor(current));
 	const prompt = buildPrompt(agentDir, mood);
 	let response: Response;
 	try {

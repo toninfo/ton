@@ -83,6 +83,8 @@ fn main() {
             ipc::tick_now,
             ipc::assistant_state,
             ipc::ton,
+            ipc::portrait_set_base,
+            ipc::portrait_reset_base,
             ipc::schedule,
             ipc::autostart_state,
             ipc::set_autostart,

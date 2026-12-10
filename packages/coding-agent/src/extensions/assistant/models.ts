@@ -17,8 +17,6 @@ export interface PortraitPolicy {
 	auto: boolean;
 	/** Maximum days between portrait changes; Shui may change sooner when her mood shifts. */
 	maxDays: number;
-	/** Public HTTPS URL of the original identity image (face reference). */
-	baseUrl: string;
 }
 
 export interface AssistantModels {
@@ -37,7 +35,6 @@ export const DEFAULT_MODELS: AssistantModels = {
 	portrait: {
 		auto: true,
 		maxDays: 7,
-		baseUrl: "https://ton.ren/assets/shui-portrait.png",
 	},
 };
 
@@ -68,10 +65,6 @@ export function loadModels(agentDir: string): AssistantModels {
 					typeof portrait.maxDays === "number" && portrait.maxDays >= 0
 						? Math.floor(portrait.maxDays)
 						: DEFAULT_MODELS.portrait.maxDays,
-				baseUrl:
-					typeof portrait.baseUrl === "string" && portrait.baseUrl.trim()
-						? portrait.baseUrl.trim()
-						: DEFAULT_MODELS.portrait.baseUrl,
 			},
 		};
 	} catch {
