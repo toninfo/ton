@@ -134,6 +134,23 @@ describe("assistant memory source", () => {
 		expect(snapshot.candidates[0]?.context).toBe("[消息 2026-12-09] 新征程 J.Y.R: 请李老师注册飞书");
 	});
 
+	it("passes WeChat group attribution through to triage", async () => {
+		const agentDir = tempAgentDir();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		await service.write({
+			title: "群聊消息",
+			kind: "todo",
+			needsAction: true,
+			writer: "judge",
+			meta: { wechat_day: "2026-12-09", wechat_kind: "group", wechat_after_me: false },
+		});
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
+		expect(snapshot.candidates[0]?.payload.writer).toBe("judge");
+		expect(snapshot.candidates[0]?.payload.kind).toBe("group");
+		expect(snapshot.candidates[0]?.payload.after_me).toBe(false);
+	});
+
 	it("writes back done/cancel through the resolve writer", async () => {
 		const agentDir = tempAgentDir();
 		const service = createMemoryService(agentDir);

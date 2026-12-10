@@ -335,6 +335,8 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 				wechat_session_name: sessionLabel,
 				wechat_who_name: whoLabel,
 				wechat_text: line.text,
+				wechat_kind: line.kind,
+				wechat_after_me: afterMeById.get(line.id) === true,
 			},
 		});
 		memories += 1;
