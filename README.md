@@ -71,6 +71,6 @@ ton kb search "关键词"
 
 产品站：[ton.ren](https://ton.ren/)
 
-更多：[知识库](packages/coding-agent/docs/kb.md) · [产品线](docs/PRODUCT_LINE.md) · [路线图](docs/ROADMAP.md)
+更多：[知识库](packages/coding-agent/docs/kb.md) · [产品线](docs/PRODUCT_LINE.md) · [路线图](docs/ROADMAP.md) · [安全](SECURITY.md)
 
 [MIT](LICENSE)

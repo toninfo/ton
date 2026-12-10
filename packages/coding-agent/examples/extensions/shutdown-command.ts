@@ -11,7 +11,7 @@ import { Type } from "typebox";
 export default function (pi: ExtensionAPI) {
 	// Register a /quit command that cleanly exits pi
 	pi.registerCommand("quit", {
-		description: "Exit pi cleanly",
+		description: "Exit ton cleanly",
 		handler: async (_args, ctx) => {
 			ctx.shutdown();
 		},
