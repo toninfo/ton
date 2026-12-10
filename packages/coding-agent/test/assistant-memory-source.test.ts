@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MEMORY_SERVER, probeMemory, resolveMemoryWriter } from "../src/extensions/assistant/sources/memory.ts";
+import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
 import { createMemoryService } from "../src/extensions/memory/service.ts";
 
 function tempAgentDir(): string {
@@ -158,6 +159,43 @@ describe("assistant memory source", () => {
 		expect(snapshot.candidates[0]?.payload.kind).toBe("group");
 		expect(snapshot.candidates[0]?.payload.after_me).toBe(false);
 		expect(snapshot.candidates[0]?.payload.thread).toHaveLength(2);
+	});
+
+	it("loads the raw thread from the WeChat archive for a judge task", async () => {
+		const agentDir = tempAgentDir();
+		mkdirSync(join(agentDir, "kb"), { recursive: true });
+		const root = mkdtempSync(join(tmpdir(), "ton-mem-wechat-"));
+		const group = join(root, "group", "群_1@chatroom__1@chatroom", "text");
+		mkdirSync(group, { recursive: true });
+		writeFileSync(
+			join(group, "2026-12-09.md"),
+			["[09:00:00] 我: 大家看下这个接口", "[09:01:00] 张三: 你改的哪里？", "[09:02:00] 李四: 我也看看"].join("\n"),
+			"utf8",
+		);
+		const index = new WechatArchiveIndex(root, join(agentDir, "kb", "wechat-index.sqlite"));
+		index.sync();
+		index.close();
+		const service = createMemoryService(agentDir);
+		await service.prepare();
+		await service.write({
+			title: "群聊消息",
+			kind: "todo",
+			needsAction: true,
+			writer: "judge",
+			session: "群_1@chatroom__1@chatroom",
+			meta: {
+				wechat_day: "2026-12-09",
+				wechat_ts: "2026-12-09T01:01:00.000Z",
+				wechat_text: "你改的哪里？",
+				wechat_who_name: "张三",
+				wechat_kind: "group",
+			},
+		});
+		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
+		const thread = snapshot.candidates[0]?.payload.thread as Array<{ who: string; text: string }>;
+		expect(thread).toHaveLength(3);
+		expect(thread.some((line) => line.who === "我" && line.text.includes("大家看下"))).toBe(true);
+		expect(thread.some((line) => line.who === "李四")).toBe(true);
 	});
 
 	it("writes back done/cancel through the resolve writer", async () => {

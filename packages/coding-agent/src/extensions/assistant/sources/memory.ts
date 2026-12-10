@@ -6,6 +6,7 @@
 import { cutoffDay, dayString } from "../../kb/date.ts";
 import { loadJudgeConfig } from "../../kb/wechat/judge-config.ts";
 import { loadWechatNames, sessionPeer } from "../../kb/wechat/names.ts";
+import { openWechatThreadReader, type WechatThreadLine } from "../../kb/wechat/thread.ts";
 import { createMemoryService, dueMs } from "../../memory/service.ts";
 import type { MemoryItem } from "../../memory/types.ts";
 import type { Candidate, ResolveWriter, ScopeEntry, SourceSnapshot, Urgency } from "../types.ts";
@@ -47,7 +48,12 @@ function displayBody(item: MemoryItem, names: Map<string, string>): string {
 	return body;
 }
 
-function toCandidate(item: MemoryItem, now: number, names: Map<string, string>): Candidate {
+function toCandidate(
+	item: MemoryItem,
+	now: number,
+	names: Map<string, string>,
+	threadFor?: (session: string, ts: string) => WechatThreadLine[] | undefined,
+): Candidate {
 	const remind: Record<string, number> = {};
 	if (item.remindBeforeHours !== undefined) remind.before_hours = item.remindBeforeHours;
 	if (item.remindEveryHours !== undefined) remind.every_hours = item.remindEveryHours;
@@ -68,11 +74,22 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 	const rawText = typeof item.meta.wechat_text === "string" ? item.meta.wechat_text.trim() : "";
 	const rawWho = typeof item.meta.wechat_who_name === "string" ? item.meta.wechat_who_name.trim() : "";
 	const rawTs = typeof item.meta.wechat_ts === "string" ? item.meta.wechat_ts : "";
-	const thread = Array.isArray(item.meta.wechat_context)
-		? item.meta.wechat_context
-		: rawText
-			? [{ who: rawWho || "微信", text: rawText, ts: rawTs }]
-			: undefined;
+	const archiveThread = rawTs ? threadFor?.(item.session, rawTs) : undefined;
+	const storedThread = Array.isArray(item.meta.wechat_context) ? item.meta.wechat_context : undefined;
+	const fallbackThread = rawText ? [{ who: rawWho || "微信", text: rawText, ts: rawTs }] : undefined;
+	const thread: Array<{ who: string; text: string; ts: string }> = [];
+	for (const entry of archiveThread ?? storedThread ?? fallbackThread ?? []) {
+		if (!entry || typeof entry !== "object") continue;
+		const record = entry as Record<string, unknown>;
+		const text = typeof record.text === "string" ? record.text : "";
+		if (!text) continue;
+		const who = typeof record.who === "string" && record.who.trim() ? record.who.trim() : "微信";
+		thread.push({
+			who: names.get(who) ?? who,
+			text,
+			ts: typeof record.ts === "string" ? record.ts : "",
+		});
+	}
 	return {
 		id: "",
 		server: MEMORY_SERVER,
@@ -93,7 +110,7 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 			writer: item.writer,
 			kind: item.meta.wechat_kind,
 			after_me: item.meta.wechat_after_me === true,
-			thread,
+			thread: thread.length ? thread : undefined,
 			path: item.path,
 			tags: item.tags,
 			allow_publish: item.tags.includes("auto-approved"),
@@ -105,6 +122,8 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 export async function probeMemory(agentDir: string, now: Date): Promise<SourceSnapshot> {
 	const started = Date.now();
 	const service = createMemoryService(agentDir);
+	const reader = openWechatThreadReader(agentDir);
+	const threadFor = reader ? (session: string, ts: string) => reader.threadFor(session, ts) : undefined;
 	try {
 		const tasks = await service.listTasks({ status: "active", limit: MAX_TASKS });
 		const archiveCutoff = cutoffDay(loadJudgeConfig(agentDir).maxAgeDays, now);
@@ -127,7 +146,7 @@ export async function probeMemory(agentDir: string, now: Date): Promise<SourceSn
 			ok: true,
 			ms: Date.now() - started,
 			scope,
-			candidates: items.map((item) => toCandidate(item, now.getTime(), names)),
+			candidates: items.map((item) => toCandidate(item, now.getTime(), names, threadFor)),
 			resolve: resolveMemoryWriter(agentDir),
 		};
 	} catch (error) {
@@ -140,6 +159,8 @@ export async function probeMemory(agentDir: string, now: Date): Promise<SourceSn
 			scope: [],
 			candidates: [],
 		};
+	} finally {
+		reader?.close();
 	}
 }
 
