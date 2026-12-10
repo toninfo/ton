@@ -3981,40 +3981,6 @@ async function renderSettings() {
 	judgeModel.addEventListener("change", () => saveModel("judge", judgeModel.value));
 	imageGenModel.addEventListener("change", () => saveModel("imageGen", imageGenModel.value.trim()));
 	imageEditModel.addEventListener("change", () => saveModel("imageEdit", imageEditModel.value.trim()));
-	const portraitAuto = el("input", { type: "checkbox" });
-	portraitAuto.checked = modelInfo?.models?.portrait?.auto !== false;
-	const portraitMaxDays = el("input", {
-		type: "number",
-		min: "0",
-		max: "30",
-		value: String(modelInfo?.models?.portrait?.maxDays ?? 7),
-	});
-	portraitMaxDays.title = "最长间隔天数；心情变化时可提前换";
-	const portraitRefresh = iconButton("refresh", "立即换一张", async (event) => {
-		const button = event.currentTarget;
-		button.disabled = true;
-		try {
-			await ton("portrait", "refresh");
-			toast("肖像已更新");
-			await show("settings");
-		} catch (error) {
-			toast(`换肖像失败：${errorText(error)}`);
-		} finally {
-			button.disabled = false;
-		}
-	});
-	const persistPortrait = () =>
-		void save(
-			null,
-			"肖像设置已保存",
-			"models",
-			"set",
-			`portrait.auto=${portraitAuto.checked}`,
-			`portrait.maxDays=${Math.max(0, Number(portraitMaxDays.value) || 0)}`,
-		);
-	portraitAuto.addEventListener("change", persistPortrait);
-	portraitMaxDays.addEventListener("change", persistPortrait);
-
 	const modelListBody = el("div.model-list-body");
 	const modelRow = (entry, kind) => {
 		const label = el("input", { type: "text", value: entry.label ?? "" });
@@ -4138,18 +4104,6 @@ async function renderSettings() {
 			field("生图模型", null, imageGenModel),
 			field("编图模型", null, imageEditModel),
 			field("Agnes Key", null, el("span", { text: modelInfo?.agnes_key ? "*****" : "未配置" })),
-			field(
-				"肖像",
-				null,
-				el(
-					"div.settings-inline",
-					{},
-					el("label.settings-inline", {}, portraitAuto, el("span", { text: "自动" })),
-					portraitMaxDays,
-					el("span.field-hint", { text: "天" }),
-					portraitRefresh,
-				),
-			),
 		),
 		modelList,
 	);
