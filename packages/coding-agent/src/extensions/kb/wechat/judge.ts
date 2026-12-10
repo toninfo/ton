@@ -162,8 +162,8 @@ async function judgeBatch(
 - 不要因为消息提到“你”、项目名或我的职责就推断在找我；没有 @我且 after_me=false，一律 needs_action=false。
 
 家庭/学校规则：
-- 背景里的学号对照用于判断班级群消息是否与我的孩子相关；只有对应学号（背景指定的学号）才算相关。
-- 班级群只报其他学号时，needs_action=false，不要问用户确认是否与该学号相关。
+- 如果背景里有学号对照，用它判断班级群消息是否与我的孩子相关；只有背景指定的那个学号才算相关。
+- 班级群只报其他学号时，needs_action=false，不要问用户确认。
 
 其它：商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。${context ? `\n\n用户背景：\n${context}` : ""}`,
 			},
