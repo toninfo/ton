@@ -16,6 +16,7 @@ import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { spawnDetachedAuto } from "./auto.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { isDraftCandidate } from "./draft.ts";
+import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { inspectWorkspaceLock } from "./locks.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
@@ -581,19 +582,42 @@ export class AssistantService {
 		return { acked, skipped, notes: [...notes] };
 	}
 
-	/** Learn a `not_mine` dismissal so the same repo/peer is not reported again. */
+	/** Learn a `not_mine` dismissal as a suppression rule and a scoped experience entry. */
 	private rememberNotMine(item: ItemRow, now: Date): void {
-		const rule = ruleFromDismissal(item.server, item.title, parsePayload(item));
-		if (!rule) return;
-		const added = addSuppression(this.agentDir, rule);
-		if (!added) return;
-		this.store.event({
-			now,
-			actor: "system",
-			action: "suppress",
-			itemId: item.id,
-			detail: { ruleId: added.id, source: added.source, repo: added.repo, peer: added.peer },
-		});
+		const payload = parsePayload(item);
+		const rule = ruleFromDismissal(item.server, item.title, payload);
+		if (rule) {
+			const added = addSuppression(this.agentDir, rule);
+			if (added) {
+				this.store.event({
+					now,
+					actor: "system",
+					action: "suppress",
+					itemId: item.id,
+					detail: { ruleId: added.id, source: added.source, repo: added.repo, peer: added.peer },
+				});
+			}
+		}
+		const refs =
+			typeof payload.refs === "object" && payload.refs !== null
+				? (payload.refs as Record<string, unknown>)
+				: undefined;
+		const peer =
+			rule?.peer ??
+			(typeof refs?.peer === "string" ? refs.peer : typeof refs?.session === "string" ? refs.session : undefined);
+		try {
+			recordExperience(this.agentDir, {
+				text: peer
+					? `来自 ${peer} 的消息默认不报（用户点过“不是我的事”）。`
+					: `类似「${item.title}」的消息默认不报（用户点过“不是我的事”）。`,
+				scope: { server: item.server, stream: item.stream, peer },
+				evidence: [item.id, item.title],
+				source: "not_mine",
+				now,
+			});
+		} catch {
+			// Learning must never fail the ack itself.
+		}
 	}
 
 	/**

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { recordExperience } from "../src/extensions/assistant/experience.ts";
 import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
 import { runWechatJudge, shouldJudge } from "../src/extensions/kb/wechat/judge.ts";
 import { createMemoryService } from "../src/extensions/memory/service.ts";
@@ -131,9 +132,11 @@ describe("wechat judge", () => {
 				headers: { "content-type": "application/json" },
 			});
 		};
+		recordExperience(agentDir, { text: "群聊非 @我 不报", source: "manual" });
 		await runWechatJudge(agentDir, { fetchImpl: captureFetch, now: new Date("2026-12-05T00:00:00Z") });
 		expect(captured?.messages?.[0]?.content).toContain("孩子=28号");
 		expect(captured?.messages?.[0]?.content).toContain("别人的昵称");
+		expect(captured?.messages?.[0]?.content).toContain("群聊非 @我 不报");
 		const payload = JSON.parse(captured?.messages?.[1]?.content ?? "[]") as Array<{ kind?: string }>;
 		expect(payload[0]?.kind).toBe("dm");
 	});
