@@ -16,7 +16,12 @@ import { findRepoRoot, normalizeGitHubRepo, resolveWorkspace } from "../src/exte
 import { AssistantError, AssistantService } from "../src/extensions/assistant/service.ts";
 import { defaultSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
-import { addSuppression, candidateSuppressed, listSuppressions } from "../src/extensions/assistant/suppress.ts";
+import {
+	addSuppression,
+	candidateSuppressed,
+	listSuppressions,
+	ruleFromDismissal,
+} from "../src/extensions/assistant/suppress.ts";
 import type { Candidate, TickOutput } from "../src/extensions/assistant/types.ts";
 
 const NOW = new Date("2026-12-04T10:00:00+08:00");
@@ -268,6 +273,19 @@ describe("suppression learning", () => {
 				candidate("abcdef1", { payload: { origin: "github-actions", repo: "owner/other" } }),
 			),
 		).toBe(false);
+	});
+
+	it("learns a peer rule from a memory task's nested refs", () => {
+		const refs = { peer: "群_1@chatroom__1@chatroom" };
+		const rule = ruleFromDismissal("ton-memory", "群消息", { refs });
+		expect(rule).toEqual({ source: "ton-memory", peer: refs.peer, note: "不是我的事" });
+		const suppressed = candidateSuppressed([{ ...rule!, id: "sup_1", createdAt: NOW.toISOString() }], {
+			server: "ton-memory",
+			title: "群消息",
+			context: "",
+			payload: { refs },
+		});
+		expect(suppressed).toBe(true);
 	});
 });
 
