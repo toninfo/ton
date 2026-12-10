@@ -13,7 +13,7 @@ import type { AssistantStore } from "./store.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SYSTEM_PROMPT = `你是 Shui 的自我复盘器，不是用户画像分析器，也不是在扮演老板。
 你的任务是根据 Shui 最近的行为、反馈和经验，更新 Shui 自己的自我模型。
@@ -123,7 +123,7 @@ export async function runSelfReview(options: {
 	return { ok: false, calls, error: lastError || "self review timed out" };
 }
 
-/** Weekly cadence; the first review is scheduled one week after the first tick. */
+/** Daily cadence; the first review is scheduled one day after the first tick. */
 export function selfReviewDue(store: AssistantStore, now: Date): boolean {
 	const last = store.getCursor(SELF_REVIEW_KEY);
 	if (!last) {
@@ -131,5 +131,5 @@ export function selfReviewDue(store: AssistantStore, now: Date): boolean {
 		return false;
 	}
 	const at = Date.parse(last);
-	return Number.isFinite(at) && now.getTime() - at >= WEEK_MS;
+	return Number.isFinite(at) && now.getTime() - at >= DAY_MS;
 }

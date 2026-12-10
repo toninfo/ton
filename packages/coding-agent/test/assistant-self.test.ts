@@ -65,13 +65,13 @@ describe("Shui self-model", () => {
 		}
 	});
 
-	it("schedules the review weekly", () => {
+	it("schedules the review daily", () => {
 		const agentDir = tempAgentDir();
 		const store = AssistantStore.open(agentDir);
 		try {
 			const now = new Date("2026-12-10T00:00:00Z");
 			expect(selfReviewDue(store, now)).toBe(false);
-			store.setCursor(SELF_REVIEW_KEY, new Date("2026-12-01T00:00:00Z").toISOString(), now);
+			store.setCursor(SELF_REVIEW_KEY, new Date("2026-12-09T00:00:00Z").toISOString(), now);
 			expect(selfReviewDue(store, now)).toBe(true);
 		} finally {
 			store.close();

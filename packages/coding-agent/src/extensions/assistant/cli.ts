@@ -40,7 +40,7 @@ import { readIdentity, resetIdentity, writeIdentity } from "./profile/identity.t
 import { listHistory, loadProfile, renderProfileMarkdown } from "./profile/store.ts";
 import { runReview } from "./review.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "./self.ts";
-import { runSelfReview } from "./self-review.ts";
+import { runSelfReview, SELF_REVIEW_KEY } from "./self-review.ts";
 import { AssistantError, AssistantService } from "./service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs, writeUsageLimits } from "./settings.ts";
 import { checkSources, type SourceCheck } from "./sources/discover.ts";
@@ -1491,13 +1491,15 @@ async function dispatch(
 					cwd: service.cwd,
 					modelRef: service.settings.triageModel,
 				});
+				const now = new Date();
 				const result = await runSelfReview({
 					agentDir: service.agentDir,
 					store: service.store,
 					complete,
-					now: new Date(),
+					now,
 					timeoutMs: service.settings.maxTriageMs,
 				});
+				if (result.ok) service.store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
 				const markdown = renderSelfForPrompt(service.agentDir);
 				out(
 					{
