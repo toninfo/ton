@@ -1,0 +1,55 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { agnesKeyConfigured, DEFAULT_MODELS, loadModels, saveModels } from "../src/extensions/assistant/models.ts";
+import { loadPortraitState, portraitDue, savePortraitState } from "../src/extensions/assistant/portrait.ts";
+
+function tempAgentDir(): string {
+	return mkdtempSync(join(tmpdir(), "ton-models-"));
+}
+
+afterEach(() => {
+	delete process.env.AGNES_API_KEY;
+});
+
+describe("assistant models", () => {
+	it("uses Agnes defaults for the image models", () => {
+		const agentDir = tempAgentDir();
+		const models = loadModels(agentDir);
+		expect(models.imageGen).toBe("agnes-image-2.1-flash");
+		expect(models.imageEdit).toBe("agnes-image-2.0-flash");
+		expect(models.portrait.maxDays).toBe(7);
+	});
+
+	it("saves and reloads triage/judge choices", () => {
+		const agentDir = tempAgentDir();
+		const models = loadModels(agentDir);
+		models.triage = "qwen";
+		models.judge = "deepseek-flash";
+		saveModels(agentDir, models);
+		const loaded = loadModels(agentDir);
+		expect(loaded.triage).toBe("qwen");
+		expect(loaded.judge).toBe("deepseek-flash");
+	});
+
+	it("reports a configured Agnes key without exposing it", () => {
+		process.env.AGNES_API_KEY = "sk-test";
+		expect(agnesKeyConfigured()).toBe(true);
+	});
+
+	it("refreshes a portrait after the maximum interval", () => {
+		const agentDir = tempAgentDir();
+		savePortraitState(agentDir, {
+			schema: 1,
+			updated_at: new Date("2026-12-01T00:00:00Z").toISOString(),
+			latest_url: "https://example.com/a.png",
+			mood: "平静",
+			reason: "manual",
+			look: "",
+		});
+		expect(portraitDue(agentDir, new Date("2026-12-09T00:00:00Z"))).toBe(true);
+		expect(loadPortraitState(agentDir)?.mood).toBe("平静");
+		expect(DEFAULT_MODELS.portrait.auto).toBe(true);
+	});
+});

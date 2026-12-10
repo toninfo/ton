@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadModels } from "../../assistant/models.ts";
 
 /** ~/.ton/agent/kb/judge.json */
 export interface WechatJudgeConfig {
@@ -18,6 +19,8 @@ export interface WechatJudgeConfig {
 	maxAgeDays: number;
 	/** 可选的本地背景文件（家庭/学号对照等），只用于判官判断相关性。 */
 	contextFile?: string;
+	/** Direct key for preset endpoints (DeepSeek); never written into the judge file. */
+	apiKey?: string;
 }
 
 const DEFAULTS: WechatJudgeConfig = {
@@ -41,7 +44,7 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 	try {
 		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
 		if (!isObject(raw)) return { ...DEFAULTS };
-		return {
+		const parsed = {
 			enabled: raw.enabled === true,
 			baseUrl: typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : "",
 			model: typeof raw.model === "string" ? raw.model.trim() : "",
@@ -63,6 +66,27 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 			contextFile:
 				typeof raw.contextFile === "string" && raw.contextFile.trim() ? raw.contextFile.trim() : undefined,
 		};
+		const models = loadModels(agentDir);
+		if (models.judge === "deepseek-flash") {
+			let apiKey: string | undefined;
+			try {
+				const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as {
+					deepseek?: { key?: string };
+				};
+				apiKey = auth.deepseek?.key;
+			} catch {
+				// Missing auth falls through to an empty key and a visible 401.
+			}
+			return {
+				...parsed,
+				baseUrl: "https://api.deepseek.com/v1",
+				model: "deepseek-flash",
+				apiKeyEnv: undefined,
+				apiKeyFile: undefined,
+				apiKey,
+			};
+		}
+		return parsed;
 	} catch {
 		return { ...DEFAULTS };
 	}

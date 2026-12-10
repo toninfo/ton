@@ -3381,7 +3381,7 @@ function assistantCardHead(onRename) {
 async function renderSettings() {
 	// Doctor probes every MCP source and can take up to a minute; never block the page on it.
 	const doctorPromise = ton("doctor").catch(() => null);
-	const [loaded, identity, profileStatus, agentInfo, mcp, mcpInfo, mcpClients, autostartOn, usageStats] =
+	const [loaded, identity, profileStatus, agentInfo, mcp, mcpInfo, mcpClients, autostartOn, usageStats, modelInfo] =
 		await Promise.all([
 			ton("settings"),
 			ton("identity", "show").catch(() => null),
@@ -3392,6 +3392,7 @@ async function renderSettings() {
 			invoke("mcp_clients").catch(() => null),
 			invoke("autostart_state").catch(() => false),
 			ton("usage", "--days", "30").catch(() => null),
+			ton("models").catch(() => null),
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
@@ -3947,6 +3948,97 @@ async function renderSettings() {
 		clearTimeout(costSaveTimer);
 		void persistCostLimit();
 	});
+	const modelChoices = (value, choices) =>
+		el(
+			"select",
+			{},
+			...choices.map(([key, label]) => el("option", { value: key, text: label, selected: key === value })),
+		);
+	const triageModel = modelChoices(modelInfo?.models?.triage ?? "deepseek-flash", [
+		["deepseek-flash", "DeepSeek Flash"],
+		["qwen", "Qwen（本地）"],
+	]);
+	const judgeModel = modelChoices(modelInfo?.models?.judge ?? "qwen", [
+		["qwen", "Qwen（本地）"],
+		["deepseek-flash", "DeepSeek Flash"],
+	]);
+	const imageGenModel = el("input", { type: "text", value: modelInfo?.models?.imageGen ?? "agnes-image-2.1-flash" });
+	const imageEditModel = el("input", { type: "text", value: modelInfo?.models?.imageEdit ?? "agnes-image-2.0-flash" });
+	const saveModel = (key, value) => void save(null, "模型设置已保存", "models", "set", `${key}=${value}`);
+	triageModel.addEventListener("change", () => saveModel("triage", triageModel.value));
+	judgeModel.addEventListener("change", () => saveModel("judge", judgeModel.value));
+	imageGenModel.addEventListener("change", () => saveModel("imageGen", imageGenModel.value.trim()));
+	imageEditModel.addEventListener("change", () => saveModel("imageEdit", imageEditModel.value.trim()));
+	const portraitAuto = el("input", { type: "checkbox" });
+	portraitAuto.checked = modelInfo?.models?.portrait?.auto !== false;
+	const portraitMaxDays = el("input", {
+		type: "number",
+		min: "0",
+		max: "30",
+		value: String(modelInfo?.models?.portrait?.maxDays ?? 7),
+	});
+	portraitMaxDays.title = "最长间隔天数；心情变化时可提前换";
+	const portraitBaseUrl = el("input", {
+		type: "text",
+		value: modelInfo?.models?.portrait?.baseUrl ?? "https://ton.ren/assets/shui-portrait.png",
+	});
+	const portraitRefresh = iconButton("refresh", "立即换一张", async (event) => {
+		const button = event.currentTarget;
+		button.disabled = true;
+		try {
+			await ton("portrait", "refresh");
+			toast("肖像已更新");
+			await show("settings");
+		} catch (error) {
+			toast(`换肖像失败：${errorText(error)}`);
+		} finally {
+			button.disabled = false;
+		}
+	});
+	const persistPortrait = () =>
+		void save(
+			null,
+			"肖像设置已保存",
+			"models",
+			"set",
+			`portrait.auto=${portraitAuto.checked}`,
+			`portrait.maxDays=${Math.max(0, Number(portraitMaxDays.value) || 0)}`,
+			`portrait.baseUrl=${portraitBaseUrl.value.trim()}`,
+		);
+	portraitAuto.addEventListener("change", persistPortrait);
+	portraitMaxDays.addEventListener("change", persistPortrait);
+	portraitBaseUrl.addEventListener("change", persistPortrait);
+	const modelCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("sliders", "模型"),
+		el(
+			"div.settings-grid",
+			{},
+			field("助理模型", "triage / 画像 / 自省", triageModel),
+			field("微信判官", "消息判官", judgeModel),
+			field("生图模型", "默认 Agnes", imageGenModel),
+			field("编图模型", "默认 Agnes", imageEditModel),
+			field(
+				"Agnes Key",
+				modelInfo?.agnes_key ? "已配置 *****" : "未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）",
+				el("span.field-hint", { text: modelInfo?.agnes_key ? "*****" : "—" }),
+			),
+			field(
+				"肖像",
+				"最长间隔；心情变化时可提前换",
+				el(
+					"div.settings-inline",
+					{},
+					el("label.settings-inline", {}, portraitAuto, el("span", { text: "自动" })),
+					portraitMaxDays,
+					el("span.field-hint", { text: "天" }),
+					portraitRefresh,
+				),
+			),
+			field("肖像基础图", "只参考这张的脸；需公网 HTTPS", portraitBaseUrl),
+		),
+	);
 	const usageLimitCard = el(
 		"section.card.card-wide",
 		{},
@@ -3972,6 +4064,7 @@ async function renderSettings() {
 			"div.cards.settings",
 			{},
 			assistantCard,
+			modelCard,
 			usageLimitCard,
 			awayCard,
 			desktopCard,

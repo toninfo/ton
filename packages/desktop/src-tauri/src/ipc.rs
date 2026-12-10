@@ -627,7 +627,7 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
         return Err("profile analyze must use --detach from the desktop".into());
     }
     let limit = match command.as_str() {
-        "act" => ACT_TIMEOUT,
+        "act" | "portrait" => ACT_TIMEOUT,
         "contract" | "doctor" => PROBE_TIMEOUT,
         _ => scheduler::SHORT_TIMEOUT,
     };

@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
 import type { Api, Model } from "@ton/pi-ai";
 import { resolveCliModel } from "../../core/model-resolver.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
 import { assertWithinDailyLimit } from "../../core/usage-limits.ts";
+import { loadJudgeConfig } from "../kb/wechat/judge-config.ts";
+import { loadModels } from "./models.ts";
 import type { Completer } from "./triage.ts";
 
 const MAX_TOKENS = 1200;
@@ -48,6 +51,64 @@ export async function createModelCompleter(options: {
 		return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 	};
 	return { complete, model: `${model.provider}/${model.id}` };
+}
+
+function chatEndpoint(baseUrl: string): string {
+	const trimmed = baseUrl.replace(/\/+$/, "");
+	return /\/v1$/.test(trimmed) ? `${trimmed}/chat/completions` : `${trimmed}/v1/chat/completions`;
+}
+
+/** Use the local Qwen endpoint that also serves the WeChat judge. */
+export async function createQwenCompleter(agentDir: string): Promise<{ complete: Completer; model: string }> {
+	const config = loadJudgeConfig(agentDir);
+	if (!config.baseUrl.trim() || !config.model.trim()) {
+		throw new Error("Qwen 判官未配置 baseUrl/model（kb/judge.json）");
+	}
+	const key = config.apiKeyEnv
+		? process.env[config.apiKeyEnv]
+		: config.apiKeyFile
+			? readFileSync(config.apiKeyFile, "utf8").trim()
+			: undefined;
+	const complete: Completer = async (system, user, signal) => {
+		const response = await fetch(chatEndpoint(config.baseUrl), {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				...(key ? { authorization: `Bearer ${key}` } : {}),
+			},
+			body: JSON.stringify({
+				model: config.model,
+				temperature: 0,
+				messages: [
+					{ role: "system", content: system },
+					{ role: "user", content: user },
+				],
+			}),
+			signal,
+		});
+		if (!response.ok) throw new Error(`Qwen HTTP ${response.status}`);
+		const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+		return data.choices?.[0]?.message?.content ?? "";
+	};
+	return { complete, model: `qwen/${config.model}` };
+}
+
+/** Shui's TUI-independent model selection: local Qwen or the ton model registry. */
+export async function createAssistantCompleter(options: {
+	agentDir: string;
+	cwd: string;
+	modelRef: string;
+	forceModelRef?: string;
+	maxTokens?: number;
+}): Promise<{ complete: Completer; model: string }> {
+	const choice = loadModels(options.agentDir).triage;
+	if (choice === "qwen" && !options.forceModelRef?.trim()) return createQwenCompleter(options.agentDir);
+	return createModelCompleter({
+		agentDir: options.agentDir,
+		cwd: options.cwd,
+		modelRef: options.forceModelRef?.trim() || options.modelRef,
+		maxTokens: options.maxTokens,
+	});
 }
 
 function resolveModel(runtime: ModelRuntime, options: { agentDir: string; cwd: string; modelRef: string }): Model<Api> {

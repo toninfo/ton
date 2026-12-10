@@ -54,7 +54,7 @@ function normalizeModel(
  * pointed at (it logs `unrecognized_model` and falls back to a default price), so its
  * `total_cost_usd` is not trustworthy for them; the catalog rates are.
  */
-function catalogCost(modelId: string, costUsage: Usage): number | undefined {
+export function catalogCost(modelId: string, costUsage: Usage): number | undefined {
 	const normalized = modelId
 		.trim()
 		.toLowerCase()

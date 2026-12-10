@@ -11,12 +11,21 @@ export const schedule = (args, stdin) => invoke("schedule", { args, stdin });
 
 const ASSISTANT_AVATAR_KEY = "ton-assistant-avatar";
 
-/** User-selected portrait, stored as a data URL; falls back to the bundled asset. */
+/** Shui's generated portrait, refreshed by the assistant; loaded once per page. */
+let generatedPortrait = "";
+try {
+	const portrait = await invoke("ton", { args: ["portrait", "data"] });
+	if (portrait?.data) generatedPortrait = portrait.data;
+} catch {
+	// The portrait is optional; the bundled asset or a user upload still works.
+}
+
+/** Generated portrait first, then a user-selected upload, then the bundled asset. */
 export function assistantAvatarSrc(fallback) {
 	try {
-		return localStorage.getItem(ASSISTANT_AVATAR_KEY) || fallback;
+		return generatedPortrait || localStorage.getItem(ASSISTANT_AVATAR_KEY) || fallback;
 	} catch {
-		return fallback;
+		return generatedPortrait || fallback;
 	}
 }
 

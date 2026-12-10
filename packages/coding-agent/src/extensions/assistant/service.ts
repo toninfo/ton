@@ -20,7 +20,7 @@ import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { inspectWorkspaceLock } from "./locks.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
-import { createModelCompleter } from "./model.ts";
+import { createAssistantCompleter } from "./model.ts";
 import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings, readPrefs } from "./settings.ts";
@@ -159,7 +159,7 @@ export class AssistantService {
 
 	async getCompleter(maxTokens?: number): Promise<Completer> {
 		if (!this.completer) {
-			const { complete } = await createModelCompleter({
+			const { complete } = await createAssistantCompleter({
 				agentDir: this.agentDir,
 				cwd: this.cwd,
 				modelRef: this.settings.triageModel,
