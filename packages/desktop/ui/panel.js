@@ -4041,7 +4041,6 @@ async function renderSettings() {
 			{},
 			el("span", { text: entry.label || entry.id || "未命名" }),
 			el("span.model-id", { text: entry.id || "" }),
-			el("span.model-key", { text: entry.apiKey ? "*****" : "未配置" }),
 		);
 		const fields =
 			kind === "text"
