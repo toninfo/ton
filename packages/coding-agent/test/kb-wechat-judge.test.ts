@@ -106,6 +106,38 @@ describe("wechat judge", () => {
 		expect(await createMemoryService(agentDir).listTasks({ status: "active" })).toHaveLength(0);
 	});
 
+	it("passes the attribution rules, local context, and message kind to the model", async () => {
+		const { agentDir } = setup();
+		const contextPath = join(agentDir, "kb", "judge-context.md");
+		writeFileSync(contextPath, "孩子=测试号；其他学号与孩子无关。", "utf8");
+		writeFileSync(
+			join(agentDir, "kb", "judge.json"),
+			JSON.stringify({
+				enabled: true,
+				baseUrl: "http://mock",
+				model: "m",
+				limitPerRun: 10,
+				contextFile: contextPath,
+			}),
+			"utf8",
+		);
+		let captured: { messages?: Array<{ role: string; content: string }> } | undefined;
+		const captureFetch: typeof fetch = async (_url, init) => {
+			captured = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ role: string; content: string }> };
+			const payload = JSON.parse(captured.messages?.[1]?.content ?? "[]") as Array<{ id: number }>;
+			const results = payload.map((item) => ({ id: item.id, needs_action: false }));
+			return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(results) } }] }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		};
+		await runWechatJudge(agentDir, { fetchImpl: captureFetch, now: new Date("2026-12-05T00:00:00Z") });
+		expect(captured?.messages?.[0]?.content).toContain("孩子=测试号");
+		expect(captured?.messages?.[0]?.content).toContain("@null");
+		const payload = JSON.parse(captured?.messages?.[1]?.content ?? "[]") as Array<{ kind?: string }>;
+		expect(payload[0]?.kind).toBe("dm");
+	});
+
 	it("does nothing when disabled", async () => {
 		const { agentDir } = setup();
 		writeFileSync(join(agentDir, "kb", "judge.json"), JSON.stringify({ enabled: false }), "utf8");

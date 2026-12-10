@@ -115,11 +115,13 @@ async function judgeBatch(
 	config: WechatJudgeConfig,
 	fetchImpl: typeof fetch,
 	labels: Map<number, LineLabel>,
+	context: string,
 ): Promise<Map<number, JudgeResult>> {
 	const results = new Map<number, JudgeResult>();
 	const payload = lines.map((line) => ({
 		id: line.id,
 		time: line.ts,
+		kind: line.kind,
 		session: labels.get(line.id)?.session ?? line.session,
 		from: labels.get(line.id)?.who ?? line.who,
 		text: line.text,
@@ -137,8 +139,19 @@ async function judgeBatch(
 		messages: [
 			{
 				role: "system",
-				content:
-					"你是消息判官。对每条消息判断是否需要我本人处理。商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。",
+				content: `你是消息判官。对每条消息判断是否需要我本人处理。
+
+归属规则（先判断是不是在找我）：
+- 私聊：按内容判断。
+- 群聊：只有明确 @我，或紧跟在“我”的发言之后直接回复我，才算找我。
+- @null 是未解析的提及，不代表我；@all 只有带明确截止时间或必须我本人行动时才算。
+- 不要因为消息提到“你”、项目名或我的职责就推断在找我；没有 @我/紧跟我的发言，一律 needs_action=false。
+
+家庭/学校规则：
+- 背景里的学号对照用于判断班级群消息是否与我的孩子相关；只有对应学号（背景指定的学号）才算相关。
+- 班级群只报其他学号时，needs_action=false，不要问用户确认是否与该学号相关。
+
+其它：商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。${context ? `\n\n用户背景：\n${context}` : ""}`,
 			},
 			{ role: "user", content: JSON.stringify(payload) },
 		],
@@ -252,6 +265,8 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const candidates = lines.filter((line) => shouldJudge(line, config.maxChars, selfIds));
 	const skipped = lines.length - candidates.length;
 	const names = loadWechatNames(agentDir);
+	const context =
+		config.contextFile && existsSync(config.contextFile) ? readFileSync(config.contextFile, "utf8").trim() : "";
 	const labels = new Map<number, LineLabel>();
 	for (const line of candidates) {
 		const peerKey = line.peer.trim() || sessionPeer(line.session);
@@ -266,7 +281,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	}
 	let judged: Map<number, JudgeResult>;
 	try {
-		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels);
+		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels, context);
 	} catch (error) {
 		return {
 			processed: 0,
