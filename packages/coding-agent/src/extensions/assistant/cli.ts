@@ -467,7 +467,7 @@ async function doctorReport(service: AssistantService): Promise<Record<string, u
 		runtime: {
 			state_db: dbPath,
 			size_bytes: dbBytes,
-			counts: service.store.counts(),
+			counts: service.store.visibleCounts(),
 		},
 		settings: {
 			enabled: settings.enabled,

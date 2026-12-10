@@ -287,7 +287,7 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 			batch,
 			degraded,
 			exit_code: exitCode,
-			pending: store.counts().pending,
+			pending: store.visibleCounts().pending,
 		};
 	};
 

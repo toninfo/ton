@@ -393,6 +393,32 @@ export class AssistantStore {
 	}
 
 	/**
+	 * Counts for the user-visible inbox. `ton/notify` rows with a `ref` are flow updates shown
+	 * inside a task's card, not separate inbox rows; counting them makes the tray and tab disagree
+	 * with the list.
+	 */
+	visibleCounts(): Record<string, number> {
+		const counts = this.counts();
+		const hidden = this.db
+			.prepare(
+				`SELECT state, COUNT(*) AS n FROM items
+				 WHERE state IN ('reported', 'working', 'later', 'muted', 'ignored')
+				   AND server = 'ton' AND stream = 'notify'
+				   AND json_extract(payload, '$.ref') IS NOT NULL
+				 GROUP BY state`,
+			)
+			.all() as Array<{ state: string; n: number }>;
+		for (const row of hidden) {
+			counts[row.state] = Math.max(0, (counts[row.state] ?? 0) - row.n);
+			if (row.state === "reported" || row.state === "working") {
+				counts.pending = Math.max(0, (counts.pending ?? 0) - row.n);
+			}
+			counts.open = Math.max(0, (counts.open ?? 0) - row.n);
+		}
+		return counts;
+	}
+
+	/**
 	 * Per (server, stream) feedback counts inside the window: `notified` bubbles and `negative`
 	 * user corrections (mute, not-mine, or deleting an item that was still actionable). Deleting
 	 * already-ignored history is cleanup, not feedback, and must not downrank the source.

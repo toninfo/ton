@@ -1244,6 +1244,25 @@ describe("cli", () => {
 		expect(data.items.some((item) => item.id === first.id && item.state === "later")).toBe(true);
 	});
 
+	it("does not count hidden flow updates in tray totals", () => {
+		const harness = tickHarness();
+		const task = harness.store.insertItem(cand("task"), NOW);
+		const flow = harness.store.insertItem(
+			cand("flow", {
+				server: "ton",
+				stream: "notify",
+				payload: { ref: task.id, body: "进度更新", source: "auto" },
+			}),
+			NOW,
+		);
+		for (const item of [task, flow]) {
+			harness.store.setState(item.id, { to: "reported", now: NOW, actor: "system" });
+		}
+		expect(harness.store.counts().pending).toBe(2);
+		expect(harness.store.visibleCounts().pending).toBe(1);
+		expect(harness.store.visibleCounts().open).toBe(1);
+	});
+
 	it("reports an unknown item as skipped instead of failing the call", async () => {
 		const agentDir = tempAgentDir();
 		const run = cliOptions(agentDir);

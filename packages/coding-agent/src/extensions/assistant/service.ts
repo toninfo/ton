@@ -206,17 +206,7 @@ export class AssistantService {
 						(text ?? "").toLowerCase().includes(q),
 					),
 			);
-		const counts = this.store.counts();
-		for (const item of all) {
-			if (!isFlowUpdate(item)) continue;
-			counts[item.state] = Math.max(0, (counts[item.state] ?? 0) - 1);
-			if (item.state === "reported" || item.state === "working")
-				counts.pending = Math.max(0, (counts.pending ?? 0) - 1);
-			if (["reported", "working", "later", "muted", "ignored"].includes(item.state)) {
-				counts.open = Math.max(0, (counts.open ?? 0) - 1);
-			}
-		}
-		return { schema: 1, items, counts };
+		return { schema: 1, items, counts: this.store.visibleCounts() };
 	}
 
 	history(limit: number, offset = 0, query?: string): ItemView[] {
@@ -1275,7 +1265,7 @@ export class AssistantService {
 			paused_until: paused ? formatLocalIso(paused) : null,
 			quiet_now: inQuietHours(now, this.settings.quietHours),
 			quiet_hours: this.settings.quietHours,
-			counts: this.store.counts(),
+			counts: this.store.visibleCounts(),
 			notified_today: this.store.countNotifiedToday(now),
 			daily_cap: this.settings.dailyCap,
 			last_run: last ? runView(last) : null,
