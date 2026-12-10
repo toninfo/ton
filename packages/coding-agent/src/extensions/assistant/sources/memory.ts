@@ -65,6 +65,14 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 		: Number.isFinite(dueMs(item.due))
 			? new Date(dueMs(item.due)).toISOString()
 			: new Date(item.updatedAt * 1000).toISOString();
+	const rawText = typeof item.meta.wechat_text === "string" ? item.meta.wechat_text.trim() : "";
+	const rawWho = typeof item.meta.wechat_who_name === "string" ? item.meta.wechat_who_name.trim() : "";
+	const rawTs = typeof item.meta.wechat_ts === "string" ? item.meta.wechat_ts : "";
+	const thread = Array.isArray(item.meta.wechat_context)
+		? item.meta.wechat_context
+		: rawText
+			? [{ who: rawWho || "微信", text: rawText, ts: rawTs }]
+			: undefined;
 	return {
 		id: "",
 		server: MEMORY_SERVER,
@@ -85,7 +93,7 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 			writer: item.writer,
 			kind: item.meta.wechat_kind,
 			after_me: item.meta.wechat_after_me === true,
-			thread: Array.isArray(item.meta.wechat_context) ? item.meta.wechat_context : undefined,
+			thread,
 			path: item.path,
 			tags: item.tags,
 			allow_publish: item.tags.includes("auto-approved"),

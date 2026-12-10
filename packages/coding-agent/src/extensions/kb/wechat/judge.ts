@@ -267,17 +267,17 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		const contextStmt = db.prepare(
 			"SELECT id, who, text, ts FROM lines WHERE session = ? AND day = ? AND id BETWEEN ? AND ? ORDER BY id ASC",
 		);
-		const clipContext = (value: string): string => value.slice(0, 200);
+		const clipContext = (value: string): string => value.slice(0, 300);
 		for (const line of lines) {
 			const previous = previousWho.get(line.session, line.day, line.id) as { who: string } | undefined;
 			afterMeById.set(line.id, previous ? previous.who === "我" || selfIds.has(previous.who) : false);
-			const rows = contextStmt.all(line.session, line.day, line.id - 3, line.id + 2) as unknown as Array<
+			const rows = contextStmt.all(line.session, line.day, line.id - 5, line.id + 2) as unknown as Array<
 				ContextLine & { id: number }
 			>;
 			const visible = (row: ContextLine & { id: number }): boolean => row.who !== "图片OCR" && row.who !== "系统";
 			const before = rows
 				.filter((row) => row.id < line.id && visible(row))
-				.slice(-3)
+				.slice(-5)
 				.map((row) => ({ who: row.who, text: clipContext(row.text), ts: row.ts }));
 			const after = rows
 				.filter((row) => row.id > line.id && visible(row))
@@ -286,7 +286,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			contextById.set(line.id, {
 				before,
 				after,
-				thread: [...before, { who: line.who, text: clipContext(line.text), ts: line.ts }, ...after].slice(-6),
+				thread: [...before, { who: line.who, text: clipContext(line.text), ts: line.ts }, ...after].slice(-8),
 			});
 		}
 	} finally {
