@@ -100,7 +100,7 @@ export function portraitDue(agentDir: string, now: Date): boolean {
 	return Number.isFinite(at) && now.getTime() - at >= models.portrait.maxDays * DAY_MS;
 }
 
-function buildPrompt(agentDir: string, mood: string): string {
+export function buildPortraitPrompt(agentDir: string, mood?: string): string {
 	const self = loadSelf(agentDir);
 	const inner = [
 		self?.narrative,
@@ -110,11 +110,13 @@ function buildPrompt(agentDir: string, mood: string): string {
 	]
 		.filter(Boolean)
 		.join("\n");
+	const currentMood = mood ?? self?.mood ?? "平静";
 	const profile = readProfilePromptOrPrefs(agentDir, 800);
 	return [
-		"Use image 1 as the strict identity reference: keep the same face shape, eyes, nose, mouth and skin tone; do not change the face.",
-		"If image 2 is present, use it only for continuity of the previous look and styling.",
-		`This is Shui, a personal assistant. Current mood: ${mood || "平静"}.`,
+		"Image 1 is the identity reference ONLY: keep the same face shape, eyes, nose, mouth and skin tone; do not change the face.",
+		"Do NOT copy image 1's hairstyle, clothing, accessories, makeup or background. Choose a visibly different look.",
+		"If image 2 is present, it is the previous portrait: keep the same person, but evolve the style; do not repeat the exact same hairstyle or outfit.",
+		`This is Shui, a personal assistant. Current mood: ${currentMood}.`,
 		inner ? `Her inner self:\n${inner}` : "",
 		profile ? `User context (do not copy as her own identity):\n${profile}` : "",
 		"Create a new portrait for her: change hairstyle, outfit, accessories, makeup or tattoos to match her mood and current self. Same person, new look. No text, no watermark.",
@@ -146,7 +148,7 @@ export async function refreshPortrait(
 	const images = [dataUrlFor(base)];
 	const current = portraitImagePath(agentDir);
 	if (existsSync(current)) images.push(dataUrlFor(current));
-	const prompt = buildPrompt(agentDir, mood);
+	const prompt = buildPortraitPrompt(agentDir, mood);
 	let response: Response;
 	try {
 		response = await fetch(endpoint, {

@@ -36,7 +36,13 @@ import {
 	getSettingsPath,
 	getStateDbPath,
 } from "./paths.ts";
-import { loadPortraitState, portraitImagePath, portraitStatePath, refreshPortrait } from "./portrait.ts";
+import {
+	buildPortraitPrompt,
+	loadPortraitState,
+	portraitImagePath,
+	portraitStatePath,
+	refreshPortrait,
+} from "./portrait.ts";
 import { profileStatus, rollbackProfile, runProfileAnalysis, spawnDetachedProfileAnalysis } from "./profile/analyze.ts";
 import { readIdentity, resetIdentity, writeIdentity } from "./profile/identity.ts";
 import { listHistory, loadProfile, renderProfileMarkdown } from "./profile/store.ts";
@@ -104,7 +110,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant profile history | rollback <id> | pause | resume
   ${APP_NAME} assistant self [show] | review [--json]
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
-  ${APP_NAME} assistant portrait [show] | refresh [--json]
+  ${APP_NAME} assistant portrait [show] | prompt | refresh | data [--json]
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)
@@ -1576,6 +1582,11 @@ async function dispatch(
 							? `肖像更新于 ${state.updated_at}\n心情：${state.mood || "-"}\n最新 URL：${state.latest_url || "-"}`
 							: "还没有生成肖像",
 				);
+				return 0;
+			}
+			if (action === "prompt") {
+				const prompt = buildPortraitPrompt(service.agentDir);
+				out({ schema: 1, prompt }, () => prompt);
 				return 0;
 			}
 			if (action === "data") {
