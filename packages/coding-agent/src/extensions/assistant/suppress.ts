@@ -104,12 +104,20 @@ function keywordMatch(rule: SuppressionRule, candidate: Suppressible): boolean {
 export function candidateSuppressed(rules: readonly SuppressionRule[], candidate: Suppressible): boolean {
 	const payloadRepo = typeof candidate.payload.repo === "string" ? normalizeGitHubRepo(candidate.payload.repo) : "";
 	const payloadWorkflow = typeof candidate.payload.workflow === "string" ? candidate.payload.workflow : "";
+	const refs =
+		typeof candidate.payload.refs === "object" && candidate.payload.refs !== null
+			? (candidate.payload.refs as Record<string, unknown>)
+			: undefined;
 	const payloadPeer =
 		typeof candidate.payload.peer === "string"
 			? candidate.payload.peer
 			: typeof candidate.payload.wxid === "string"
 				? candidate.payload.wxid
-				: "";
+				: typeof refs?.peer === "string"
+					? refs.peer
+					: typeof refs?.session === "string"
+						? refs.session
+						: "";
 	for (const rule of rules) {
 		if (rule.source !== candidate.server) continue;
 		if (rule.repo && rule.repo !== payloadRepo) continue;
@@ -132,7 +140,18 @@ export function ruleFromDismissal(
 ): Omit<SuppressionRule, "id" | "createdAt"> | undefined {
 	const repo = typeof payload.repo === "string" ? normalizeGitHubRepo(payload.repo) : "";
 	if (repo) return { source, repo, note: "不是我的事" };
-	const peer = typeof payload.peer === "string" ? payload.peer : typeof payload.wxid === "string" ? payload.wxid : "";
+	const refs =
+		typeof payload.refs === "object" && payload.refs !== null ? (payload.refs as Record<string, unknown>) : undefined;
+	const peer =
+		typeof payload.peer === "string"
+			? payload.peer
+			: typeof payload.wxid === "string"
+				? payload.wxid
+				: typeof refs?.peer === "string"
+					? refs.peer
+					: typeof refs?.session === "string"
+						? refs.session
+						: "";
 	if (peer) return { source, peer, note: "不是我的事" };
 	if (source === "ton-mail" && title) return { source, keywords: [title], note: "不是我的事" };
 	return undefined;
