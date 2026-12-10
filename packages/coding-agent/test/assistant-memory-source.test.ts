@@ -175,6 +175,9 @@ describe("assistant memory source", () => {
 		const index = new WechatArchiveIndex(root, join(agentDir, "kb", "wechat-index.sqlite"));
 		index.sync();
 		index.close();
+		// 判官的 wechat_ts 来自索引的 toIso：墙钟时间按进程本地时区解析。这里走同一条路径，
+		// 免得测试只在 Asia/Shanghai 通过、到 CI 的 UTC 就找不到锚点。
+		const messageTs = new Date("2026-12-09T09:01:00").toISOString();
 		const service = createMemoryService(agentDir);
 		await service.prepare();
 		await service.write({
@@ -185,7 +188,7 @@ describe("assistant memory source", () => {
 			session: "群_1@chatroom__1@chatroom",
 			meta: {
 				wechat_day: "2026-12-09",
-				wechat_ts: "2026-12-09T01:01:00.000Z",
+				wechat_ts: messageTs,
 				wechat_text: "你改的哪里？",
 				wechat_who_name: "张三",
 				wechat_kind: "group",
