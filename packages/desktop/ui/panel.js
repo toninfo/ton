@@ -694,9 +694,9 @@ async function renderInbox() {
 				: snoozed(item)
 					? [
 							iconAckButton(item, "check", "已处理", "已处理", "--state", "done"),
-							item.state === "muted"
-								? null
-								: ackButton(item, "改到明天", "明天再提醒", "--state", "later", "--for", "tomorrow"),
+							// Already snoozed; the card shows the wake-up time. Do not offer the same
+							// "改到明天" action again, otherwise it looks like the click did nothing
+							// and can be repeated indefinitely.
 						]
 					: item.primary === "done"
 						? [
