@@ -145,6 +145,7 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
 		`Today's concrete look (must be visibly different from image 1): ${concreteLook}.`,
 		"Create a new portrait with that look. Same person, new look.",
+		"Expression: a warm, natural smile directly at the viewer; friendly and approachable; eyes smiling; not serious, not blank, not stiff.",
 		"The image must contain no text, no letters, no captions, no watermark.",
 	].join("\n\n");
 }
@@ -184,7 +185,8 @@ export async function refreshPortrait(
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt: "text, letters, words, caption, watermark, signature, logo",
+				negative_prompt:
+					"text, letters, words, caption, watermark, signature, logo, serious, neutral face, blank expression, frown, sad",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
