@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { agnesKeyConfigured, DEFAULT_MODELS, loadModels, saveModels } from "../src/extensions/assistant/models.ts";
-import { loadPortraitState, portraitDue, savePortraitState } from "../src/extensions/assistant/portrait.ts";
+import {
+	expressionForMood,
+	loadPortraitState,
+	portraitDue,
+	savePortraitState,
+} from "../src/extensions/assistant/portrait.ts";
 
 function tempAgentDir(): string {
 	return mkdtempSync(join(tmpdir(), "ton-models-"));
@@ -36,6 +41,13 @@ describe("assistant models", () => {
 	it("reports a configured Agnes key without exposing it", () => {
 		process.env.AGNES_API_KEY = "sk-test";
 		expect(agnesKeyConfigured(tempAgentDir())).toBe(true);
+	});
+
+	it("derives the portrait expression from mood, not randomness", () => {
+		expect(expressionForMood("平静")).toBe("a warm, natural smile");
+		expect(expressionForMood("今天项目上线成功，很开心")).toBe("a bright, happy laugh");
+		expect(expressionForMood("有点累，想早点休息")).toBe("a gentle, slightly tired smile");
+		expect(expressionForMood("有点烦，不太顺利")).toBe("a quiet, wry smile");
 	});
 
 	it("refreshes a portrait after the maximum interval", () => {
