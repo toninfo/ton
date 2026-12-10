@@ -85,7 +85,7 @@ function wechatEvidence(options: EvidenceOptions): SourceEvidence {
 	}
 	let index: WechatArchiveIndex | undefined;
 	try {
-		index = new WechatArchiveIndex(root, dbPath, { readOnly: true });
+		index = new WechatArchiveIndex(root, dbPath, { readOnly: true, selfIds: loadWechatSelfIds(options.agentDir) });
 	} catch {
 		out.notes.push("微信索引打不开");
 		return out;

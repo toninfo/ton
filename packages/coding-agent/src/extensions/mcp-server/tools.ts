@@ -11,6 +11,7 @@ import { loadKbConfig } from "../kb/config.ts";
 import { getKbDir } from "../kb/paths.ts";
 import { createKbService } from "../kb/service.ts";
 import { resolveWechatArchiveRoot, WechatArchiveIndex } from "../kb/wechat/archive-index.ts";
+import { loadWechatSelfIds } from "../kb/wechat/self-ids.ts";
 import { createMemoryService, dueMs } from "../memory/service.ts";
 
 export interface McpToolContext {
@@ -219,7 +220,9 @@ let lastWechatSync = 0;
 function wechatIndex<T>(ctx: McpToolContext, force: boolean, run: (index: WechatArchiveIndex) => T): T | undefined {
 	const root = resolveWechatArchiveRoot(ctx.agentDir);
 	if (!root) return undefined;
-	const index = new WechatArchiveIndex(root, join(getKbDir(ctx.agentDir), "wechat-index.sqlite"));
+	const index = new WechatArchiveIndex(root, join(getKbDir(ctx.agentDir), "wechat-index.sqlite"), {
+		selfIds: loadWechatSelfIds(ctx.agentDir),
+	});
 	try {
 		if (force || Date.now() - lastWechatSync > 60_000) {
 			index.sync();

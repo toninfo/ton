@@ -44,6 +44,12 @@ export interface WechatSessionInfo {
 	lastMeAt?: string;
 	lastIncomingAt?: string;
 	lastIncoming?: string;
+	/** Raw WeChat id of the last incoming sender (may be empty for old private-chat files). */
+	lastSender?: string;
+	/** Last incoming message body without the sender prefix. */
+	lastText?: string;
+	/** Recent lines up to the last incoming message, oldest first. */
+	thread?: Array<{ ts: string; who: string; text: string }>;
 	incomingSinceMe?: number;
 }
 
@@ -168,10 +174,13 @@ export interface WechatSessionDigest {
 export class WechatArchiveIndex {
 	readonly root: string;
 	readonly db: DatabaseSync;
+	/** Sender ids that mean "me". `我` is always included; collectors may write the account id. */
+	private readonly selfIds: Set<string>;
 
-	constructor(root: string, dbPath: string, options: { readOnly?: boolean } = {}) {
+	constructor(root: string, dbPath: string, options: { readOnly?: boolean; selfIds?: Iterable<string> } = {}) {
 		this.root = root;
 		this.db = new DatabaseSync(dbPath, { readOnly: options.readOnly === true });
+		this.selfIds = new Set(["我", ...(options.selfIds ? [...options.selfIds] : [])]);
 		this.db.exec("PRAGMA busy_timeout = 5000;");
 		if (options.readOnly === true) return;
 		this.db.exec("PRAGMA journal_mode = WAL;");
@@ -249,6 +258,7 @@ export class WechatArchiveIndex {
 
 	/** 增量重建：只看 mtime 变化的日文件。 */
 	sync(): { files: number; lines: number; scanned: number } {
+		this.ensureSelfIds();
 		const files = walkTextFiles(this.root);
 		const known = new Map(
 			(this.db.prepare("SELECT path, mtime_ms FROM files").all() as Array<{ path: string; mtime_ms: number }>).map(
@@ -363,7 +373,7 @@ export class WechatArchiveIndex {
 		let lastIn = "";
 		let lastMeIndex = -1;
 		let nIn = 0;
-		const isMe = (who: string) => who === "我";
+		const isMe = (who: string) => this.selfIds.has(who);
 		for (let index = 0; index < rows.length; index++) {
 			const row = rows[index]!;
 			lastMsg = row.ts;
@@ -385,6 +395,94 @@ export class WechatArchiveIndex {
 				   last_in_ts=excluded.last_in_ts, n_in=excluded.n_in, n_in_after_me=excluded.n_in_after_me`,
 			)
 			.run(day, session, kind, peer, lastMsg || null, lastMe || null, lastIn || null, nIn, nInAfterMe);
+	}
+
+	/**
+	 * The activity table depends on which sender ids mean "me". Rebuild it when the collector's
+	 * account changes, without re-reading the archive files.
+	 */
+	private ensureSelfIds(): void {
+		const key = JSON.stringify([...this.selfIds].sort());
+		const stored = this.db.prepare("SELECT value FROM meta WHERE key = 'self_ids'").get() as
+			| { value: string }
+			| undefined;
+		if (stored?.value === key) return;
+		const rows = this.db
+			.prepare("SELECT day, session, kind, peer, ts, who FROM lines ORDER BY day, session, line_no")
+			.all() as Array<{ day: string; session: string; kind: string; peer: string; ts: string; who: string }>;
+		type Aggregate = {
+			day: string;
+			session: string;
+			kind: string;
+			peer: string;
+			lastMsg: string;
+			lastMe: string;
+			lastIn: string;
+			nIn: number;
+			inAfter: number;
+		};
+		this.db.exec("BEGIN");
+		try {
+			this.db.exec("DELETE FROM activity");
+			const insert = this.db.prepare(
+				`INSERT INTO activity(day, session, kind, peer, last_msg_ts, last_me_ts, last_in_ts, n_in, n_in_after_me)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			);
+			let current = "";
+			let aggregate: Aggregate | undefined;
+			const flush = () => {
+				if (!aggregate) return;
+				insert.run(
+					aggregate.day,
+					aggregate.session,
+					aggregate.kind,
+					aggregate.peer,
+					aggregate.lastMsg || null,
+					aggregate.lastMe || null,
+					aggregate.lastIn || null,
+					aggregate.nIn,
+					aggregate.inAfter,
+				);
+			};
+			for (const row of rows) {
+				const keyOfRow = `${row.day}\u0000${row.session}`;
+				if (keyOfRow !== current) {
+					flush();
+					current = keyOfRow;
+					aggregate = {
+						day: row.day,
+						session: row.session,
+						kind: row.kind,
+						peer: row.peer,
+						lastMsg: "",
+						lastMe: "",
+						lastIn: "",
+						nIn: 0,
+						inAfter: 0,
+					};
+				}
+				if (!aggregate) continue;
+				aggregate.lastMsg = row.ts;
+				if (this.selfIds.has(row.who)) {
+					aggregate.lastMe = row.ts;
+					aggregate.inAfter = 0;
+				} else {
+					aggregate.nIn += 1;
+					aggregate.lastIn = row.ts;
+					aggregate.inAfter += 1;
+				}
+			}
+			flush();
+			this.db
+				.prepare(
+					"INSERT INTO meta(key, value) VALUES('self_ids', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+				)
+				.run(key);
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
 	}
 
 	search(query: string, filters: WechatSearchFilters = {}): WechatHit[] {
@@ -592,6 +690,12 @@ export class WechatArchiveIndex {
 					`SELECT text, who, ts FROM lines WHERE session = ? AND day = ? AND ts = ? ORDER BY line_no DESC LIMIT 1`,
 				)
 				.get(row.session, row.day, row.last_in_ts) as { text: string; who: string; ts: string } | undefined;
+			const threadRows = this.db
+				.prepare(
+					`SELECT ts, who, text FROM lines WHERE session = ? AND ts <= ?
+					 ORDER BY ts DESC, line_no DESC LIMIT 20`,
+				)
+				.all(row.session, row.last_in_ts) as Array<{ ts: string; who: string; text: string }>;
 			out.push({
 				session: row.session,
 				kind: row.kind,
@@ -601,6 +705,9 @@ export class WechatArchiveIndex {
 				lastMeAt: row.last_me_ts ?? undefined,
 				lastIncomingAt: row.last_in_ts ?? undefined,
 				lastIncoming: lastLine ? `${lastLine.who}: ${lastLine.text}` : undefined,
+				lastSender: lastLine?.who,
+				lastText: lastLine?.text,
+				thread: threadRows.reverse(),
 				incomingSinceMe: row.n_in_after_me,
 			});
 		}

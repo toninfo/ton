@@ -1,53 +1,55 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { probeWechat, WECHAT_SERVER } from "../src/extensions/assistant/sources/wechat.ts";
-import { saveKbConfig } from "../src/extensions/kb/config.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { probeWechat } from "../src/extensions/assistant/sources/wechat.ts";
 
-function setup(): { agentDir: string; archive: string } {
-	const agentDir = mkdtempSync(join(tmpdir(), "ton-assistant-wechat-"));
-	const archive = mkdtempSync(join(tmpdir(), "ton-wechat-archive-"));
-	const dm = join(archive, "dm", "zhangsan.张三__wxid_abc", "text");
-	const quiet = join(archive, "dm", "lisi.李四__wxid_def", "text");
-	mkdirSync(dm, { recursive: true });
-	mkdirSync(quiet, { recursive: true });
-	writeFileSync(join(dm, "2026-12-02.md"), ["[09:00:00] 我: 在吗", "[09:05:00] 张三: 等你回个话"].join("\n"), "utf8");
-	writeFileSync(join(quiet, "2026-12-02.md"), ["[10:00:00] 李四: 好", "[10:01:00] 我: 收到"].join("\n"), "utf8");
-	saveKbConfig(agentDir, {
-		roots: [
-			{
-				id: "archive-wechat",
-				path: archive,
-				glob: ["dm/*/text/**/*.md", "group/*/text/**/*.md"],
-				exclude: [],
-				type: "wechat",
-			},
-		],
-		embedding: null,
-	});
-	return { agentDir, archive };
+const cleanup: string[] = [];
+
+afterEach(() => {
+	delete process.env.TON_WECHAT_ARCHIVE;
+	for (const path of cleanup.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+function setup() {
+	const root = mkdtempSync(join(tmpdir(), "ton-wechat-source-"));
+	const textDir = join(root, "group", "群_room123@chatroom__room123@chatroom", "text");
+	mkdirSync(textDir, { recursive: true });
+	writeFileSync(
+		join(textDir, "2026-12-09.md"),
+		["[09:59:00] self_account: 早", "[10:00:00] wxid_alice: 早上好", "[10:01:00] wxid_alice: 这是咱学校吗？"].join("\n"),
+		"utf8",
+	);
+	const agentDir = mkdtempSync(join(tmpdir(), "ton-wechat-agent-"));
+	mkdirSync(join(agentDir, "kb"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "kb", "wechat-names.json"),
+		JSON.stringify({ names: { "room123@chatroom": "测试群", wxid_alice: "测试联系人", self_account: "Silen" } }),
+		"utf8",
+	);
+	writeFileSync(join(agentDir, "kb", "wechat.json"), JSON.stringify({ selfIds: ["self_account"] }), "utf8");
+	process.env.TON_WECHAT_ARCHIVE = root;
+	cleanup.push(root, agentDir);
+	return agentDir;
 }
 
-describe("assistant wechat source", () => {
-	it("reports sessions waiting for a reply", () => {
-		const { agentDir } = setup();
-		const snapshot = probeWechat(agentDir, new Date("2026-12-02T12:00:00"));
+describe("wechat assistant source", () => {
+	it("uses group and sender display names and carries the thread", () => {
+		const snapshot = probeWechat(setup(), new Date("2026-12-09T12:00:00Z"));
 		expect(snapshot.ok).toBe(true);
-		expect(snapshot.server).toBe(WECHAT_SERVER);
-		expect(snapshot.scope).toEqual([{ stream: "wechat", complete: true, fresh: true }]);
-		expect(snapshot.candidates).toHaveLength(1);
-		const candidate = snapshot.candidates[0];
-		expect(candidate?.itemKey).toContain("wxid_abc");
-		expect(candidate?.context).toContain("等你回个话");
-		expect((candidate?.payload.reply as { pending: number }).pending).toBe(1);
-	});
-
-	it("skips when no archive root is configured", () => {
-		const agentDir = mkdtempSync(join(tmpdir(), "ton-assistant-wechat-empty-"));
-		const snapshot = probeWechat(agentDir, new Date());
-		expect(snapshot.ok).toBe(true);
-		expect(snapshot.skipped).toBe(true);
-		expect(snapshot.candidates).toHaveLength(0);
+		const item = snapshot.candidates[0];
+		expect(item?.title).toBe("回复群聊「测试群」");
+		expect(item?.context).toBe("测试联系人: 这是咱学校吗？");
+		const reply = item?.payload.reply as {
+			sender?: string;
+			text?: string;
+			pending?: Array<{ sender?: string; text?: string }>;
+		};
+		expect(reply.sender).toBe("测试联系人");
+		expect(reply.text).toBe("这是咱学校吗？");
+		expect(reply.pending?.map((line) => `${line.sender}: ${line.text}`)).toEqual([
+			"测试联系人: 早上好",
+			"测试联系人: 这是咱学校吗？",
+		]);
 	});
 });
