@@ -13,6 +13,7 @@ import { renderExperienceForPrompt } from "./experience.ts";
 import { maybeRequestProfileAnalysis } from "./profile/analyze.ts";
 import { readProfilePromptOrPrefs, readShuiContext } from "./profile/prompt.ts";
 import { maybeRequestReview } from "./review.ts";
+import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "./self-review.ts";
 import { mergeCandidates, SYSTEM_SERVER, SYSTEM_STREAM, sortCandidates } from "./sources/index.ts";
 import type { AssistantStore } from "./store.ts";
 import { type Completer, runTriage, type TriageCandidate, type TriageDecision } from "./triage.ts";
@@ -323,6 +324,38 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 	if (!options.snapshots) {
 		maybeRequestProfileAnalysis({ agentDir: options.agentDir, settings, store, now });
 		maybeRequestReview({ agentDir: options.agentDir, settings, store, now });
+	}
+
+	// 0c. Weekly self-review: Shui revises her own self-model, no approval step.
+	if (!options.snapshots && !options.mockTriage && selfReviewDue(store, now)) {
+		try {
+			const complete = await options.completer();
+			const review = await runSelfReview({
+				agentDir: options.agentDir,
+				store,
+				complete,
+				now,
+				timeoutMs: settings.maxTriageMs,
+			});
+			modelCalls += review.calls;
+			store.setCursor(SELF_REVIEW_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: review.ok ? "self_review" : "self_review_error",
+				runId,
+				detail: { calls: review.calls, error: review.error ?? "" },
+			});
+		} catch (error) {
+			store.setCursor(SELF_REVIEW_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: "self_review_error",
+				runId,
+				detail: { error: error instanceof Error ? error.message : String(error) },
+			});
+		}
 	}
 
 	// 1. Probe ---------------------------------------------------------------

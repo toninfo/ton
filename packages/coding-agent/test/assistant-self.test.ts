@@ -1,0 +1,84 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
+import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../src/extensions/assistant/self-review.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+
+function tempAgentDir(): string {
+	return mkdtempSync(join(tmpdir(), "ton-self-"));
+}
+
+function seed(agentDir: string): void {
+	saveSelf(agentDir, {
+		schema: 1,
+		revision: 1,
+		updated_at: new Date("2026-12-01T00:00:00Z").toISOString(),
+		narrative: "我是 Shui。",
+		traits: ["冷静"],
+		values: ["保护注意力"],
+		boundaries: ["不擅自发消息"],
+		voice: ["短句"],
+		limits: ["会犯错"],
+		reflections: [],
+	});
+}
+
+describe("Shui self-model", () => {
+	it("renders her own traits and values separately from the user profile", () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		const text = renderSelfForPrompt(agentDir);
+		expect(text).toContain("我（Shui）的自我");
+		expect(text).toContain("冷静");
+		expect(text).toContain("保护注意力");
+	});
+
+	it("applies a self-review without an approval step", async () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		const store = AssistantStore.open(agentDir);
+		try {
+			const complete = async () =>
+				JSON.stringify({
+					narrative: "我比昨天更克制。",
+					traits: ["克制"],
+					values: ["先证据后结论"],
+					boundaries: ["不擅自发消息", "不假装人类"],
+					voice: ["更短"],
+					limits: ["容易把上下文当点名"],
+					reflection: "我学会了先看 thread。",
+				});
+			const result = await runSelfReview({ agentDir, store, complete, now: new Date("2026-12-10T00:00:00Z") });
+			expect(result.ok).toBe(true);
+			const self = loadSelf(agentDir);
+			expect(self?.revision).toBe(2);
+			expect(self?.narrative).toBe("我比昨天更克制。");
+			expect(self?.traits).toEqual(["克制"]);
+			expect(self?.reflections).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("schedules the review weekly", () => {
+		const agentDir = tempAgentDir();
+		const store = AssistantStore.open(agentDir);
+		try {
+			const now = new Date("2026-12-10T00:00:00Z");
+			expect(selfReviewDue(store, now)).toBe(false);
+			store.setCursor(SELF_REVIEW_KEY, new Date("2026-12-01T00:00:00Z").toISOString(), now);
+			expect(selfReviewDue(store, now)).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("seeds from the identity card when self.json is absent", () => {
+		const agentDir = tempAgentDir();
+		const self = ensureSelf(agentDir, "我是 Shui，直接、简短。");
+		expect(self.narrative).toContain("直接");
+		expect(loadSelf(agentDir)).toBeDefined();
+	});
+});
