@@ -110,7 +110,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant profile history | rollback <id> | pause | resume
   ${APP_NAME} assistant self [show] | review [--json]
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
-  ${APP_NAME} assistant portrait [show] | prompt | refresh | data [--json]
+  ${APP_NAME} assistant portrait [show] | prompt | refresh [--mood <text>] | data [--json]
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)
@@ -1566,7 +1566,7 @@ async function dispatch(
 			throw new AssistantError(`unknown models action "${action}"`);
 		}
 		case "portrait": {
-			const parsed = parse(rest, { json: "flag" });
+			const parsed = parse(rest, { json: "flag", reason: "value", mood: "value" });
 			const [action = "show"] = parsed.positionals;
 			if (action === "show") {
 				const state = loadPortraitState(service.agentDir);
@@ -1603,6 +1603,7 @@ async function dispatch(
 			if (action === "refresh") {
 				const result = await refreshPortrait(service.agentDir, {
 					reason: parsed.values.get("reason")?.toString() || "manual",
+					mood: parsed.values.get("mood")?.toString(),
 					timeoutMs: 180_000,
 				});
 				out({ schema: 1, ...result }, () =>
