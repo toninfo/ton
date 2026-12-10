@@ -24,7 +24,7 @@ describe("assistant models", () => {
 		const models = loadModels(agentDir);
 		expect(models.imageGen).toBe("agnes-image-2.1-flash");
 		expect(models.imageEdit).toBe("agnes-image-2.0-flash");
-		expect(models.portrait.maxDays).toBe(7);
+		expect(models.portrait.maxDays).toBe(1);
 	});
 
 	it("saves and reloads triage/judge choices", () => {
@@ -48,6 +48,33 @@ describe("assistant models", () => {
 		expect(expressionForMood("今天项目上线成功，很开心")).toBe("a bright, happy laugh");
 		expect(expressionForMood("有点累，想早点休息")).toBe("a gentle, slightly tired smile");
 		expect(expressionForMood("有点烦，不太顺利")).toBe("a quiet, wry smile");
+	});
+
+	it("refreshes the fallback portrait on the next local day", () => {
+		const agentDir = tempAgentDir();
+		savePortraitState(agentDir, {
+			schema: 1,
+			updated_at: new Date(2026, 11, 9, 23, 30).toISOString(),
+			latest_url: "https://example.com/a.png",
+			mood: "平静",
+			reason: "daily",
+			look: "",
+		});
+		expect(portraitDue(agentDir, new Date(2026, 11, 9, 23, 59))).toBe(false);
+		expect(portraitDue(agentDir, new Date(2026, 11, 10, 0, 1))).toBe(true);
+	});
+
+	it("never refreshes a portrait twice in the same day", () => {
+		const agentDir = tempAgentDir();
+		savePortraitState(agentDir, {
+			schema: 1,
+			updated_at: new Date(2026, 11, 10, 8, 0).toISOString(),
+			latest_url: "https://example.com/a.png",
+			mood: "平静",
+			reason: "daily",
+			look: "",
+		});
+		expect(portraitDue(agentDir, new Date(2026, 11, 10, 22, 0))).toBe(false);
 	});
 
 	it("refreshes a portrait after the maximum interval", () => {

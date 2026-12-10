@@ -1,7 +1,17 @@
 // Bubble page: renders a batch of cards, runs the buttons through `ton assistant ack/act`, and
 // collapses itself after `collapseMinutes` without interaction (hover pauses; P0 waits longer).
 
-import { assistantAvatarSrc, copyText, el, errorText, invoke, listen, relativeTime, ton } from "./common.js";
+import {
+	assistantAvatarSrc,
+	copyText,
+	el,
+	errorText,
+	invoke,
+	listen,
+	refreshGeneratedPortrait,
+	relativeTime,
+	ton,
+} from "./common.js";
 import { initI18n } from "./i18n.js";
 
 const TOAST_MS = 3000;
@@ -1159,6 +1169,8 @@ function renderCard(item) {
 }
 
 async function refresh() {
+	// Pick up a portrait changed by a tick while this page stayed open.
+	await refreshGeneratedPortrait();
 	const state = await invoke("bubble_state");
 	settings = state;
 	const free = state.mode === "free" || !state.edge;
@@ -1381,4 +1393,5 @@ document.addEventListener("keydown", (event) => {
 });
 
 await listen("bubble-update", () => void refresh());
+await listen("assistant-state", () => void refreshGeneratedPortrait());
 await refresh();

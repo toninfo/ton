@@ -350,11 +350,12 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 			});
 			const models = loadModels(options.agentDir);
 			const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
-			if (review.ok && models.portrait.auto && (moodChanged || portraitDue(options.agentDir, now))) {
+			// The daily fallback must still run when the self-review model fails.
+			if (models.portrait.auto && (moodChanged || portraitDue(options.agentDir, now))) {
 				const portrait = await refreshPortrait(options.agentDir, {
 					now,
-					reason: moodChanged ? "mood" : "weekly",
-					mood: review.mood,
+					reason: moodChanged ? "mood" : "daily",
+					mood: review.ok ? review.mood : undefined,
 				});
 				store.event({
 					now,

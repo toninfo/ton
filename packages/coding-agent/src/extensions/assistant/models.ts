@@ -89,7 +89,8 @@ export const DEFAULT_MODELS: AssistantModels = {
 	imageModels: DEFAULT_IMAGE_MODELS,
 	portrait: {
 		auto: true,
-		maxDays: 7,
+		/** Fallback refresh at least once a day; mood changes can trigger sooner. */
+		maxDays: 1,
 	},
 };
 

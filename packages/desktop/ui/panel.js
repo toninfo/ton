@@ -9,6 +9,7 @@ import {
 	invoke,
 	listen,
 	relativeTime,
+	refreshGeneratedPortrait,
 	resetAssistantAvatar,
 	schedule,
 	STATE_LABEL,
@@ -4720,6 +4721,7 @@ await listen("panel-tab", (event) => void show(event.payload));
 await listen("assistant-state", (event) => {
 	applyShell(event.payload);
 	void refreshLive();
+	void refreshGeneratedPortrait();
 });
 
 try {

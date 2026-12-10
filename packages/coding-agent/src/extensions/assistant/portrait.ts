@@ -96,7 +96,11 @@ export function portraitDue(agentDir: string, now: Date): boolean {
 	const state = loadPortraitState(agentDir);
 	if (!state?.updated_at) return true;
 	const at = Date.parse(state.updated_at);
-	return Number.isFinite(at) && now.getTime() - at >= models.portrait.maxDays * DAY_MS;
+	if (!Number.isFinite(at)) return false;
+	// Compare local calendar days so one portrait is refreshed every day, not 24h after the
+	// previous run (a late-night refresh would otherwise keep the same face all next day).
+	const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+	return day(now) - day(new Date(at)) >= models.portrait.maxDays;
 }
 
 const HAIRSTYLES = [

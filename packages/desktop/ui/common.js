@@ -33,9 +33,28 @@ export function setAssistantAvatar(dataUrl) {
 	localStorage.setItem(ASSISTANT_AVATAR_KEY, dataUrl);
 }
 
-/** Update the in-memory generated portrait after the assistant refreshes it. */
+/** Re-read the generated portrait; the assistant may change it during a daily tick. */
+export async function refreshGeneratedPortrait() {
+	try {
+		const portrait = await invoke("ton", { args: ["portrait", "data"] });
+		if (portrait?.data && portrait.data !== generatedPortrait) {
+			setGeneratedPortrait(portrait.data);
+			return true;
+		}
+	} catch {
+		// Keep the current avatar if the portrait is not available yet.
+	}
+	return false;
+}
+
+/** Update the in-memory generated portrait and any avatar already on the page. */
 export function setGeneratedPortrait(dataUrl) {
 	generatedPortrait = dataUrl || "";
+	if (!generatedPortrait) return;
+	for (const img of document.querySelectorAll("img.assistant-avatar, img.assistant-badge, img.tile-avatar")) {
+		img.src = generatedPortrait;
+	}
+	window.dispatchEvent(new CustomEvent("ton-portrait-updated", { detail: generatedPortrait }));
 }
 
 export function resetAssistantAvatar() {
