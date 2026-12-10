@@ -138,6 +138,48 @@ describe("wechat judge", () => {
 		expect(payload[0]?.kind).toBe("dm");
 	});
 
+	it("marks a group message that directly follows the user's own message", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "ton-judge-agent-"));
+		mkdirSync(join(agentDir, "kb"), { recursive: true });
+		const root = mkdtempSync(join(tmpdir(), "ton-judge-archive-"));
+		const group = join(root, "group", "群_1@chatroom__1@chatroom", "text");
+		mkdirSync(group, { recursive: true });
+		writeFileSync(
+			join(group, "2026-12-02.md"),
+			[
+				"[09:00:00] 我: 大家看下这个接口",
+				"[09:01:00] 张三: 好的，我看一下这个问题",
+				"[09:02:00] 李四: 收到，我稍后处理一下",
+			].join("\n"),
+			"utf8",
+		);
+		const index = new WechatArchiveIndex(root, join(agentDir, "kb", "wechat-index.sqlite"));
+		index.sync();
+		index.close();
+		writeFileSync(
+			join(agentDir, "kb", "judge.json"),
+			JSON.stringify({ enabled: true, baseUrl: "http://mock", model: "m", limitPerRun: 10 }),
+			"utf8",
+		);
+		let captured: { messages?: Array<{ role: string; content: string }> } | undefined;
+		const captureFetch: typeof fetch = async (_url, init) => {
+			captured = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ role: string; content: string }> };
+			const payload = JSON.parse(captured.messages?.[1]?.content ?? "[]") as Array<{ id: number }>;
+			const results = payload.map((item) => ({ id: item.id, needs_action: false }));
+			return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(results) } }] }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		};
+		await runWechatJudge(agentDir, { fetchImpl: captureFetch, now: new Date("2026-12-05T00:00:00Z") });
+		const payload = JSON.parse(captured?.messages?.[1]?.content ?? "[]") as Array<{
+			from: string;
+			after_me: boolean;
+		}>;
+		expect(payload.find((item) => item.from === "张三")?.after_me).toBe(true);
+		expect(payload.find((item) => item.from === "李四")?.after_me).toBe(false);
+	});
+
 	it("does nothing when disabled", async () => {
 		const { agentDir } = setup();
 		writeFileSync(join(agentDir, "kb", "judge.json"), JSON.stringify({ enabled: false }), "utf8");

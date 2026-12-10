@@ -108,6 +108,7 @@ function extractJsonArray(text: string): unknown[] {
 interface LineLabel {
 	session: string;
 	who: string;
+	afterMe: boolean;
 }
 
 async function judgeBatch(
@@ -122,6 +123,7 @@ async function judgeBatch(
 		id: line.id,
 		time: line.ts,
 		kind: line.kind,
+		after_me: labels.get(line.id)?.afterMe === true,
 		session: labels.get(line.id)?.session ?? line.session,
 		from: labels.get(line.id)?.who ?? line.who,
 		text: line.text,
@@ -143,9 +145,9 @@ async function judgeBatch(
 
 归属规则（先判断是不是在找我）：
 - 私聊：按内容判断。
-- 群聊：只有明确 @我，或紧跟在“我”的发言之后直接回复我，才算找我。
+- 群聊：只有明确 @我，或 after_me=true（紧跟在“我”的发言之后），才算找我。
 - @null 是未解析的提及，不代表我；@all 只有带明确截止时间或必须我本人行动时才算。
-- 不要因为消息提到“你”、项目名或我的职责就推断在找我；没有 @我/紧跟我的发言，一律 needs_action=false。
+- 不要因为消息提到“你”、项目名或我的职责就推断在找我；没有 @我且 after_me=false，一律 needs_action=false。
 
 家庭/学校规则：
 - 背景里的学号对照用于判断班级群消息是否与我的孩子相关；只有对应学号（背景指定的学号）才算相关。
@@ -200,6 +202,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const memoryService = createMemoryService(agentDir);
 	const db = new DatabaseSync(dbPath);
 	let lines: JudgedLine[] = [];
+	const afterMeById = new Map<number, boolean>();
 	let maxId = 0;
 	try {
 		const maxRow = db.prepare("SELECT MAX(id) AS id FROM lines").get() as { id: number | null } | undefined;
@@ -245,6 +248,13 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 			? [cursor, cutoff, ...excludedWho, limit]
 			: [cursor, ...excludedWho, limit];
 		lines = db.prepare(sql).all(...params) as unknown as JudgedLine[];
+		const previousWho = db.prepare(
+			"SELECT who FROM lines WHERE session = ? AND day = ? AND id < ? ORDER BY id DESC LIMIT 1",
+		);
+		for (const line of lines) {
+			const previous = previousWho.get(line.session, line.day, line.id) as { who: string } | undefined;
+			afterMeById.set(line.id, previous ? previous.who === "我" || selfIds.has(previous.who) : false);
+		}
 	} finally {
 		db.close();
 	}
@@ -273,6 +283,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		labels.set(line.id, {
 			session: names.get(peerKey) ?? names.get(sessionPeer(line.session)) ?? line.session,
 			who: names.get(line.who.trim()) ?? line.who,
+			afterMe: afterMeById.get(line.id) === true,
 		});
 	}
 	if (candidates.length === 0) {
