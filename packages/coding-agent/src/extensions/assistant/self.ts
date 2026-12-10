@@ -65,6 +65,10 @@ export function seedSelf(agentDir: string, identity: string): SelfModel {
 	return model;
 }
 
+export function getSelfPath(agentDir: string): string {
+	return filePath(agentDir);
+}
+
 export function loadSelf(agentDir: string): SelfModel | undefined {
 	const path = filePath(agentDir);
 	if (!existsSync(path)) return undefined;
