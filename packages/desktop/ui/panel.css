@@ -3184,3 +3184,68 @@ button.primary.icon-button.failed {
 .cost-limit-input.failed {
 	border-color: #ef4444;
 }
+
+/* Model list editor: one collapsible row per model, two compact columns. */
+.model-list {
+	margin-top: 14px;
+}
+.model-list > summary {
+	margin-top: 10px;
+	color: var(--text);
+	font-size: 12.5px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.model-list-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-top: 10px;
+}
+.model-list-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 6px;
+	border-top: 1px solid var(--border);
+}
+.model-list-head:first-child {
+	padding-top: 0;
+	border-top: none;
+}
+.model-item {
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: rgba(0, 0, 0, 0.12);
+}
+.model-item > summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 0;
+	list-style: none;
+	cursor: pointer;
+}
+.model-item > summary::-webkit-details-marker {
+	display: none;
+}
+.model-item .model-id {
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+.model-item .model-key {
+	margin-left: auto;
+	color: var(--muted);
+	font-size: 11.5px;
+}
+.model-item .settings-grid {
+	padding: 0 0 12px;
+}
+.model-list-actions {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: 4px;
+}

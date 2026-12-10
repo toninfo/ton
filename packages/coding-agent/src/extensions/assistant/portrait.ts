@@ -133,7 +133,7 @@ export async function refreshPortrait(
 	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number } = {},
 ): Promise<PortraitRefreshResult> {
 	const models = loadModels(agentDir);
-	const key = agnesKey();
+	const key = agnesKey(agentDir, models.imageEdit);
 	if (!key) return { ok: false, error: "Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）" };
 	const self = loadSelf(agentDir);
 	const mood = (options.mood ?? self?.mood ?? "平静").trim();

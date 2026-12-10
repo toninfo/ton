@@ -27,7 +27,7 @@ import { executeAutoItem, spawnDetachedAuto } from "./auto.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { loadMockFixture } from "./mock.ts";
 import { createAssistantCompleter } from "./model.ts";
-import { agnesKeyConfigured, loadModels, modelsPath, saveModels } from "./models.ts";
+import { type AssistantModels, agnesKeyConfigured, loadModels, modelsPath, saveModels } from "./models.ts";
 import {
 	getIdentityPath,
 	getPrefsPath,
@@ -1488,7 +1488,7 @@ async function dispatch(
 						schema: 1,
 						path: modelsPath(service.agentDir),
 						models,
-						agnes_key: agnesKeyConfigured() ? "*****" : "",
+						agnes_key: agnesKeyConfigured(service.agentDir) ? "*****" : "",
 						portrait: portrait ?? null,
 						portrait_path: portraitImagePath(service.agentDir),
 						portrait_state_path: portraitStatePath(service.agentDir),
@@ -1499,10 +1499,25 @@ async function dispatch(
 							`判官模型：${models.judge}`,
 							`生图模型：${models.imageGen}`,
 							`编图模型：${models.imageEdit}`,
-							`Agnes Key：${agnesKeyConfigured() ? "*****" : "未配置"}`,
+							`Agnes Key：${agnesKeyConfigured(service.agentDir) ? "*****" : "未配置"}`,
 							`肖像：${portrait?.updated_at ? `更新于 ${portrait.updated_at}` : "还没有生成"}${portrait?.mood ? ` · 心情 ${portrait.mood}` : ""}`,
 						].join("\n"),
 				);
+				return 0;
+			}
+			if (action === "set-json") {
+				const raw = words.join(" ");
+				try {
+					const parsed = JSON.parse(raw) as Partial<AssistantModels>;
+					const models = loadModels(service.agentDir);
+					Object.assign(models, parsed);
+					saveModels(service.agentDir, models);
+				} catch (error) {
+					throw new AssistantError(
+						`模型列表 JSON 无效：${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				out({ schema: 1, ok: true, models: loadModels(service.agentDir) }, () => "模型列表已保存");
 				return 0;
 			}
 			if (action === "set") {
@@ -1513,19 +1528,19 @@ async function dispatch(
 					if (!key || !value) throw new AssistantError(`Usage: ${APP_NAME} assistant models set key=value`);
 					switch (key) {
 						case "triage":
-							if (value !== "qwen" && value !== "deepseek-flash")
-								throw new AssistantError("triage 只支持 qwen / deepseek-flash");
+							if (!(value in models.textModels)) throw new AssistantError(`未知文本模型 "${value}"`);
 							models.triage = value;
 							break;
 						case "judge":
-							if (value !== "qwen" && value !== "deepseek-flash")
-								throw new AssistantError("judge 只支持 qwen / deepseek-flash");
+							if (!(value in models.textModels)) throw new AssistantError(`未知文本模型 "${value}"`);
 							models.judge = value;
 							break;
 						case "imageGen":
+							if (!(value in models.imageModels)) throw new AssistantError(`未知图片模型 "${value}"`);
 							models.imageGen = value;
 							break;
 						case "imageEdit":
+							if (!(value in models.imageModels)) throw new AssistantError(`未知图片模型 "${value}"`);
 							models.imageEdit = value;
 							break;
 						case "portrait.auto":

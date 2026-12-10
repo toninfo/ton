@@ -3950,22 +3950,32 @@ async function renderSettings() {
 		clearTimeout(costSaveTimer);
 		void persistCostLimit();
 	});
-	const modelChoices = (value, choices) =>
+	const textCatalog = Object.entries(modelInfo?.models?.textModels ?? {}).map(([id, entry]) => ({ id, ...entry }));
+	const imageCatalog = Object.entries(modelInfo?.models?.imageModels ?? {}).map(([id, entry]) => ({ id, ...entry }));
+	if (textCatalog.length === 0) {
+		textCatalog.push(
+			{ id: "deepseek-flash", label: "DeepSeek Flash", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-flash", runtime: "ton", apiKey: "auth:deepseek" },
+			{ id: "qwen", label: "Qwen（本地）", baseUrl: "", model: "text-proofread", runtime: "openai", apiKey: "file:~/.config/ton/qwen-key" },
+		);
+	}
+	if (imageCatalog.length === 0) {
+		imageCatalog.push(
+			{ id: "agnes-image-2.1-flash", label: "Agnes 生图", provider: "agnes", apiKey: "file:~/.config/ton/agnes-key" },
+			{ id: "agnes-image-2.0-flash", label: "Agnes 编图", provider: "agnes", apiKey: "file:~/.config/ton/agnes-key" },
+		);
+	}
+	const modelChoices = (value, entries) =>
 		el(
 			"select",
 			{},
-			...choices.map(([key, label]) => el("option", { value: key, text: label, selected: key === value })),
+			...entries.map((entry) =>
+				el("option", { value: entry.id, text: entry.label, selected: entry.id === value }),
+			),
 		);
-	const triageModel = modelChoices(modelInfo?.models?.triage ?? "deepseek-flash", [
-		["deepseek-flash", "DeepSeek Flash"],
-		["qwen", "Qwen（本地）"],
-	]);
-	const judgeModel = modelChoices(modelInfo?.models?.judge ?? "qwen", [
-		["qwen", "Qwen（本地）"],
-		["deepseek-flash", "DeepSeek Flash"],
-	]);
-	const imageGenModel = el("input", { type: "text", value: modelInfo?.models?.imageGen ?? "agnes-image-2.1-flash" });
-	const imageEditModel = el("input", { type: "text", value: modelInfo?.models?.imageEdit ?? "agnes-image-2.0-flash" });
+	const triageModel = modelChoices(modelInfo?.models?.triage ?? "deepseek-flash", textCatalog);
+	const judgeModel = modelChoices(modelInfo?.models?.judge ?? "qwen", textCatalog);
+	const imageGenModel = modelChoices(modelInfo?.models?.imageGen ?? "agnes-image-2.1-flash", imageCatalog);
+	const imageEditModel = modelChoices(modelInfo?.models?.imageEdit ?? "agnes-image-2.0-flash", imageCatalog);
 	const saveModel = (key, value) => void save(null, "模型设置已保存", "models", "set", `${key}=${value}`);
 	triageModel.addEventListener("change", () => saveModel("triage", triageModel.value));
 	judgeModel.addEventListener("change", () => saveModel("judge", judgeModel.value));
@@ -4004,6 +4014,118 @@ async function renderSettings() {
 		);
 	portraitAuto.addEventListener("change", persistPortrait);
 	portraitMaxDays.addEventListener("change", persistPortrait);
+
+	const modelListBody = el("div.model-list-body");
+	const modelRow = (entry, kind) => {
+		const label = el("input", { type: "text", value: entry.label ?? "" });
+		const id = el("input", { type: "text", value: entry.id ?? "" });
+		const baseUrl = el("input", { type: "text", value: entry.baseUrl ?? "", placeholder: "https://…" });
+		const model = el("input", { type: "text", value: entry.model ?? "" });
+		const key = el("input", { type: "password", placeholder: entry.apiKey ? "已配置，留空不改" : "Key" });
+		const runtime = el(
+			"select",
+			{},
+			el("option", { value: "openai", text: "OpenAI 兼容", selected: entry.runtime !== "ton" }),
+			el("option", { value: "ton", text: "Ton Agent", selected: entry.runtime === "ton" }),
+		);
+		const bind = () => {
+			entry.id = id.value.trim();
+			entry.label = label.value.trim();
+			if (kind === "text") {
+				entry.baseUrl = baseUrl.value.trim();
+				entry.model = model.value.trim();
+				entry.runtime = runtime.value === "ton" ? "ton" : "openai";
+			}
+			if (key.value.trim()) entry.apiKey = key.value.trim();
+		};
+		for (const input of [label, id, baseUrl, model, key, runtime]) {
+			input.addEventListener("input", bind);
+			input.addEventListener("change", bind);
+		}
+		const remove = iconButton("trash", "删除", () => {
+			const list = kind === "text" ? textCatalog : imageCatalog;
+			const index = list.indexOf(entry);
+			if (index >= 0) list.splice(index, 1);
+			renderModelList();
+		});
+		const summary = el(
+			"summary",
+			{},
+			el("span", { text: entry.label || entry.id || "未命名" }),
+			el("span.model-id", { text: entry.id || "" }),
+			el("span.model-key", { text: entry.apiKey ? "*****" : "未配置" }),
+		);
+		const fields =
+			kind === "text"
+				? [
+						field("名称", null, label),
+						field("ID", null, id),
+						field("接口", null, baseUrl),
+						field("模型", null, model),
+						field("Key", null, key),
+						field("接入", null, runtime),
+					]
+				: [field("名称", null, label), field("模型 ID", null, id), field("Key", null, key)];
+		return el("details.model-item", {}, summary, el("div.settings-grid", {}, ...fields, remove));
+	};
+	const renderModelList = () => {
+		const addText = iconButton("plus", "添加文本模型", () => {
+			textCatalog.push({ id: `text-${Date.now()}`, label: "新文本模型", baseUrl: "", model: "", runtime: "openai", apiKey: "" });
+			renderModelList();
+		});
+		const addImage = iconButton("plus", "添加图片模型", () => {
+			imageCatalog.push({ id: `image-${Date.now()}`, label: "新图片模型", provider: "agnes", apiKey: "" });
+			renderModelList();
+		});
+		const saveCatalog = iconButton(
+			"save",
+			"保存模型列表",
+			async (event) => {
+				const button = event.currentTarget;
+				button.disabled = true;
+				try {
+					const textModels = Object.fromEntries(
+						textCatalog.filter((entry) => entry.id && entry.label).map(({ id, ...entry }) => [id, entry]),
+					);
+					const imageModels = Object.fromEntries(
+						imageCatalog.filter((entry) => entry.id && entry.label).map(({ id, ...entry }) => [id, entry]),
+					);
+					const models = {
+						...(modelInfo?.models ?? {}),
+						triage: textModels[modelInfo?.models?.triage] ? modelInfo.models.triage : Object.keys(textModels)[0],
+						judge: textModels[modelInfo?.models?.judge] ? modelInfo.models.judge : Object.keys(textModels)[0],
+						imageGen: imageModels[modelInfo?.models?.imageGen] ? modelInfo.models.imageGen : Object.keys(imageModels)[0],
+						imageEdit: imageModels[modelInfo?.models?.imageEdit] ? modelInfo.models.imageEdit : Object.keys(imageModels)[0],
+						textModels,
+						imageModels,
+					};
+					await ton("models", "set-json", JSON.stringify(models));
+					toast("模型列表已保存");
+					await show("settings");
+				} catch (error) {
+					toast(`保存模型列表失败：${errorText(error)}`);
+				} finally {
+					button.disabled = false;
+				}
+			},
+			"primary",
+		);
+		modelListBody.replaceChildren(
+			el("div.model-list-head", {}, el("span.field-label", { text: "文本模型" }), addText),
+			...textCatalog.map((entry) => modelRow(entry, "text")),
+			el("div.model-list-head", {}, el("span.field-label", { text: "图片模型" }), addImage),
+			...imageCatalog.map((entry) => modelRow(entry, "image")),
+			el("div.model-list-actions", {}, saveCatalog),
+		);
+	};
+	renderModelList();
+	const modelList = el(
+		"details.card-more.model-list",
+		{ open: true },
+		el("summary", { text: "模型列表" }),
+		modelListBody,
+	);
+
 	const modelCard = el(
 		"section.card.card-wide",
 		{},
@@ -4029,6 +4151,7 @@ async function renderSettings() {
 				),
 			),
 		),
+		modelList,
 	);
 	const usageLimitCard = el(
 		"section.card.card-wide",

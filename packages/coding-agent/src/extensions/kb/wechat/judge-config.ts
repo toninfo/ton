@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadModels } from "../../assistant/models.ts";
+import { loadModels, resolveModelKey } from "../../assistant/models.ts";
 
 /** ~/.ton/agent/kb/judge.json */
 export interface WechatJudgeConfig {
@@ -67,26 +67,26 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 				typeof raw.contextFile === "string" && raw.contextFile.trim() ? raw.contextFile.trim() : undefined,
 		};
 		const models = loadModels(agentDir);
-		if (models.judge === "deepseek-flash") {
-			let apiKey: string | undefined;
-			try {
-				const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as {
-					deepseek?: { key?: string };
-				};
-				apiKey = auth.deepseek?.key;
-			} catch {
-				// Missing auth falls through to an empty key and a visible 401.
-			}
+		const entry = models.textModels[models.judge];
+		if (!entry) return parsed;
+		if (entry.model === "deepseek-flash") {
 			return {
 				...parsed,
 				baseUrl: "https://api.deepseek.com/v1",
 				model: "deepseek-flash",
 				apiKeyEnv: undefined,
 				apiKeyFile: undefined,
-				apiKey,
+				apiKey: resolveModelKey(agentDir, entry.apiKey),
 			};
 		}
-		return parsed;
+		return {
+			...parsed,
+			baseUrl: entry.baseUrl || parsed.baseUrl,
+			model: entry.model || parsed.model,
+			apiKeyEnv: undefined,
+			apiKeyFile: undefined,
+			apiKey: resolveModelKey(agentDir, entry.apiKey),
+		};
 	} catch {
 		return { ...DEFAULTS };
 	}

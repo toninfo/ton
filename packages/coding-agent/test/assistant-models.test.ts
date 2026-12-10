@@ -35,7 +35,7 @@ describe("assistant models", () => {
 
 	it("reports a configured Agnes key without exposing it", () => {
 		process.env.AGNES_API_KEY = "sk-test";
-		expect(agnesKeyConfigured()).toBe(true);
+		expect(agnesKeyConfigured(tempAgentDir())).toBe(true);
 	});
 
 	it("refreshes a portrait after the maximum interval", () => {
