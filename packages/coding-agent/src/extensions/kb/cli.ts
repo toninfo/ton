@@ -33,7 +33,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb embedding set --model <id> --base-url <url> [--api-key-env <NAME>] [--provider <name>] [--dimensions <n>]
   ${APP_NAME} kb embedding local [--model <name>] [--force]
   ${APP_NAME} kb embedding clear
-  ${APP_NAME} kb desktop state|patch|archive-root|sync|reindex|root-add|root-rm|embedding  (ton desktop internal)
+  ${APP_NAME} kb desktop state|patch|archive-root|sync|reindex|root-add|root-rm|embedding  (Ton Desk internal)
 
 Personal knowledge base: collectors write into the archive root; agent only searches the index.
 Config/index: ~/${CONFIG_DIR_NAME}/agent/kb/
@@ -264,7 +264,7 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 	}
 }
 
-/** `ton kb desktop …`：给 ton desktop 的 JSON 控制面，复用 Settings 的同一套读写逻辑。 */
+/** `ton kb desktop …`：给 Ton Desk 的 JSON 控制面，复用 Settings 的同一套读写逻辑。 */
 async function runDesktopAdmin(
 	args: string[],
 	options: KbCommandOptions,

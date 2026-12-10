@@ -153,7 +153,7 @@ main() {
   ln -sfn "$EXE" "${BIN_DIR}/pi"
   if [ -x "${INSTALL_DIR}/ton-desktop" ]; then
     ln -sfn "${INSTALL_DIR}/ton-desktop" "${BIN_DIR}/ton-desktop"
-    info "桌面: ${BIN_DIR}/ton-desktop"
+    info "Ton Desk: ${BIN_DIR}/ton-desktop"
   fi
 
   info "已安装 ton ${TAG}"

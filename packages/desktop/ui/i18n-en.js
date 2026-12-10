@@ -379,7 +379,7 @@ export const STATIC_EN = {
   "未发送（检查开关、最低级别和命令）": "Not sent (Check switch, minimum level and command)",
   "已开启开机自启": "Enabled startup on boot",
   "已关闭开机自启": "Disabled startup on boot.",
-  "桌面": "Desktop",
+  "桌面": "Ton Desk",
   "开机自启": "Startup on boot",
   "登录后自动在托盘运行；关闭则只在你手动打开时运行。": "Run in tray automatically after login; close it will only run when you open it manually.",
   "数据源与契约": "Data Source and Contract",

@@ -10,7 +10,14 @@
 
 [Product site](https://ton.ren/) · [Issues](https://github.com/toninfo/ton/issues) · [Releases](https://github.com/toninfo/ton/releases)
 
-Local-first personal AI assistant: the terminal / CLI handles files and commands, Ton Desktop stays on and works through what you entrust to it, and notes, WeChat, email, and Obsidian are searchable in one session. Bring your own model; nothing is uploaded by default.
+Local-first personal AI assistant: the terminal / CLI handles files and commands, Ton Desk stays on and works through what you entrust to it, and notes, WeChat, email, and Obsidian are searchable in one session. Bring your own model; nothing is uploaded by default.
+
+## Naming
+
+- **Ton Agent**: the `ton` CLI/TUI coding agent; `ton settings` configures it.
+- **Ton Desk**: the resident desktop app, Shui's desk; tray, panel, bubbles, schedules, collectors.
+- **Shui**: the proactive assistant inside Ton Desk.
+- **Ton Web**: the product site at ton.ren.
 
 ## Features
 
@@ -66,7 +73,7 @@ Config and indexes live in `~/.ton/agent/`; project extensions in `.ton/`.
 | Path | Purpose |
 |------|---------|
 | `packages/coding-agent/` | ton CLI / TUI, skills, sessions, knowledge base |
-| `packages/desktop/` | Ton Desktop (Tauri) |
+| `packages/desktop/` | Ton Desk (Tauri) |
 | `packages/ai/` etc. | Agent kernel and toolchain |
 
 Product site: [ton.ren](https://ton.ren/)
