@@ -656,7 +656,8 @@ async function renderInbox() {
 	const card = (item) => {
 		// Notification-like items are read-and-dismiss: one acknowledge button, no snooze/mute.
 		// Tasks have no act target, so their primary button acknowledges instead of a failing "马上做".
-		const replyButton = () => iconButton("message", "回复", () => openAnswerBox(item, body));
+		const replyButton = (node) =>
+			iconButton("message", "回复", () => openAnswerBox(item, node.querySelector(".item-body") ?? node));
 		const approvalButtons = item.needs_approval
 			? [
 					() =>
