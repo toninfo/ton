@@ -10,7 +10,7 @@ const SECTIONS = [
 	{ id: "appearance", label: "外观", icon: "◐", desc: "主题、思考块显示与启动安静模式。" },
 	{ id: "terminal", label: "终端", icon: "⌘", desc: "TUI 模式与全屏交互细节。" },
 	{ id: "tools", label: "工具", icon: "⚒", desc: "启动时启用的内置工具集合。" },
-	// 知识库已迁到 ton desktop，不再进设置页导航。
+	// 知识库已迁到 Ton Desk，不再进设置页导航。
 	{ id: "knowledge", label: "知识库", icon: "☰", desc: "归档目录与内容来源。", desktopOnly: true },
 	{ id: "advanced", label: "高级", icon: "⚙", desc: "压缩、重试、代理与遥测。" },
 ];

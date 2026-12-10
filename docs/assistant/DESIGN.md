@@ -254,7 +254,7 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 - 效果：新候选直接进入 `ignored`（待办底部「低优先」分组），不调 triage、不弹气泡；P0 不受影响。写一条 `downranked` 事件，`ton assistant stats --json` 的 `downranked` 字段可见。
 - 恢复：规则按滚动窗口重算，负面事件 7 天后移出窗口，来源自动恢复正常。没有配置项。
 
-跨机：`state.db`、`schedule/state.db` 与日志都在本机 `~/.ton/agent` 下，不同步。两台机器都运行 Ton Desktop 时各自探测、各自提醒，确认与静默也只影响本机；`schedule` 任务只在创建它的机器上执行。`status.machine` / `doctor.machine` 返回主机名，用于区分通知来自哪台机器。
+跨机：`state.db`、`schedule/state.db` 与日志都在本机 `~/.ton/agent` 下，不同步。两台机器都运行 Ton Desk 时各自探测、各自提醒，确认与静默也只影响本机；`schedule` 任务只在创建它的机器上执行。`status.machine` / `doctor.machine` 返回主机名，用于区分通知来自哪台机器。
 
 ## 8. CLI 契约
 

@@ -32,7 +32,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} schedule status [--json]
 
 Runs a ton prompt (like \`${APP_NAME} -p\`) at the given local-time cron. Jobs only run while
-Ton Desktop is running; the desktop calls \`schedule run-due\` about once a minute.
+Ton Desk is running; the desktop calls \`schedule run-due\` about once a minute.
 Direct prompt schedules must be at least 1 hour apart. Script-gated schedules may run every
 minute; the script decides whether to call the model. Automatic prompt calls are capped at 20
 per rolling hour across all schedules; manual \`run\` bypasses both limits.

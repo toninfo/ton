@@ -74,7 +74,7 @@ stdout 只输出一个 JSON 对象：
 - 直发任务默认 `--no-session`；gated 任务默认固定会话 `schedule-<job-id>`。两者默认
   `--no-approve`，同一任务不会并发写同一会话。
 - 子进程用 `-p` 文本模式运行，超时用进程组 kill；退出码 0 为 `ok`，非 0 为 `failed`。
-- 任务只在 Ton Desktop 运行时执行。桌面每约一分钟调用一次 `run-due`；桌面退出即暂停。
+- 任务只在 Ton Desk 运行时执行。桌面每约一分钟调用一次 `run-due`；桌面退出即暂停。
 
 ## 失败修复
 

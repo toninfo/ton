@@ -29,7 +29,7 @@
 | [CONTRACT.md](./CONTRACT.md) | 通用数据源契约 `ton_assistant_items` v1：自动发现、字段块、生命周期、验收 | MCP 数据源开发者、核心开发 |
 | [SETTINGS.md](./SETTINGS.md) | `settings.json` 的完整键与默认值（由 `defaultSettings()` 生成） | 配置排查 |
 | [../watch/DESIGN.md](../watch/DESIGN.md) | 通用日志自愈：扫描、签名去重、预算与反馈 | 运维/核心开发 |
-| [DESKTOP.md](./DESKTOP.md) | Tauri 桌面端：定时、窗口、托盘、X11 细节 | 桌面端开发 |
+| [DESKTOP.md](./DESKTOP.md) | Ton Desk（Tauri）：定时、窗口、托盘、X11 细节 | 桌面端开发 |
 | [PLAN.md](./PLAN.md) / [TASKS.md](./TASKS.md) / [SPC_REQUIREMENTS.md](./SPC_REQUIREMENTS.md) | 历史里程碑与旧需求存档；当前实现以 `CONTRACT.md` 为准 | 存档 |
 
 两台机器并行开发时，以 `DESIGN.md` 第 8、9 节的 CLI/JSON 契约为准：桌面端可以先用 `--mock` 的假数据开发，不必等核心完成。mock 词表与示例见 `packages/coding-agent/test/fixtures/assistant/batch.json`。
@@ -64,6 +64,6 @@
 packages/coding-agent/src/extensions/assistant/  核心：sources / triage / store / service（策略）/ actions
 packages/coding-agent/src/extensions/assistant/sources/  契约、自动发现、禅道与 ton-kb 适配器
 packages/coding-agent/src/main.ts                 `ton assistant` 子命令早期分发（cli.lazy.ts）
-packages/desktop/                                 Tauri 桌面端（src-tauri/ + ui/，前端无构建步骤）
+packages/desktop/                                 Ton Desk（Tauri；src-tauri/ + ui/，前端无构建步骤）
 ~/.ton/agent/assistant/                           运行时：settings.json / identity.md / profile/ / state.db / sources.json（发现缓存）
 ```

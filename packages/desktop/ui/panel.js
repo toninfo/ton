@@ -3785,7 +3785,7 @@ async function renderSettings() {
 	const desktopCard = el(
 		"section.card.card-wide",
 		{},
-		cardHead("power", "桌面"),
+		cardHead("power", "Ton Desk"),
 		el(
 			"div.settings-inline",
 			{},

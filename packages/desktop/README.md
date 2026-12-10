@@ -1,4 +1,4 @@
-# Ton Desktop
+# Ton Desk
 
 Tauri v2 desktop shell for ton. It adds a tray and a panel while the assistant tick runs in the background; the UI is embedded at build time.
 

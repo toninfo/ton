@@ -10,7 +10,14 @@
 
 [产品站](https://ton.ren/) · [Issues](https://github.com/toninfo/ton/issues) · [Releases](https://github.com/toninfo/ton/releases)
 
-本地优先的个人 AI 助理：终端 / CLI 处理文件与命令，Ton Desktop 常驻处理交托的事；笔记、微信、邮件、Obsidian 在同一会话里可检索。模型自带，默认不上传云端。
+本地优先的个人 AI 助理：终端 / CLI 处理文件与命令，Ton Desk 常驻处理交托的事；笔记、微信、邮件、Obsidian 在同一会话里可检索。模型自带，默认不上传云端。
+
+## 名字约定
+
+- **Ton Agent**：`ton` CLI/TUI 编码代理；`ton settings` 配置它。
+- **Ton Desk**：常驻桌面应用，Shui 的工位；托盘、面板、气泡、定时、采集器。
+- **Shui**：Ton Desk 里的主动助理。
+- **Ton Web**：ton.ren 产品站。
 
 ## 功能
 
@@ -66,7 +73,7 @@ ton kb search "关键词"
 | 路径 | 说明 |
 |------|------|
 | `packages/coding-agent/` | ton CLI / TUI、skills、会话、知识库 |
-| `packages/desktop/` | Ton Desktop（Tauri 桌面端） |
+| `packages/desktop/` | Ton Desk（Tauri） |
 | `packages/ai/` 等 | agent 内核与工具链 |
 
 产品站：[ton.ren](https://ton.ren/)
