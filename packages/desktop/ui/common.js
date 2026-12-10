@@ -33,6 +33,11 @@ export function setAssistantAvatar(dataUrl) {
 	localStorage.setItem(ASSISTANT_AVATAR_KEY, dataUrl);
 }
 
+/** Update the in-memory generated portrait after the assistant refreshes it. */
+export function setGeneratedPortrait(dataUrl) {
+	generatedPortrait = dataUrl || "";
+}
+
 export function resetAssistantAvatar() {
 	localStorage.removeItem(ASSISTANT_AVATAR_KEY);
 }

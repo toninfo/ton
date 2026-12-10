@@ -13,6 +13,7 @@ import {
 	schedule,
 	STATE_LABEL,
 	setAssistantAvatar,
+	setGeneratedPortrait,
 	setAssistantName,
 	shortTime,
 	ton,
@@ -3614,6 +3615,25 @@ async function renderSettings() {
 		title: "点击查看大图",
 	});
 	const avatarInput = el("input", { type: "file", accept: "image/*", hidden: true });
+	const avatarRefresh = iconButton("refresh", "更新形象", async (event) => {
+		const button = event.currentTarget;
+		button.disabled = true;
+		button.title = "正在更新形象…";
+		try {
+			await ton("portrait", "refresh");
+			const portrait = await ton("portrait", "data");
+			if (portrait?.data) {
+				setGeneratedPortrait(portrait.data);
+				badgeImg.src = portrait.data;
+			}
+			toast("形象已更新");
+		} catch (error) {
+			toast(`更新形象失败：${errorText(error)}`);
+		} finally {
+			button.disabled = false;
+			button.title = "更新形象";
+		}
+	});
 	const avatarEdit = iconButton("pencil", "更换头像", () => avatarInput.click());
 	const avatarReset = iconButton("undo", "恢复默认头像", () => {
 		resetAssistantAvatar();
@@ -3623,7 +3643,7 @@ async function renderSettings() {
 		toast("已恢复默认头像");
 	});
 	avatarReset.hidden = badgeImg.getAttribute("src") === defaultBadge;
-	const avatarActions = el("div.assistant-avatar-actions", {}, avatarEdit, avatarReset);
+	const avatarActions = el("div.assistant-avatar-actions", {}, avatarRefresh, avatarEdit, avatarReset);
 	const badgeWrap = el("div.assistant-badge-wrap", {}, badgeImg, avatarActions, avatarInput);
 	badgeImg.addEventListener("click", () => openAvatarLightbox(badgeImg.src, badgeImg.alt));
 	avatarInput.addEventListener("change", async () => {
