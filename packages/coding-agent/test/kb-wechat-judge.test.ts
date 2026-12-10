@@ -133,7 +133,7 @@ describe("wechat judge", () => {
 		};
 		await runWechatJudge(agentDir, { fetchImpl: captureFetch, now: new Date("2026-12-05T00:00:00Z") });
 		expect(captured?.messages?.[0]?.content).toContain("孩子=测试号");
-		expect(captured?.messages?.[0]?.content).toContain("@null");
+		expect(captured?.messages?.[0]?.content).toContain("别人的昵称");
 		const payload = JSON.parse(captured?.messages?.[1]?.content ?? "[]") as Array<{ kind?: string }>;
 		expect(payload[0]?.kind).toBe("dm");
 	});
