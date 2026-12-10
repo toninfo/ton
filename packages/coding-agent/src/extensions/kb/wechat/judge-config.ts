@@ -16,6 +16,8 @@ export interface WechatJudgeConfig {
 	backlogLimit: number;
 	/** 早于该天数的归档消息不再交给判官；0 表示不限制。 */
 	maxAgeDays: number;
+	/** 可选的本地背景文件（家庭/学号对照等），只用于判官判断相关性。 */
+	contextFile?: string;
 }
 
 const DEFAULTS: WechatJudgeConfig = {
@@ -58,6 +60,8 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 				typeof raw.maxAgeDays === "number" && raw.maxAgeDays >= 0
 					? Math.floor(raw.maxAgeDays)
 					: DEFAULTS.maxAgeDays,
+			contextFile:
+				typeof raw.contextFile === "string" && raw.contextFile.trim() ? raw.contextFile.trim() : undefined,
 		};
 	} catch {
 		return { ...DEFAULTS };
