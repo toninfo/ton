@@ -60,7 +60,8 @@ export const SYSTEM_PROMPT = `你是特助:Shui，是用户本人的特助。判
   同一来源的重复通知最多报一条。
 - 来源为 ton-memory、生成者为 judge 的 tasks：如果是群聊，只有明确 @你或标注「紧跟我的发言」才报；
   标题/why 里的“点名/需要说明”只是上游判官摘要，不是点名证据；@ 到别人的昵称不算点名。
-- 带「上下文」的候选：结合上下文判断对方在回复谁、是不是在找你，不要只看标题或 why 摘要。
+- thread 是原始微信上下文（who/text/ts）；判断是否在找你时以 thread 和 context 原文为准。
+  title/why/summary 是上游判官加工过的，可能丢上下文或判断错，只能作为提示。
 - due_at/remind 表示有截止要求：按给出的本地截止时间陈述紧迫性，不要编造，也不要把 UTC 原文照抄。
 - priority 是来源给出的参考优先级，可以调整但要有理由。
 - 宁少勿多：不确定就不报。
@@ -124,14 +125,6 @@ function summarize(candidate: TriageCandidate): string {
 	if (payload.kind === "group") parts.push("群聊");
 	else if (payload.kind === "dm") parts.push("私聊");
 	if (payload.after_me === true) parts.push("紧跟我的发言");
-	if (Array.isArray(payload.thread)) {
-		const thread = payload.thread
-			.filter(isRecord)
-			.slice(-3)
-			.map((entry) => `${str(entry.who)}: ${clip(str(entry.text), 80)}`)
-			.join(" / ");
-		if (thread) parts.push(`上下文 ${thread}`);
-	}
 	if (payload.expires_at) parts.push(`过期 ${str(payload.expires_at)}`);
 	if (isRecord(payload.refs)) parts.push(`关联 ${Object.keys(payload.refs).join("/")}`);
 	if (isRecord(payload.attrs)) parts.push(clip(JSON.stringify(payload.attrs), 160));
@@ -141,6 +134,7 @@ function summarize(candidate: TriageCandidate): string {
 export function buildUserPrompt(candidates: readonly TriageCandidate[], prefs: string, now: Date): string {
 	const lines = candidates.map((candidate) => {
 		const observed = new Date(candidate.observedAt);
+		const thread = Array.isArray(candidate.payload.thread) ? candidate.payload.thread.slice(-8) : undefined;
 		return JSON.stringify({
 			id: candidate.id,
 			server: candidate.server,
@@ -149,6 +143,7 @@ export function buildUserPrompt(candidates: readonly TriageCandidate[], prefs: s
 			context: candidate.context,
 			time: `${formatLocalIso(observed)}（${relativeZh(observed, now)}）`,
 			urgencyHint: candidate.urgencyHint,
+			thread,
 			summary: summarize(candidate),
 		});
 	});

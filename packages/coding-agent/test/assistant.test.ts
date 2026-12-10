@@ -38,7 +38,7 @@ import {
 } from "../src/extensions/assistant/sources/zentao.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { EXIT_DEGRADED, EXIT_OK, EXIT_SKIPPED, runTick, setPause } from "../src/extensions/assistant/tick.ts";
-import { type Completer, validateDecision } from "../src/extensions/assistant/triage.ts";
+import { buildUserPrompt, type Completer, validateDecision } from "../src/extensions/assistant/triage.ts";
 import type { Candidate, ItemRow, SourceSnapshot, TickOutput } from "../src/extensions/assistant/types.ts";
 import { inQuietHours, parseDuration } from "../src/extensions/time.ts";
 
@@ -245,6 +245,30 @@ describe("time helpers", () => {
 });
 
 describe("triage normalization", () => {
+	it("passes the raw thread to the triage prompt", () => {
+		const candidate = {
+			id: "c1",
+			server: "ton-memory",
+			stream: "tasks",
+			title: "群消息",
+			context: "[消息 2026-12-09] 国元二期 张三: 你改的哪里？",
+			urgencyHint: "P2" as const,
+			observedAt: NOW.toISOString(),
+			payload: {
+				thread: [
+					{ who: "我", text: "大家看下这个接口", ts: "2026-12-09T01:00:00.000Z" },
+					{ who: "张三", text: "你改的哪里？", ts: "2026-12-09T01:01:00.000Z" },
+				],
+			},
+		};
+		const prompt = buildUserPrompt([candidate], "", NOW);
+		const jsonLine = prompt.split("\n").find((line) => line.startsWith('{"id"'));
+		expect(jsonLine).toBeTruthy();
+		const parsed = JSON.parse(jsonLine!) as { thread?: Array<{ who: string; text: string }> };
+		expect(parsed.thread).toHaveLength(2);
+		expect(parsed.thread?.[1]?.text).toContain("你改的哪里");
+	});
+
 	it("keeps stored text from carrying a stale relative time", () => {
 		const candidate = {
 			id: "c1",
