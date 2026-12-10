@@ -10,6 +10,8 @@ import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "./
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "./downrank.ts";
 import { isDraftCandidate } from "./draft.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
+import { loadModels } from "./models.ts";
+import { portraitDue, refreshPortrait } from "./portrait.ts";
 import { maybeRequestProfileAnalysis } from "./profile/analyze.ts";
 import { readProfilePromptOrPrefs, readShuiContext } from "./profile/prompt.ts";
 import { maybeRequestReview } from "./review.ts";
@@ -346,6 +348,22 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 				runId,
 				detail: { calls: review.calls, error: review.error ?? "" },
 			});
+			const models = loadModels(options.agentDir);
+			const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
+			if (review.ok && models.portrait.auto && (moodChanged || portraitDue(options.agentDir, now))) {
+				const portrait = await refreshPortrait(options.agentDir, {
+					now,
+					reason: moodChanged ? "mood" : "weekly",
+					mood: review.mood,
+				});
+				store.event({
+					now,
+					actor: "system",
+					action: portrait.ok ? "portrait_refresh" : "portrait_error",
+					runId,
+					detail: { mood: review.mood ?? "", url: portrait.url ?? "", error: portrait.error ?? "" },
+				});
+			}
 		} catch (error) {
 			store.setCursor(SELF_REVIEW_KEY, toStored(now), now);
 			store.event({

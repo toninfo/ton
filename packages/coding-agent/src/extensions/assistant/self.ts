@@ -18,6 +18,7 @@ export interface SelfModel {
 	revision: number;
 	updated_at: string;
 	narrative: string;
+	mood: string;
 	embodiment: string;
 	traits: string[];
 	values: string[];
@@ -39,6 +40,7 @@ function emptySelf(now = new Date()): SelfModel {
 		revision: 1,
 		updated_at: now.toISOString(),
 		narrative: "",
+		mood: "平静",
 		embodiment: "",
 		traits: [],
 		values: [],
@@ -79,6 +81,7 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			revision: typeof raw.revision === "number" ? raw.revision : 1,
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
 			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 2000) : "",
+			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 80) : "平静",
 			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 1000) : "",
 			traits: normalizeList(raw.traits),
 			values: normalizeList(raw.values),
@@ -119,6 +122,7 @@ export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES)
 	if (!model) return "";
 	const lines: string[] = ["# 我（Shui）的自我"];
 	if (model.narrative.trim()) lines.push(model.narrative.trim(), "");
+	if (model.mood.trim()) lines.push(`## 当前心情`, model.mood.trim(), "");
 	if (model.embodiment.trim()) lines.push("## 身体与感受", model.embodiment.trim(), "");
 	lines.push(...section("性格", model.traits));
 	lines.push(...section("价值排序", model.values));

@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { recordUsage } from "../../../core/usage-ledger.ts";
+import { catalogCost } from "../../assistant/agent-usage.ts";
 import { renderExperienceForPrompt } from "../../assistant/experience.ts";
 import { createMemoryService } from "../../memory/service.ts";
 import { cutoffDay } from "../date.ts";
@@ -122,6 +124,7 @@ interface LineLabel {
 }
 
 async function judgeBatch(
+	agentDir: string,
 	lines: JudgedLine[],
 	config: WechatJudgeConfig,
 	fetchImpl: typeof fetch,
@@ -142,11 +145,13 @@ async function judgeBatch(
 		after: labels.get(line.id)?.after ?? [],
 	}));
 	const headers: Record<string, string> = { "content-type": "application/json" };
-	const key = config.apiKeyEnv
-		? process.env[config.apiKeyEnv]
-		: config.apiKeyFile
-			? readFileSync(config.apiKeyFile, "utf8").trim()
-			: undefined;
+	const key = config.apiKey
+		? config.apiKey
+		: config.apiKeyEnv
+			? process.env[config.apiKeyEnv]
+			: config.apiKeyFile
+				? readFileSync(config.apiKeyFile, "utf8").trim()
+				: undefined;
 	if (key) headers.authorization = `Bearer ${key}`;
 	const body = JSON.stringify({
 		model: config.model,
@@ -181,7 +186,33 @@ async function judgeBatch(
 	if (!response.ok) throw new Error(`judge HTTP ${response.status}`);
 	const data = (await response.json()) as {
 		choices?: Array<{ message?: { content?: string } }>;
+		usage?: {
+			prompt_tokens?: number;
+			completion_tokens?: number;
+			prompt_cache_hit_tokens?: number;
+			total_tokens?: number;
+		};
 	};
+	if (config.model === "deepseek-flash" && data.usage) {
+		const input = data.usage.prompt_tokens ?? 0;
+		const output = data.usage.completion_tokens ?? 0;
+		const cacheRead = data.usage.prompt_cache_hit_tokens ?? 0;
+		const totalTokens = data.usage.total_tokens ?? input + output;
+		const usage = {
+			input,
+			output,
+			cacheRead,
+			cacheWrite: 0,
+			totalTokens,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
+		usage.cost.total = catalogCost("deepseek-flash", usage) ?? 0;
+		try {
+			recordUsage(agentDir, { provider: "deepseek", model: "deepseek-flash", usage, source: "triage" });
+		} catch {
+			// Usage accounting must never break the judge.
+		}
+	}
 	const content = data.choices?.[0]?.message?.content ?? "";
 	for (const item of extractJsonArray(content)) {
 		if (!item || typeof item !== "object") continue;
@@ -338,7 +369,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	let judged: Map<number, JudgeResult>;
 	try {
 		const experience = renderExperienceForPrompt(agentDir);
-		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels, context, experience);
+		judged = await judgeBatch(agentDir, candidates, config, options.fetchImpl ?? fetch, labels, context, experience);
 	} catch (error) {
 		return {
 			processed: 0,

@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -26,7 +26,8 @@ import { CODING_AGENT_ORDER, detectCodingAgents, resolveCodingAgent } from "./ag
 import { executeAutoItem, spawnDetachedAuto } from "./auto.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { loadMockFixture } from "./mock.ts";
-import { createModelCompleter } from "./model.ts";
+import { createAssistantCompleter } from "./model.ts";
+import { agnesKeyConfigured, loadModels, modelsPath, saveModels } from "./models.ts";
 import {
 	getIdentityPath,
 	getPrefsPath,
@@ -35,6 +36,7 @@ import {
 	getSettingsPath,
 	getStateDbPath,
 } from "./paths.ts";
+import { loadPortraitState, portraitImagePath, portraitStatePath, refreshPortrait } from "./portrait.ts";
 import { profileStatus, rollbackProfile, runProfileAnalysis, spawnDetachedProfileAnalysis } from "./profile/analyze.ts";
 import { readIdentity, resetIdentity, writeIdentity } from "./profile/identity.ts";
 import { listHistory, loadProfile, renderProfileMarkdown } from "./profile/store.ts";
@@ -101,6 +103,8 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant profile [show] | status | analyze [--full] [--detach] [--json]
   ${APP_NAME} assistant profile history | rollback <id> | pause | resume
   ${APP_NAME} assistant self [show] | review [--json]
+  ${APP_NAME} assistant models [show] | set key=value ... [--json]
+  ${APP_NAME} assistant portrait [show] | refresh [--json]
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)
@@ -1473,6 +1477,118 @@ async function dispatch(
 			}
 			throw new AssistantError(`unknown identity action "${action}"`);
 		}
+		case "models": {
+			const parsed = parse(rest, { json: "flag" });
+			const [action = "show", ...words] = parsed.positionals;
+			if (action === "show") {
+				const models = loadModels(service.agentDir);
+				const portrait = loadPortraitState(service.agentDir);
+				out(
+					{
+						schema: 1,
+						path: modelsPath(service.agentDir),
+						models,
+						agnes_key: agnesKeyConfigured() ? "*****" : "",
+						portrait: portrait ?? null,
+						portrait_path: portraitImagePath(service.agentDir),
+						portrait_state_path: portraitStatePath(service.agentDir),
+					},
+					() =>
+						[
+							`助理模型：${models.triage}`,
+							`判官模型：${models.judge}`,
+							`生图模型：${models.imageGen}`,
+							`编图模型：${models.imageEdit}`,
+							`Agnes Key：${agnesKeyConfigured() ? "*****" : "未配置"}`,
+							`肖像：${portrait?.updated_at ? `更新于 ${portrait.updated_at}` : "还没有生成"}${portrait?.mood ? ` · 心情 ${portrait.mood}` : ""}`,
+						].join("\n"),
+				);
+				return 0;
+			}
+			if (action === "set") {
+				const models = loadModels(service.agentDir);
+				for (const word of words) {
+					const [key, ...restValue] = word.split("=");
+					const value = restValue.join("=");
+					if (!key || !value) throw new AssistantError(`Usage: ${APP_NAME} assistant models set key=value`);
+					switch (key) {
+						case "triage":
+							if (value !== "qwen" && value !== "deepseek-flash")
+								throw new AssistantError("triage 只支持 qwen / deepseek-flash");
+							models.triage = value;
+							break;
+						case "judge":
+							if (value !== "qwen" && value !== "deepseek-flash")
+								throw new AssistantError("judge 只支持 qwen / deepseek-flash");
+							models.judge = value;
+							break;
+						case "imageGen":
+							models.imageGen = value;
+							break;
+						case "imageEdit":
+							models.imageEdit = value;
+							break;
+						case "portrait.auto":
+							models.portrait.auto = value === "true";
+							break;
+						case "portrait.maxDays":
+							models.portrait.maxDays = Math.max(0, Math.floor(Number(value) || 0));
+							break;
+						case "portrait.baseUrl":
+							models.portrait.baseUrl = value;
+							break;
+						default:
+							throw new AssistantError(`unknown models key "${key}"`);
+					}
+				}
+				saveModels(service.agentDir, models);
+				out({ schema: 1, ok: true, models }, () => "模型设置已保存");
+				return 0;
+			}
+			throw new AssistantError(`unknown models action "${action}"`);
+		}
+		case "portrait": {
+			const parsed = parse(rest, { json: "flag" });
+			const [action = "show"] = parsed.positionals;
+			if (action === "show") {
+				const state = loadPortraitState(service.agentDir);
+				out(
+					{
+						schema: 1,
+						state,
+						path: portraitImagePath(service.agentDir),
+						state_path: portraitStatePath(service.agentDir),
+					},
+					() =>
+						state
+							? `肖像更新于 ${state.updated_at}\n心情：${state.mood || "-"}\n最新 URL：${state.latest_url || "-"}`
+							: "还没有生成肖像",
+				);
+				return 0;
+			}
+			if (action === "data") {
+				const path = portraitImagePath(service.agentDir);
+				if (!existsSync(path)) {
+					out({ schema: 1, data: null }, () => "还没有生成肖像");
+					return 0;
+				}
+				const state = loadPortraitState(service.agentDir);
+				const data = `data:image/png;base64,${readFileSync(path).toString("base64")}`;
+				out({ schema: 1, data, updated_at: state?.updated_at ?? null }, () => path);
+				return 0;
+			}
+			if (action === "refresh") {
+				const result = await refreshPortrait(service.agentDir, {
+					reason: parsed.values.get("reason")?.toString() || "manual",
+					timeoutMs: 180_000,
+				});
+				out({ schema: 1, ...result }, () =>
+					result.ok ? `肖像已更新：${result.path}\n心情：${result.mood || "-"}` : `肖像更新失败：${result.error}`,
+				);
+				return result.ok ? 0 : 1;
+			}
+			throw new AssistantError(`unknown portrait action "${action}"`);
+		}
 		case "self": {
 			const parsed = parse(rest, { json: "flag" });
 			const [action = "show"] = parsed.positionals;
@@ -1486,7 +1602,7 @@ async function dispatch(
 				return 0;
 			}
 			if (action === "review") {
-				const { complete } = await createModelCompleter({
+				const { complete } = await createAssistantCompleter({
 					agentDir: service.agentDir,
 					cwd: service.cwd,
 					modelRef: service.settings.triageModel,

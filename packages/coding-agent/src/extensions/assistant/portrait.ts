@@ -1,0 +1,154 @@
+/**
+ * Shui's portrait refresh: base identity image + latest portrait + her current mood/self.
+ * The face is only referenced from the original base image; the image editor may change hair,
+ * clothes, accessories, makeup and tattoos. A changed face is accepted (no face-swap step).
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { agnesKey, loadModels } from "./models.ts";
+import { getAssistantDir } from "./paths.ts";
+import { readProfilePromptOrPrefs } from "./profile/prompt.ts";
+import { loadSelf } from "./self.ts";
+
+export interface PortraitState {
+	schema: 1;
+	updated_at: string;
+	latest_url: string;
+	mood: string;
+	reason: string;
+	look: string;
+}
+
+const AGNES_ENDPOINT = "https://apihub.agnes-ai.com/v1/images/generations";
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function portraitStatePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "portrait.json");
+}
+
+export function portraitImagePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "portrait.png");
+}
+
+export function loadPortraitState(agentDir: string): PortraitState | undefined {
+	const path = portraitStatePath(agentDir);
+	if (!existsSync(path)) return undefined;
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<PortraitState>;
+		return {
+			schema: 1,
+			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+			latest_url: typeof raw.latest_url === "string" ? raw.latest_url : "",
+			mood: typeof raw.mood === "string" ? raw.mood : "",
+			reason: typeof raw.reason === "string" ? raw.reason : "",
+			look: typeof raw.look === "string" ? raw.look : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+export function savePortraitState(agentDir: string, state: PortraitState): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	writeFileSync(portraitStatePath(agentDir), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** At least this often; Shui may refresh sooner when her mood changes. */
+export function portraitDue(agentDir: string, now: Date): boolean {
+	const models = loadModels(agentDir);
+	if (!models.portrait.auto || models.portrait.maxDays <= 0) return false;
+	const state = loadPortraitState(agentDir);
+	if (!state?.updated_at) return true;
+	const at = Date.parse(state.updated_at);
+	return Number.isFinite(at) && now.getTime() - at >= models.portrait.maxDays * DAY_MS;
+}
+
+function buildPrompt(agentDir: string, mood: string): string {
+	const self = loadSelf(agentDir);
+	const inner = [
+		self?.narrative,
+		self?.embodiment,
+		self?.traits.length ? `性格：${self.traits.join("、")}` : "",
+		self?.values.length ? `价值排序：${self.values.join("、")}` : "",
+	]
+		.filter(Boolean)
+		.join("\n");
+	const profile = readProfilePromptOrPrefs(agentDir, 800);
+	return [
+		"Use image 1 as the strict identity reference: keep the same face shape, eyes, nose, mouth and skin tone; do not change the face.",
+		"If image 2 is present, use it only for continuity of the previous look and styling.",
+		`This is Shui, a personal assistant. Current mood: ${mood || "平静"}.`,
+		inner ? `Her inner self:\n${inner}` : "",
+		profile ? `User context (do not copy as her own identity):\n${profile}` : "",
+		"Create a new portrait for her: change hairstyle, outfit, accessories, makeup or tattoos to match her mood and current self. Same person, new look. No text, no watermark.",
+	]
+		.filter(Boolean)
+		.join("\n\n");
+}
+
+export interface PortraitRefreshResult {
+	ok: boolean;
+	url?: string;
+	path?: string;
+	mood?: string;
+	error?: string;
+}
+
+export async function refreshPortrait(
+	agentDir: string,
+	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number } = {},
+): Promise<PortraitRefreshResult> {
+	const models = loadModels(agentDir);
+	const key = agnesKey();
+	if (!key) return { ok: false, error: "Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）" };
+	const self = loadSelf(agentDir);
+	const mood = (options.mood ?? self?.mood ?? "平静").trim();
+	const state = loadPortraitState(agentDir);
+	const images = [models.portrait.baseUrl];
+	if (state?.latest_url.startsWith("https://")) images.push(state.latest_url);
+	const prompt = buildPrompt(agentDir, mood);
+	let response: Response;
+	try {
+		response = await fetch(AGNES_ENDPOINT, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				model: models.imageEdit,
+				tags: ["img2img"],
+				prompt,
+				size: "1024x1024",
+				extra_body: { image: images, response_format: "url" },
+			}),
+			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
+		});
+	} catch (error) {
+		return { ok: false, error: error instanceof Error ? error.message : String(error) };
+	}
+	if (!response.ok) {
+		const text = await response.text().catch(() => "");
+		return { ok: false, error: `Agnes HTTP ${response.status}: ${text.slice(0, 300)}` };
+	}
+	const data = (await response.json()) as { data?: Array<{ url?: string }> };
+	const url = data.data?.[0]?.url;
+	if (!url) return { ok: false, error: "Agnes 没有返回图片 URL" };
+	try {
+		const image = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+		if (!image.ok) return { ok: false, error: `下载图片失败 HTTP ${image.status}` };
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		writeFileSync(portraitImagePath(agentDir), Buffer.from(await image.arrayBuffer()), { mode: 0o600 });
+	} catch (error) {
+		return { ok: false, error: `下载图片失败：${error instanceof Error ? error.message : String(error)}` };
+	}
+	const now = options.now ?? new Date();
+	const look = `mood=${mood}; edit=${models.imageEdit}; reason=${options.reason ?? "manual"}`;
+	savePortraitState(agentDir, {
+		schema: 1,
+		updated_at: now.toISOString(),
+		latest_url: url,
+		mood,
+		reason: options.reason ?? "manual",
+		look,
+	});
+	return { ok: true, url, path: portraitImagePath(agentDir), mood };
+}

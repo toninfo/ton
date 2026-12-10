@@ -5,7 +5,7 @@ import { tonCommand } from "../../../utils/ton-command.ts";
 import { formatLocalIso, startOfLocalDay, toStored } from "../../time.ts";
 import { downrankedStreams } from "../downrank.ts";
 import { acquireNamedLock, inspectNamedLock } from "../locks.ts";
-import { createModelCompleter } from "../model.ts";
+import { createAssistantCompleter } from "../model.ts";
 import { getProfileLogPath } from "../paths.ts";
 import { readPrefs } from "../settings.ts";
 import type { AssistantStore } from "../store.ts";
@@ -284,10 +284,11 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 		let completer = options.complete;
 		let resolvedModel = modelRef;
 		if (!completer) {
-			const created = await createModelCompleter({
+			const created = await createAssistantCompleter({
 				agentDir,
 				cwd: options.cwd,
 				modelRef,
+				forceModelRef: settings.profile.model,
 				maxTokens: settings.profile.maxTokens,
 			});
 			completer = created.complete;
