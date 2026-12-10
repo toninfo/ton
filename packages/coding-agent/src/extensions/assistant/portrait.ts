@@ -123,6 +123,14 @@ const ACCESSORIES = [
 	"no visible accessories",
 ];
 const MAKEUP = ["soft natural makeup", "a bold red lip", "subtle eyeliner and glossy lips", "fresh dewy makeup"];
+const EXPRESSIONS = [
+	"a warm open smile",
+	"a playful grin",
+	"a soft confident smile",
+	"a bright laugh",
+	"a cheeky smirk",
+	"a friendly beam",
+];
 
 function pick<T>(items: T[]): T {
 	return items[Math.floor(Math.random() * items.length)] as T;
@@ -130,7 +138,7 @@ function pick<T>(items: T[]): T {
 
 /** A concrete look so the editor changes the styling instead of copying image 1. */
 export function choosePortraitLook(): string {
-	return `hairstyle: ${pick(HAIRSTYLES)}; outfit: ${pick(OUTFITS)}; accessories: ${pick(ACCESSORIES)}; makeup: ${pick(MAKEUP)}`;
+	return `hairstyle: ${pick(HAIRSTYLES)}; outfit: ${pick(OUTFITS)}; accessories: ${pick(ACCESSORIES)}; makeup: ${pick(MAKEUP)}; expression: ${pick(EXPRESSIONS)}`;
 }
 
 export function buildPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
@@ -139,13 +147,14 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 	const traits = self?.traits.slice(0, 3).join(", ") || "calm, direct, quietly confident";
 	const concreteLook = look ?? choosePortraitLook();
 	return [
-		"Use image 1 ONLY as the face identity reference: same face shape, eyes, nose, mouth and skin tone. Do not copy its hairstyle, clothing, accessories, makeup or background.",
-		"If image 2 is present, it is the previous portrait: evolve the style; do not repeat the exact same hairstyle or outfit.",
+		"Use image 1 ONLY as the face identity reference: face shape, eyes, nose, mouth and skin tone. Do NOT copy its expression; expression is not part of identity.",
+		"Do NOT copy image 1's hairstyle, clothing, accessories, makeup or background.",
+		"If image 2 is present, it is the previous portrait: evolve the style; do not repeat the exact same hairstyle, outfit or expression.",
 		"Shui is an 18-year-old young woman with a youthful face and a little baby fat in her cheeks.",
 		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
-		`Today's concrete look (must be visibly different from image 1): ${concreteLook}.`,
-		"Create a new portrait with that look. Same person, new look.",
-		"Expression: a warm, natural smile directly at the viewer; friendly and approachable; eyes smiling; not serious, not blank, not stiff.",
+		`Today's concrete look (must be visibly different from image 1, including expression): ${concreteLook}.`,
+		"Expression: make the chosen expression clearly visible in the face and eyes; do not fall back to a neutral or blank look.",
+		"Create a new portrait with that look. Same person, new look; choose a new expression instead of copying image 1.",
 		"The image must contain no text, no letters, no captions, no watermark.",
 	].join("\n\n");
 }
