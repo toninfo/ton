@@ -49,7 +49,7 @@ describe("wechat judge", () => {
 	it("filters noise and self messages", () => {
 		const base = { id: 1, day: "2026-12-02", session: "s", kind: "dm", peer: "p", ts: "2026-12-02T09:00:00Z" };
 		expect(shouldJudge({ ...base, who: "我", text: "周五前发报告" }, 900)).toBe(false);
-		expect(shouldJudge({ ...base, who: "self_account", text: "周五前发报告" }, 900, new Set(["self_account"]))).toBe(false);
+		expect(shouldJudge({ ...base, who: "self_test", text: "周五前发报告" }, 900, new Set(["self_test"]))).toBe(false);
 		expect(shouldJudge({ ...base, who: "图片OCR", text: "发票金额 100 元" }, 900)).toBe(false);
 		expect(shouldJudge({ ...base, who: "张三", text: "收到" }, 900)).toBe(false);
 		expect(shouldJudge({ ...base, who: "张三", text: "周五前把审计报告发我一下" }, 900)).toBe(true);

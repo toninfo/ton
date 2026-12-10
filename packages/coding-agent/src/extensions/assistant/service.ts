@@ -21,6 +21,9 @@ import { ghRunList } from "./github-runs.ts";
 import { inspectWorkspaceLock } from "./locks.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { createAssistantCompleter } from "./model.ts";
+import { loadModels } from "./models.ts";
+import { runMoodCheck } from "./mood.ts";
+import { refreshPortrait } from "./portrait.ts";
 import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings, readPrefs } from "./settings.ts";
@@ -84,6 +87,10 @@ function isQueuedNote(event: EventRow): boolean {
 }
 
 /** One tick never starts more automatic actions than this; the rest wait for the next tick. */
+const MOOD_CHECK_AT = "mood_check_at";
+const MOOD_EVENT_ID = "mood_event_id";
+/** Do not ask the local mood model more often than this. */
+const MOOD_CHECK_GAP_MS = 10 * 60_000;
 const AUTO_HANDLE_PER_TICK = 3;
 /** Wall-clock budget for the automatic pass, so a slow model cannot stall the tick. */
 const AUTO_HANDLE_BUDGET_MS = 25_000;
@@ -281,6 +288,7 @@ export class AssistantService {
 		});
 		this.verifyPending(now);
 		output.model_calls += await this.autoHandle(output, now);
+		output.model_calls += await this.updateMood(output, now);
 		this.reconcileLaunches(now);
 		if (output.batch) {
 			const resolvable = cachedResolvableServers(this.agentDir);
@@ -290,6 +298,74 @@ export class AssistantService {
 			}));
 		}
 		return output;
+	}
+
+	/**
+	 * Immediate mood updates: the daily self-review owns the narrative, but an emotional event
+	 * (a new message, a user correction, a failed agent run) should move the mood and portrait
+	 * sooner. The local judge model only writes `self.json#mood`; no daily budget is spent.
+	 */
+	private async updateMood(output: TickOutput, now: Date): Promise<number> {
+		const models = loadModels(this.agentDir);
+		if (!models.portrait.auto) return 0;
+		const lastAt = this.store.getCursor(MOOD_CHECK_AT);
+		if (lastAt && now.getTime() - Date.parse(lastAt) < MOOD_CHECK_GAP_MS) return 0;
+		const cursor = this.store.getCursor(MOOD_EVENT_ID);
+		const maxRow = this.store.db.prepare("SELECT MAX(id) AS id FROM events").get() as { id: number | null };
+		if (cursor === undefined) {
+			// Do not react to the historical backlog on first run.
+			this.store.setCursor(MOOD_EVENT_ID, String(maxRow?.id ?? 0), now);
+			this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
+			return 0;
+		}
+		const events = this.store.db
+			.prepare(
+				`SELECT id, ts, run_id, item_id, actor, action, detail FROM events
+				 WHERE id > ?
+				   AND (actor IN ('user', 'model') OR action IN ('auto_handle', 'agent_note'))
+				   AND action <> 'triage_reject'
+				 ORDER BY id DESC LIMIT 20`,
+			)
+			.all(Number(cursor)) as unknown as EventRow[];
+		this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
+		if (events.length === 0) return 0;
+		this.store.setCursor(MOOD_EVENT_ID, String(Math.max(...events.map((event) => event.id))), now);
+		const lines = events.slice(0, 12).map((event) => {
+			const detail = (event.detail ?? "").replace(/\s+/g, " ").slice(0, 180);
+			return `- ${event.actor}/${event.action}${detail ? `: ${detail}` : ""}`;
+		});
+		const context = [
+			output.batch?.items.length
+				? `这一轮提醒：\n${output.batch.items.map((item) => `- ${item.title}${item.why ? ` — ${item.why}` : ""}`).join("\n")}`
+				: "",
+			output.reason ? `判断：${output.reason}` : "",
+		]
+			.filter(Boolean)
+			.join("\n");
+		const result = await runMoodCheck({
+			agentDir: this.agentDir,
+			now,
+			events: lines,
+			context,
+			timeoutMs: 15_000,
+		});
+		if (!result.ok || !result.mood || result.mood === result.previousMood) return result.calls;
+		this.store.event({
+			now,
+			actor: "system",
+			action: "mood_change",
+			runId: output.run_id,
+			detail: { from: result.previousMood ?? "", to: result.mood, reason: result.reason ?? "" },
+		});
+		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
+		this.store.event({
+			now,
+			actor: "system",
+			action: portrait.ok ? "portrait_refresh" : "portrait_error",
+			runId: output.run_id,
+			detail: { mood: result.mood, url: portrait.url ?? "", error: portrait.error ?? "" },
+		});
+		return result.calls;
 	}
 
 	/**

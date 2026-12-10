@@ -170,7 +170,7 @@ describe("draft eligibility", () => {
 			[
 				"[09:00:00] peer: 周五的家长会你能来吗？",
 				"<!-- message_0.db:Msg_1:1 -->",
-				"[09:05:00] self_account: 我看一下时间",
+				"[09:05:00] self_test: 我看一下时间",
 				"[09:06:00] peer: 好，尽量来吧",
 			].join("\n"),
 		);

@@ -31,7 +31,7 @@ Create `~/.ton/agent/prometheus.json` (mode `0600`):
 		"password": "..."
 	},
 	"alertmanager": {
-		"url": "http://prometheus.example:9093"
+		"url": "http://alertmanager.example:9093"
 	}
 }
 ```

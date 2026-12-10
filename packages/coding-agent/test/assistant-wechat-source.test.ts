@@ -17,17 +17,17 @@ function setup() {
 	mkdirSync(textDir, { recursive: true });
 	writeFileSync(
 		join(textDir, "2026-12-09.md"),
-		["[09:59:00] self_account: 早", "[10:00:00] wxid_alice: 早上好", "[10:01:00] wxid_alice: 这是咱学校吗？"].join("\n"),
+		["[09:59:00] self_test: 早", "[10:00:00] wxid_test: 早上好", "[10:01:00] wxid_test: 这是咱学校吗？"].join("\n"),
 		"utf8",
 	);
 	const agentDir = mkdtempSync(join(tmpdir(), "ton-wechat-agent-"));
 	mkdirSync(join(agentDir, "kb"), { recursive: true });
 	writeFileSync(
 		join(agentDir, "kb", "wechat-names.json"),
-		JSON.stringify({ names: { "room123@chatroom": "测试群", wxid_alice: "测试联系人", self_account: "Silen" } }),
+		JSON.stringify({ names: { "room123@chatroom": "测试群", wxid_test: "测试联系人", self_test: "测试本人" } }),
 		"utf8",
 	);
-	writeFileSync(join(agentDir, "kb", "wechat.json"), JSON.stringify({ selfIds: ["self_account"] }), "utf8");
+	writeFileSync(join(agentDir, "kb", "wechat.json"), JSON.stringify({ selfIds: ["self_test"] }), "utf8");
 	process.env.TON_WECHAT_ARCHIVE = root;
 	cleanup.push(root, agentDir);
 	return agentDir;

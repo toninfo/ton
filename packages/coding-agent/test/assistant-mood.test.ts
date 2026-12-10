@@ -1,0 +1,63 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runMoodCheck } from "../src/extensions/assistant/mood.ts";
+import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+
+const cleanup: string[] = [];
+
+afterEach(() => {
+	for (const path of cleanup.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+function setup(mood = "平静") {
+	const agentDir = mkdtempSync(join(tmpdir(), "ton-mood-"));
+	saveSelf(agentDir, {
+		schema: 1,
+		revision: 3,
+		updated_at: "2026-12-01T00:00:00.000Z",
+		narrative: "我是 Shui。",
+		mood,
+		embodiment: "",
+		traits: [],
+		values: [],
+		boundaries: [],
+		voice: [],
+		limits: [],
+		reflections: [],
+	});
+	cleanup.push(agentDir);
+	return agentDir;
+}
+
+describe("mood check", () => {
+	it("updates only the mood when the local model reports a change", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: ["- user/ack: 完成了一件事"],
+			context: "这一轮提醒：\\n- 一件事",
+			complete: async () => '{"mood":"有点开心","reason":"事情顺利"}',
+		});
+		expect(result).toMatchObject({ ok: true, mood: "有点开心", previousMood: "平静" });
+		const self = loadSelf(agentDir);
+		expect(self?.mood).toBe("有点开心");
+		expect(self?.revision).toBe(4);
+		expect(self?.narrative).toBe("我是 Shui。");
+	});
+
+	it("keeps the same mood when the model has no new evidence", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: [],
+			context: "",
+			complete: async () => '{"mood":"平静","reason":"没有新变化"}',
+		});
+		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静" });
+		expect(loadSelf(agentDir)?.revision).toBe(3);
+	});
+});

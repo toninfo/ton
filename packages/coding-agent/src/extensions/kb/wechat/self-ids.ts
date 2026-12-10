@@ -5,7 +5,7 @@ import { getKbDir } from "../paths.ts";
 /**
  * 用户本人的微信账号名。
  *
- * The collector writes the sender's account name (e.g. `self_account`) rather than 「我」. Both the
+ * The collector writes the sender's account name (e.g. `self_test`) rather than 「我」. Both the
  * writer and archive analysis need the same answer; keep the lookup in one place.
  */
 export function loadWechatSelfIds(agentDir: string, env: NodeJS.ProcessEnv = process.env): string[] {
