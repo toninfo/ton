@@ -3249,3 +3249,32 @@ button.primary.icon-button.failed {
 	justify-content: flex-end;
 	padding-top: 4px;
 }
+
+/* Custom disclosure chevrons for the model list instead of the native triangle. */
+.model-list > summary,
+.model-item > summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	list-style: none;
+}
+.model-list > summary::-webkit-details-marker,
+.model-item > summary::-webkit-details-marker {
+	display: none;
+}
+.model-list > summary::after,
+.model-item > summary::after {
+	content: "";
+	flex: none;
+	width: 7px;
+	height: 7px;
+	margin-left: auto;
+	border-right: 1.5px solid var(--muted);
+	border-bottom: 1.5px solid var(--muted);
+	transform: rotate(45deg);
+	transition: transform 0.16s ease;
+}
+.model-list[open] > summary::after,
+.model-item[open] > summary::after {
+	transform: rotate(-135deg);
+}

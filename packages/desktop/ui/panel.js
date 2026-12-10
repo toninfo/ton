@@ -4103,7 +4103,6 @@ async function renderSettings() {
 			field("微信判官", null, judgeModel),
 			field("生图模型", null, imageGenModel),
 			field("编图模型", null, imageEditModel),
-			field("Agnes Key", null, el("span", { text: modelInfo?.agnes_key ? "*****" : "未配置" })),
 		),
 		modelList,
 	);
