@@ -114,12 +114,14 @@ export function buildPortraitPrompt(agentDir: string, mood?: string): string {
 	const profile = readProfilePromptOrPrefs(agentDir, 800);
 	return [
 		"Image 1 is the identity reference ONLY: keep the same face shape, eyes, nose, mouth and skin tone; do not change the face.",
+		"She is 18 years old, with a youthful face and a little baby fat in her cheeks; keep that age and softness.",
 		"Do NOT copy image 1's hairstyle, clothing, accessories, makeup or background. Choose a visibly different look.",
 		"If image 2 is present, it is the previous portrait: keep the same person, but evolve the style; do not repeat the exact same hairstyle or outfit.",
 		`This is Shui, a personal assistant. Current mood: ${currentMood}.`,
 		inner ? `Her inner self:\n${inner}` : "",
 		profile ? `User context (do not copy as her own identity):\n${profile}` : "",
-		"Create a new portrait for her: change hairstyle, outfit, accessories, makeup or tattoos to match her mood and current self. Same person, new look. No text, no watermark.",
+		"Create a new portrait for her: change hairstyle, outfit, accessories, makeup or tattoos to match her mood and current self. Same person, new look.",
+		"Expression: lively, natural and expressive; eyes engaged; not stiff or blank. No text, no watermark.",
 	]
 		.filter(Boolean)
 		.join("\n\n");
