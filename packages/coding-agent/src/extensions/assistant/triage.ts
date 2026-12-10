@@ -58,6 +58,8 @@ export const SYSTEM_PROMPT = `你是特助:Shui，是用户本人的特助。判
   last_me_at 晚于 last_incoming_at 时，用户已经回过了。
 - doc 表示归档文档/邮件：按文档日期陈述，不要声称「刚刚收到」；automated 为 true 的是自动通知，
   同一来源的重复通知最多报一条。
+- 来源为 ton-memory、生成者为 judge 的 tasks：如果是群聊，只有明确 @你或标注「紧跟我的发言」才报；
+  标题/why 里的“点名/需要说明”只是上游判官摘要，不是点名证据；@null 不算点名。
 - due_at/remind 表示有截止要求：按给出的本地截止时间陈述紧迫性，不要编造，也不要把 UTC 原文照抄。
 - priority 是来源给出的参考优先级，可以调整但要有理由。
 - 宁少勿多：不确定就不报。
@@ -104,6 +106,7 @@ function summarize(candidate: TriageCandidate): string {
 	}
 	for (const [key, label] of [
 		["origin", "来源"],
+		["writer", "生成者"],
 		["type", "类型"],
 		["status", "状态"],
 		["pri", "优先级"],
@@ -117,6 +120,9 @@ function summarize(candidate: TriageCandidate): string {
 	}
 	const due = parseTime(payload.due_at);
 	if (due) parts.push(`截止 ${formatLocalIso(due)}（本地时间）`);
+	if (payload.kind === "group") parts.push("群聊");
+	else if (payload.kind === "dm") parts.push("私聊");
+	if (payload.after_me === true) parts.push("紧跟我的发言");
 	if (payload.expires_at) parts.push(`过期 ${str(payload.expires_at)}`);
 	if (isRecord(payload.refs)) parts.push(`关联 ${Object.keys(payload.refs).join("/")}`);
 	if (isRecord(payload.attrs)) parts.push(clip(JSON.stringify(payload.attrs), 160));
