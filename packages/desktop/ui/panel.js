@@ -4135,7 +4135,7 @@ async function renderSettings() {
 	renderModelList();
 	const modelList = el(
 		"details.card-more.model-list",
-		{ open: true },
+		{},
 		el("summary", { text: "模型列表" }),
 		modelListBody,
 	);

@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { getPackageDir } from "../../config.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
-import { readProfilePromptOrPrefs } from "./profile/prompt.ts";
 import { loadSelf } from "./self.ts";
 
 export interface PortraitState {
@@ -100,31 +99,54 @@ export function portraitDue(agentDir: string, now: Date): boolean {
 	return Number.isFinite(at) && now.getTime() - at >= models.portrait.maxDays * DAY_MS;
 }
 
-export function buildPortraitPrompt(agentDir: string, mood?: string): string {
+const HAIRSTYLES = [
+	"a short textured bob with wispy bangs",
+	"a high ponytail with face-framing strands",
+	"loose shoulder-length waves",
+	"a sleek low bun",
+	"layered mid-length hair with curtain bangs",
+	"a messy half-up bun",
+];
+const OUTFITS = [
+	"an oversized cream knit sweater",
+	"a black tailored blazer over a white shirt",
+	"a vintage denim jacket",
+	"a white linen shirt",
+	"a dark green bomber jacket",
+	"a simple black dress",
+];
+const ACCESSORIES = [
+	"small silver hoop earrings",
+	"a thin gold necklace",
+	"a black beanie",
+	"a delicate pendant necklace",
+	"no visible accessories",
+];
+const MAKEUP = ["soft natural makeup", "a bold red lip", "subtle eyeliner and glossy lips", "fresh dewy makeup"];
+
+function pick<T>(items: T[]): T {
+	return items[Math.floor(Math.random() * items.length)] as T;
+}
+
+/** A concrete look so the editor changes the styling instead of copying image 1. */
+export function choosePortraitLook(): string {
+	return `hairstyle: ${pick(HAIRSTYLES)}; outfit: ${pick(OUTFITS)}; accessories: ${pick(ACCESSORIES)}; makeup: ${pick(MAKEUP)}`;
+}
+
+export function buildPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
 	const self = loadSelf(agentDir);
-	const inner = [
-		self?.narrative,
-		self?.embodiment,
-		self?.traits.length ? `性格：${self.traits.join("、")}` : "",
-		self?.values.length ? `价值排序：${self.values.join("、")}` : "",
-	]
-		.filter(Boolean)
-		.join("\n");
 	const currentMood = mood ?? self?.mood ?? "平静";
-	const profile = readProfilePromptOrPrefs(agentDir, 800);
+	const traits = self?.traits.slice(0, 3).join(", ") || "calm, direct, quietly confident";
+	const concreteLook = look ?? choosePortraitLook();
 	return [
-		"Image 1 is the identity reference ONLY: keep the same face shape, eyes, nose, mouth and skin tone; do not change the face.",
-		"She is 18 years old, with a youthful face and a little baby fat in her cheeks; keep that age and softness.",
-		"Do NOT copy image 1's hairstyle, clothing, accessories, makeup or background. Choose a visibly different look.",
-		"If image 2 is present, it is the previous portrait: keep the same person, but evolve the style; do not repeat the exact same hairstyle or outfit.",
-		`This is Shui, a personal assistant. Current mood: ${currentMood}.`,
-		inner ? `Her inner self:\n${inner}` : "",
-		profile ? `User context (do not copy as her own identity):\n${profile}` : "",
-		"Create a new portrait for her: change hairstyle, outfit, accessories, makeup or tattoos to match her mood and current self. Same person, new look.",
-		"Expression: lively, natural and expressive; eyes engaged; not stiff or blank. No text, no watermark.",
-	]
-		.filter(Boolean)
-		.join("\n\n");
+		"Use image 1 ONLY as the face identity reference: same face shape, eyes, nose, mouth and skin tone. Do not copy its hairstyle, clothing, accessories, makeup or background.",
+		"If image 2 is present, it is the previous portrait: evolve the style; do not repeat the exact same hairstyle or outfit.",
+		"Shui is an 18-year-old young woman with a youthful face and a little baby fat in her cheeks.",
+		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
+		`Today's concrete look (must be visibly different from image 1): ${concreteLook}.`,
+		"Create a new portrait with that look. Same person, new look.",
+		"The image must contain no text, no letters, no captions, no watermark.",
+	].join("\n\n");
 }
 
 export interface PortraitRefreshResult {
@@ -137,7 +159,7 @@ export interface PortraitRefreshResult {
 
 export async function refreshPortrait(
 	agentDir: string,
-	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number } = {},
+	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number; fresh?: boolean } = {},
 ): Promise<PortraitRefreshResult> {
 	const models = loadModels(agentDir);
 	const entry = models.imageModels[models.imageEdit];
@@ -149,8 +171,9 @@ export async function refreshPortrait(
 	const base = ensurePortraitBase(agentDir);
 	const images = [dataUrlFor(base)];
 	const current = portraitImagePath(agentDir);
-	if (existsSync(current)) images.push(dataUrlFor(current));
-	const prompt = buildPortraitPrompt(agentDir, mood);
+	if (!options.fresh && existsSync(current)) images.push(dataUrlFor(current));
+	const look = choosePortraitLook();
+	const prompt = buildPortraitPrompt(agentDir, mood, look);
 	let response: Response;
 	try {
 		response = await fetch(endpoint, {
@@ -161,6 +184,7 @@ export async function refreshPortrait(
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
@@ -184,14 +208,14 @@ export async function refreshPortrait(
 		return { ok: false, error: `下载图片失败：${error instanceof Error ? error.message : String(error)}` };
 	}
 	const now = options.now ?? new Date();
-	const look = `mood=${mood}; edit=${models.imageEdit}; reason=${options.reason ?? "manual"}`;
+	const lookText = `mood=${mood}; look=${look}; edit=${models.imageEdit}; reason=${options.reason ?? "manual"}`;
 	savePortraitState(agentDir, {
 		schema: 1,
 		updated_at: now.toISOString(),
 		latest_url: url,
 		mood,
 		reason: options.reason ?? "manual",
-		look,
+		look: lookText,
 	});
 	return { ok: true, url, path: portraitImagePath(agentDir), mood };
 }
