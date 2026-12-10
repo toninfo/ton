@@ -261,7 +261,9 @@ describe("triage normalization", () => {
 				],
 			},
 		};
-		const prompt = buildUserPrompt([candidate], "", NOW);
+		const prompt = buildUserPrompt([candidate], "", NOW, "群聊非 @我 不报");
+		expect(prompt).toContain("Shui 的经验");
+		expect(prompt).toContain("群聊非 @我 不报");
 		const jsonLine = prompt.split("\n").find((line) => line.startsWith('{"id"'));
 		expect(jsonLine).toBeTruthy();
 		const parsed = JSON.parse(jsonLine!) as { thread?: Array<{ who: string; text: string }> };

@@ -9,6 +9,7 @@ import { DAY, formatLocalIso, HOUR, inQuietHours, MINUTE, parseTime, toStored, u
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "./archive-sync.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "./downrank.ts";
 import { isDraftCandidate } from "./draft.ts";
+import { renderExperienceForPrompt } from "./experience.ts";
 import { maybeRequestProfileAnalysis } from "./profile/analyze.ts";
 import { readProfilePromptOrPrefs, readShuiContext } from "./profile/prompt.ts";
 import { maybeRequestReview } from "./review.ts";
@@ -534,6 +535,7 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 				const result = await runTriage({
 					candidates,
 					prefs: [readProfilePromptOrPrefs(options.agentDir), identityPrefs].filter(Boolean).join("\n"),
+					experience: renderExperienceForPrompt(options.agentDir),
 					identity: persona.identity,
 					assistantName: settings.assistantName,
 					now,

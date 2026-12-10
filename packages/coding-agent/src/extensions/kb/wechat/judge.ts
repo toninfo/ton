@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { renderExperienceForPrompt } from "../../assistant/experience.ts";
 import { createMemoryService } from "../../memory/service.ts";
 import { cutoffDay } from "../date.ts";
 import { getKbDir } from "../paths.ts";
@@ -126,6 +127,7 @@ async function judgeBatch(
 	fetchImpl: typeof fetch,
 	labels: Map<number, LineLabel>,
 	context: string,
+	experience: string,
 ): Promise<Map<number, JudgeResult>> {
 	const results = new Map<number, JudgeResult>();
 	const payload = lines.map((line) => ({
@@ -165,7 +167,7 @@ async function judgeBatch(
 - 如果背景里有学号对照，用它判断班级群消息是否与我的孩子相关；只有背景指定的那个学号才算相关。
 - 班级群只报其他学号时，needs_action=false，不要问用户确认。
 
-其它：商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。${context ? `\n\n用户背景：\n${context}` : ""}`,
+其它：商家促销、广告、活动通知、群公告、系统消息一律 needs_action=false；只输出 JSON 数组，元素为 {id, needs_action, due, kind, title}；due 用 YYYY-MM-DD 或空字符串；kind 取 todo|commitment|note；不要输出其它文字。${context ? `\n\n用户背景：\n${context}` : ""}${experience ? `\n\nShui 的经验（自己学到的，不是用户画像）：\n${experience}` : ""}`,
 			},
 			{ role: "user", content: JSON.stringify(payload) },
 		],
@@ -335,7 +337,8 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	}
 	let judged: Map<number, JudgeResult>;
 	try {
-		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels, context);
+		const experience = renderExperienceForPrompt(agentDir);
+		judged = await judgeBatch(candidates, config, options.fetchImpl ?? fetch, labels, context, experience);
 	} catch (error) {
 		return {
 			processed: 0,

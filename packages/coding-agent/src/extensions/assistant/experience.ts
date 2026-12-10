@@ -1,0 +1,137 @@
+/**
+ * Shui's own experience memory.
+ *
+ * Deliberately separate from `identity.md` (her persona, hand-authored) and from the user profile
+ * (facts about the boss). Entries here are lessons she learned from feedback: "this group is noise",
+ * "this was not mine", "this rule kept firing". They are scoped, evidence-backed and human-editable.
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ulid } from "../time.ts";
+import { getAssistantDir } from "./paths.ts";
+
+export interface ExperienceScope {
+	server?: string;
+	stream?: string;
+	peer?: string;
+	sender?: string;
+	keywords?: string[];
+}
+
+export interface ExperienceEntry {
+	id: string;
+	created_at: string;
+	updated_at: string;
+	text: string;
+	scope: ExperienceScope;
+	evidence: string[];
+	hits: number;
+	confidence: number;
+	source: "not_mine" | "manual" | "review";
+}
+
+interface ExperienceFile {
+	version: 1;
+	entries: ExperienceEntry[];
+}
+
+const MAX_ENTRIES = 200;
+const MAX_PROMPT_ENTRIES = 20;
+const MAX_PROMPT_BYTES = 2000;
+
+function filePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "experience.json");
+}
+
+function read(agentDir: string): ExperienceFile {
+	const path = filePath(agentDir);
+	if (!existsSync(path)) return { version: 1, entries: [] };
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as ExperienceFile;
+		return { version: 1, entries: Array.isArray(parsed.entries) ? parsed.entries : [] };
+	} catch {
+		return { version: 1, entries: [] };
+	}
+}
+
+function write(agentDir: string, file: ExperienceFile): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	writeFileSync(filePath(agentDir), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+}
+
+export function listExperience(agentDir: string): ExperienceEntry[] {
+	return read(agentDir).entries;
+}
+
+function sameEntry(entry: ExperienceEntry, text: string, scope: ExperienceScope): boolean {
+	return entry.text.trim() === text.trim() && JSON.stringify(entry.scope) === JSON.stringify(scope);
+}
+
+/** Record a lesson; identical text+scope increments hits instead of creating duplicates. */
+export function recordExperience(
+	agentDir: string,
+	input: {
+		text: string;
+		scope?: ExperienceScope;
+		evidence?: string[];
+		source?: ExperienceEntry["source"];
+		confidence?: number;
+		now?: Date;
+	},
+): ExperienceEntry {
+	const now = input.now ?? new Date();
+	const timestamp = now.toISOString();
+	const text = input.text.trim();
+	const scope = input.scope ?? {};
+	const file = read(agentDir);
+	const existing = file.entries.find((entry) => sameEntry(entry, text, scope));
+	if (existing) {
+		existing.hits += 1;
+		existing.updated_at = timestamp;
+		existing.evidence = [...new Set([...existing.evidence, ...(input.evidence ?? [])])].slice(-10);
+		write(agentDir, file);
+		return existing;
+	}
+	const entry: ExperienceEntry = {
+		id: `exp_${ulid()}`,
+		created_at: timestamp,
+		updated_at: timestamp,
+		text,
+		scope,
+		evidence: (input.evidence ?? []).slice(-10),
+		hits: 1,
+		confidence: Math.max(0, Math.min(1, input.confidence ?? 0.7)),
+		source: input.source ?? "manual",
+	};
+	file.entries.push(entry);
+	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
+	write(agentDir, file);
+	return entry;
+}
+
+function scopeLabel(scope: ExperienceScope): string {
+	const parts: string[] = [];
+	if (scope.server) parts.push(scope.server);
+	if (scope.stream) parts.push(scope.stream);
+	if (scope.peer) parts.push(`peer=${scope.peer}`);
+	if (scope.sender) parts.push(`from=${scope.sender}`);
+	if (scope.keywords?.length) parts.push(`keywords=${scope.keywords.join("/")}`);
+	return parts.length ? ` [${parts.join(" ")}]` : "";
+}
+
+/** Compact block for judge/triage prompts: latest first, bounded. */
+export function renderExperienceForPrompt(
+	agentDir: string,
+	maxEntries = MAX_PROMPT_ENTRIES,
+	maxBytes = MAX_PROMPT_BYTES,
+): string {
+	const entries = listExperience(agentDir).slice(-maxEntries).reverse();
+	const lines: string[] = [];
+	for (const entry of entries) {
+		const line = `- ${entry.text}${scopeLabel(entry.scope)}`;
+		if (Buffer.byteLength([...lines, line].join("\n")) > maxBytes) break;
+		lines.push(line);
+	}
+	return lines.join("\n");
+}

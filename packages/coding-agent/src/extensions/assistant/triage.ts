@@ -131,7 +131,12 @@ function summarize(candidate: TriageCandidate): string {
 	return parts.filter(Boolean).join(" | ");
 }
 
-export function buildUserPrompt(candidates: readonly TriageCandidate[], prefs: string, now: Date): string {
+export function buildUserPrompt(
+	candidates: readonly TriageCandidate[],
+	prefs: string,
+	now: Date,
+	experience = "",
+): string {
 	const lines = candidates.map((candidate) => {
 		const observed = new Date(candidate.observedAt);
 		const thread = Array.isArray(candidate.payload.thread) ? candidate.payload.thread.slice(-8) : undefined;
@@ -147,12 +152,16 @@ export function buildUserPrompt(candidates: readonly TriageCandidate[], prefs: s
 			summary: summarize(candidate),
 		});
 	});
+	const experienceBlock = experience.trim()
+		? ["Shui 的经验（自己学到的判断规则，不是用户画像；优先于画像推测）：", experience.trim(), ""]
+		: [];
 	return [
 		`现在是 ${formatLocalIso(now)}（${["周日", "周一", "周二", "周三", "周四", "周五", "周六"][now.getDay()]}）。`,
 		"",
 		"用户画像与提醒偏好：",
 		prefs.trim() || "（无）",
 		"",
+		...experienceBlock,
 		`候选（${candidates.length} 条，每行一个 JSON）：`,
 		...lines,
 	].join("\n");
@@ -238,6 +247,8 @@ export async function runTriage(options: {
 	prefs: string;
 	/** Shui's persona (identity.md); empty keeps the built-in prompt only. */
 	identity?: string;
+	/** Shui's own learned decision rules (experience.json), separate from the user profile. */
+	experience?: string;
 	/** Display name used in the built-in prompt when no persona overrides it. */
 	assistantName?: string;
 	now: Date;
@@ -249,7 +260,7 @@ export async function runTriage(options: {
 	const basePrompt = name && name !== "Shui" ? SYSTEM_PROMPT.replaceAll("Shui", name) : SYSTEM_PROMPT;
 	const system = options.identity?.trim() ? shuiSystem(basePrompt, options.identity) : basePrompt;
 	const signal = AbortSignal.timeout(options.timeoutMs);
-	const user = buildUserPrompt(candidates, options.prefs, options.now);
+	const user = buildUserPrompt(candidates, options.prefs, options.now, options.experience);
 	let calls = 0;
 	let lastError = "";
 	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {
