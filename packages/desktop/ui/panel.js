@@ -3618,6 +3618,7 @@ async function renderSettings() {
 		resetAssistantAvatar();
 		badgeImg.src = defaultBadge;
 		avatarReset.hidden = true;
+		void invoke("portrait_reset_base").catch(() => {});
 		toast("已恢复默认头像");
 	});
 	avatarReset.hidden = badgeImg.getAttribute("src") === defaultBadge;
@@ -3634,6 +3635,7 @@ async function renderSettings() {
 				setAssistantAvatar(dataUrl);
 				badgeImg.src = dataUrl;
 				avatarReset.hidden = false;
+				void invoke("portrait_set_base", { dataUrl }).catch(() => {});
 				toast("头像已更新");
 			});
 		} catch (error) {
@@ -3978,10 +3980,6 @@ async function renderSettings() {
 		value: String(modelInfo?.models?.portrait?.maxDays ?? 7),
 	});
 	portraitMaxDays.title = "最长间隔天数；心情变化时可提前换";
-	const portraitBaseUrl = el("input", {
-		type: "text",
-		value: modelInfo?.models?.portrait?.baseUrl ?? "https://ton.ren/assets/shui-portrait.png",
-	});
 	const portraitRefresh = iconButton("refresh", "立即换一张", async (event) => {
 		const button = event.currentTarget;
 		button.disabled = true;
@@ -4003,11 +4001,9 @@ async function renderSettings() {
 			"set",
 			`portrait.auto=${portraitAuto.checked}`,
 			`portrait.maxDays=${Math.max(0, Number(portraitMaxDays.value) || 0)}`,
-			`portrait.baseUrl=${portraitBaseUrl.value.trim()}`,
 		);
 	portraitAuto.addEventListener("change", persistPortrait);
 	portraitMaxDays.addEventListener("change", persistPortrait);
-	portraitBaseUrl.addEventListener("change", persistPortrait);
 	const modelCard = el(
 		"section.card.card-wide",
 		{},
@@ -4015,18 +4011,14 @@ async function renderSettings() {
 		el(
 			"div.settings-grid",
 			{},
-			field("助理模型", "triage / 画像 / 自省", triageModel),
-			field("微信判官", "消息判官", judgeModel),
-			field("生图模型", "默认 Agnes", imageGenModel),
-			field("编图模型", "默认 Agnes", imageEditModel),
-			field(
-				"Agnes Key",
-				modelInfo?.agnes_key ? "已配置 *****" : "未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）",
-				el("span.field-hint", { text: modelInfo?.agnes_key ? "*****" : "—" }),
-			),
+			field("助理模型", null, triageModel),
+			field("微信判官", null, judgeModel),
+			field("生图模型", null, imageGenModel),
+			field("编图模型", null, imageEditModel),
+			field("Agnes Key", null, el("span", { text: modelInfo?.agnes_key ? "*****" : "未配置" })),
 			field(
 				"肖像",
-				"最长间隔；心情变化时可提前换",
+				null,
 				el(
 					"div.settings-inline",
 					{},
@@ -4036,7 +4028,6 @@ async function renderSettings() {
 					portraitRefresh,
 				),
 			),
-			field("肖像基础图", "只参考这张的脸；需公网 HTTPS", portraitBaseUrl),
 		),
 	);
 	const usageLimitCard = el(

@@ -616,6 +616,30 @@ pub async fn schedule(
 }
 
 /// `ton assistant <args> --json`. Only `ALLOWED` subcommands; acks and deletes are attributed to the desktop.
+/// Save a user-selected portrait as the new identity base. The CLI decodes the data URL on the
+/// next refresh; auto-generated portraits only replace `portrait.png`, never this base.
+#[tauri::command]
+pub fn portrait_set_base(data_url: String) -> Result<(), String> {
+    let Some(home) = home_dir() else {
+        return Err("找不到用户目录".into());
+    };
+    let dir = home.join(".ton/agent/assistant");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("portrait-base.png.b64"), data_url).map_err(|error| error.to_string())
+}
+
+/// Restore the packaged default portrait as the identity base.
+#[tauri::command]
+pub fn portrait_reset_base() -> Result<(), String> {
+    let Some(home) = home_dir() else {
+        return Err("找不到用户目录".into());
+    };
+    let dir = home.join(".ton/agent/assistant");
+    let _ = std::fs::remove_file(dir.join("portrait-base.png"));
+    let _ = std::fs::remove_file(dir.join("portrait-base.png.b64"));
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
     let command = args.first().cloned().unwrap_or_default();
