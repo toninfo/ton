@@ -105,10 +105,19 @@ function extractJsonArray(text: string): unknown[] {
 	}
 }
 
+interface ContextLine {
+	who: string;
+	text: string;
+	ts: string;
+}
+
 interface LineLabel {
 	session: string;
 	who: string;
 	afterMe: boolean;
+	before: ContextLine[];
+	after: ContextLine[];
+	thread: ContextLine[];
 }
 
 async function judgeBatch(
@@ -127,6 +136,8 @@ async function judgeBatch(
 		session: labels.get(line.id)?.session ?? line.session,
 		from: labels.get(line.id)?.who ?? line.who,
 		text: line.text,
+		before: labels.get(line.id)?.before ?? [],
+		after: labels.get(line.id)?.after ?? [],
 	}));
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	const key = config.apiKeyEnv
@@ -146,6 +157,7 @@ async function judgeBatch(
 归属规则（先判断是不是在找我）：
 - 私聊：按内容判断。
 - 群聊：只有明确 @我，或 after_me=true（紧跟在“我”的发言之后），才算找我。
+- before/after 是同一会话的上下文（含我自己的发言）；结合上下文判断对方在回复谁、是不是在找我，不要只看单句。
 - @null 是未解析的提及，不代表我；@all 只有带明确截止时间或必须我本人行动时才算。
 - 不要因为消息提到“你”、项目名或我的职责就推断在找我；没有 @我且 after_me=false，一律 needs_action=false。
 
@@ -203,6 +215,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const db = new DatabaseSync(dbPath);
 	let lines: JudgedLine[] = [];
 	const afterMeById = new Map<number, boolean>();
+	const contextById = new Map<number, { before: ContextLine[]; after: ContextLine[]; thread: ContextLine[] }>();
 	let maxId = 0;
 	try {
 		const maxRow = db.prepare("SELECT MAX(id) AS id FROM lines").get() as { id: number | null } | undefined;
@@ -251,9 +264,30 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		const previousWho = db.prepare(
 			"SELECT who FROM lines WHERE session = ? AND day = ? AND id < ? ORDER BY id DESC LIMIT 1",
 		);
+		const contextStmt = db.prepare(
+			"SELECT id, who, text, ts FROM lines WHERE session = ? AND day = ? AND id BETWEEN ? AND ? ORDER BY id ASC",
+		);
+		const clipContext = (value: string): string => value.slice(0, 200);
 		for (const line of lines) {
 			const previous = previousWho.get(line.session, line.day, line.id) as { who: string } | undefined;
 			afterMeById.set(line.id, previous ? previous.who === "我" || selfIds.has(previous.who) : false);
+			const rows = contextStmt.all(line.session, line.day, line.id - 3, line.id + 2) as unknown as Array<
+				ContextLine & { id: number }
+			>;
+			const visible = (row: ContextLine & { id: number }): boolean => row.who !== "图片OCR" && row.who !== "系统";
+			const before = rows
+				.filter((row) => row.id < line.id && visible(row))
+				.slice(-3)
+				.map((row) => ({ who: row.who, text: clipContext(row.text), ts: row.ts }));
+			const after = rows
+				.filter((row) => row.id > line.id && visible(row))
+				.slice(0, 2)
+				.map((row) => ({ who: row.who, text: clipContext(row.text), ts: row.ts }));
+			contextById.set(line.id, {
+				before,
+				after,
+				thread: [...before, { who: line.who, text: clipContext(line.text), ts: line.ts }, ...after].slice(-6),
+			});
 		}
 	} finally {
 		db.close();
@@ -280,10 +314,19 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const labels = new Map<number, LineLabel>();
 	for (const line of candidates) {
 		const peerKey = line.peer.trim() || sessionPeer(line.session);
+		const rawContext = contextById.get(line.id);
+		const mapContext = (entry: ContextLine): ContextLine => ({
+			who: names.get(entry.who.trim()) ?? entry.who,
+			text: entry.text,
+			ts: entry.ts,
+		});
 		labels.set(line.id, {
 			session: names.get(peerKey) ?? names.get(sessionPeer(line.session)) ?? line.session,
 			who: names.get(line.who.trim()) ?? line.who,
 			afterMe: afterMeById.get(line.id) === true,
+			before: rawContext?.before.map(mapContext) ?? [],
+			after: rawContext?.after.map(mapContext) ?? [],
+			thread: rawContext?.thread.map(mapContext) ?? [],
 		});
 	}
 	if (candidates.length === 0) {
@@ -337,6 +380,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 				wechat_text: line.text,
 				wechat_kind: line.kind,
 				wechat_after_me: afterMeById.get(line.id) === true,
+				wechat_context: labels.get(line.id)?.thread ?? [],
 			},
 		});
 		memories += 1;

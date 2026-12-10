@@ -143,12 +143,21 @@ describe("assistant memory source", () => {
 			kind: "todo",
 			needsAction: true,
 			writer: "judge",
-			meta: { wechat_day: "2026-12-09", wechat_kind: "group", wechat_after_me: false },
+			meta: {
+				wechat_day: "2026-12-09",
+				wechat_kind: "group",
+				wechat_after_me: false,
+				wechat_context: [
+					{ who: "我", text: "大家看下这个接口", ts: "2026-12-09T01:00:00.000Z" },
+					{ who: "张三", text: "你改的哪里？", ts: "2026-12-09T01:01:00.000Z" },
+				],
+			},
 		});
 		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
 		expect(snapshot.candidates[0]?.payload.writer).toBe("judge");
 		expect(snapshot.candidates[0]?.payload.kind).toBe("group");
 		expect(snapshot.candidates[0]?.payload.after_me).toBe(false);
+		expect(snapshot.candidates[0]?.payload.thread).toHaveLength(2);
 	});
 
 	it("writes back done/cancel through the resolve writer", async () => {

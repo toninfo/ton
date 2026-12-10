@@ -85,6 +85,7 @@ function toCandidate(item: MemoryItem, now: number, names: Map<string, string>):
 			writer: item.writer,
 			kind: item.meta.wechat_kind,
 			after_me: item.meta.wechat_after_me === true,
+			thread: Array.isArray(item.meta.wechat_context) ? item.meta.wechat_context : undefined,
 			path: item.path,
 			tags: item.tags,
 			allow_publish: item.tags.includes("auto-approved"),

@@ -175,9 +175,14 @@ describe("wechat judge", () => {
 		const payload = JSON.parse(captured?.messages?.[1]?.content ?? "[]") as Array<{
 			from: string;
 			after_me: boolean;
+			before: Array<{ who: string; text: string }>;
 		}>;
-		expect(payload.find((item) => item.from === "张三")?.after_me).toBe(true);
-		expect(payload.find((item) => item.from === "李四")?.after_me).toBe(false);
+		const zhang = payload.find((item) => item.from === "张三");
+		const li = payload.find((item) => item.from === "李四");
+		expect(zhang?.after_me).toBe(true);
+		expect(li?.after_me).toBe(false);
+		expect(zhang?.before.some((entry) => entry.who === "我" && entry.text.includes("大家看下"))).toBe(true);
+		expect(li?.before.some((entry) => entry.who === "张三")).toBe(true);
 	});
 
 	it("does nothing when disabled", async () => {
