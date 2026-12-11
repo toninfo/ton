@@ -2064,14 +2064,17 @@ function ovSummaryLink(text, action) {
 	});
 }
 
-function assistantOverview(selfData, status) {
+function assistantOverview(selfData) {
 	const self = selfData?.self;
 	const name = assistantName();
 	const mood = self?.mood?.trim() || "平静";
-	const narrative = (self?.narrative ?? "").trim().split("\n").find(Boolean) ?? "";
-	const updated = self?.updated_at ? relativeTime(self.updated_at) : "";
-	const pending = status?.counts?.pending ?? 0;
-	const meta = [updated ? `上次自省 ${updated}` : "", pending ? `${pending} 条待处理` : ""].filter(Boolean).join(" · ");
+	const narrative = (self?.narrative ?? "").trim();
+	const paragraphs = narrative
+		.split(/\n{2,}/)
+		.flatMap((paragraph) => paragraph.split(/\n/))
+		.map((paragraph) => paragraph.trim())
+		.filter(Boolean);
+	const traits = (self?.traits ?? []).map((trait) => String(trait).trim()).filter(Boolean).slice(0, 4);
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
@@ -2080,9 +2083,16 @@ function assistantOverview(selfData, status) {
 			"div.ov-assistant-content",
 			{},
 			el("div.ov-assistant-head", {}, el("h3", { text: name }), el("span.ov-assistant-mood", { text: mood })),
-			narrative ? el("div.ov-assistant-text", { text: narrative }) : null,
-			meta ? el("div.ov-assistant-meta", { text: meta }) : null,
-			el("div.ov-links", {}, el("button.link", { type: "button", text: "形象与设置", onclick: () => void show("settings") })),
+			el(
+				"div.ov-assistant-story",
+				{},
+				paragraphs.length > 0
+					? paragraphs.map((paragraph) => el("p", { text: paragraph }))
+					: el("p", { text: "还没有自述，等我慢慢长出来 🌱" }),
+			),
+			traits.length > 0
+				? el("div.ov-assistant-tags", {}, traits.map((trait) => el("span.ov-assistant-tag", { text: trait })))
+				: null,
 		),
 	);
 }
@@ -2218,7 +2228,7 @@ async function renderOverview() {
 		el(
 			"div.overview",
 			{},
-			assistantOverview(selfData, status),
+			assistantOverview(selfData),
 			usageSection(),
 			statusGroup,
 			infraGroup,
