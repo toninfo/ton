@@ -98,7 +98,7 @@ function applyShell(state) {
 	shell = state;
 	const busy = Boolean(state?.running);
 	tickButton.disabled = busy;
-	tickButton.replaceChildren(icon(busy ? "pulse" : "play", 14));
+	tickButton.replaceChildren(icon(busy ? "pulse" : "play", 16));
 }
 
 function toast(text) {
@@ -3580,7 +3580,7 @@ async function renderSettings() {
 	const checkButton = iconButton("refresh", "契约自检", async (event) => {
 		const button = event.currentTarget;
 		button.disabled = true;
-		button.replaceChildren(icon("pulse", 14));
+		button.replaceChildren(icon("pulse", 16));
 		button.title = "检测中…";
 		try {
 			const result = await ton("contract", "check");
@@ -4615,9 +4615,7 @@ async function refreshHeader() {
 		const paused = Boolean(status.paused_until);
 		pauseButton.dataset.paused = paused ? "1" : "0";
 		pauseButton.classList.toggle("paused", paused);
-		const children = [icon(paused ? "play" : "moon", 14)];
-		if (!paused) children.push(el("span.pause-caret", { text: "▾" }));
-		pauseButton.replaceChildren(...children);
+		pauseButton.replaceChildren(icon(paused ? "play" : "moon", 16));
 		pauseButton.title = paused ? "恢复" : "暂停";
 		pauseButton.setAttribute("aria-label", pauseButton.title);
 	} catch {
@@ -4705,7 +4703,7 @@ for (const [tab, meta] of Object.entries(TABS)) {
 }
 const pauseButton = document.getElementById("pause");
 const pauseMenu = document.getElementById("pause-menu");
-pauseButton.replaceChildren(icon("moon", 14), el("span.pause-caret", { text: "▾" }));
+pauseButton.replaceChildren(icon("moon", 16));
 pauseButton.title = "暂停";
 for (let hours = 1; hours <= 8; hours += 1) {
 	const option = el("button", { type: "button", text: `${hours} 小时` });
@@ -4729,7 +4727,7 @@ document.addEventListener("click", (event) => {
 });
 tickButton.addEventListener("click", async () => {
 	tickButton.disabled = true;
-	tickButton.replaceChildren(icon("pulse", 14));
+	tickButton.replaceChildren(icon("pulse", 16));
 	await invoke("tick_now");
 	toast("已开始刷新");
 });

@@ -54,9 +54,17 @@ body {
 .top {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
-	padding: 6px 20px;
+	flex-wrap: nowrap;
+	gap: 10px;
+	padding: 10px 16px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.top nav {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border-bottom: 0;
 }
 .top h1 {
 	display: flex;
@@ -86,13 +94,14 @@ body {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.top button {
+.top > button,
+.top .pause-wrap > button {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
 	padding: 0 13px;
 }
-.top button:not(#tick):not(#pause) {
+.top > button:not(#tick):not(#pause):not(.lang-toggle) {
 	background: rgba(255, 255, 255, 0.05);
 	border-color: var(--border);
 }
@@ -3440,4 +3449,41 @@ button.primary.icon-button.failed {
 }
 .model-item[open] > summary::after {
 	transform: rotate(-135deg);
+}
+
+/* Header actions: icon-only until hover. */
+.top #tick,
+.top #pause,
+.top #lang {
+	width: 30px;
+	min-width: 30px;
+	padding: 0;
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+}
+
+.top #tick:hover,
+.top #pause:hover,
+.top #lang:hover {
+	background: rgba(255, 255, 255, 0.1);
+}
+
+.top #pause.paused {
+	background: transparent;
+	color: #7ee2a8;
+}
+
+.top #pause.paused:hover {
+	background: rgba(34, 197, 94, 0.12);
+}
+
+.top #lang {
+	color: var(--text);
+	font-size: 11px;
+	letter-spacing: 0.03em;
+}
+
+.lang-icon {
+	display: block;
 }
