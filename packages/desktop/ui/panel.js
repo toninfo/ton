@@ -4612,11 +4612,6 @@ const tabs = Object.keys(TABS);
 async function refreshHeader() {
 	try {
 		const status = await ton("status");
-		const counts = status.counts ?? {};
-		const pending = counts.open ?? (counts.pending ?? 0) + (counts.later ?? 0) + (counts.muted ?? 0);
-		const base = pending > 0 ? `待办 ${pending}` : "";
-		document.getElementById("summary").textContent =
-			(base || "没有待办") + (status.paused_until ? ` · 暂停至 ${shortTime(status.paused_until)}` : "");
 		const paused = Boolean(status.paused_until);
 		pauseButton.dataset.paused = paused ? "1" : "0";
 		pauseButton.classList.toggle("paused", paused);
@@ -4625,8 +4620,8 @@ async function refreshHeader() {
 		pauseButton.replaceChildren(...children);
 		pauseButton.title = paused ? "恢复" : "暂停";
 		pauseButton.setAttribute("aria-label", pauseButton.title);
-	} catch (error) {
-		document.getElementById("summary").textContent = `无法读取状态：${errorText(error)}`;
+	} catch {
+		// Status unavailable; keep the controls usable.
 	}
 }
 
