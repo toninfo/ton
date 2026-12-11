@@ -676,6 +676,7 @@ main::-webkit-scrollbar-thumb:hover {
 .item-why {
 	color: var(--text-soft);
 	font-size: 12.5px;
+	white-space: pre-wrap;
 }
 .item-meta {
 	color: var(--muted);

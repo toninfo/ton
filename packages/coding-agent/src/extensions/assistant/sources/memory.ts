@@ -90,6 +90,9 @@ function toCandidate(
 			ts: typeof record.ts === "string" ? record.ts : "",
 		});
 	}
+	const excerptBody = thread.length
+		? thread.map((line) => `${line.ts ? `${line.ts.slice(11, 16)} ` : ""}${line.who}: ${line.text}`).join("\n")
+		: displayBody(item, names);
 	return {
 		id: "",
 		server: MEMORY_SERVER,
@@ -111,6 +114,7 @@ function toCandidate(
 			kind: item.meta.wechat_kind,
 			after_me: item.meta.wechat_after_me === true,
 			thread: thread.length ? thread : undefined,
+			attrs: { body: excerptBody },
 			path: item.path,
 			tags: item.tags,
 			allow_publish: item.tags.includes("auto-approved"),

@@ -66,6 +66,18 @@ function replyExcerpt(reply: Record<string, unknown>): string {
 	return lines.join("\n");
 }
 
+/** Long task text reads better with its separators broken into lines. */
+function readableText(text: string): string {
+	const trimmed = text.trim();
+	if (trimmed.length < 100) return trimmed;
+	return trimmed
+		.replace(/\r\n/g, "\n")
+		.replace(/\s+-\s+/g, "\n- ")
+		.replace(/\s+·\s+/g, "\n· ")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
 /** 卡片上的「看原文」：按契约字段块拼一段原文，最多 800 字。 */
 function excerptOf(item: ItemRow, payload: Record<string, unknown>): string {
 	const parts: string[] = [];
@@ -75,7 +87,20 @@ function excerptOf(item: ItemRow, payload: Record<string, unknown>): string {
 	}
 	if (isRecord(payload.attrs) && str(payload.attrs.body)) parts.push(str(payload.attrs.body));
 	if (parts.length === 0) parts.push(item.context ?? "", str(payload.why));
-	return parts.filter(Boolean).join("\n\n").trim().slice(0, 800);
+	const seen: { text: string; key: string }[] = [];
+	for (const part of parts) {
+		const text = readableText(part);
+		const key = text.replace(/\s+/g, "");
+		if (!key || seen.some((entry) => entry.key === key || entry.key.includes(key))) continue;
+		const prefix = seen.findIndex((entry) => key.includes(entry.key));
+		if (prefix >= 0) seen.splice(prefix, 1);
+		seen.push({ text, key });
+	}
+	return seen
+		.map((entry) => entry.text)
+		.join("\n\n")
+		.trim()
+		.slice(0, 800);
 }
 
 export function sourcePathOf(payload: Record<string, unknown>): string {
@@ -95,7 +120,7 @@ function displayWhy(item: ItemRow, payload: Record<string, unknown>): string {
 	const open = !["done", "dropped", "expired", "deleted"].includes(item.state);
 	const overdue = open && due.getTime() < Date.now();
 	const when = formatLocalIso(due).slice(5, 16).replace("T", " ");
-	return `${overdue ? "已逾期" : "截止"} ${when}${clean ? ` · ${clean}` : ""}`;
+	return readableText(`${overdue ? "已逾期" : "截止"} ${when}${clean ? ` · ${clean}` : ""}`);
 }
 
 export function toView(item: ItemRow): ItemView {
