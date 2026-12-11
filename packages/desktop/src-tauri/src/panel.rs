@@ -97,7 +97,7 @@ pub fn open(app: &AppHandle, tab: Option<&str>) {
     };
     let geometry = restore(app);
     // Match the tray: the Ton red T, not the generic bundle icon.
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../../ui/logo-64.png")).ok();
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../../ui/logo-mark.png")).ok();
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
         .title("")
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
