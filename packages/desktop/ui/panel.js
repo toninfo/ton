@@ -4688,8 +4688,6 @@ async function show(tab) {
 	void refreshHeader();
 }
 
-const titleEl = document.querySelector(".top h1");
-titleEl.replaceChildren(el("img.brand-mark", { src: "logo-64.png", alt: "", width: 28, height: 28 }));
 const nav = document.getElementById("tabs");
 for (const [tab, meta] of Object.entries(TABS)) {
 	if (meta.hidden) continue;
