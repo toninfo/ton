@@ -3068,9 +3068,12 @@ async function renderKnowledge() {
 		setTimeout(() => { if (current === "knowledge") void show("knowledge"); }, 800);
 	};
 	const saveRoot = iconButton("save", "保存归档文件夹", () => void persistRoot(), "primary");
-	archiveInput.addEventListener("blur", () => {
-		if (archiveInput.value.trim()) void persistRoot();
-	});
+	archiveInput.title = "修改后点击右侧保存；失焦不会保存，避免误改归档目录";
+	const syncSaveState = () => {
+		saveRoot.disabled = !archiveInput.value.trim() || archiveInput.value.trim() === root.trim();
+	};
+	archiveInput.addEventListener("input", syncSaveState);
+	syncSaveState();
 	const reindex = iconButton("pulse", "重建索引", async () => {
 		reindex.disabled = true;
 		try {
