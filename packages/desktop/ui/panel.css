@@ -2244,21 +2244,6 @@ details.origin .origin-path {
   margin-bottom: 0;
 }
 
-.ov-assistant-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ov-assistant-tag {
-  padding: 2px 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.035);
-  color: var(--text-soft);
-  font-size: 11px;
-}
-
 @media (max-width: 640px) {
   .ov-assistant {
     flex-direction: column;

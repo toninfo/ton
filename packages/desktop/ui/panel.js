@@ -2074,7 +2074,6 @@ function assistantOverview(selfData) {
 		.flatMap((paragraph) => paragraph.split(/\n/))
 		.map((paragraph) => paragraph.trim())
 		.filter(Boolean);
-	const traits = (self?.traits ?? []).map((trait) => String(trait).trim()).filter(Boolean).slice(0, 4);
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
@@ -2090,9 +2089,6 @@ function assistantOverview(selfData) {
 					? paragraphs.map((paragraph) => el("p", { text: paragraph }))
 					: el("p", { text: "还没有自述，等我慢慢长出来 🌱" }),
 			),
-			traits.length > 0
-				? el("div.ov-assistant-tags", {}, traits.map((trait) => el("span.ov-assistant-tag", { text: trait })))
-				: null,
 		),
 	);
 }
