@@ -1,7 +1,7 @@
 /**
- * Lightweight mood update between daily self-reviews: after meaningful events, ask the cheap
- * local judge model whether Shui's mood actually changed. It only writes `self.json#mood`; the
- * narrative, values and boundaries stay owned by the daily review.
+ * Lightweight self-update between daily self-reviews: after meaningful events, ask the cheap
+ * local judge model whether Shui's mood or narrative actually changed. It writes only `mood`
+ * and `narrative`; values, boundaries and the rest stay owned by the daily review.
  */
 
 import { formatLocalIso } from "../time.ts";
@@ -10,15 +10,16 @@ import { loadModels, textModel } from "./models.ts";
 import { loadSelf, saveSelf } from "./self.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
-const SYSTEM_PROMPT = `你是 Shui 的即时心情更新器，不是用户画像分析器，也不是客服。
-根据 Shui 当前的心情、自己的状态和刚刚发生的互动，判断她此刻的心情。
+const SYSTEM_PROMPT = `你是 Shui 的即时自我更新器，不是用户画像分析器，也不是客服。
+根据 Shui 当前的自述、心情和刚刚发生的互动，判断她此刻的心情和自述是否需要更新。
 
 规则：
-- 只有出现足以影响情绪的事件才改变心情；没有足够证据就原样返回当前心情。
-- 心情是一句简短中文（<=30 字），可以有细微情绪，不要夸张，不要写成任务总结。
-- 不要提及任何具体人的姓名、家庭信息或其他隐私；不要在心情里写待办标题。
-- 只输出 JSON，不要解释、不要代码块：
-{"mood":"此刻心情","reason":"一句话理由"}`;
+- 只有出现足以影响情绪或叙述的事件才更新；没有足够证据就原样返回当前心情和自述。
+- mood 是一句简短中文（<=30 字），可以有细微情绪，不要夸张，不要写成任务总结。
+- narrative 用第一人称，保持连续，写成 3–5 个短段落：近况、具体在做的事和感受、结尾一句自我提醒或期待。灵动、有活力、有情绪和节奏，不要客服腔、不要公文式排比、不要写成岗位职责或简历。可以自然使用表情符号（😄✨🚀🔥等），但别每句都堆。
+- 不要新增具体人的姓名、家庭信息或其他隐私；可以保留原自述里已有的称呼。不要在自述里写待办标题或工作汇报。
+- narrative 最多 1500 字。只输出 JSON，不要解释、不要代码块：
+{"mood":"此刻心情","narrative":"更新后的自述","reason":"一句话理由"}`;
 
 const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
 
@@ -27,6 +28,8 @@ export interface MoodCheckResult {
 	calls: number;
 	mood?: string;
 	previousMood?: string;
+	narrative?: string;
+	narrativeChanged?: boolean;
 	reason?: string;
 	error?: string;
 }
@@ -58,12 +61,13 @@ export async function runMoodCheck(options: {
 	const user = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		`当前心情：${current.mood}`,
+		`当前自述：\n${current.narrative || "（还没有自述）"}`,
 		options.context ? `刚刚这一轮：\n${options.context}` : "",
 		options.events.length ? `最近的互动：\n${options.events.join("\n")}` : "",
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const signal = AbortSignal.timeout(options.timeoutMs ?? 15_000);
+	const signal = AbortSignal.timeout(options.timeoutMs ?? 25_000);
 	let lastError = "";
 	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {
 		if (signal.aborted) break;
@@ -78,15 +82,28 @@ export async function runMoodCheck(options: {
 			const record = extractJson(text) as Record<string, unknown>;
 			const mood = typeof record.mood === "string" ? record.mood.trim().slice(0, 80) : "";
 			if (!mood) throw new Error("mood 为空");
+			const narrative = typeof record.narrative === "string" ? record.narrative.trim().slice(0, 2000) : "";
 			const next = loadSelf(options.agentDir) ?? current;
 			const previousMood = next.mood;
+			const narrativeChanged = Boolean(narrative) && narrative !== next.narrative;
 			const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 200) : "";
-			if (mood === previousMood) return { ok: true, calls, mood, previousMood, reason };
+			if (mood === previousMood && !narrativeChanged) {
+				return { ok: true, calls, mood, previousMood, narrativeChanged: false, reason };
+			}
 			next.mood = mood;
+			if (narrativeChanged) next.narrative = narrative;
 			next.revision += 1;
 			next.updated_at = options.now.toISOString();
 			saveSelf(options.agentDir, next);
-			return { ok: true, calls, mood, previousMood, reason };
+			return {
+				ok: true,
+				calls,
+				mood,
+				previousMood,
+				narrative: next.narrative,
+				narrativeChanged,
+				reason,
+			};
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
 		}

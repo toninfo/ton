@@ -48,6 +48,23 @@ describe("mood check", () => {
 		expect(self?.narrative).toBe("我是 Shui。");
 	});
 
+	it("updates the narrative without changing the mood", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: ["- user/ack: 刚处理完一件事"],
+			context: "这一轮提醒：\n- 一件事",
+			complete: async () =>
+				'{"mood":"平静","narrative":"今天把该收的尾巴都收了，心里踏实了一点 ✨","reason":"事情收尾"}',
+		});
+		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静", narrativeChanged: true });
+		const self = loadSelf(agentDir);
+		expect(self?.narrative).toContain("心里踏实");
+		expect(self?.mood).toBe("平静");
+		expect(self?.revision).toBe(4);
+	});
+
 	it("keeps the same mood when the model has no new evidence", async () => {
 		const agentDir = setup();
 		const result = await runMoodCheck({

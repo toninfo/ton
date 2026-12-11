@@ -301,9 +301,9 @@ export class AssistantService {
 	}
 
 	/**
-	 * Immediate mood updates: the daily self-review owns the narrative, but an emotional event
-	 * (a new message, a user correction, a failed agent run) should move the mood and portrait
-	 * sooner. The local judge model only writes `self.json#mood`; no daily budget is spent.
+	 * Immediate self updates: the daily review still owns the full self model, but an emotional
+	 * event (a new message, a user correction, a failed agent run) should also refresh the
+	 * narrative and portrait sooner. The local judge model writes only mood/narrative.
 	 */
 	private async updateMood(output: TickOutput, now: Date): Promise<number> {
 		const models = loadModels(this.agentDir);
@@ -347,9 +347,20 @@ export class AssistantService {
 			now,
 			events: lines,
 			context,
-			timeoutMs: 15_000,
+			timeoutMs: 25_000,
 		});
-		if (!result.ok || !result.mood || result.mood === result.previousMood) return result.calls;
+		if (!result.ok) return result.calls;
+		const moodChanged = Boolean(result.mood) && result.mood !== result.previousMood;
+		if (result.narrativeChanged) {
+			this.store.event({
+				now,
+				actor: "system",
+				action: "self_update",
+				runId: output.run_id,
+				detail: { mood: result.mood ?? "", reason: result.reason ?? "" },
+			});
+		}
+		if (!moodChanged || !result.mood) return result.calls;
 		this.store.event({
 			now,
 			actor: "system",
