@@ -62,7 +62,12 @@ export function probeWechat(agentDir: string, now: Date): SourceSnapshot {
 				server: WECHAT_SERVER,
 				stream: "wechat",
 				itemKey: `wechat:${session.kind}:${session.peer}`,
-				title: clip(group ? `回复群聊「${peerName}」` : `回复 ${peerName}`, 80),
+				title: clip(
+					`${group ? `回复群聊「${peerName}」` : `回复 ${peerName}`}${
+						lastText ? `：${lastText.replace(/\s+/g, " ").trim()}` : ""
+					}`,
+					80,
+				),
 				context: clip(lastText ? `${senderName}: ${lastText}` : "", 300),
 				urgencyHint: group ? "P1" : "P2",
 				observedAt: session.lastIncomingAt ?? now.toISOString(),

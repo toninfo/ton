@@ -472,6 +472,18 @@ function traceView(result) {
 	const work = result.work;
 	if (!work || !Array.isArray(work.attempts) || work.attempts.length === 0) return legacyTrace(result);
 	const box = el("div.trace");
+	const item = result.item;
+	if (item && (item.why || item.excerpt)) {
+		box.append(
+			el(
+				"div.act-context",
+				{},
+				el("div.act-context-label", { text: "原始消息与背景" }),
+				item.why ? el("div.act-context-why", { text: item.why }) : null,
+				item.excerpt ? el("pre", { text: item.excerpt }) : null,
+			),
+		);
+	}
 	const latestAttempt = work.attempts[work.attempts.length - 1];
 	const currentLabel =
 		work.kind === "draft"
@@ -1268,6 +1280,9 @@ function workGroupCard(group) {
 		),
 		el("div.item-meta", { text: info.join(" · ") }),
 	);
+	if (item?.why && item.why.trim() !== (item.title ?? "").trim()) {
+		body.append(el("div.act-why", { text: item.why }));
+	}
 	if (group.kind === "agent") {
 		const recent = group.entries.flatMap((entry) => entry.notes ?? []).slice(-2);
 		for (const note of recent) body.append(noteNode(note));

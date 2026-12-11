@@ -38,7 +38,7 @@ describe("wechat assistant source", () => {
 		const snapshot = probeWechat(setup(), new Date("2026-12-09T12:00:00Z"));
 		expect(snapshot.ok).toBe(true);
 		const item = snapshot.candidates[0];
-		expect(item?.title).toBe("回复群聊「测试群」");
+		expect(item?.title).toBe("回复群聊「测试群」：这是咱学校吗？");
 		expect(item?.context).toBe("测试联系人: 这是咱学校吗？");
 		const reply = item?.payload.reply as {
 			sender?: string;

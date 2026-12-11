@@ -1008,6 +1008,42 @@ pre {
 	color: var(--muted);
 	font-size: 12px;
 }
+.act-context {
+	margin-bottom: 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	background: rgba(255, 255, 255, 0.03);
+}
+.act-context-label {
+	color: var(--muted);
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+}
+.act-context-why {
+	margin-top: 5px;
+	color: var(--text-soft);
+	font-size: 12px;
+	white-space: pre-wrap;
+}
+.act-context pre {
+	margin: 6px 0 0;
+	padding: 0;
+	max-height: 220px;
+	overflow: auto;
+	white-space: pre-wrap;
+	font-size: 11.5px;
+	line-height: 1.5;
+	background: none;
+	border: 0;
+}
+.act-why {
+	margin-top: 5px;
+	color: var(--text-soft);
+	font-size: 12.5px;
+	white-space: pre-wrap;
+}
 .act-trace-head {
 	display: flex;
 	align-items: center;
