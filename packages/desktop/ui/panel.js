@@ -2152,7 +2152,7 @@ async function renderOverview() {
 		: "还没有运行";
 	const statusGroup = el(
 		"details.ov-group.ov-fold",
-		{},
+		{ open: true },
 		el(
 			"summary.ov-summary",
 			{},
@@ -2207,7 +2207,7 @@ async function renderOverview() {
 			: null;
 	const infraGroup = el(
 		"details.ov-group.ov-fold",
-		{},
+		{ open: true },
 		el("summary.ov-summary", {}, el("h3", { text: "本机健康" })),
 		el("div.health-list", {}, ...infraRows),
 	);
