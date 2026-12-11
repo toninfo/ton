@@ -3,6 +3,7 @@
 import {
 	assistantAvatarSrc,
 	assistantName,
+	assistantOverviewSrc,
 	copyText,
 	el,
 	errorText,
@@ -2074,7 +2075,7 @@ function assistantOverview(selfData, status) {
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
-		el("img.ov-assistant-photo", { src: assistantAvatarSrc("assistant-portrait.png"), alt: name }),
+		el("img.ov-assistant-photo", { src: assistantOverviewSrc("assistant-portrait.png"), alt: name }),
 		el(
 			"div.ov-assistant-content",
 			{},
@@ -3663,7 +3664,7 @@ async function renderSettings() {
 			await ton("portrait", "refresh");
 			const portrait = await ton("portrait", "data");
 			if (portrait?.data) {
-				setGeneratedPortrait(portrait.data);
+				setGeneratedPortrait(portrait.data, portrait.overview_data);
 				badgeImg.src = portrait.data;
 			}
 			toast("形象已更新");

@@ -2186,11 +2186,12 @@ details.origin .origin-path {
 
 .ov-assistant-photo {
   flex: none;
-  width: 156px;
-  height: 194px;
+  width: 109px;
+  height: 136px;
   object-fit: cover;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .ov-assistant-content {

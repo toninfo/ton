@@ -11,11 +11,13 @@ export const schedule = (args, stdin) => invoke("schedule", { args, stdin });
 
 const ASSISTANT_AVATAR_KEY = "ton-assistant-avatar";
 
-/** Shui's generated portrait, refreshed by the assistant; loaded once per page. */
+/** Shui's generated portraits, refreshed by the assistant; loaded once per page. */
 let generatedPortrait = "";
+let generatedOverviewPortrait = "";
 try {
 	const portrait = await invoke("ton", { args: ["portrait", "data"] });
 	if (portrait?.data) generatedPortrait = portrait.data;
+	if (portrait?.overview_data) generatedOverviewPortrait = portrait.overview_data;
 } catch {
 	// The portrait is optional; the bundled asset or a user upload still works.
 }
@@ -29,6 +31,20 @@ export function assistantAvatarSrc(fallback) {
 	}
 }
 
+/** The candid, transparent-background overview image, falling back to the main portrait. */
+export function assistantOverviewSrc(fallback) {
+	try {
+		return (
+			generatedOverviewPortrait ||
+			generatedPortrait ||
+			localStorage.getItem(ASSISTANT_AVATAR_KEY) ||
+			fallback
+		);
+	} catch {
+		return generatedOverviewPortrait || generatedPortrait || fallback;
+	}
+}
+
 export function setAssistantAvatar(dataUrl) {
 	localStorage.setItem(ASSISTANT_AVATAR_KEY, dataUrl);
 }
@@ -37,8 +53,9 @@ export function setAssistantAvatar(dataUrl) {
 export async function refreshGeneratedPortrait() {
 	try {
 		const portrait = await invoke("ton", { args: ["portrait", "data"] });
-		if (portrait?.data && portrait.data !== generatedPortrait) {
-			setGeneratedPortrait(portrait.data);
+		const nextOverview = portrait?.overview_data || "";
+		if (portrait?.data && (portrait.data !== generatedPortrait || nextOverview !== generatedOverviewPortrait)) {
+			setGeneratedPortrait(portrait.data, nextOverview);
 			return true;
 		}
 	} catch {
@@ -47,12 +64,16 @@ export async function refreshGeneratedPortrait() {
 	return false;
 }
 
-/** Update the in-memory generated portrait and any avatar already on the page. */
-export function setGeneratedPortrait(dataUrl) {
+/** Update the in-memory generated portraits and any avatar already on the page. */
+export function setGeneratedPortrait(dataUrl, overviewDataUrl) {
 	generatedPortrait = dataUrl || "";
+	if (overviewDataUrl !== undefined) generatedOverviewPortrait = overviewDataUrl || "";
 	if (!generatedPortrait) return;
 	for (const img of document.querySelectorAll("img.assistant-avatar, img.assistant-badge, img.tile-avatar")) {
 		img.src = generatedPortrait;
+	}
+	for (const img of document.querySelectorAll("img.ov-assistant-photo")) {
+		img.src = generatedOverviewPortrait || generatedPortrait;
 	}
 	window.dispatchEvent(new CustomEvent("ton-portrait-updated", { detail: generatedPortrait }));
 }

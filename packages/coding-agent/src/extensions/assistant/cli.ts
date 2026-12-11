@@ -40,6 +40,7 @@ import {
 	buildPortraitPrompt,
 	loadPortraitState,
 	portraitImagePath,
+	portraitOverviewImagePath,
 	portraitStatePath,
 	refreshPortrait,
 } from "./portrait.ts";
@@ -1597,7 +1598,11 @@ async function dispatch(
 				}
 				const state = loadPortraitState(service.agentDir);
 				const data = `data:image/png;base64,${readFileSync(path).toString("base64")}`;
-				out({ schema: 1, data, updated_at: state?.updated_at ?? null }, () => path);
+				const overviewPath = portraitOverviewImagePath(service.agentDir);
+				const overviewData = existsSync(overviewPath)
+					? `data:image/png;base64,${readFileSync(overviewPath).toString("base64")}`
+					: null;
+				out({ schema: 1, data, overview_data: overviewData, updated_at: state?.updated_at ?? null }, () => path);
 				return 0;
 			}
 			if (action === "refresh") {
