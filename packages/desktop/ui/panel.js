@@ -62,6 +62,7 @@ let current = "inbox";
 let toastTimer;
 /** Discards a render that finishes after the user moved to another tab. */
 let renderSeq = 0;
+let lastRenderAt = 0;
 let pollTimer;
 /** Scheduler runtime state (`assistant-state` event / `assistant_state` snapshot). */
 let shell = null;
@@ -1706,13 +1707,10 @@ function elapsedSince(ts) {
 let infraHealthCache = { at: 0, rows: null };
 async function loadInfraHealthRows(force = false) {
 	if (!force && infraHealthCache.rows && Date.now() - infraHealthCache.at < 60_000) return infraHealthCache.rows;
-	const [runtimeInfo, memoryStatus, collectorStatus, fleetDoctor, fleetStatus, mirrorStatus] = await Promise.all([
+	const [runtimeInfo, memoryStatus, collectorStatus] = await Promise.all([
 		invoke("runtime_info").catch(() => null),
 		invoke("memory_status").catch(() => null),
 		invoke("collector", { args: ["status"] }).catch(() => null),
-		invoke("fleet", { args: ["doctor"] }).catch(() => null),
-		invoke("fleet", { args: ["status"] }).catch(() => null),
-		invoke("mirror_status").catch(() => null),
 	]);
 
 	const rows = [];
@@ -1736,21 +1734,6 @@ async function loadInfraHealthRows(force = false) {
 	if (!memoryStatus) addHealth("记忆仓库", "bad", "无法读取状态");
 	else if (memoryStatus.syncError) addHealth("记忆仓库", "bad", `同步失败：${memoryStatus.syncError}`);
 	else addHealth("记忆仓库", "ok", `${memoryStatus.mode} · ${memoryStatus.root}`);
-	if (!fleetDoctor) addHealth("共享密钥", "bad", "无法读取 fleet key");
-	else addHealth("共享密钥", fleetDoctor.fleetKey.present ? "ok" : "bad", fleetDoctor.fleetKey.present ? "已配置" : `缺失：${fleetDoctor.fleetKey.path}`);
-	const tick = fleetStatus?.tick;
-	addHealth(
-		"tick 租约",
-		tick ? "ok" : "warn",
-		tick ? `${tick.node} · epoch ${tick.epoch} · ${shortTime(tick.expiresAt)} 到期` : "暂无租约",
-	);
-	const peer = mirrorStatus?.config?.peer?.host;
-	if (!peer) addHealth("对端", "warn", "未配置");
-	else {
-		const note = mirrorStatus?.current?.note ?? "";
-		const bad = /不可达|失败|超时|offline|error/i.test(note);
-		addHealth("对端", bad ? "bad" : "ok", `${peer}${note ? ` · ${note}` : ""}`);
-	}
 	if (!collectorStatus || collectorStatus.pid === undefined) addHealth("采集器", "warn", "未运行");
 	else {
 		const failing = (collectorStatus.lastSources ?? []).filter((item) => item.kind === "source" && !item.ok).length;
@@ -1768,10 +1751,6 @@ async function loadInfraHealthRows(force = false) {
 			ratio < 0.1 ? "bad" : ratio < 0.2 ? "warn" : "ok",
 			`${formatBytes(disk.freeBytes)} 可用 / ${formatBytes(disk.totalBytes)}`,
 		);
-	}
-	if (!fleetDoctor) addHealth("凭证", "bad", "无法读取凭证状态");
-	else for (const item of fleetDoctor.credentials ?? []) {
-		addHealth(item.label, !item.ok ? "bad" : item.warn ? "warn" : "ok", item.detail);
 	}
 	infraHealthCache = { at: Date.now(), rows };
 	return rows;
@@ -2072,11 +2051,47 @@ function usageSection() {
 	return el("section.ov-group.usage-group", {}, head, custom, body);
 }
 
+function ovSummaryLink(text, action) {
+	return el("button.link", {
+		type: "button",
+		text,
+		onclick: (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			action();
+		},
+	});
+}
+
+function assistantOverview(selfData, status) {
+	const self = selfData?.self;
+	const name = assistantName();
+	const mood = self?.mood?.trim() || "平静";
+	const narrative = (self?.narrative ?? "").trim().split("\n").find(Boolean) ?? "";
+	const updated = self?.updated_at ? relativeTime(self.updated_at) : "";
+	const pending = status?.counts?.pending ?? 0;
+	const meta = [updated ? `上次自省 ${updated}` : "", pending ? `${pending} 条待处理` : ""].filter(Boolean).join(" · ");
+	return el(
+		"section.ov-group.ov-assistant",
+		{},
+		el("img.ov-assistant-photo", { src: assistantAvatarSrc("assistant-portrait.png"), alt: name }),
+		el(
+			"div.ov-assistant-content",
+			{},
+			el("div.ov-assistant-head", {}, el("h3", { text: name }), el("span.ov-assistant-mood", { text: mood })),
+			narrative ? el("div.ov-assistant-text", { text: narrative.slice(0, 220) }) : null,
+			meta ? el("div.ov-assistant-meta", { text: meta }) : null,
+			el("div.ov-links", {}, el("button.link", { type: "button", text: "形象与设置", onclick: () => void show("settings") })),
+		),
+	);
+}
+
 async function renderOverview() {
-	const [status, activity, infraRows] = await Promise.all([
+	const [status, activity, infraRows, selfData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
+		ton("self", "show").catch(() => null),
 	]);
 	const running = (activity?.entries ?? []).filter(
 		(entry) => entry.kind === "agent" && RUNNING_STATUS.has(entry.status),
@@ -2129,18 +2144,21 @@ async function renderOverview() {
 		? `${shortTime(status.last_run.started_at)} · ${status.last_run.reason ?? ""}`
 		: "还没有运行";
 	const statusGroup = el(
-		"section.ov-group",
+		"details.ov-group.ov-fold",
 		{},
-		el("h3", { text: "运行状态" }),
+		el(
+			"summary.ov-summary",
+			{},
+			el("h3", { text: "运行状态" }),
+			el("span.spacer"),
+			ovSummaryLink("历史", () => show("history")),
+			ovSummaryLink("日志", () => show("runs")),
+		),
 		el(
 			"dl.ov-list",
 			{},
 			el("dt", { text: "状态" }),
 			el("dd", { text: status.enabled ? "已启用" : "已停用" }),
-			el("dt", { text: "刷新间隔" }),
-			el("dd", { text: `每 ${status.desktop?.tickMinutes ?? "-"} 分钟` }),
-			el("dt", { text: "本机" }),
-			el("dd", { text: status.machine ?? "-" }),
 			el("dt", { text: "自动处理" }),
 			el("dd", {
 				text: status.auto_handle === false ? "关" : `开 · ${status.coding_agent_label ?? status.coding_agent ?? "自动"}`,
@@ -2159,12 +2177,6 @@ async function renderOverview() {
 			el("dd.clamp", { text: lastRunText, title: lastRunText }),
 			status.triage_failing ? el("dt", { text: "模型" }) : null,
 			status.triage_failing ? el("dd", { text: `连续失败 ${status.triage_failing} 轮` }) : null,
-		),
-		el(
-			"div.ov-links",
-			{},
-			el("button.link", { type: "button", text: "历史", onclick: () => void show("history") }),
-			el("button.link", { type: "button", text: "日志", onclick: () => void show("runs") }),
 		),
 	);
 	const healthGroup =
@@ -2187,9 +2199,9 @@ async function renderOverview() {
 				)
 			: null;
 	const infraGroup = el(
-		"section.ov-group",
+		"details.ov-group.ov-fold",
 		{},
-		el("h3", { text: "本机健康" }),
+		el("summary.ov-summary", {}, el("h3", { text: "本机健康" })),
 		el("div.health-list", {}, ...infraRows),
 	);
 	const errors =
@@ -2201,7 +2213,19 @@ async function renderOverview() {
 					el("pre", { text: status.settings_errors.join("\n") }),
 				)
 			: null;
-	return [el("div.overview", {}, usageSection(), statusGroup, infraGroup, runningGroup, healthGroup, errors)];
+	return [
+		el(
+			"div.overview",
+			{},
+			assistantOverview(selfData, status),
+			usageSection(),
+			statusGroup,
+			infraGroup,
+			runningGroup,
+			healthGroup,
+			errors,
+		),
+	];
 }
 
 function field(label, hint, input) {
@@ -4654,6 +4678,7 @@ async function show(tab) {
 		if (seq !== renderSeq) return;
 		content.replaceChildren(emptyState("warn", "读取失败", errorText(error)));
 	}
+	lastRenderAt = Date.now();
 	void refreshHeader();
 }
 
@@ -4706,8 +4731,10 @@ tickButton.addEventListener("click", async () => {
 });
 
 /** Settings keeps unsaved text; history/runs keep their paging. */
-async function refreshLive() {
+async function refreshLive(force = false) {
 	if (!TABS[current]?.live) return;
+	if (document.visibilityState === "hidden") return;
+	if (!force && Date.now() - lastRenderAt < 3 * 60_000) return;
 	if (current === "activity" && (selectMode || activityPages > 1 || ACTIVITY_OPEN.size > 0)) {
 		void refreshActivityStatus();
 		return;

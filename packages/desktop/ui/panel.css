@@ -1337,12 +1337,12 @@ pre {
 	position: relative;
 	flex: none;
 	align-self: flex-start;
-	width: 130px;
-	height: 162px;
+	width: 156px;
+	height: 194px;
 }
 .assistant-badge {
-	width: 130px;
-	height: 162px;
+	width: 156px;
+	height: 194px;
 	flex: none;
 	align-self: flex-start;
 	margin: 0;
@@ -2133,6 +2133,112 @@ details.origin .origin-path {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.ov-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.ov-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ov-fold > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid var(--muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+  flex: none;
+}
+
+.ov-fold[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.ov-fold > summary h3 {
+  margin: 0;
+}
+
+.ov-fold > summary:hover h3,
+.ov-fold > summary:hover::before {
+  color: var(--text);
+}
+
+.ov-fold > .ov-list,
+.ov-fold > .health-list {
+  margin-top: 2px;
+}
+
+.ov-assistant {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.ov-assistant-photo {
+  flex: none;
+  width: 156px;
+  height: 194px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.ov-assistant-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ov-assistant-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ov-assistant-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.ov-assistant-mood {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.ov-assistant-text {
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+  max-width: 760px;
+}
+
+.ov-assistant-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ov-assistant .ov-links {
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .ov-assistant {
+    flex-direction: column;
+  }
 }
 
 .ov-list {
