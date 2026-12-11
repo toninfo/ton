@@ -139,7 +139,7 @@ export function expressionForMood(mood: string): string {
 	if (/(累|疲惫|困|压力|很忙|太忙|忙碌|tired|exhausted|stress)/.test(value)) {
 		return "a gentle, slightly tired smile";
 	}
-	if (/(烦|郁闷|低落|难过|生气|frustrated|sad|angry)/.test(value)) {
+	if (/(烦|郁闷|低落|难过|生气|无力|失落|沮丧|frustrated|sad|angry)/.test(value)) {
 		return "a quiet, wry smile";
 	}
 	if (/(自信|满足|骄傲|confident|content|proud)/.test(value)) {

@@ -2079,7 +2079,7 @@ function assistantOverview(selfData, status) {
 			"div.ov-assistant-content",
 			{},
 			el("div.ov-assistant-head", {}, el("h3", { text: name }), el("span.ov-assistant-mood", { text: mood })),
-			narrative ? el("div.ov-assistant-text", { text: narrative.slice(0, 220) }) : null,
+			narrative ? el("div.ov-assistant-text", { text: narrative }) : null,
 			meta ? el("div.ov-assistant-meta", { text: meta }) : null,
 			el("div.ov-links", {}, el("button.link", { type: "button", text: "形象与设置", onclick: () => void show("settings") })),
 		),

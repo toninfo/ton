@@ -1640,7 +1640,24 @@ async function dispatch(
 					now,
 					timeoutMs: service.settings.maxTriageMs,
 				});
-				if (result.ok) service.store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+				let portrait: { ok: boolean; error?: string } | undefined;
+				if (result.ok) {
+					service.store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+					if (result.mood && result.mood !== result.previousMood) {
+						const refreshed = await refreshPortrait(service.agentDir, {
+							now,
+							reason: "mood",
+							mood: result.mood,
+						});
+						portrait = { ok: refreshed.ok, ...(refreshed.error ? { error: refreshed.error } : {}) };
+						service.store.event({
+							now,
+							actor: "system",
+							action: refreshed.ok ? "portrait_refresh" : "portrait_error",
+							detail: { mood: result.mood, url: refreshed.url ?? "", error: refreshed.error ?? "" },
+						});
+					}
+				}
 				const markdown = renderSelfForPrompt(service.agentDir);
 				out(
 					{
@@ -1650,6 +1667,7 @@ async function dispatch(
 						error: result.error,
 						self: loadSelf(service.agentDir),
 						markdown,
+						portrait,
 					},
 					() => (result.ok ? `自省完成（${result.calls} 次调用）\n\n${markdown}` : `自省失败：${result.error}`),
 				);

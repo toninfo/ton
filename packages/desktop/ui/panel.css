@@ -2224,6 +2224,7 @@ details.origin .origin-path {
   font-size: 12.5px;
   line-height: 1.55;
   max-width: 760px;
+  white-space: pre-wrap;
 }
 
 .ov-assistant-meta {
