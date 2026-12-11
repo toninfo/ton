@@ -4779,8 +4779,9 @@ window.addEventListener("keydown", (event) => {
 await listen("panel-tab", (event) => void show(event.payload));
 await listen("assistant-state", (event) => {
 	applyShell(event.payload);
-	// Data updates should land without the user touching the window; focus-only refreshes stay throttled.
-	void refreshLive(true);
+	// Refresh after the tick finishes, when mood/narrative data is already written. The start
+	// event only flips the tray state; refreshing there would show stale content.
+	if (event.payload?.running !== true) void refreshLive(true);
 	void refreshGeneratedPortrait();
 });
 
