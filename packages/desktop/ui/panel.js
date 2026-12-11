@@ -64,6 +64,7 @@ let toastTimer;
 /** Discards a render that finishes after the user moved to another tab. */
 let renderSeq = 0;
 let lastRenderAt = 0;
+let liveRefreshInFlight = false;
 let pollTimer;
 /** Scheduler runtime state (`assistant-state` event / `assistant_state` snapshot). */
 let shell = null;
@@ -4742,15 +4743,21 @@ tickButton.addEventListener("click", async () => {
 
 /** Settings keeps unsaved text; history/runs keep their paging. */
 async function refreshLive(force = false) {
-	if (!TABS[current]?.live) return;
+	if (!TABS[current]?.live || liveRefreshInFlight) return;
 	if (document.visibilityState === "hidden") return;
 	if (!force && Date.now() - lastRenderAt < 3 * 60_000) return;
-	if (current === "activity" && (selectMode || activityPages > 1 || ACTIVITY_OPEN.size > 0)) {
-		void refreshActivityStatus();
-		return;
+	if (force && Date.now() - lastRenderAt < 5_000) return;
+	liveRefreshInFlight = true;
+	try {
+		if (current === "activity" && (selectMode || activityPages > 1 || ACTIVITY_OPEN.size > 0)) {
+			await refreshActivityStatus();
+			return;
+		}
+		if (selectMode) return;
+		await show(current);
+	} finally {
+		liveRefreshInFlight = false;
 	}
-	if (selectMode) return;
-	await show(current);
 }
 
 window.addEventListener("focus", () => void refreshLive());
@@ -4772,7 +4779,8 @@ window.addEventListener("keydown", (event) => {
 await listen("panel-tab", (event) => void show(event.payload));
 await listen("assistant-state", (event) => {
 	applyShell(event.payload);
-	void refreshLive();
+	// Data updates should land without the user touching the window; focus-only refreshes stay throttled.
+	void refreshLive(true);
 	void refreshGeneratedPortrait();
 });
 
