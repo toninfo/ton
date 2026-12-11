@@ -1,10 +1,13 @@
-//! The panel: inbox, history, decision log, stats and prefs. A normal window, created on demand and
-//! destroyed when closed. Its last outer position and inner size (physical pixels) are remembered in
-//! `~/.ton/agent/panel-window.json`; a saved spot that no longer lands on a monitor is discarded.
+//! The panel: inbox, history, decision log, stats and prefs. A normal window, created on demand,
+//! hidden when closed, and destroyed only after it has stayed hidden for two hours. Its last outer
+//! position and inner size (physical pixels) are remembered in `~/.ton/agent/panel-window.json`; a
+//! saved spot that no longer lands on a monitor is discarded.
 
 use crate::state::log;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -12,6 +15,15 @@ use tauri::{
 
 pub const LABEL: &str = "panel";
 const DEFAULT_SIZE: (f64, f64) = (900.0, 660.0);
+/// Keep the hidden webview alive this long so reopening preserves page state.
+const HIDE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Bumped on every open/hide. A pending destroy timer only fires while its generation is current.
+static HIDE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    HIDE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct Geometry {
@@ -68,6 +80,8 @@ fn save(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn open(app: &AppHandle, tab: Option<&str>) {
+    // Opening the panel cancels any pending "destroy after hidden" timer.
+    next_generation();
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -107,8 +121,28 @@ pub fn open(app: &AppHandle, tab: Option<&str>) {
     let handle = app.clone();
     let event_window = window.clone();
     window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::CloseRequested { .. }) {
-            save(&handle, &event_window);
-        }
+        let WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        save(&handle, &event_window);
+        api.prevent_close();
+        let _ = event_window.hide();
+        // Close means hide: keep the webview (and its page state) for two hours. Opening the panel
+        // bumps the generation, so only an untouched hidden window gets destroyed.
+        let generation = next_generation();
+        let app = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HIDE_TTL).await;
+            if HIDE_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let Some(window) = app.get_webview_window(LABEL) else {
+                return;
+            };
+            if window.is_visible().unwrap_or(false) {
+                return;
+            }
+            let _ = window.destroy();
+        });
     });
 }

@@ -56,7 +56,7 @@ pub async fn bubble_close(app: AppHandle) {
     bubble::hide(&app).await;
 }
 
-/// Esc in the panel. `panel.rs` saves the window geometry on CloseRequested.
+/// Esc in the panel. `panel.rs` saves the geometry, hides the window, and destroys it after 2h hidden.
 #[tauri::command]
 pub fn close_panel(app: AppHandle) {
     if let Some(window) = app.get_webview_window(panel::LABEL) {
