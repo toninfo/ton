@@ -1,0 +1,135 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createAssistantCompleter } from "../model.ts";
+import {
+	buildPortraitPrompt,
+	loadPortraitState,
+	portraitImagePath,
+	portraitOverviewImagePath,
+	portraitStatePath,
+	refreshPortrait,
+} from "../portrait.ts";
+import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
+import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
+import { AssistantError, type AssistantService } from "../service.ts";
+import { parse } from "./parse.ts";
+import type { CommandOutput } from "./types.ts";
+
+export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
+	const parsed = parse(rest, { json: "flag" });
+	const [action = "show"] = parsed.positionals;
+	if (action === "show") {
+		const self = loadSelf(service.agentDir);
+		const markdown = renderSelfForPrompt(service.agentDir);
+		out(
+			{ schema: 1, path: getSelfPath(service.agentDir), self, markdown },
+			() => markdown || "还没有自我模型；运行 `ton assistant self review` 生成。",
+		);
+		return 0;
+	}
+	if (action === "review") {
+		const { complete } = await createAssistantCompleter({
+			agentDir: service.agentDir,
+			cwd: service.cwd,
+			modelRef: service.settings.triageModel,
+		});
+		const now = new Date();
+		const result = await runSelfReview({
+			agentDir: service.agentDir,
+			store: service.store,
+			complete,
+			now,
+			timeoutMs: service.settings.maxTriageMs,
+		});
+		let portrait: { ok: boolean; error?: string } | undefined;
+		if (result.ok) {
+			service.store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+			if (result.mood && result.mood !== result.previousMood) {
+				const refreshed = await refreshPortrait(service.agentDir, {
+					now,
+					reason: "mood",
+					mood: result.mood,
+				});
+				portrait = { ok: refreshed.ok, ...(refreshed.error ? { error: refreshed.error } : {}) };
+				service.store.event({
+					now,
+					actor: "system",
+					action: refreshed.ok ? "portrait_refresh" : "portrait_error",
+					detail: { mood: result.mood, url: refreshed.url ?? "", error: refreshed.error ?? "" },
+				});
+			}
+		}
+		const markdown = renderSelfForPrompt(service.agentDir);
+		out(
+			{
+				schema: 1,
+				ok: result.ok,
+				calls: result.calls,
+				error: result.error,
+				self: loadSelf(service.agentDir),
+				markdown,
+				portrait,
+			},
+			() => (result.ok ? `自省完成（${result.calls} 次调用）\n\n${markdown}` : `自省失败：${result.error}`),
+		);
+		return result.ok ? 0 : 1;
+	}
+	throw new AssistantError(`unknown self action "${action}"`);
+}
+
+export async function runPortraitCommand(
+	rest: string[],
+	service: AssistantService,
+	out: CommandOutput,
+): Promise<number> {
+	const parsed = parse(rest, { json: "flag", fresh: "flag", reason: "value", mood: "value" });
+	const [action = "show"] = parsed.positionals;
+	if (action === "show") {
+		const state = loadPortraitState(service.agentDir);
+		out(
+			{
+				schema: 1,
+				state,
+				path: portraitImagePath(service.agentDir),
+				state_path: portraitStatePath(service.agentDir),
+			},
+			() =>
+				state
+					? `肖像更新于 ${state.updated_at}\n心情：${state.mood || "-"}\n最新 URL：${state.latest_url || "-"}`
+					: "还没有生成肖像",
+		);
+		return 0;
+	}
+	if (action === "prompt") {
+		const prompt = buildPortraitPrompt(service.agentDir);
+		out({ schema: 1, prompt }, () => prompt);
+		return 0;
+	}
+	if (action === "data") {
+		const path = portraitImagePath(service.agentDir);
+		if (!existsSync(path)) {
+			out({ schema: 1, data: null }, () => "还没有生成肖像");
+			return 0;
+		}
+		const state = loadPortraitState(service.agentDir);
+		const data = `data:image/png;base64,${readFileSync(path).toString("base64")}`;
+		const overviewPath = portraitOverviewImagePath(service.agentDir);
+		const overviewData = existsSync(overviewPath)
+			? `data:image/png;base64,${readFileSync(overviewPath).toString("base64")}`
+			: null;
+		out({ schema: 1, data, overview_data: overviewData, updated_at: state?.updated_at ?? null }, () => path);
+		return 0;
+	}
+	if (action === "refresh") {
+		const result = await refreshPortrait(service.agentDir, {
+			reason: parsed.values.get("reason")?.toString() || "manual",
+			mood: parsed.values.get("mood")?.toString(),
+			fresh: parsed.flag("fresh"),
+			timeoutMs: 180_000,
+		});
+		out({ schema: 1, ...result }, () =>
+			result.ok ? `肖像已更新：${result.path}\n心情：${result.mood || "-"}` : `肖像更新失败：${result.error}`,
+		);
+		return result.ok ? 0 : 1;
+	}
+	throw new AssistantError(`unknown portrait action "${action}"`);
+}
