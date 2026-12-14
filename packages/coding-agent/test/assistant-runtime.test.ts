@@ -45,4 +45,19 @@ describe("assistant runtime", () => {
 		expect(runtime.models().portrait.auto).toBe(false);
 		runtime.close();
 	});
+
+	it("recreates the MCP caller when mcp.json changes", () => {
+		const { dir, runtime } = setup();
+		writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: { alpha: { command: "true" } } }));
+		const first = runtime.mcp();
+		expect(first.enabledServers()).toEqual(["alpha"]);
+		writeFileSync(
+			join(dir, "mcp.json"),
+			JSON.stringify({ mcpServers: { beta: { command: "true" }, gamma: { command: "true" } } }),
+		);
+		const second = runtime.mcp();
+		expect(second).not.toBe(first);
+		expect(second.enabledServers().sort()).toEqual(["beta", "gamma"]);
+		runtime.close();
+	});
 });

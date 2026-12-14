@@ -6,6 +6,8 @@
  */
 
 import { statSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG_DIR_NAME } from "../../config.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { createAssistantCompleter } from "./model.ts";
 import { type AssistantModels, loadModels, modelsPath } from "./models.ts";
@@ -66,6 +68,20 @@ class Snapshot<T> {
 	}
 }
 
+/** Global mcp.json plus the project override (trust is checked by the MCP loader itself). */
+function mcpConfigSignature(agentDir: string, cwd: string): string {
+	return [join(agentDir, "mcp.json"), join(cwd, CONFIG_DIR_NAME, "mcp.json")]
+		.map((path) => {
+			try {
+				const stat = statSync(path);
+				return `${stat.mtimeMs}:${stat.size}`;
+			} catch {
+				return "missing";
+			}
+		})
+		.join("|");
+}
+
 function signatureOf(path: string): string {
 	try {
 		const stat = statSync(path);
@@ -83,6 +99,8 @@ export class AssistantRuntime {
 	private readonly modelsSnapshot: Snapshot<AssistantModels>;
 	private readonly identitySnapshot: Snapshot<LoadedIdentity>;
 	private mcpCaller: McpCaller | undefined;
+	private readonly injectedMcp: boolean;
+	private mcpSignature: string | undefined;
 	private completer: Completer | undefined;
 	private readonly injectedCompleter: Completer | undefined;
 	private closed = false;
@@ -92,6 +110,7 @@ export class AssistantRuntime {
 		this.cwd = options.cwd;
 		this.store = options.store ?? AssistantStore.open(options.agentDir);
 		this.mcpCaller = options.mcp;
+		this.injectedMcp = options.mcp !== undefined;
 		this.injectedCompleter = options.completer;
 		this.settingsSnapshot = new Snapshot(getSettingsPath(options.agentDir), () => loadSettings(options.agentDir));
 		this.modelsSnapshot = new Snapshot(modelsPath(options.agentDir), () => loadModels(options.agentDir));
@@ -121,7 +140,21 @@ export class AssistantRuntime {
 	}
 
 	mcp(): McpCaller {
-		this.mcpCaller ??= createMcpCaller({ agentDir: this.agentDir, cwd: this.cwd });
+		if (this.injectedMcp && this.mcpCaller) return this.mcpCaller;
+		const signature = mcpConfigSignature(this.agentDir, this.cwd);
+		if (this.mcpCaller && this.mcpSignature !== signature) {
+			// mcp.json changed while this process stayed alive (daemon): drop the old server
+			// connections and let the next caller read the new file. Close after a grace period
+			// so a tick already holding the old caller can finish.
+			const old = this.mcpCaller;
+			this.mcpCaller = undefined;
+			const timer = setTimeout(() => void old.close().catch(() => {}), 60_000);
+			timer.unref?.();
+		}
+		if (!this.mcpCaller) {
+			this.mcpCaller = createMcpCaller({ agentDir: this.agentDir, cwd: this.cwd });
+			this.mcpSignature = signature;
+		}
 		return this.mcpCaller;
 	}
 
