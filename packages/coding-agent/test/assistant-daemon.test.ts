@@ -8,6 +8,7 @@ import {
 	readAssistantDaemonStatus,
 	runAssistantDaemon,
 } from "../src/extensions/assistant/daemon.ts";
+import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import type { AssistantService } from "../src/extensions/assistant/service.ts";
 
 const dirs: string[] = [];
@@ -82,6 +83,33 @@ describe("assistant daemon", () => {
 		const saved = readAssistantDaemonStatus(dir);
 		expect(saved?.runs).toBe(1);
 		expect(saved?.note).toBe("stopped");
+	});
+});
+
+describe("daemon single-flight", () => {
+	it("does not start a second loop while another daemon holds the lock", async () => {
+		const dir = setup();
+		const held = await acquireNamedLock(dir, "daemon", { kind: "test" }, 0, 60_000);
+		expect(held).toBeDefined();
+		try {
+			let ticks = 0;
+			const service = fakeService(async () => {
+				ticks += 1;
+				return {
+					finished_at: new Date().toISOString(),
+					exit_code: 0,
+					reason: "",
+					degraded: [],
+					decision: "silent",
+				};
+			});
+			const status = await runAssistantDaemon(dir, dir, { service, immediate: true });
+			expect(ticks).toBe(0);
+			expect(status.running).toBe(false);
+			expect(status.note).toContain("another daemon");
+		} finally {
+			held?.release();
+		}
 	});
 });
 

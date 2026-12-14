@@ -85,6 +85,7 @@ export class AssistantRuntime {
 	private mcpCaller: McpCaller | undefined;
 	private completer: Completer | undefined;
 	private readonly injectedCompleter: Completer | undefined;
+	private closed = false;
 
 	constructor(options: AssistantRuntimeOptions) {
 		this.agentDir = options.agentDir;
@@ -139,6 +140,9 @@ export class AssistantRuntime {
 	}
 
 	async close(): Promise<void> {
+		// The daemon closes its service and the CLI entry closes it again; make that safe.
+		if (this.closed) return;
+		this.closed = true;
 		await this.mcpCaller?.close();
 		this.store.close();
 	}
