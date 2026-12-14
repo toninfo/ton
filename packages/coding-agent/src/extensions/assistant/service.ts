@@ -32,6 +32,26 @@ import { runSources } from "./sources/index.ts";
 import { KB_SERVER } from "./sources/kb.ts";
 import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { zentaoBaseFromUrl } from "./sources/zentao.ts";
+import {
+	activitySummaryEvents,
+	eventWithTwins,
+	latestBeatInWindow,
+	latestVerifiedInWindow,
+	listActivityFeed,
+	nextLaunchBoundary,
+	visibleActivityAnchors,
+} from "./store/activity.ts";
+import { flowItemsByRef } from "./store/flow.ts";
+import {
+	latestAutoHandleEvent,
+	latestBeatAt,
+	latestLaunchEvent,
+	latestLaunchedEvent,
+	latestLaunchedEventId,
+} from "./store/launch.ts";
+import { maxEventId, moodEventsSince } from "./store/mood.ts";
+import { latestPendingApprovalNote } from "./store/notes.ts";
+import { ackStatesSince, mutedKindsSince, notificationsPerDay } from "./store/stats.ts";
 import type { Actor, AssistantStore, EventRow, RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
 import { EXIT_DEGRADED, EXIT_SKIPPED, pausedUntil, runTick, setPause } from "./tick.ts";
@@ -228,20 +248,7 @@ export class AssistantService {
 	flow(ref: string, limit = 20): Record<string, unknown> {
 		const task = this.store.resolveItemId(ref);
 		const flowRef = task?.id ?? ref;
-		const rows = this.store.db
-			.prepare(
-				`SELECT id, title, why, payload, first_seen_at FROM items
-				  WHERE server = 'ton' AND stream = 'notify'
-				    AND json_extract(payload, '$.ref') = ?
-				  ORDER BY id DESC LIMIT ?`,
-			)
-			.all(flowRef, Math.max(1, Math.min(limit, 50))) as unknown as {
-			id: string;
-			title: string;
-			why: string;
-			payload: string;
-			first_seen_at: string;
-		}[];
+		const rows = flowItemsByRef(this.store.db, flowRef, Math.max(1, Math.min(limit, 50)));
 		const entries = rows.reverse().map((row) => {
 			let payload: Record<string, unknown> = {};
 			try {
@@ -368,22 +375,14 @@ export class AssistantService {
 		const lastAt = this.store.getCursor(MOOD_CHECK_AT);
 		if (lastAt && now.getTime() - Date.parse(lastAt) < MOOD_CHECK_GAP_MS) return 0;
 		const cursor = this.store.getCursor(MOOD_EVENT_ID);
-		const maxRow = this.store.db.prepare("SELECT MAX(id) AS id FROM events").get() as { id: number | null };
+		const maxRow = maxEventId(this.store.db);
 		if (cursor === undefined) {
 			// Do not react to the historical backlog on first run.
 			this.store.setCursor(MOOD_EVENT_ID, String(maxRow?.id ?? 0), now);
 			this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
 			return 0;
 		}
-		const events = this.store.db
-			.prepare(
-				`SELECT id, ts, run_id, item_id, actor, action, detail FROM events
-				 WHERE id > ?
-				   AND (actor IN ('user', 'model') OR action IN ('auto_handle', 'agent_note'))
-				   AND action <> 'triage_reject'
-				 ORDER BY id DESC LIMIT 20`,
-			)
-			.all(Number(cursor)) as unknown as EventRow[];
+		const events = moodEventsSince(this.store.db, Number(cursor));
 		this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
 		if (events.length === 0) return 0;
 		this.store.setCursor(MOOD_EVENT_ID, String(Math.max(...events.map((event) => event.id))), now);
@@ -850,14 +849,7 @@ export class AssistantService {
 		if (!(timeoutMs > 0)) return 0;
 		let flagged = 0;
 		for (const item of this.store.listByStates(["working"])) {
-			const launch = this.store.db
-				.prepare(
-					`SELECT * FROM events WHERE item_id = ?
-					   AND action IN ('auto_handle', 'act_open_zentao')
-					   AND json_extract(detail, '$.result') = 'launched'
-					 ORDER BY id DESC LIMIT 1`,
-				)
-				.get(item.id) as EventRow | undefined;
+			const launch = latestLaunchedEvent(this.store.db, item.id);
 			if (!launch) continue;
 			const lastNote = this.store.notesForItem(item.id, launch.id).at(-1);
 			const noteStatus = lastNote ? str(parseDetail(lastNote.detail).status) : undefined;
@@ -872,9 +864,7 @@ export class AssistantService {
 				});
 				continue;
 			}
-			const beat = this.store.db
-				.prepare("SELECT MAX(ts) AS at FROM events WHERE item_id = ? AND action = 'agent_beat' AND id > ?")
-				.get(item.id, launch.id) as { at: string | null } | undefined;
+			const beat = latestBeatAt(this.store.db, item.id, launch.id);
 			const lastAlive = Math.max(
 				Date.parse(launch.ts),
 				beat?.at ? Date.parse(beat.at) : 0,
@@ -917,14 +907,7 @@ export class AssistantService {
 			const workflow = str(payload.workflow);
 			const branch = str(payload.branch);
 			if (!repo || !workflow || !branch) continue;
-			const launch = this.store.db
-				.prepare(
-					`SELECT * FROM events WHERE item_id = ?
-					   AND action IN ('auto_handle', 'act_open_zentao')
-					   AND json_extract(detail, '$.result') = 'launched'
-					 ORDER BY id DESC LIMIT 1`,
-				)
-				.get(item.id) as EventRow | undefined;
+			const launch = latestLaunchedEvent(this.store.db, item.id);
 			if (!launch) continue;
 			const lastNote = this.store.notesForItem(item.id, launch.id).at(-1);
 			if (!lastNote || str(parseDetail(lastNote.detail).status) !== "verifying") continue;
@@ -1048,14 +1031,7 @@ export class AssistantService {
 	async approve(ref: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);
 		if (item.state === "deleted") throw new AssistantError("这条事项已删除，不能再执行。");
-		const pending = this.store.db
-			.prepare(
-				`SELECT id, detail FROM events WHERE item_id = ? AND action = 'agent_note'
-				   AND json_extract(detail, '$.status') = 'waiting_user'
-				   AND json_extract(detail, '$.approval') = 1
-				 ORDER BY id DESC LIMIT 1`,
-			)
-			.get(item.id) as { id: number; detail: string | null } | undefined;
+		const pending = latestPendingApprovalNote(this.store.db, item.id);
 		if (!pending || item.needs_approval !== 1) {
 			// A stale notification can outlive the approval it was created for. Treat the click as
 			// "already handled" so the bubble can close instead of showing a failure.
@@ -1293,14 +1269,7 @@ export class AssistantService {
 		// result for this launch, closing the window later (exit 129) must not overwrite it with a
 		// failure note — the work was done, the window just went away.
 		if (input.wrapper) {
-			const launch = this.store.db
-				.prepare(
-					`SELECT id FROM events WHERE item_id = ?
-					   AND action IN ('auto_handle', 'act_open_zentao')
-					   AND json_extract(detail, '$.result') = 'launched'
-					 ORDER BY id DESC LIMIT 1`,
-				)
-				.get(item.id) as { id: number } | undefined;
+			const launch = latestLaunchedEventId(this.store.db, item.id);
 			const last = launch ? this.store.notesForItem(item.id, launch.id).at(-1) : undefined;
 			const detail = last ? parseDetail(last.detail) : {};
 			const status = str(detail.status);
@@ -1313,9 +1282,7 @@ export class AssistantService {
 			}
 		}
 		// Keep the run link when the agent was launched by an automatic pass.
-		const launched = this.store.db
-			.prepare("SELECT * FROM events WHERE item_id = ? AND action = 'auto_handle' ORDER BY id DESC LIMIT 1")
-			.get(item.id) as EventRow | undefined;
+		const launched = latestAutoHandleEvent(this.store.db, item.id);
 		const waitingApproval = input.status === "waiting_user" && input.approval === true;
 		const waitingAnswer = input.status === "waiting_user" && !waitingApproval;
 		let eventId = 0;
@@ -1376,11 +1343,7 @@ export class AssistantService {
 	 */
 	beat(ref: string, now: Date): { schema: 1; ok: true; item: ItemView } {
 		const item = this.requireMutableItem(ref);
-		const launched = this.store.db
-			.prepare(
-				"SELECT * FROM events WHERE item_id = ? AND action IN ('auto_handle', 'act_open_zentao') ORDER BY id DESC LIMIT 1",
-			)
-			.get(item.id) as EventRow | undefined;
+		const launched = latestLaunchEvent(this.store.db, item.id);
 		this.store.event({
 			now,
 			actor: "agent",
@@ -1494,50 +1457,21 @@ export class AssistantService {
 		const like = query?.trim() ? `%${query.trim()}%` : null;
 		const cutoff =
 			filters.hours && filters.hours > 0 ? toStored(new Date(now.getTime() - filters.hours * HOUR)) : null;
-		const where: string[] = [
-			"e.hidden = 0",
-			// A deleted item is a tombstone: its work history should not keep offering actions.
-			"(e.item_id IS NULL OR NOT EXISTS (SELECT 1 FROM items di WHERE di.id = e.item_id AND di.state = 'deleted'))",
-			"(? IS NULL OR e.id < ?)",
-			"(? IS NULL OR e.ts >= ?)",
-			"(e.action = 'auto_handle' OR (e.action = 'act_open_zentao' AND NOT EXISTS (" +
-				"SELECT 1 FROM events a WHERE a.action = 'auto_handle' AND a.item_id = e.item_id AND a.ts = e.ts)))",
-		];
-		const args: (string | number | null)[] = [cursor, cursor, cutoff, cutoff];
-		if (filters.kind === "draft") {
-			where.push("e.action = 'auto_handle' AND json_extract(e.detail, '$.kind') = 'draft'");
-		} else if (filters.kind === "agent") {
-			where.push(
-				"(e.action = 'act_open_zentao' OR (e.action = 'auto_handle'" +
-					" AND coalesce(json_extract(e.detail, '$.kind'), 'agent') <> 'draft'))",
-			);
-		}
-		if (filters.trigger === "auto") where.push("e.action = 'auto_handle'");
-		else if (filters.trigger === "manual") where.push("e.action = 'act_open_zentao'");
-		if (like) {
-			where.push(
-				"(e.detail LIKE ? OR EXISTS (SELECT 1 FROM items i WHERE i.id = e.item_id AND (i.title LIKE ? OR i.why LIKE ?)))",
-			);
-			args.push(like, like, like);
-		}
-		args.push(Math.max(1, Math.min(limit, 100)));
-		const rows = this.store.db
-			.prepare(`SELECT * FROM events e WHERE ${where.join(" AND ")} ORDER BY e.id DESC LIMIT ?`)
-			.all(...args) as unknown as EventRow[];
+		const rows = listActivityFeed(this.store.db, {
+			before: cursor,
+			cutoff,
+			kind: filters.kind,
+			trigger: filters.trigger,
+			like,
+			limit: Math.max(1, Math.min(limit, 100)),
+		});
 		const entries = rows.map((row) => this.activityEntry(row, now));
 
 		// 24h summary counts distinct work items, not events: retries raise `attempts` but not
 		// `total`. The latest visible auto anchor per item decides its bucket. Skips are their own
 		// bucket on purpose: a draft that was not attempted is not a failure.
 		const summaryCutoff = toStored(new Date(now.getTime() - DAY));
-		const summaryRows = this.store.db
-			.prepare(
-				`SELECT * FROM events e WHERE action = 'auto_handle' AND hidden = 0 AND ts >= ?
-				   AND (item_id IS NULL OR NOT EXISTS (
-				        SELECT 1 FROM items di WHERE di.id = e.item_id AND di.state = 'deleted'))
-				 ORDER BY id`,
-			)
-			.all(summaryCutoff) as unknown as EventRow[];
+		const summaryRows = activitySummaryEvents(this.store.db, summaryCutoff);
 		const attempts = new Map<string, number>();
 		const latest = new Map<string, EventRow>();
 		for (const row of summaryRows) {
@@ -1623,31 +1557,14 @@ export class AssistantService {
 			// Notes and beats belong to the round between this launch and the next one. Bounding
 			// them keeps a hidden entry's feedback out of the previous entry and stops repeated
 			// notes when the same item is paged twice.
-			const next = this.store.db
-				.prepare(
-					`SELECT MIN(id) AS id FROM events WHERE item_id = ? AND id > ?
-					   AND action IN ('auto_handle', 'act_open_zentao')`,
-				)
-				.get(row.item_id, row.id) as { id: number | null } | undefined;
+			const next = nextLaunchBoundary(this.store.db, row.item_id, row.id);
 			beforeId = next?.id ?? undefined;
 			notes = this.store.notesForItem(row.item_id, row.id, beforeId);
 			if (notes.length === 0) {
-				const beat = this.store.db
-					.prepare(
-						`SELECT ts FROM events WHERE item_id = ? AND action = 'agent_beat' AND id > ?${beforeId === undefined ? "" : " AND id < ?"} ORDER BY id DESC LIMIT 1`,
-					)
-					.get(...(beforeId === undefined ? [row.item_id, row.id] : [row.item_id, row.id, beforeId])) as
-					| { ts: string }
-					| undefined;
+				const beat = latestBeatInWindow(this.store.db, row.item_id, row.id, beforeId);
 				lastBeat = beat ? Date.parse(beat.ts) : 0;
 			}
-			const verified = this.store.db
-				.prepare(
-					`SELECT ts, detail FROM events WHERE item_id = ? AND action = 'agent_verified' AND id > ?${beforeId === undefined ? "" : " AND id < ?"} ORDER BY id DESC LIMIT 1`,
-				)
-				.get(...(beforeId === undefined ? [row.item_id, row.id] : [row.item_id, row.id, beforeId])) as
-				| { ts: string; detail: string | null }
-				| undefined;
+			const verified = latestVerifiedInWindow(this.store.db, row.item_id, row.id, beforeId);
 			if (verified) {
 				const verdict = parseDetail(verified.detail);
 				verification = {
@@ -1736,16 +1653,7 @@ export class AssistantService {
 			// The feed is the work history of this item; once the item itself is gone, keeping
 			// its cards invites clicks on a tombstone (e.g. 重新运行). Hide the visible anchors,
 			// but keep the raw events for trace and de-duplication.
-			const anchors = this.store.db
-				.prepare(
-					`SELECT e.id FROM events e
-					  WHERE e.item_id = ? AND e.hidden = 0
-					    AND (e.action = 'auto_handle'
-					      OR (e.action = 'act_open_zentao' AND NOT EXISTS (
-					           SELECT 1 FROM events a
-					            WHERE a.action = 'auto_handle' AND a.item_id = e.item_id AND a.ts = e.ts)))`,
-				)
-				.all(item.id) as { id: number }[];
+			const anchors = visibleActivityAnchors(this.store.db, item.id);
 			if (anchors.length > 0)
 				this.deleteActivityEvents(
 					anchors.map((row) => row.id),
@@ -1771,13 +1679,7 @@ export class AssistantService {
 		const deleted: number[] = [];
 		const skipped: { id: number; reason: string }[] = [];
 		for (const id of ids) {
-			const row = this.store.db
-				.prepare(
-					`SELECT e.*, (SELECT COUNT(*) FROM events a
-					   WHERE a.action = 'auto_handle' AND a.item_id = e.item_id AND a.ts = e.ts) AS twins
-					 FROM events e WHERE e.id = ?`,
-				)
-				.get(id) as (EventRow & { hidden: number; twins: number }) | undefined;
+			const row = eventWithTwins(this.store.db, id);
 			if (!row) {
 				skipped.push({ id, reason: "unknown" });
 				continue;
@@ -1792,12 +1694,7 @@ export class AssistantService {
 				continue;
 			}
 			if (row.item_id) {
-				const newest = this.store.db
-					.prepare(
-						`SELECT id FROM events WHERE item_id = ? AND action IN ('auto_handle', 'act_open_zentao')
-						   AND json_extract(detail, '$.result') = 'launched' ORDER BY id DESC LIMIT 1`,
-					)
-					.get(row.item_id) as { id: number } | undefined;
+				const newest = latestLaunchedEventId(this.store.db, row.item_id);
 				if (newest?.id === id && runningAgent(this.store, row.item_id, now)) {
 					skipped.push({ id, reason: "agent_running" });
 					continue;
@@ -1869,23 +1766,9 @@ export class AssistantService {
 	stats(now: Date, days: number): Record<string, unknown> {
 		const since = new Date(startOfLocalDay(now).getTime() - (days - 1) * DAY);
 		const at = toStored(since);
-		const perDay = this.store.db
-			.prepare(
-				"SELECT substr(ts, 1, 10) AS day, COUNT(*) AS n FROM events WHERE action = 'notified' AND ts >= ? GROUP BY day ORDER BY day",
-			)
-			.all(at) as unknown as { day: string; n: number }[];
-		const acks = this.store.db
-			.prepare(
-				"SELECT json_extract(detail, '$.to') AS state, COUNT(*) AS n FROM events WHERE action = 'ack' AND ts >= ? GROUP BY state",
-			)
-			.all(at) as unknown as { state: string; n: number }[];
-		const mutedKinds = this.store.db
-			.prepare(
-				`SELECT items.server || '/' || items.stream AS kind, COUNT(*) AS n FROM events JOIN items ON items.id = events.item_id
-				 WHERE events.action = 'ack' AND json_extract(events.detail, '$.to') = 'muted' AND events.ts >= ?
-				 GROUP BY kind ORDER BY n DESC`,
-			)
-			.all(at) as unknown as { kind: string; n: number }[];
+		const perDay = notificationsPerDay(this.store.db, at);
+		const acks = ackStatesSince(this.store.db, at);
+		const mutedKinds = mutedKindsSince(this.store.db, at);
 		const downranked = downrankedStreams(
 			this.store.streamSignals(new Date(now.getTime() - DOWNRANK_WINDOW_DAYS * DAY)),
 		);
