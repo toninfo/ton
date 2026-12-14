@@ -1118,16 +1118,18 @@ export class AssistantService {
 				launch: this.launch,
 				agents: this.agents,
 			});
-			this.store.event({
-				now,
-				actor,
-				action: "auto_handle",
-				itemId: item.id,
-				detail: { kind: "agent", ok: result.ok, result: result.result, message: result.message },
+			this.store.transaction(() => {
+				this.store.event({
+					now,
+					actor,
+					action: "auto_handle",
+					itemId: item.id,
+					detail: { kind: "agent", ok: result.ok, result: result.result, message: result.message },
+				});
+				if (result.result === "launched") {
+					this.store.setState(item.id, { to: "working", now, actor: "system", reason: "approved" });
+				}
 			});
-			if (result.result === "launched") {
-				this.store.setState(item.id, { to: "working", now, actor: "system", reason: "approved" });
-			}
 			return {
 				schema: 1,
 				ok: result.ok,
@@ -1136,14 +1138,16 @@ export class AssistantService {
 			};
 		}
 		this.spawnAuto(item.id);
-		this.store.event({
-			now,
-			actor,
-			action: "auto_handle",
-			itemId: item.id,
-			detail: { kind: "agent", ok: true, result: "launched", message },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor,
+				action: "auto_handle",
+				itemId: item.id,
+				detail: { kind: "agent", ok: true, result: "launched", message },
+			});
+			this.store.setState(item.id, { to: "working", now, actor: "system", reason: "approved" });
 		});
-		this.store.setState(item.id, { to: "working", now, actor: "system", reason: "approved" });
 		return { schema: 1, ok: true, item: toView(this.store.getItem(item.id) ?? item), message };
 	}
 
