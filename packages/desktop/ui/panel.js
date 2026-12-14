@@ -216,35 +216,10 @@ function confirmButton(text, confirmText, onConfirm) {
 }
 
 /** Icon-only button; data-tip drives the custom tooltip, aria-label the accessible name. */
-function iconButton(name, title, onclick, cls = "small") {
-	return el(
-		`button.${cls}.icon-button`,
-		{ type: "button", "data-tip": title, "aria-label": title, onclick },
-		icon(name, 17),
-	);
-}
+
 
 /** Two-step confirmation for a destructive icon button: click 1 arms, click 2 within 3 s runs. */
-function confirmIconButton(name, title, onConfirm, confirmTip = "确认删除？") {
-	const button = iconButton(name, title, () => {
-		if (!button.classList.contains("armed")) {
-			button.classList.add("armed");
-			button.replaceChildren(icon("check", 14));
-			button.setAttribute("data-tip", confirmTip);
-			clearTimeout(timer);
-			timer = setTimeout(() => {
-				button.classList.remove("armed");
-				button.replaceChildren(icon(name, 14));
-				button.setAttribute("data-tip", title);
-			}, 3000);
-			return;
-		}
-		clearTimeout(timer);
-		onConfirm();
-	});
-	let timer;
-	return button;
-}
+
 
 function deleteButton(kind, id) {
 	return confirmIconButton("trash", "删除", () => void deleteMany(kind, [String(id)]));
@@ -829,36 +804,13 @@ const AGENT_STATUS_TONE = {
 	waiting_user: "warn",
 };
 
-function emptyState(name, title, text) {
-	return el(
-		"div.empty",
-		{},
-		el("div.empty-icon", {}, icon(name, 22)),
-		el("div.empty-title", { text: title }),
-		text ? el("div.empty-text", { text }) : null,
-	);
-}
 
-function cardHead(name, title) {
-	return el("div.card-head", {}, el("div.tile", {}, icon(name, 15)), el("h3", { text: title }));
-}
 
-function healthRow(label, tone, detail) {
-	return el(
-		"div.health-row",
-		{},
-		el(`span.health-dot.${tone}`),
-		el("span.health-label", { text: label }),
-		el("span.health-detail", { text: detail }),
-	);
-}
 
-function formatBytes(bytes) {
-	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-	const units = ["B", "KB", "MB", "GB", "TB"];
-	const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-	return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
-}
+
+
+
+
 
 function noteNode(note) {
 	const tone = NOTE_TONE[note.status] ?? "muted";
@@ -874,31 +826,9 @@ function noteNode(note) {
 	return node;
 }
 
-function copyButton(text) {
-	return el(
-		"button.copy",
-		{
-			onclick: async (event) => {
-				const button = event.currentTarget;
-				const ok = await copyText(text);
-				button.replaceChildren(icon("copy", 13), document.createTextNode(ok ? "已复制" : "复制失败"));
-			},
-		},
-		icon("copy", 13),
-		"复制",
-	);
-}
 
-function copyIconButton(getText) {
-	const button = el("button.copy-icon", { type: "button", title: "复制", "aria-label": "复制" }, icon("copy", 14));
-	button.addEventListener("click", async () => {
-		const text = typeof getText === "function" ? getText() : getText;
-		const ok = await copyText(text);
-		button.replaceChildren(icon(ok ? "check" : "x", 14));
-		setTimeout(() => button.replaceChildren(icon("copy", 14)), 1200);
-	});
-	return button;
-}
+
+
 
 function activityFilterArgs() {
 	const args = [];
@@ -2082,10 +2012,7 @@ async function renderOverview() {
 	];
 }
 
-function field(label, hint, input) {
-	const stretch = input.tagName === "TEXTAREA" ? ".wide" : "";
-	return el(`label.field${stretch}`, {}, el("span.field-label", { text: label }), input, hint ? el("span.field-hint", { text: hint }) : null);
-}
+
 
 function scheduleModeOf(cron) {
 	const daily = /^(\d+) (\d+) \* \* \*$/.exec(cron);
