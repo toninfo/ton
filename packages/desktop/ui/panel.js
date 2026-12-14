@@ -59,6 +59,7 @@ const toastEl = document.getElementById("toast");
 const tickButton = document.getElementById("tick");
 initI18n();
 bindLanguageButton();
+document.getElementById("lang")?.replaceChildren(icon("language", 16));
 let current = "inbox";
 let toastTimer;
 /** Discards a render that finishes after the user moved to another tab. */
@@ -911,6 +912,14 @@ const ICONS = {
 		["circle", { cx: 11.8, cy: 16.6, r: 2 }],
 	],
 	play: [["path", { d: "M8.6 5.8v12.4l9.6-6.2z" }]],
+	language: [
+		["path", { d: "m5 8 6 6" }],
+		["path", { d: "m4 14 6-6 2-3" }],
+		["path", { d: "M2 5h12" }],
+		["path", { d: "M7 2h1" }],
+		["path", { d: "m22 22-5-10-5 10" }],
+		["path", { d: "M14 18h6" }],
+	],
 	refresh: [
 		["path", { d: "M20 12a8 8 0 1 1-2.4-5.7" }],
 		["path", { d: "M20 4.5V10h-5.5" }],
