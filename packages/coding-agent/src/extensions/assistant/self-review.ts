@@ -117,6 +117,7 @@ export async function runSelfReview(options: {
 			const update = await updateSelf(options.agentDir, {
 				owner: "review",
 				expectedRevision: current.revision,
+				waitMs: 5000,
 				mutate: (draft) => {
 					if (narrative !== undefined) draft.narrative = narrative;
 					if (mood !== undefined) draft.mood = mood;
