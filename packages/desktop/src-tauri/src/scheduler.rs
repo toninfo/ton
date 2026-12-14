@@ -50,9 +50,9 @@ fn daemon_alive() -> bool {
     let Some(updated) = json["updatedAtMs"].as_i64() else {
         return false;
     };
-    let minutes = json["tickMinutes"].as_u64().unwrap_or(15).max(1);
-    let window = (minutes * 2).max(5) * 60_000 + 5 * 60_000;
-    now_ms().saturating_sub(updated as u64) <= window
+    // The daemon writes a heartbeat every 30s, so two minutes is enough to call it alive. Tick
+    // presentation below uses a longer window because desktop rounds are minutes apart.
+    now_ms().saturating_sub(updated as u64) <= 2 * 60_000
 }
 
 /// A daemon tick the desktop has not presented yet. Old ticks are ignored instead of replayed.
