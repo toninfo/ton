@@ -26,6 +26,7 @@ export async function runDaemonCommand(rest: string[], service: AssistantService
 				const status = await runAssistantDaemon(service.agentDir, service.cwd, {
 					service,
 					signal: controller.signal,
+					immediate: true,
 				});
 				out(status, () => formatDaemonStatus(status));
 				return 0;
