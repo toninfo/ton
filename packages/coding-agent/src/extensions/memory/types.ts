@@ -43,6 +43,10 @@ export interface MemoryRepoConfig {
 	url: string;
 	branch: string;
 	subdir: string;
+	/** Reference: env:NAME, file:/path, auth:provider, ${ENV} or a literal. */
+	token?: string;
+	/** Resolved at load time; never persisted. */
+	tokenValue?: string;
 	tokenEnv?: string;
 	tokenFile?: string;
 }

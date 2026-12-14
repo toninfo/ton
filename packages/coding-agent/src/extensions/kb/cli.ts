@@ -417,7 +417,7 @@ async function runEmbeddingCommand(
 		const parsed = parseEmbeddingSetArgs(rest);
 		kb.setEmbedding(parsed);
 		log(
-			`Embedding set: ${parsed.provider}/${parsed.model}\n  baseUrl=${parsed.baseUrl}${parsed.apiKeyEnv ? `\n  apiKeyEnv=${parsed.apiKeyEnv}` : ""}\nRun \`${APP_NAME} kb reindex\` to backfill vectors.`,
+			`Embedding set: ${parsed.provider}/${parsed.model}\n  baseUrl=${parsed.baseUrl}${parsed.apiKeyRef ? `\n  apiKey=${parsed.apiKeyRef}` : parsed.apiKeyEnv ? `\n  apiKeyEnv=${parsed.apiKeyEnv}` : ""}\nRun \`${APP_NAME} kb reindex\` to backfill vectors.`,
 		);
 		return 0;
 	}
@@ -490,6 +490,7 @@ function parseEmbeddingSetArgs(args: string[]): KbEmbeddingConfig {
 	let model: string | undefined;
 	let baseUrl: string | undefined;
 	let apiKeyEnv: string | undefined;
+	let apiKeyRef: string | undefined;
 	let provider = "openai-compatible";
 	let dimensions: number | undefined;
 	for (let i = 0; i < args.length; i++) {
@@ -509,6 +510,9 @@ function parseEmbeddingSetArgs(args: string[]): KbEmbeddingConfig {
 			case "--api-key-env":
 				apiKeyEnv = next();
 				break;
+			case "--api-key":
+				apiKeyRef = next();
+				break;
 			case "--provider":
 				provider = next();
 				break;
@@ -523,5 +527,5 @@ function parseEmbeddingSetArgs(args: string[]): KbEmbeddingConfig {
 	if (!model || !baseUrl) {
 		throw new Error("embedding set requires --model and --base-url");
 	}
-	return { provider, model, baseUrl, apiKeyEnv, dimensions };
+	return { provider, model, baseUrl, apiKeyEnv, apiKeyRef, dimensions };
 }

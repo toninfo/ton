@@ -31,6 +31,10 @@ export interface KbEmbeddingConfig {
 	baseUrl?: string;
 	/** 远程 API key 环境变量名；本地 Ollama 不需要 */
 	apiKeyEnv?: string;
+	/** Persisted key reference: env:NAME, file:/path, auth:provider, ${ENV} or a literal. */
+	apiKeyRef?: string;
+	/** Resolved at load time; never persisted. */
+	apiKey?: string;
 	dimensions?: number;
 }
 

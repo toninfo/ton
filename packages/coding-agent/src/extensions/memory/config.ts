@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expandTildePath } from "../../config.ts";
+import { resolveConfigValue } from "../assistant/config-value.ts";
+import { atomicWriteFile } from "../assistant/fs-atomic.ts";
 import { getMemoryConfigPath, getMemoryDir, getMemoryLocalDir, getMemoryRepoDir } from "./paths.ts";
 import type { MemoryConfig, MemoryRepoConfig, MemorySyncConfig } from "./types.ts";
 
@@ -33,17 +35,20 @@ export function validateGithubUrl(raw: string): string {
 	return url.toString();
 }
 
-function parseRepo(raw: unknown): MemoryRepoConfig | null {
+function parseRepo(raw: unknown, agentDir: string): MemoryRepoConfig | null {
 	if (!isObject(raw)) return null;
 	if (typeof raw.url !== "string" || !raw.url.trim()) return null;
 	const url = validateGithubUrl(raw.url.trim());
 	const branch = typeof raw.branch === "string" && raw.branch.trim() ? raw.branch.trim() : "main";
 	const subdir = typeof raw.subdir === "string" && raw.subdir.trim() ? raw.subdir.trim() : "memory";
+	const token = typeof raw.token === "string" && raw.token.trim() ? raw.token.trim() : undefined;
 	return {
 		provider: "github",
 		url,
 		branch,
 		subdir,
+		token,
+		tokenValue: token ? resolveConfigValue(agentDir, token).value : undefined,
 		tokenEnv: typeof raw.tokenEnv === "string" && raw.tokenEnv.trim() ? raw.tokenEnv.trim() : undefined,
 		tokenFile: typeof raw.tokenFile === "string" && raw.tokenFile.trim() ? raw.tokenFile.trim() : undefined,
 	};
@@ -67,7 +72,7 @@ export function loadMemoryConfig(agentDir: string): MemoryConfig {
 		if (!isObject(raw)) return { repo: null, sync: { ...DEFAULT_SYNC } };
 		const root =
 			typeof raw.root === "string" && raw.root.trim() ? resolve(expandTildePath(raw.root.trim())) : undefined;
-		return { root, repo: parseRepo(raw.repo), sync: parseSync(raw.sync) };
+		return { root, repo: parseRepo(raw.repo, agentDir), sync: parseSync(raw.sync) };
 	} catch {
 		return { repo: null, sync: { ...DEFAULT_SYNC } };
 	}
@@ -75,17 +80,19 @@ export function loadMemoryConfig(agentDir: string): MemoryConfig {
 
 export function saveMemoryConfig(agentDir: string, config: MemoryConfig): void {
 	mkdirSync(getMemoryDir(agentDir), { recursive: true });
+	const { tokenValue: _tokenValue, ...repo } = config.repo ?? {};
 	const payload = {
 		...(config.root ? { root: config.root } : {}),
-		repo: config.repo,
+		repo: config.repo ? repo : null,
 		sync: config.sync,
 	};
-	writeFileSync(getMemoryConfigPath(agentDir), `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+	atomicWriteFile(getMemoryConfigPath(agentDir), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 /** token 只从环境变量或 600 文件读取；返回空串表示没有配置。 */
 export function resolveMemoryToken(repo: MemoryRepoConfig | null): string {
 	if (!repo) return "";
+	if (repo.tokenValue) return repo.tokenValue;
 	if (repo.tokenEnv) {
 		const value = process.env[repo.tokenEnv];
 		if (value?.trim()) return value.trim();

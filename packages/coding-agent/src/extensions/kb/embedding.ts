@@ -22,7 +22,7 @@ export function createOpenAiCompatibleEmbedder(config: KbEmbeddingConfig, fetchI
 		async embed(texts: string[]): Promise<number[][]> {
 			if (texts.length === 0) return [];
 			if (!config.baseUrl) throw new Error("Remote embedding requires baseUrl");
-			const apiKey = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+			const apiKey = config.apiKey ?? (config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined);
 			if (config.apiKeyEnv && !apiKey) {
 				throw new Error(`Embedding API key missing: set env ${config.apiKeyEnv}`);
 			}

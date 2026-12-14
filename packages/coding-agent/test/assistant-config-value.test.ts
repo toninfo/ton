@@ -1,9 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { maskConfigValue, maskModels, resolveConfigValue } from "../src/extensions/assistant/config-value.ts";
+import { loadKbConfig, saveKbConfig } from "../src/extensions/kb/config.ts";
 import { loadJudgeConfig } from "../src/extensions/kb/wechat/judge-config.ts";
+import { loadMemoryConfig, resolveMemoryToken, saveMemoryConfig } from "../src/extensions/memory/config.ts";
 
 const dirs: string[] = [];
 
@@ -131,6 +133,66 @@ describe("judge key precedence", () => {
 			expect(loadJudgeConfig(dir).apiKey).toBe("model-key");
 		} finally {
 			delete process.env.TON_JUDGE_MODEL_KEY;
+		}
+	});
+});
+
+describe("kb and memory key references", () => {
+	it("resolves the memory token ref and never persists the resolved value", () => {
+		const dir = setup();
+		process.env.TON_MEM_TOKEN = "mem-secret";
+		try {
+			mkdirSync(join(dir, "memory"), { recursive: true });
+			writeFileSync(
+				join(dir, "memory", "config.json"),
+				JSON.stringify({
+					repo: {
+						url: "https://github.com/example/memory",
+						token: "env:TON_MEM_TOKEN",
+					},
+				}),
+			);
+			const config = loadMemoryConfig(dir);
+			expect(config.repo?.tokenValue).toBe("mem-secret");
+			expect(resolveMemoryToken(config.repo)).toBe("mem-secret");
+			saveMemoryConfig(dir, config);
+			const saved = JSON.parse(readFileSync(join(dir, "memory", "config.json"), "utf8")) as {
+				repo: Record<string, unknown>;
+			};
+			expect(saved.repo.token).toBe("env:TON_MEM_TOKEN");
+			expect(saved.repo.tokenValue).toBeUndefined();
+		} finally {
+			delete process.env.TON_MEM_TOKEN;
+		}
+	});
+
+	it("resolves the KB embedding key ref and saves only the reference", () => {
+		const dir = setup();
+		process.env.TON_KB_KEY = "kb-secret";
+		try {
+			mkdirSync(join(dir, "kb"), { recursive: true });
+			writeFileSync(
+				join(dir, "kb", "config.json"),
+				JSON.stringify({
+					roots: [],
+					embedding: {
+						provider: "openai-compatible",
+						model: "embed",
+						baseUrl: "http://embed",
+						apiKey: "env:TON_KB_KEY",
+					},
+				}),
+			);
+			const config = loadKbConfig(dir);
+			expect(config.embedding?.apiKey).toBe("kb-secret");
+			saveKbConfig(dir, config);
+			const saved = JSON.parse(readFileSync(join(dir, "kb", "config.json"), "utf8")) as {
+				embedding: Record<string, unknown>;
+			};
+			expect(saved.embedding.apiKey).toBe("env:TON_KB_KEY");
+			expect(saved.embedding.apiKeyRef).toBeUndefined();
+		} finally {
+			delete process.env.TON_KB_KEY;
 		}
 	});
 });

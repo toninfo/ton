@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { expandTildePath } from "../../config.ts";
+import { resolveConfigValue } from "../assistant/config-value.ts";
+import { atomicWriteFile } from "../assistant/fs-atomic.ts";
 import { getKbConfigPath, getKbDir } from "./paths.ts";
 import {
 	DEFAULT_EXCLUDES,
@@ -23,17 +25,26 @@ function asStringArray(value: unknown, fallback: string[]): string[] {
 	return out.length > 0 ? out : [...fallback];
 }
 
-function parseEmbedding(raw: unknown): KbEmbeddingConfig | null {
+function parseEmbedding(raw: unknown, agentDir: string): KbEmbeddingConfig | null {
 	if (!isObject(raw)) return null;
 	if (typeof raw.model !== "string" || !raw.model.trim()) return null;
 	const provider = typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : "openai-compatible";
 	const local = provider === "local" || provider === "local-ollama";
 	if (!local && (typeof raw.baseUrl !== "string" || !raw.baseUrl.trim())) return null;
+	const apiKeyEnv = typeof raw.apiKeyEnv === "string" && raw.apiKeyEnv.trim() ? raw.apiKeyEnv.trim() : undefined;
+	const apiKeyRef = typeof raw.apiKey === "string" && raw.apiKey.trim() ? raw.apiKey.trim() : undefined;
+	const apiKey = apiKeyRef
+		? resolveConfigValue(agentDir, apiKeyRef).value
+		: apiKeyEnv
+			? resolveConfigValue(agentDir, `env:${apiKeyEnv}`).value
+			: undefined;
 	return {
 		provider,
 		model: raw.model.trim(),
 		baseUrl: typeof raw.baseUrl === "string" && raw.baseUrl.trim() ? raw.baseUrl.trim() : undefined,
-		apiKeyEnv: typeof raw.apiKeyEnv === "string" && raw.apiKeyEnv.trim() ? raw.apiKeyEnv.trim() : undefined,
+		apiKeyEnv,
+		apiKeyRef,
+		apiKey,
 		dimensions: typeof raw.dimensions === "number" && raw.dimensions > 0 ? raw.dimensions : undefined,
 	};
 }
@@ -100,7 +111,7 @@ export function loadKbConfig(agentDir: string): KbConfig {
 				scope: "global",
 			});
 		}
-		return { roots, embedding: parseEmbedding(raw.embedding), search: parseSearch(raw.search) };
+		return { roots, embedding: parseEmbedding(raw.embedding, agentDir), search: parseSearch(raw.search) };
 	} catch {
 		return { ...EMPTY, roots: [] };
 	}
@@ -117,10 +128,15 @@ export function saveKbConfig(agentDir: string, config: KbConfig): void {
 			exclude: root.exclude,
 			...(root.type && root.type !== "local" ? { type: root.type } : {}),
 		})),
-		embedding: config.embedding,
+		embedding: config.embedding
+			? (() => {
+					const { apiKey: _resolved, apiKeyRef, ...rest } = config.embedding;
+					return { ...rest, ...(apiKeyRef ? { apiKey: apiKeyRef } : {}) };
+				})()
+			: null,
 		...(config.search ? { search: config.search } : {}),
 	};
-	writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+	atomicWriteFile(path, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 export function setKbEmbedding(agentDir: string, embedding: KbEmbeddingConfig | null): KbConfig {
