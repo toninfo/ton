@@ -47,3 +47,37 @@ describe("tick safety", () => {
 		}
 	});
 });
+
+describe("tick single-flight", () => {
+	it("skips when another tick holds the local lock", async () => {
+		const { dir, store, settings } = setup();
+		const { AssistantService } = await import("../src/extensions/assistant/service.ts");
+		const { acquireNamedLock } = await import("../src/extensions/assistant/locks.ts");
+		const service = new AssistantService({
+			agentDir: dir,
+			cwd: dir,
+			mcp: {
+				async call() {
+					return {};
+				},
+				async listTools() {
+					return [];
+				},
+				enabledServers: () => [],
+				async close() {},
+			},
+		});
+		const held = await acquireNamedLock(dir, "tick", { trigger: "test" }, 0, 60_000);
+		expect(held).toBeDefined();
+		try {
+			const output = await service.tick("test", new Date("2026-12-14T04:00:00.000Z"));
+			expect(output.exit_code).toBe(3);
+			expect(output.reason).toContain("another tick");
+		} finally {
+			held?.release();
+			await service.close();
+			store.close();
+			void settings;
+		}
+	});
+});

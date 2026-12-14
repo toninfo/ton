@@ -491,21 +491,23 @@ export class AssistantService {
 			if (kind === "agent" && genericAgent && payload.origin !== "zentao") {
 				try {
 					this.spawnAuto(item.id);
-					this.store.event({
-						now,
-						actor: "system",
-						action: "auto_handle",
-						itemId: item.id,
-						runId: output.run_id,
-						detail: {
-							kind,
-							ok: true,
-							observed,
-							result: "launched",
-							message: "已交给本地代理完成或准备",
-						},
+					this.store.transaction(() => {
+						this.store.event({
+							now,
+							actor: "system",
+							action: "auto_handle",
+							itemId: item.id,
+							runId: output.run_id,
+							detail: {
+								kind,
+								ok: true,
+								observed,
+								result: "launched",
+								message: "已交给本地代理完成或准备",
+							},
+						});
+						this.store.setState(item.id, { to: "working", now, actor: "system", reason: "auto_handle" });
 					});
-					this.store.setState(item.id, { to: "working", now, actor: "system", reason: "auto_handle" });
 					handled++;
 				} catch (error) {
 					this.store.event({
@@ -553,39 +555,41 @@ export class AssistantService {
 				used += calls;
 				this.store.addRunModelCalls(output.run_id, calls);
 			}
-			this.store.event({
-				now,
-				actor: "system",
-				action: "auto_handle",
-				itemId: item.id,
-				runId: output.run_id,
-				detail: {
-					kind,
-					ok: result.ok,
-					observed,
-					result: result.result,
-					message: result.message,
-					...(kind === "draft" && result.text ? { text: result.text } : {}),
-					...(result.skip_reason ? { skip_reason: result.skip_reason } : {}),
-					...(result.failure_kind ? { failure_kind: result.failure_kind } : {}),
-					...(result.context
-						? {
-								context_messages: result.context.messages,
-								context_chars: result.context.chars,
-								context_sources: result.context.sources,
-							}
-						: {}),
-				},
+			this.store.transaction(() => {
+				this.store.event({
+					now,
+					actor: "system",
+					action: "auto_handle",
+					itemId: item.id,
+					runId: output.run_id,
+					detail: {
+						kind,
+						ok: result.ok,
+						observed,
+						result: result.result,
+						message: result.message,
+						...(kind === "draft" && result.text ? { text: result.text } : {}),
+						...(result.skip_reason ? { skip_reason: result.skip_reason } : {}),
+						...(result.failure_kind ? { failure_kind: result.failure_kind } : {}),
+						...(result.context
+							? {
+									context_messages: result.context.messages,
+									context_chars: result.context.chars,
+									context_sources: result.context.sources,
+								}
+							: {}),
+					},
+				});
+				// "manual" means the prompt was only copied (no launch); keep the card actionable.
+				if (kind === "agent" && result.ok && result.result === "launched") {
+					this.store.setState(item.id, { to: "working", now, actor: "system", reason: "auto_handle" });
+				}
 			});
 			// A skip is a local decision, not a completed unit of work. Leave the item reported so
 			// the user still sees it, and do not consume the per-tick quota.
 			if (result.result === "skipped") continue;
 			if (!result.ok) continue;
 			handled++;
-			// "manual" means the prompt was only copied (no launch); keep the card actionable.
-			if (kind === "agent" && result.result === "launched") {
-				this.store.setState(item.id, { to: "working", now, actor: "system", reason: "auto_handle" });
-			}
 		}
 		return used;
 	}
