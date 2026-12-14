@@ -546,6 +546,88 @@ async function renderSettings(ctx) {
 		identityArea.value = updated;
 		ton("identity", "set", "--text", updated).catch(() => {});
 	};
+	const daemonCli = assistantDaemonState?.cli ?? {};
+	const daemonRunning = assistantDaemonState?.running === true;
+	const daemonEnabled = assistantDaemonState?.enabled === true;
+	const daemonMeta = daemonRunning
+		? [
+				"运行中",
+				assistantDaemonState.pid ? `pid ${assistantDaemonState.pid}` : "",
+				typeof daemonCli.runs === "number" ? `${daemonCli.runs} 轮` : "",
+				daemonCli.lastTickAt ? `上次 ${relativeTime(daemonCli.lastTickAt)}` : "",
+				daemonCli.lastReason ?? "",
+			]
+				.filter(Boolean)
+				.join(" · ")
+		: daemonEnabled
+			? "等待启动…"
+			: "未启用";
+	const daemonBox = el("input", { type: "checkbox" });
+	daemonBox.checked = daemonEnabled || daemonRunning;
+	daemonBox.addEventListener("change", async (event) => {
+		const box = event.currentTarget;
+		box.disabled = true;
+		try {
+			const wantRunning = box.checked;
+			if (wantRunning) await invoke("assistant_daemon_start");
+			else await invoke("assistant_daemon_stop");
+			// The supervisor spawns/returns asynchronously; wait for the state the user asked for
+			// before re-rendering, otherwise the card reads "等待启动…" for a while.
+			for (let attempt = 0; attempt < 10; attempt += 1) {
+				await new Promise((resolve) => setTimeout(resolve, 400));
+				const state = await invoke("assistant_daemon_state").catch(() => null);
+				if (Boolean(state?.running) === wantRunning) break;
+			}
+			ctx.toast(wantRunning ? "已启用助理常驻 daemon" : "已停止助理 daemon");
+			await ctx.navigate("settings");
+		} catch (error) {
+			box.checked = !box.checked;
+			ctx.toast(`失败：${errorText(error)}`);
+		} finally {
+			box.disabled = false;
+		}
+	});
+	const daemonRestart = daemonRunning
+		? iconButton("refresh", "重启 daemon", async () => {
+				await invoke("assistant_daemon_restart");
+				ctx.toast("已重启助理 daemon");
+				await ctx.navigate("settings");
+			})
+		: null;
+	const daemonLogsPre = el("pre", { text: "展开后加载…" });
+	const daemonLogs = el(
+		"details.card-more",
+		{},
+		el("summary", { text: "查看最近 100 行" }),
+		daemonLogsPre,
+	);
+	let daemonLogsLoaded = false;
+	daemonLogs.addEventListener("toggle", () => {
+		if (!daemonLogs.open || daemonLogsLoaded) return;
+		daemonLogsLoaded = true;
+		daemonLogsPre.textContent = "加载中…";
+		invoke("assistant_daemon_logs", { lines: 100 })
+			.then((logs) => {
+				daemonLogsPre.textContent = (logs?.lines ?? []).join("\n") || "（暂无日志）";
+			})
+			.catch((error) => {
+				daemonLogsLoaded = false;
+				daemonLogsPre.textContent = `读取失败：${errorText(error)}`;
+			});
+	});
+	const daemonFooter = el(
+		"div.assistant-daemon",
+		{},
+		el(
+			"div.assistant-daemon-line",
+			{},
+			el("span.assistant-row-label", { text: "常驻 daemon" }),
+			el("label.switch", {}, daemonBox, el("span.switch-track")),
+			el("span.assistant-daemon-status", { text: daemonMeta }),
+			daemonRestart,
+		),
+		daemonLogs,
+	);
 	const assistantCard = el(
 		"section.card.card-wide",
 		{},
@@ -586,6 +668,7 @@ async function renderSettings(ctx) {
 			),
 			identityPanel,
 		),
+		daemonFooter,
 	);
 	const away = settings.awayNotify ?? {};
 	const awayOn = el("input", { type: "checkbox" });
@@ -693,92 +776,6 @@ async function renderSettings(ctx) {
 			autostartSwitch,
 			el("span.field-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
 		),
-	);
-	const daemonCli = assistantDaemonState?.cli ?? {};
-	const daemonRunning = assistantDaemonState?.running === true;
-	const daemonEnabled = assistantDaemonState?.enabled === true;
-	const daemonMeta = daemonRunning
-		? [
-				"运行中",
-				assistantDaemonState.pid ? `pid ${assistantDaemonState.pid}` : "",
-				typeof daemonCli.runs === "number" ? `${daemonCli.runs} 轮` : "",
-				daemonCli.lastTickAt ? `上次 ${relativeTime(daemonCli.lastTickAt)}` : "",
-				daemonCli.lastReason ?? "",
-			]
-				.filter(Boolean)
-				.join(" · ")
-		: daemonEnabled
-			? "等待启动…"
-			: "未启用";
-	const daemonBox = el("input", { type: "checkbox" });
-	daemonBox.checked = daemonEnabled || daemonRunning;
-	daemonBox.addEventListener("change", async (event) => {
-		const box = event.currentTarget;
-		box.disabled = true;
-		try {
-			const wantRunning = box.checked;
-			if (wantRunning) await invoke("assistant_daemon_start");
-			else await invoke("assistant_daemon_stop");
-			// The supervisor spawns/returns asynchronously; wait for the state the user asked for
-			// before re-rendering, otherwise the card reads "等待启动…" for a while.
-			for (let attempt = 0; attempt < 10; attempt += 1) {
-				await new Promise((resolve) => setTimeout(resolve, 400));
-				const state = await invoke("assistant_daemon_state").catch(() => null);
-				if (Boolean(state?.running) === wantRunning) break;
-			}
-			ctx.toast(wantRunning ? "已启用助理常驻 daemon" : "已停止助理 daemon");
-			await ctx.navigate("settings");
-		} catch (error) {
-			box.checked = !box.checked;
-			ctx.toast(`失败：${errorText(error)}`);
-		} finally {
-			box.disabled = false;
-		}
-	});
-	const daemonRestart = daemonRunning
-		? iconButton("refresh", "重启 daemon", async () => {
-				await invoke("assistant_daemon_restart");
-				ctx.toast("已重启助理 daemon");
-				await ctx.navigate("settings");
-			})
-		: null;
-	const daemonLogsPre = el("pre", { text: "展开后加载…" });
-	const daemonLogs = el(
-		"details.card-more",
-		{},
-		el("summary", { text: "查看最近 100 行" }),
-		daemonLogsPre,
-	);
-	let daemonLogsLoaded = false;
-	daemonLogs.addEventListener("toggle", () => {
-		if (!daemonLogs.open || daemonLogsLoaded) return;
-		daemonLogsLoaded = true;
-		daemonLogsPre.textContent = "加载中…";
-		invoke("assistant_daemon_logs", { lines: 100 })
-			.then((logs) => {
-				daemonLogsPre.textContent = (logs?.lines ?? []).join("\n") || "（暂无日志）";
-			})
-			.catch((error) => {
-				daemonLogsLoaded = false;
-				daemonLogsPre.textContent = `读取失败：${errorText(error)}`;
-			});
-	});
-	const daemonCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("pulse", "助理常驻 daemon"),
-		el(
-			"div.settings-inline",
-			{},
-			el("span.field-label", { text: "常驻运行" }),
-			el("label.switch", {}, daemonBox, el("span.switch-track")),
-			el("span.field-hint", {
-				text: "由桌面托管：接管定时 tick、保持 MCP 长连接；关闭后回到桌面定时运行。",
-			}),
-			daemonRestart,
-		),
-		el("div.card-hint", { text: daemonMeta }),
-		daemonLogs,
 	);
 	const contractCard = el(
 		"section.card.card-wide",
@@ -1146,7 +1143,6 @@ async function renderSettings(ctx) {
 			usageLimitCard,
 			awayCard,
 			desktopCard,
-			daemonCard,
 			contractCard,
 			mcpCard,
 		),
