@@ -64,8 +64,10 @@ describe("config value resolver", () => {
 			judge: "j",
 			imageGen: "g",
 			imageEdit: "e",
-			textModels: { t: { label: "T", baseUrl: "", model: "", apiKey: "literal-secret" } },
-			imageModels: { g: { label: "G", baseUrl: "", model: "", apiKey: "env:KEY" } },
+			textModels: {
+				t: { label: "T", baseUrl: "", model: "", runtime: "openai" as const, apiKey: "literal-secret" },
+			},
+			imageModels: { g: { label: "G", provider: "agnes" as const, baseUrl: "", model: "", apiKey: "env:KEY" } },
 			portrait: { auto: true, maxDays: 1 },
 		};
 		const masked = maskModels(models);
