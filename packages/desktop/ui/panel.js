@@ -21,6 +21,18 @@ import {
 	ton,
 } from "./common.js";
 import { bindLanguageButton, initI18n } from "./i18n.js";
+import { icon, sourceIcon } from "./icons.js";
+import {
+	cardHead,
+	confirmIconButton,
+	copyButton,
+	copyIconButton,
+	emptyState,
+	field,
+	formatBytes,
+	healthRow,
+	iconButton,
+} from "./ui-kit.js";
 
 const tooltipEl = document.getElementById("tooltip");
 
