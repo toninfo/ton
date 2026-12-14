@@ -117,22 +117,8 @@ pub struct Shared {
     pub schedule_wake: Notify,
     /// Start/stop wakes the daemon supervisor immediately.
     pub daemon_wake: Notify,
-    /// Assistant daemon status (the tick loop managed from the settings page).
-    pub assistant_daemon: Mutex<AssistantDaemonState>,
-    /// Whether the desktop supervisor should keep the assistant daemon running.
-    pub assistant_daemon_enabled: AtomicBool,
+    /// Live handle of the desktop-managed assistant daemon; the supervisor always keeps it alive.
     pub assistant_daemon_child: Mutex<Option<tokio::process::Child>>,
-    /// Start/stop wakes the assistant daemon supervisor immediately.
-    pub assistant_daemon_wake: Notify,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AssistantDaemonState {
-    pub running: bool,
-    pub pid: Option<u32>,
-    pub started_at_ms: u64,
-    pub last_error: Option<String>,
-    pub last_exit: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -163,10 +149,7 @@ impl Shared {
             force_tick: AtomicBool::new(false),
             schedule_wake: Notify::new(),
             daemon_wake: Notify::new(),
-            assistant_daemon: Mutex::new(AssistantDaemonState::default()),
-            assistant_daemon_enabled: AtomicBool::new(false),
             assistant_daemon_child: Mutex::new(None),
-            assistant_daemon_wake: Notify::new(),
         }
     }
 

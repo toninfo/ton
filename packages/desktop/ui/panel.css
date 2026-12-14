@@ -1538,26 +1538,6 @@ pre {
 	background: var(--border);
 	margin: 2px 0;
 }
-.assistant-daemon {
-	border-top: 1px solid var(--border);
-	margin-top: 14px;
-	padding-top: 12px;
-}
-.assistant-daemon-line {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-.assistant-daemon-status {
-	flex: 1 1 auto;
-	min-width: 0;
-	color: var(--muted);
-	font-size: 12px;
-}
-.assistant-daemon .card-more {
-	margin-top: 8px;
-}
 .assistant-inline-control {
 	display: flex;
 	align-items: center;
