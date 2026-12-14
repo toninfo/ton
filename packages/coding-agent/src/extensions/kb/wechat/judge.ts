@@ -57,6 +57,50 @@ const EMOJI_ONLY_RE = /^[\p{Emoji}\p{P}\p{Z}\s]+$/u;
 /** 归档里的合成发送者：不是本人消息，也不是别人发来的正文。 */
 const SYNTHETIC_WHO = new Set(["我", "图片OCR", "系统"]);
 
+/** 用户本人在微信里的称呼：judge-context 的「用户本人」行 + 本人 wxid 的显示名。 */
+export function judgeSelfAliases(
+	context: string,
+	names: ReadonlyMap<string, string>,
+	selfIds: Iterable<string>,
+): string[] {
+	const aliases = new Set<string>();
+	const match = context.match(/用户本人[：:]\s*([^\n；;]+)/);
+	if (match?.[1]) {
+		for (const alias of match[1].split(/[/、,，\s]+/)) {
+			if (alias.trim()) aliases.add(alias.trim());
+		}
+	}
+	for (const id of selfIds) {
+		aliases.add(id);
+		const name = names.get(id);
+		if (name) aliases.add(name);
+	}
+	return [...aliases];
+}
+
+function mentionsAlias(text: string, alias: string): boolean {
+	const needle = `@${alias}`;
+	let index = text.indexOf(needle);
+	while (index >= 0) {
+		const next = text[index + needle.length];
+		// @高亮 后面通常是空格/标点；@高亮亮 这种别的昵称不能算。
+		if (next === undefined || /[\s，,。.、:：;；!！?？)）\]】]/.test(next)) return true;
+		index = text.indexOf(needle, index + 1);
+	}
+	return false;
+}
+
+/**
+ * Deterministic backstop for the model: a group message is only "for me" when it follows my own
+ * message or explicitly @s one of my names. Private chats stay model-judged.
+ */
+export function directedAtMe(line: JudgedLine, afterMe: boolean, aliases: readonly string[]): boolean {
+	const group = line.kind === "group" || line.session.includes("@chatroom");
+	if (!group) return true;
+	if (afterMe) return true;
+	return aliases.some((alias) => alias.trim() !== "" && mentionsAlias(line.text, alias.trim()));
+}
+
 /** 规则预筛：短回复、表情、自己发的/合成消息不送模型。 */
 export function shouldJudge(line: JudgedLine, maxChars: number, selfIds: ReadonlySet<string> = new Set()): boolean {
 	const text = line.text.trim();
@@ -344,6 +388,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const names = loadWechatNames(agentDir);
 	const context =
 		config.contextFile && existsSync(config.contextFile) ? readFileSync(config.contextFile, "utf8").trim() : "";
+	const selfAliases = judgeSelfAliases(context, names, selfIds);
 	const labels = new Map<number, LineLabel>();
 	for (const line of candidates) {
 		const peerKey = line.peer.trim() || sessionPeer(line.session);
@@ -384,6 +429,8 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	for (const line of candidates) {
 		const result = judged.get(line.id);
 		if (!result) continue;
+		// The model sometimes treats a group request aimed at someone else as mine. Ignore that.
+		if (!directedAtMe(line, labels.get(line.id)?.afterMe === true, selfAliases)) continue;
 		const wantsAction = result.needs_action === true || result.kind === "todo" || result.kind === "commitment";
 		if (!wantsAction) continue;
 		// 两台机器的本地行号不同，用内容指纹做跨节点幂等键，避免同一消息各写一份。

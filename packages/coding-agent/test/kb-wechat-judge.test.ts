@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordExperience } from "../src/extensions/assistant/experience.ts";
 import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
-import { runWechatJudge, shouldJudge } from "../src/extensions/kb/wechat/judge.ts";
+import { directedAtMe, judgeSelfAliases, runWechatJudge, shouldJudge } from "../src/extensions/kb/wechat/judge.ts";
 import { createMemoryService } from "../src/extensions/memory/service.ts";
 
 function setup() {
@@ -193,5 +193,46 @@ describe("wechat judge", () => {
 		writeFileSync(join(agentDir, "kb", "judge.json"), JSON.stringify({ enabled: false }), "utf8");
 		const result = await runWechatJudge(agentDir, { fetchImpl: judgeFetch });
 		expect(result.note).toContain("未启用");
+	});
+});
+
+describe("wechat judge attribution", () => {
+	const base = {
+		id: 1,
+		day: "2026-12-14",
+		session: "53555262639@chatroom",
+		kind: "group",
+		peer: "53555262639@chatroom",
+		ts: "2026-12-14T02:35:53.000Z",
+		who: "Lisir",
+		text: "@lele 国元这个只能您处理吗，这两天来现场支持下",
+	};
+	const aliases = ["高亮", "Silen"];
+
+	it("drops group messages aimed at someone else", () => {
+		expect(directedAtMe(base, false, aliases)).toBe(false);
+		expect(directedAtMe({ ...base, text: "第1、3 这两个吗？" }, false, aliases)).toBe(false);
+	});
+
+	it("keeps @me and messages right after me", () => {
+		expect(directedAtMe({ ...base, text: "@高亮 帮忙看下" }, false, aliases)).toBe(true);
+		expect(directedAtMe(base, true, aliases)).toBe(true);
+	});
+
+	it("does not confuse a longer nickname with my alias", () => {
+		expect(directedAtMe({ ...base, text: "@高亮亮 帮忙看下" }, false, aliases)).toBe(false);
+	});
+
+	it("keeps private chats for the model", () => {
+		expect(directedAtMe({ ...base, kind: "dm", session: "zhangsan", text: "帮我处理下" }, false, [])).toBe(true);
+	});
+
+	it("collects aliases from context and self ids", () => {
+		const parsed = judgeSelfAliases(
+			"- 用户本人：高亮 / Silen；家长群可能叫高尚爸爸。",
+			new Map([["wxid_me", "高亮"]]),
+			["wxid_me"],
+		);
+		expect(parsed).toEqual(expect.arrayContaining(["高亮", "Silen", "wxid_me"]));
 	});
 });
