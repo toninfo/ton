@@ -879,19 +879,21 @@ export class AssistantService {
 			);
 			if (!Number.isFinite(lastAlive) || now.getTime() - lastAlive <= timeoutMs) continue;
 			const age = Math.max(1, Math.round((now.getTime() - lastAlive) / 60_000));
-			this.store.event({
-				now,
-				actor: "system",
-				action: "agent_note",
-				itemId: item.id,
-				runId: launch.run_id ?? undefined,
-				detail: {
-					status: "blocked",
-					timeout: true,
-					message: `已 ${age} 分钟没有心跳或结果：编码代理可能已被关闭、卡住。已放回待办，可自动重试或由你接手。`,
-				},
+			this.store.transaction(() => {
+				this.store.event({
+					now,
+					actor: "system",
+					action: "agent_note",
+					itemId: item.id,
+					runId: launch.run_id ?? undefined,
+					detail: {
+						status: "blocked",
+						timeout: true,
+						message: `已 ${age} 分钟没有心跳或结果：编码代理可能已被关闭、卡住。已放回待办，可自动重试或由你接手。`,
+					},
+				});
+				this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "agent_timeout" });
 			});
-			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "agent_timeout" });
 			flagged += 1;
 		}
 		return flagged;
