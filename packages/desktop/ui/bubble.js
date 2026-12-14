@@ -150,6 +150,8 @@ let placement = { mode: "edge", edge: "bottom", at: 0.5 };
  * shell drives `breath` and `shown`; `grow` is this page's own hand-off between them.
  */
 let phase = "idle";
+/** False until the shell or `bubble_state` supplies the real edge/tail. */
+let placementKnown = false;
 /** Both pulses are drawn from their own start time; the CSS light runs on the same clock. */
 let breathStarted = 0;
 let growStarted = 0;
@@ -243,7 +245,9 @@ function tailCenter(span) {
  * `grow` takes it, centre and corners included, out to the sheet body; otherwise it is the sheet.
  */
 function currentBody(span, depth, tail) {
-	if (phase === "breath") {
+	// `idle` is the first paint before `bubble_state` arrives. Draw the mini body, never the sheet:
+	// showing the full rectangle for one frame reads as the big bubble flashing before it shrinks.
+	if (phase === "breath" || phase === "idle") {
 		const pulse = 0.5 - 0.5 * Math.cos(((performance.now() - breathStarted) / BREATH_MS) * 2 * Math.PI);
 		return { center: tail, span: MINI_SPAN, depth: MINI_DEPTH - 16 + 16 * pulse, radius: MINI_RADIUS };
 	}
@@ -264,7 +268,7 @@ function currentBody(span, depth, tail) {
 function freeBody() {
 	const width = window.innerWidth;
 	const height = window.innerHeight;
-	if (phase === "breath") {
+	if (phase === "breath" || phase === "idle") {
 		const pulse = 0.5 - 0.5 * Math.cos(((performance.now() - breathStarted) / BREATH_MS) * 2 * Math.PI);
 		return { span: MINI_SPAN, depth: MINI_DEPTH - 16 + 16 * pulse, radius: MINI_RADIUS };
 	}
@@ -299,7 +303,38 @@ function roundRect(width, height, body, inset) {
 	return `${points.map((point, index) => `${index === 0 ? "M" : "L"}${point}`).join(" ")} Z`;
 }
 
+/** The shell calls this before showing a reused window, so the old sheet is replaced by the mini
+ *  body before the window becomes visible. */
+window.__tonBubbleBreath = (next) => {
+	if (next) {
+		const free = next.mode === "free" || !next.edge;
+		placement = free ? { mode: "free" } : { mode: "edge", edge: next.edge, at: next.tail ?? 0.5 };
+		placementKnown = true;
+		document.body.classList.toggle("free", free);
+		for (const name of ["top", "right", "bottom", "left"]) {
+			document.body.classList.toggle(`edge-${name}`, !free && name === next.edge);
+		}
+	}
+	// Hide the previous sheet instantly; the CSS fade would otherwise leave the old cards visible
+	// around the mini for 200ms after a reused window is shown.
+	const bubble = document.getElementById("bubble");
+	if (bubble) {
+		bubble.style.transition = "none";
+		bubble.style.opacity = "0";
+		requestAnimationFrame(() => {
+			bubble.style.transition = "";
+			bubble.style.opacity = "";
+		});
+	}
+	breathStarted = performance.now();
+	setPhase("breath");
+	drawShape();
+};
+
 function drawShape() {
+	// Before the first state arrives there is no placement to draw against; painting the default
+	// (bottom-centre) mini makes it jump to the real edge a moment later.
+	if (phase === "idle" && !placementKnown) return;
 	const width = window.innerWidth;
 	const height = window.innerHeight;
 	if (placement.mode === "free") {
@@ -1184,6 +1219,7 @@ async function refresh() {
 	settings = state;
 	const free = state.mode === "free" || !state.edge;
 	placement = free ? { mode: "free" } : { mode: "edge", edge: state.edge, at: state.tail ?? 0.5 };
+	placementKnown = true;
 	document.body.classList.toggle("opaque", !state.composited);
 	document.body.classList.toggle("free", free);
 	for (const name of ["top", "right", "bottom", "left"]) {

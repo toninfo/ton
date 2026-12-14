@@ -449,6 +449,26 @@ pub async fn present(app: &AppHandle, items: Vec<Value>) {
     let _ = window.set_size(screen.pixels(size));
     let _ = window.set_position(screen.physical(target.x, target.y));
     apply_phase_shape(&window, &shared, screen, size, placement, Phase::Breath);
+    // A reused page still has the previous sheet painted. Reset it to the mini body before the
+    // window becomes visible; otherwise the old sheet flashes for a frame before the breath starts.
+    let edge_name = placement
+        .edge()
+        .map(|edge| match edge {
+            Edge::Top => "top",
+            Edge::Right => "right",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+        })
+        .unwrap_or("");
+    let placement_json = json!({
+        "mode": if placement.edge().is_some() { "edge" } else { "free" },
+        "edge": edge_name,
+        "tail": placement.along(),
+    });
+    let _ = window.eval(format!(
+        "window.__tonBubbleBreath && window.__tonBubbleBreath({placement_json})"
+    ));
+    tokio::time::sleep(Duration::from_millis(40)).await;
     let _ = app.emit_to(LABEL, "bubble-update", ());
     let _ = window.show();
     // Breathe for BREATH, but pause while the user is dragging the mini; the countdown resumes
