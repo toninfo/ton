@@ -1,4 +1,4 @@
-import { ensureSelf, renderSelfForPrompt } from "../self.ts";
+import { renderSelfForPrompt } from "../self.ts";
 import { readPrefs } from "../settings.ts";
 import { readIdentity } from "./identity.ts";
 import { loadProfile } from "./store.ts";
@@ -86,7 +86,6 @@ export function readShuiContext(
 	options: { maxProfileBytes?: number; sections?: readonly ProfileSection[] } = {},
 ): ShuiContext {
 	const identity = readIdentity(agentDir);
-	ensureSelf(agentDir, identity.text);
 	const identityText =
 		renderSelfForPrompt(agentDir, IDENTITY_PROMPT_MAX_BYTES) || clipBytes(identity.text, IDENTITY_PROMPT_MAX_BYTES);
 	const loaded = loadProfile(agentDir).profile;

@@ -8,7 +8,8 @@
 import { formatLocalIso } from "../time.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
 import { readIdentity } from "./profile/identity.ts";
-import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "./self.ts";
+import { ensureSelf, renderSelfForPrompt } from "./self.ts";
+import { updateSelf } from "./self-store.ts";
 import type { AssistantStore } from "./store.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
@@ -94,37 +95,51 @@ export async function runSelfReview(options: {
 		}
 		try {
 			const record = extractJson(text) as Record<string, unknown>;
-			const next = loadSelf(options.agentDir) ?? current;
-			const previousMood = next.mood;
-			if (typeof record.narrative === "string" && record.narrative.trim()) {
-				next.narrative = record.narrative.trim().slice(0, 2000);
-			}
-			if (typeof record.mood === "string" && record.mood.trim()) {
-				next.mood = record.mood.trim().slice(0, 80);
-			}
-			if (typeof record.embodiment === "string" && record.embodiment.trim()) {
-				next.embodiment = record.embodiment.trim().slice(0, 1000);
-			}
+			const narrative =
+				typeof record.narrative === "string" && record.narrative.trim()
+					? record.narrative.trim().slice(0, 2000)
+					: undefined;
+			const mood =
+				typeof record.mood === "string" && record.mood.trim() ? record.mood.trim().slice(0, 80) : undefined;
+			const embodiment =
+				typeof record.embodiment === "string" && record.embodiment.trim()
+					? record.embodiment.trim().slice(0, 1000)
+					: undefined;
 			const traits = normalizeList(record.traits);
 			const values = normalizeList(record.values);
 			const boundaries = normalizeList(record.boundaries);
 			const voice = normalizeList(record.voice);
 			const limits = normalizeList(record.limits);
-			if (traits) next.traits = traits;
-			if (values) next.values = values;
-			if (boundaries) next.boundaries = boundaries;
-			if (voice) next.voice = voice;
-			if (limits) next.limits = limits;
-			if (typeof record.reflection === "string" && record.reflection.trim()) {
-				next.reflections = [
-					...next.reflections,
-					{ at: options.now.toISOString(), text: record.reflection.trim().slice(0, 500) },
-				].slice(-50);
-			}
-			next.revision += 1;
-			next.updated_at = options.now.toISOString();
-			saveSelf(options.agentDir, next);
-			return { ok: true, calls, mood: next.mood, previousMood };
+			const reflection =
+				typeof record.reflection === "string" && record.reflection.trim()
+					? record.reflection.trim().slice(0, 500)
+					: undefined;
+			const update = await updateSelf(options.agentDir, {
+				owner: "review",
+				expectedRevision: current.revision,
+				mutate: (draft) => {
+					if (narrative !== undefined) draft.narrative = narrative;
+					if (mood !== undefined) draft.mood = mood;
+					if (embodiment !== undefined) draft.embodiment = embodiment;
+					if (traits) draft.traits = traits;
+					if (values) draft.values = values;
+					if (boundaries) draft.boundaries = boundaries;
+					if (voice) draft.voice = voice;
+					if (limits) draft.limits = limits;
+					if (reflection !== undefined) {
+						draft.reflections = [...draft.reflections, { at: options.now.toISOString(), text: reflection }].slice(
+							-50,
+						);
+					}
+				},
+			});
+			if (!update.ok) return { ok: false, calls, error: update.error };
+			return {
+				ok: true,
+				calls,
+				mood: update.model?.mood,
+				previousMood: update.previous?.mood ?? current.mood,
+			};
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
 		}

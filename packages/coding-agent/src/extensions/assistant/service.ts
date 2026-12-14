@@ -18,14 +18,16 @@ import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { isDraftCandidate } from "./draft.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
-import { inspectWorkspaceLock } from "./locks.ts";
+import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { createAssistantCompleter } from "./model.ts";
 import { loadModels } from "./models.ts";
 import { runMoodCheck } from "./mood.ts";
 import { refreshPortrait } from "./portrait.ts";
 import { profileStatus } from "./profile/analyze.ts";
+import { readIdentity } from "./profile/identity.ts";
 import { resolveWorkspace } from "./repo-match.ts";
+import { ensureSelf } from "./self.ts";
 import { loadSettings, readPrefs } from "./settings.ts";
 import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
@@ -35,7 +37,7 @@ import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { zentaoBaseFromUrl } from "./sources/zentao.ts";
 import { type Actor, AssistantStore, type EventRow, type RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
-import { pausedUntil, runTick, setPause } from "./tick.ts";
+import { EXIT_DEGRADED, EXIT_SKIPPED, pausedUntil, runTick, setPause } from "./tick.ts";
 import { buildWorkTrace } from "./trace-work.ts";
 import type { Completer } from "./triage.ts";
 import {
@@ -147,6 +149,7 @@ export class AssistantService {
 		this.settings = loaded.settings;
 		this.settingsErrors = loaded.errors;
 		this.store = AssistantStore.open(options.agentDir);
+		ensureSelf(options.agentDir, readIdentity(options.agentDir).text);
 		this.mcpCaller = options.mcp;
 		this.completer = options.completer;
 		this.launch = options.launch;
@@ -266,38 +269,91 @@ export class AssistantService {
 
 	/** One probe/triage round: the same work the desktop shell runs on its timer and "现在探测". */
 	async tick(trigger: string, now: Date, options: { force?: boolean } = {}): Promise<TickOutput> {
-		let skipReason: string | undefined;
-		const fleetManaged = Boolean(loadMemoryConfig(this.agentDir).repo);
-		if (this.settings.enabled && fleetManaged) {
-			const leadership = await ensureTickLeader(this.agentDir, now.getTime());
-			if (!leadership.leader) skipReason = `standby: ${leadership.note}`;
+		const lock = await acquireNamedLock(this.agentDir, "tick", { trigger }, 0, 10 * 60_000);
+		if (!lock) return this.skippedTick(trigger, now, "another tick is running");
+		try {
+			let skipReason: string | undefined;
+			const fleetManaged = Boolean(loadMemoryConfig(this.agentDir).repo);
+			if (this.settings.enabled && fleetManaged) {
+				const leadership = await ensureTickLeader(this.agentDir, now.getTime());
+				if (!leadership.leader) skipReason = `standby: ${leadership.note}`;
+			}
+			const mcp = this.mcp();
+			let discovery: Promise<Discovery> | undefined;
+			const getDiscovery = () => {
+				if (!discovery) discovery = discoverSources(this.agentDir, mcp, this.settings.maxProbeMs);
+				return discovery;
+			};
+			const output = await runTick({
+				agentDir: this.agentDir,
+				store: this.store,
+				settings: this.settings,
+				now,
+				trigger,
+				force: options.force,
+				probe: async () => runSources(mcp, await getDiscovery(), this.settings, this.agentDir, now),
+				completer: () => this.getCompleter(),
+				skipReason,
+				fleetManaged,
+			});
+			const runStage = async (stage: string, run: () => void | Promise<void>): Promise<void> => {
+				try {
+					await run();
+				} catch (error) {
+					output.degraded.push(stage);
+					if (output.exit_code === 0) output.exit_code = EXIT_DEGRADED;
+					this.store.event({
+						now,
+						actor: "system",
+						action: "tick_stage_error",
+						runId: output.run_id,
+						detail: { stage, error: error instanceof Error ? error.message : String(error) },
+					});
+				}
+			};
+			await runStage("verify", () => {
+				this.verifyPending(now);
+			});
+			await runStage("auto", async () => {
+				output.model_calls += await this.autoHandle(output, now);
+			});
+			await runStage("mood", async () => {
+				output.model_calls += await this.updateMood(output, now);
+			});
+			await runStage("reconcile", () => {
+				this.reconcileLaunches(now);
+			});
+			await runStage("resolvable", () => {
+				if (!output.batch) return;
+				const resolvable = cachedResolvableServers(this.agentDir);
+				output.batch.items = output.batch.items.map((item) => ({
+					...item,
+					resolvable: resolvable.has(item.server),
+				}));
+			});
+			return output;
+		} finally {
+			lock.release();
 		}
-		const mcp = this.mcp();
-		const discovery = await discoverSources(this.agentDir, mcp, this.settings.maxProbeMs);
-		const output = await runTick({
-			agentDir: this.agentDir,
-			store: this.store,
-			settings: this.settings,
-			now,
+	}
+
+	private skippedTick(trigger: string, now: Date, reason: string): TickOutput {
+		const stamp = formatLocalIso(now);
+		return {
+			schema: 1,
+			run_id: 0,
+			started_at: stamp,
+			finished_at: stamp,
 			trigger,
-			force: options.force,
-			probe: () => runSources(mcp, discovery, this.settings, this.agentDir, now),
-			completer: () => this.getCompleter(),
-			skipReason,
-			fleetManaged,
-		});
-		this.verifyPending(now);
-		output.model_calls += await this.autoHandle(output, now);
-		output.model_calls += await this.updateMood(output, now);
-		this.reconcileLaunches(now);
-		if (output.batch) {
-			const resolvable = cachedResolvableServers(this.agentDir);
-			output.batch.items = output.batch.items.map((item) => ({
-				...item,
-				resolvable: resolvable.has(item.server),
-			}));
-		}
-		return output;
+			probes: {},
+			model_calls: 0,
+			decision: "silent",
+			reason,
+			batch: null,
+			degraded: [],
+			exit_code: EXIT_SKIPPED,
+			pending: this.store.visibleCounts().pending,
+		};
 	}
 
 	/**
@@ -307,7 +363,6 @@ export class AssistantService {
 	 */
 	private async updateMood(output: TickOutput, now: Date): Promise<number> {
 		const models = loadModels(this.agentDir);
-		if (!models.portrait.auto) return 0;
 		const lastAt = this.store.getCursor(MOOD_CHECK_AT);
 		if (lastAt && now.getTime() - Date.parse(lastAt) < MOOD_CHECK_GAP_MS) return 0;
 		const cursor = this.store.getCursor(MOOD_EVENT_ID);
@@ -368,6 +423,7 @@ export class AssistantService {
 			runId: output.run_id,
 			detail: { from: result.previousMood ?? "", to: result.mood, reason: result.reason ?? "" },
 		});
+		if (!models.portrait.auto) return result.calls;
 		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
 		this.store.event({
 			now,
@@ -955,24 +1011,28 @@ export class AssistantService {
 		const item = this.requireMutableItem(ref);
 		const answer = text.trim();
 		if (!answer) throw new AssistantError("--text is required");
-		this.store.event({
-			now,
-			actor: "user",
-			action: "answer",
-			itemId: item.id,
-			detail: { text: answer.slice(0, AGENT_NOTE_MAX_CHARS) },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor: "user",
+				action: "answer",
+				itemId: item.id,
+				detail: { text: answer.slice(0, AGENT_NOTE_MAX_CHARS) },
+			});
+			this.store.setState(item.id, { to: "reported", now, actor: "user", reason: "user_answer" });
 		});
-		this.store.setState(item.id, { to: "reported", now, actor: "user", reason: "user_answer" });
 		this.spawnAuto(item.id);
-		this.store.event({
-			now,
-			actor: "system",
-			action: "auto_handle",
-			itemId: item.id,
-			detail: { kind: "agent", ok: true, result: "launched", message: "用户已回答，继续处理" },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor: "system",
+				action: "auto_handle",
+				itemId: item.id,
+				detail: { kind: "agent", ok: true, result: "launched", message: "用户已回答，继续处理" },
+			});
+			this.store.updateItem(item.id, { needs_answer: 0 });
+			this.store.setState(item.id, { to: "working", now, actor: "system", reason: "user_answer" });
 		});
-		this.store.updateItem(item.id, { needs_answer: 0 });
-		this.store.setState(item.id, { to: "working", now, actor: "system", reason: "user_answer" });
 		return { item: toView(this.store.getItem(item.id) ?? item), answer };
 	}
 	/** Approve the one pending high-risk action and dispatch the item again. */
@@ -993,15 +1053,17 @@ export class AssistantService {
 			return { schema: 1, ok: true, already: true, message: "这条审批已经处理过了" };
 		}
 		const note = parseDetail(pending.detail);
-		this.store.event({
-			now,
-			actor,
-			action: "approval",
-			itemId: item.id,
-			detail: { scope: "once", note_id: pending.id, message: str(note.message), evidence: str(note.evidence) },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor,
+				action: "approval",
+				itemId: item.id,
+				detail: { scope: "once", note_id: pending.id, message: str(note.message), evidence: str(note.evidence) },
+			});
+			this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: "已确认，继续执行" });
+			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approved" });
 		});
-		this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: "已确认，继续执行" });
-		this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approved" });
 		return this.dispatchApproved(item.id, now, actor, "用户已确认高风险操作，继续执行");
 	}
 
@@ -1012,24 +1074,26 @@ export class AssistantService {
 			return { schema: 1, ok: true, already: true, message: "这条审批已经处理过了" };
 		}
 		const message = reason.trim() || "用户拒绝执行高风险操作";
-		this.store.event({
-			now,
-			actor,
-			action: "approval_rejected",
-			itemId: item.id,
-			detail: { reason: message },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor,
+				action: "approval_rejected",
+				itemId: item.id,
+				detail: { reason: message },
+			});
+			this.store.event({
+				now,
+				actor: "agent",
+				action: "agent_note",
+				itemId: item.id,
+				detail: { status: "blocked", message: `用户拒绝：${message}` },
+			});
+			this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: `已拒绝：${message}` });
+			if (item.state === "working") {
+				this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approval_rejected" });
+			}
 		});
-		this.store.event({
-			now,
-			actor: "agent",
-			action: "agent_note",
-			itemId: item.id,
-			detail: { status: "blocked", message: `用户拒绝：${message}` },
-		});
-		this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: `已拒绝：${message}` });
-		if (item.state === "working") {
-			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approval_rejected" });
-		}
 		return { schema: 1, ok: true, item: toView(this.store.getItem(item.id) ?? item), message };
 	}
 
@@ -1139,14 +1203,16 @@ export class AssistantService {
 				result: "failed",
 			};
 		}
-		this.store.event({
-			now,
-			actor,
-			action: "auto_handle",
-			itemId: item.id,
-			detail: { kind: "agent", ok: true, observed, result: "launched", message: "用户手动重新运行" },
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor,
+				action: "auto_handle",
+				itemId: item.id,
+				detail: { kind: "agent", ok: true, observed, result: "launched", message: "用户手动重新运行" },
+			});
+			this.store.setState(item.id, { to: "working", now, actor: "system", reason: "retry" });
 		});
-		this.store.setState(item.id, { to: "working", now, actor: "system", reason: "retry" });
 		return {
 			schema: 1,
 			ok: true,
@@ -1238,44 +1304,47 @@ export class AssistantService {
 			.prepare("SELECT * FROM events WHERE item_id = ? AND action = 'auto_handle' ORDER BY id DESC LIMIT 1")
 			.get(item.id) as EventRow | undefined;
 		const waitingApproval = input.status === "waiting_user" && input.approval === true;
-		const eventId = this.store.event({
-			now,
-			actor: "agent",
-			action: "agent_note",
-			itemId: item.id,
-			runId: launched?.run_id ?? undefined,
-			detail: {
-				status: input.status,
-				message,
-				...(evidence ? { evidence } : {}),
-				...(waitingApproval ? { approval: true } : {}),
-			},
-		});
 		const waitingAnswer = input.status === "waiting_user" && !waitingApproval;
-		this.store.updateItem(item.id, {
-			needs_approval: waitingApproval ? 1 : 0,
-			needs_answer: waitingAnswer ? 1 : 0,
-			...(waitingApproval ? { why: evidence ? `${message} · ${evidence}` : message } : {}),
-		});
-		// `done` closes the card. Everything else hands the item back to the inbox: `progress` stays
-		// working; `blocked`/`waiting_user`/`verifying` wait on a person or an external signal;
-		// `failed` becomes retryable. Without this, a failed run sits at "working" forever.
-		if (input.wrapper !== true && item.state !== "done" && item.state !== "deleted") {
-			if (input.status === "done") {
-				this.store.setState(item.id, { to: "done", now, actor: "agent", reason: "agent_done" });
-			} else if (input.status === "progress") {
-				if (item.state !== "working") {
-					this.store.setState(item.id, { to: "working", now, actor: "agent", reason: "agent_progress" });
+		let eventId = 0;
+		this.store.transaction(() => {
+			eventId = this.store.event({
+				now,
+				actor: "agent",
+				action: "agent_note",
+				itemId: item.id,
+				runId: launched?.run_id ?? undefined,
+				detail: {
+					status: input.status,
+					message,
+					...(evidence ? { evidence } : {}),
+					...(waitingApproval ? { approval: true } : {}),
+				},
+			});
+			this.store.updateItem(item.id, {
+				needs_approval: waitingApproval ? 1 : 0,
+				needs_answer: waitingAnswer ? 1 : 0,
+				...(waitingApproval ? { why: evidence ? `${message} · ${evidence}` : message } : {}),
+			});
+			// `done` closes the card. Everything else hands the item back to the inbox: `progress`
+			// stays working; `blocked`/`waiting_user`/`verifying` wait on a person or an external
+			// signal; `failed` becomes retryable. Without this, a failed run sits at "working".
+			if (input.wrapper !== true && item.state !== "done" && item.state !== "deleted") {
+				if (input.status === "done") {
+					this.store.setState(item.id, { to: "done", now, actor: "agent", reason: "agent_done" });
+				} else if (input.status === "progress") {
+					if (item.state !== "working") {
+						this.store.setState(item.id, { to: "working", now, actor: "agent", reason: "agent_progress" });
+					}
+				} else if (item.state === "working") {
+					this.store.setState(item.id, {
+						to: "reported",
+						now,
+						actor: "agent",
+						reason: `agent_${input.status}`,
+					});
 				}
-			} else if (item.state === "working") {
-				this.store.setState(item.id, {
-					to: "reported",
-					now,
-					actor: "agent",
-					reason: `agent_${input.status}`,
-				});
 			}
-		}
+		});
 		return {
 			schema: 1,
 			ok: true,

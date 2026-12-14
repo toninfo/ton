@@ -7,7 +7,8 @@
 import { formatLocalIso } from "../time.ts";
 import { createOpenAICompleter } from "./model.ts";
 import { loadModels, textModel } from "./models.ts";
-import { loadSelf, saveSelf } from "./self.ts";
+import { loadSelf } from "./self.ts";
+import { updateSelf } from "./self-store.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 const SYSTEM_PROMPT = `你是 Shui 的即时自我更新器，不是用户画像分析器，也不是客服。
@@ -31,6 +32,7 @@ export interface MoodCheckResult {
 	narrative?: string;
 	narrativeChanged?: boolean;
 	reason?: string;
+	conflict?: boolean;
 	error?: string;
 }
 
@@ -83,24 +85,29 @@ export async function runMoodCheck(options: {
 			const mood = typeof record.mood === "string" ? record.mood.trim().slice(0, 80) : "";
 			if (!mood) throw new Error("mood 为空");
 			const narrative = typeof record.narrative === "string" ? record.narrative.trim().slice(0, 2000) : "";
-			const next = loadSelf(options.agentDir) ?? current;
-			const previousMood = next.mood;
-			const narrativeChanged = Boolean(narrative) && narrative !== next.narrative;
+			const previousMood = current.mood;
+			const narrativeChanged = Boolean(narrative) && narrative !== current.narrative;
 			const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 200) : "";
 			if (mood === previousMood && !narrativeChanged) {
 				return { ok: true, calls, mood, previousMood, narrativeChanged: false, reason };
 			}
-			next.mood = mood;
-			if (narrativeChanged) next.narrative = narrative;
-			next.revision += 1;
-			next.updated_at = options.now.toISOString();
-			saveSelf(options.agentDir, next);
+			const update = await updateSelf(options.agentDir, {
+				owner: "mood",
+				expectedRevision: current.revision,
+				mutate: (draft) => {
+					draft.mood = mood;
+					if (narrativeChanged) draft.narrative = narrative;
+				},
+			});
+			if (!update.ok) {
+				return { ok: false, calls, conflict: update.conflict, error: update.error };
+			}
 			return {
 				ok: true,
 				calls,
 				mood,
-				previousMood,
-				narrative: next.narrative,
+				previousMood: update.previous?.mood ?? previousMood,
+				narrative: update.model?.narrative ?? narrative,
 				narrativeChanged,
 				reason,
 			};

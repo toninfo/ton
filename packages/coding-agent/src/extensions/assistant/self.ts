@@ -4,7 +4,7 @@
  * it evolves from her own behaviour and can be revised by her weekly self-review.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAssistantDir } from "./paths.ts";
 
@@ -105,12 +105,56 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 
 export function saveSelf(agentDir: string, model: SelfModel): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	writeFileSync(filePath(agentDir), `${JSON.stringify(model, null, 2)}\n`, { mode: 0o600 });
+	const path = filePath(agentDir);
+	const temp = `${path}.tmp-${process.pid}`;
+	writeFileSync(temp, `${JSON.stringify(model, null, 2)}\n`, { mode: 0o600 });
+	renameSync(temp, path);
+}
+
+function quarantineSelf(agentDir: string): void {
+	const path = filePath(agentDir);
+	try {
+		renameSync(path, `${path}.corrupt-${Date.now()}-${process.pid}`);
+	} catch {
+		// A concurrent writer may have replaced it; leave it for the next read.
+	}
 }
 
 /** Read the self-model, seeding from identity the first time. */
 export function ensureSelf(agentDir: string, identity: string): SelfModel {
-	return loadSelf(agentDir) ?? seedSelf(agentDir, identity);
+	const existing = loadSelf(agentDir);
+	if (existing) return existing;
+	const path = filePath(agentDir);
+	if (existsSync(path)) {
+		// The file exists but cannot be parsed. Preserve the bytes, try the backup, then seed.
+		quarantineSelf(agentDir);
+		const backup = `${path}.bak`;
+		if (existsSync(backup)) {
+			try {
+				const raw = JSON.parse(readFileSync(backup, "utf8")) as Partial<SelfModel>;
+				if (raw && typeof raw === "object") {
+					const restored = { ...emptySelf(), ...raw } as SelfModel;
+					saveSelf(agentDir, restored);
+					return restored;
+				}
+			} catch {
+				// Fall through to seeding.
+			}
+		}
+	}
+	const model = emptySelf();
+	model.narrative = identity.trim().slice(0, 2000);
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	try {
+		writeFileSync(path, `${JSON.stringify(model, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+		return model;
+	} catch (error) {
+		if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") {
+			const raced = loadSelf(agentDir);
+			if (raced) return raced;
+		}
+		throw error;
+	}
 }
 
 function section(title: string, items: string[]): string[] {

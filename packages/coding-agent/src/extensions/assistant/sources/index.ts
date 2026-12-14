@@ -25,12 +25,29 @@ export async function runSources(
 	agentDir: string,
 	now: Date,
 ): Promise<SourceSnapshot[]> {
+	const failed = (server: string, kind: SourceSnapshot["kind"], error: unknown): SourceSnapshot => ({
+		server,
+		kind,
+		ok: false,
+		error: error instanceof Error ? error.message : String(error),
+		ms: 0,
+		scope: [],
+		candidates: [],
+	});
 	const [snapshots, kb, memory, wechat, mail] = await Promise.all([
-		probeSources(caller, discovery, settings, now, settings.maxProbeMs),
-		Promise.resolve(probeKb(agentDir, now)),
-		probeMemory(agentDir, now),
-		Promise.resolve(probeWechat(agentDir, now)),
-		Promise.resolve(probeMail(agentDir, now, settings)),
+		probeSources(caller, discovery, settings, now, settings.maxProbeMs).catch(
+			(error) => [failed("mcp", "contract", error)] as SourceSnapshot[],
+		),
+		Promise.resolve()
+			.then(() => probeKb(agentDir, now))
+			.catch((error) => failed("ton-kb", "kb", error)),
+		probeMemory(agentDir, now).catch((error) => failed("ton-memory", "memory", error)),
+		Promise.resolve()
+			.then(() => probeWechat(agentDir, now))
+			.catch((error) => failed("ton-wechat", "wechat", error)),
+		Promise.resolve()
+			.then(() => probeMail(agentDir, now, settings))
+			.catch((error) => failed("ton-kb", "mail", error)),
 	]);
 	const rules = listSuppressions(agentDir);
 	return [...snapshots, kb, memory, wechat, mail].map((snapshot) => {
