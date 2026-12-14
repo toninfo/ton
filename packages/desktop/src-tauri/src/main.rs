@@ -80,6 +80,7 @@ fn main() {
             ipc::bubble_card_closed,
             ipc::bubble_close,
             ipc::close_panel,
+            ipc::open_panel,
             ipc::tick_now,
             ipc::assistant_state,
             ipc::ton,

@@ -820,6 +820,15 @@ function flowActions(card) {
 	}
 	actions.append(
 		el(
+			"button.act",
+			{
+				title: "看详情",
+				"aria-label": "看详情",
+				onclick: () => void invoke("open_panel", { tab: "activity" }),
+			},
+			icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
+		),
+		el(
 			"button.act.primary",
 			{ title: "收到", "aria-label": "收到", onclick: () => void ack(card, "收到", "--state", "done") },
 			icon("M5 12.5 9.5 17 19 7"),

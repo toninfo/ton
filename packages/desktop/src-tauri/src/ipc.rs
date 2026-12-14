@@ -64,6 +64,12 @@ pub fn close_panel(app: AppHandle) {
     }
 }
 
+/// Open the panel on a tab; the bubble's "看详情" uses this to reach 汇报.
+#[tauri::command]
+pub fn open_panel(app: AppHandle, tab: Option<String>) {
+    crate::panel::open(&app, tab.as_deref());
+}
+
 #[tauri::command]
 pub fn tick_now(app: AppHandle) {
     let shared = app.state::<Shared>();

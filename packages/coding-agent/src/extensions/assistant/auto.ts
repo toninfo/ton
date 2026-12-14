@@ -16,7 +16,7 @@ import { getAssistantDir } from "./paths.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
-import { AssistantStore } from "./store.ts";
+import { AssistantStore, type EventRow } from "./store.ts";
 import type { AssistantSettings, ItemRow } from "./types.ts";
 import { isRecord } from "./util.ts";
 import { verifyAgentItem } from "./verify.ts";
@@ -213,6 +213,24 @@ function bubbleNotify(
 		agentDir,
 		bubble: settings.autoBubble,
 	});
+}
+
+/**
+ * The agent's own terminal note is the result. Use it as the bubble summary instead of the generic
+ * "see the activity page" line; details stay in 汇报. Only done/failed notes qualify — waiting and
+ * progress notes must not be presented as a finished result.
+ */
+export function terminalNote(note: EventRow | undefined): { status: "done" | "failed"; message: string } | undefined {
+	if (!note?.detail) return undefined;
+	try {
+		const detail = JSON.parse(note.detail) as { status?: unknown; message?: unknown };
+		if (detail.status !== "done" && detail.status !== "failed") return undefined;
+		const message = typeof detail.message === "string" ? detail.message.trim() : "";
+		if (!message) return undefined;
+		return { status: detail.status, message: message.length > 600 ? `${message.slice(0, 600)}…` : message };
+	} catch {
+		return undefined;
+	}
 }
 
 interface FailureAssessment {
@@ -462,22 +480,29 @@ export async function executeAutoItem(
 				};
 			}
 			if (result.ok) {
-				wrapperNote(
-					store,
-					item,
-					"blocked",
-					"编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。",
-					new Date(),
-				);
-				bubbleNotify(
-					agentDir,
-					settings,
-					item,
-					"finished",
-					`收工：${item.title}`,
-					"本地能干的我都干完了，剩下的自己看动态。",
-					"P3",
-				);
+				const final = terminalNote(lastNote);
+				if (final?.status === "done") {
+					bubbleNotify(agentDir, settings, item, "finished", `收工：${item.title}`, final.message, "P3");
+				} else if (final?.status === "failed") {
+					bubbleNotify(agentDir, settings, item, "failed", `翻车了，自己看：${item.title}`, final.message, "P2");
+				} else {
+					wrapperNote(
+						store,
+						item,
+						"blocked",
+						"编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。",
+						new Date(),
+					);
+					bubbleNotify(
+						agentDir,
+						settings,
+						item,
+						"finished",
+						`收工：${item.title}`,
+						"本地能干的我都干完了，剩下的自己看动态。",
+						"P3",
+					);
+				}
 				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
 			} else {
 				wrapperNote(
