@@ -1,0 +1,89 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/desktop/**'
+      - 'scripts/check-desktop-*.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/desktop/**'
+      - 'scripts/check-desktop-*.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    name: UI guard and DOM smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Static UI guard
+        run: npm run check:desktop-ui
+
+      - name: DOM smoke (all tabs)
+        run: npm run check:desktop-ui-dom
+
+      - name: IPC contract
+        run: npm run check:desktop-ipc
+
+      - name: Version consistency
+        run: npm run check:desktop-version
+
+  rust:
+    name: Tauri checks (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux webview dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file libssl-dev libxdo-dev pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Rust checks
+        run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+
+  windows:
+    name: Windows binary
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build ton-desktop.exe
+        run: cargo build --release --manifest-path packages/desktop/src-tauri/Cargo.toml
+
+      - name: Upload binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ton-desktop-windows-x64
+          path: packages/desktop/src-tauri/target/release/ton-desktop.exe
+          if-no-files-found: error
