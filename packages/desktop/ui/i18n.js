@@ -250,8 +250,8 @@ export function initI18n() {
 function languageIcon() {
 	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 	svg.setAttribute("viewBox", "0 0 24 24");
-	svg.setAttribute("width", "16");
-	svg.setAttribute("height", "16");
+	svg.setAttribute("width", "20");
+	svg.setAttribute("height", "20");
 	svg.setAttribute("fill", "currentColor");
 	svg.setAttribute("stroke", "none");
 	svg.setAttribute("aria-hidden", "true");
