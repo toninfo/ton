@@ -59,7 +59,6 @@ const toastEl = document.getElementById("toast");
 const tickButton = document.getElementById("tick");
 initI18n();
 bindLanguageButton();
-document.getElementById("lang")?.replaceChildren(icon("language", 16));
 let current = "inbox";
 let toastTimer;
 /** Discards a render that finishes after the user moved to another tab. */
@@ -4695,6 +4694,7 @@ async function show(tab) {
 	void refreshHeader();
 }
 
+document.getElementById("lang")?.replaceChildren(icon("language", 16));
 const nav = document.getElementById("tabs");
 for (const [tab, meta] of Object.entries(TABS)) {
 	if (meta.hidden) continue;
