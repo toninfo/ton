@@ -1,0 +1,225 @@
+// Boots the no-bundler panel in a DOM (happy-dom) with a stubbed Tauri bridge and renders every
+// tab. This catches the class of regressions the static guard cannot see: TDZ/initialization
+// order (the blank panel), broken module wiring, and renderers that throw on ordinary data.
+// Each tab runs in its own process so module state and timers never leak between routes.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Window } from "happy-dom";
+
+const UI = join(process.cwd(), "packages", "desktop", "ui");
+const TABS = [
+	"overview",
+	"inbox",
+	"history",
+	"activity",
+	"schedule",
+	"collector",
+	"knowledge",
+	"runs",
+	"settings",
+];
+
+function fixture(command, payload) {
+	if (command === "ton") {
+		const args = payload?.args ?? [];
+		switch (args[0]) {
+			case "status":
+				return {
+					enabled: true,
+					paused_until: null,
+					counts: { pending: 1 },
+					health: {},
+					quiet_hours: { start: "22:00", end: "08:00" },
+					last_run: null,
+					notified_today: 0,
+					daily_cap: 0,
+				};
+			case "inbox":
+				return { items: [] };
+			case "runs":
+				return { runs: [], empty: null };
+			case "activity":
+				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
+			case "self":
+				return { self: { mood: "平静", narrative: "" } };
+			case "usage":
+				return {
+					totals: { calls: 0, input: 0, output: 0, cacheRead: 0, totalTokens: 0, cost: 0 },
+					daily: [],
+					models: [],
+					limits: [],
+					today: { models: [], totals: { cost: 0 } },
+				};
+			default:
+				return {};
+		}
+	}
+	switch (command) {
+		case "runtime_info":
+			return { desktopVersion: "0.0.0", cliVersion: "0.0.0", cliMtimeMs: 0, desktopMtimeMs: 0 };
+		case "memory_status":
+			return { mode: "git", root: "/tmp/archive" };
+		case "collector":
+			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
+		case "assistant_state":
+			return { running: false };
+		case "daemon_state":
+			return { running: false, enabled: false };
+		default:
+			return {};
+	}
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function boot(tab) {
+	const html = readFileSync(join(UI, "panel.html"), "utf8");
+	const entry = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)?.[1];
+	if (!entry) throw new Error("panel.html has no module entry");
+	const body = html.match(/<body>([\s\S]*)<\/body>/)?.[1];
+	if (!body) throw new Error("panel.html has no body");
+
+	const window = new Window({ url: `http://localhost/panel.html#${tab}` });
+	window.document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, "");
+	window.__TAURI__ = {
+		core: { invoke: async (command, payload) => fixture(command, payload) },
+		event: { listen: async () => () => {} },
+	};
+
+	const intervals = new Set();
+	const nativeSetInterval = globalThis.setInterval;
+	const nativeClearInterval = globalThis.clearInterval;
+	globalThis.setInterval = (fn, ms) => {
+		const id = nativeSetInterval(fn, ms);
+		intervals.add(id);
+		return id;
+	};
+	globalThis.clearInterval = (id) => {
+		intervals.delete(id);
+		nativeClearInterval(id);
+	};
+
+	const expose = (key, value) => {
+		Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+	};
+	expose("window", window);
+	expose("document", window.document);
+	expose("location", window.location);
+	expose("localStorage", window.localStorage);
+	expose("sessionStorage", window.sessionStorage);
+	expose("navigator", window.navigator);
+	expose("getComputedStyle", window.getComputedStyle.bind(window));
+	for (const key of [
+		"HTMLElement",
+		"HTMLInputElement",
+		"HTMLTextAreaElement",
+		"HTMLButtonElement",
+		"HTMLSelectElement",
+		"Node",
+		"NodeFilter",
+		"Element",
+		"Event",
+		"CustomEvent",
+		"MouseEvent",
+		"KeyboardEvent",
+		"PointerEvent",
+		"FocusEvent",
+		"DocumentFragment",
+		"Image",
+		"DOMParser",
+		"FormData",
+		"MutationObserver",
+		"ResizeObserver",
+		"IntersectionObserver",
+	]) {
+		const value = window[key];
+		if (value !== undefined) expose(key, value);
+	}
+
+	try {
+		const module = await import(`${pathToFileURL(join(UI, entry)).href}?dom-smoke=${tab}`);
+		return { window, module, intervals };
+	} catch (error) {
+		for (const id of intervals) nativeClearInterval(id);
+		throw error;
+	}
+}
+
+function assert(condition, message) {
+	if (!condition) throw new Error(message);
+}
+
+function contentState(window) {
+	const content = window.document.getElementById("content");
+	assert(content, "#content is missing");
+	return {
+		content,
+		text: content.textContent ?? "",
+		children: content.children.length,
+		loading: Boolean(content.querySelector(".loading")),
+		error: (content.textContent ?? "").includes("读取失败"),
+	};
+}
+
+async function waitForRender(window, tab) {
+	const deadline = Date.now() + 3000;
+	for (;;) {
+		const state = contentState(window);
+		const active = window.document.querySelector('#tabs button.active')?.getAttribute("data-tab");
+		if (!state.loading && state.children > 0 && active === tab) return state;
+		if (Date.now() > deadline) return state;
+		await sleep(10);
+	}
+}
+
+async function runTab(tab) {
+	const { window, module, intervals } = await boot(tab);
+	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
+	const navButtons = [...window.document.querySelectorAll("#tabs button")];
+	assert(
+		navButtons.length === visible.length,
+		`${tab}: expected ${visible.length} tab buttons, found ${navButtons.length}`,
+	);
+	for (const button of navButtons) {
+		assert(button.querySelector("svg"), `${tab}: tab "${button.dataset.tab}" has no icon`);
+	}
+	for (const id of ["tick", "pause", "lang"]) {
+		assert(window.document.getElementById(id)?.querySelector("svg"), `${tab}: #${id} has no icon`);
+	}
+
+	const state = await waitForRender(window, tab);
+	assert(state.children > 0, `${tab}: rendered an empty page`);
+	assert(!state.error, `${tab}: renderer fell back to 读取失败`);
+
+	if (tab === "inbox") {
+		// One interactive pass: the nav buttons must actually switch tabs, not just exist.
+		for (const [next] of visible) {
+			if (next === tab) continue;
+			navButtons.find((button) => button.dataset.tab === next)?.click();
+			const switched = await waitForRender(window, next);
+			assert(switched.children > 0, `${next}: empty page after switching`);
+			assert(!switched.error, `${next}: 读取失败 after switching`);
+		}
+	}
+
+	for (const id of intervals) clearInterval(id);
+	window.close();
+	return visible.length;
+}
+
+if (process.argv[2] === "--tab") {
+	try {
+		await runTab(process.argv[3]);
+	} catch (error) {
+		console.error(`desktop-ui-dom: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
+	process.exit(0);
+}
+
+for (const tab of TABS) {
+	execFileSync(process.execPath, [import.meta.filename, "--tab", tab], { stdio: "inherit" });
+}
+console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render`);
