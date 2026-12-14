@@ -44,6 +44,7 @@ import {
 	runSkipCommand,
 	runSuppressCommand,
 } from "./inbox.ts";
+import { runMaintenanceCommand } from "./maintenance.ts";
 import { runProfileCommand } from "./profile.ts";
 import { runPortraitCommand, runSelfCommand } from "./self.ts";
 import { runTickCommand } from "./tick.ts";
@@ -61,6 +62,8 @@ export async function dispatch(
 			return runTickCommand(rest, service, out);
 		case "daemon":
 			return runDaemonCommand(rest, service, out);
+		case "maintenance":
+			return runMaintenanceCommand(rest, service, out);
 		case "inbox":
 			return runInboxCommand(rest, service, out);
 		case "flow":

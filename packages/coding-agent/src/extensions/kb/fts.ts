@@ -33,6 +33,7 @@ export class KbFtsStore {
 		this.indexPath = indexPath;
 		mkdirSync(dirname(indexPath), { recursive: true });
 		this.db = new DatabaseSync(indexPath);
+		this.db.exec("PRAGMA busy_timeout = 5000;");
 		this.db.exec("PRAGMA journal_mode = WAL;");
 		this.db.exec("PRAGMA synchronous = NORMAL;");
 		this.migrate();
@@ -113,6 +114,15 @@ export class KbFtsStore {
 		} catch (error) {
 			this.db.exec("ROLLBACK");
 			throw error;
+		}
+	}
+
+	/** Reclaim planner stats after a bulk ingest; cheap and safe to call often. */
+	optimize(): void {
+		try {
+			this.db.exec("PRAGMA optimize;");
+		} catch {
+			// Best effort; a closed/busy DB should not fail the ingest.
 		}
 	}
 

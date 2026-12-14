@@ -216,11 +216,15 @@ export class KbService {
 	async reindex(idOrPath?: string, options: { embed?: boolean } = {}): Promise<IngestResult[]> {
 		const embedder = options.embed === false ? undefined : this.resolveEmbedder();
 		return this.withStoresAsync(async (store, roots, lance) => {
-			if (!idOrPath) return ingestAll(store, roots, { embedder, lance });
-			const abs = resolve(expandTildePath(idOrPath));
-			const root = roots.find((r) => r.id === idOrPath || r.path === abs);
-			if (!root) throw new Error(`Unknown KB root: ${idOrPath}`);
-			return [await ingestRoot(store, root, { embedder, lance })];
+			try {
+				if (!idOrPath) return await ingestAll(store, roots, { embedder, lance });
+				const abs = resolve(expandTildePath(idOrPath));
+				const root = roots.find((r) => r.id === idOrPath || r.path === abs);
+				if (!root) throw new Error(`Unknown KB root: ${idOrPath}`);
+				return [await ingestRoot(store, root, { embedder, lance })];
+			} finally {
+				store.optimize();
+			}
 		});
 	}
 

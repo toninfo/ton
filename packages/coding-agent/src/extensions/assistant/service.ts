@@ -18,6 +18,7 @@ import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
+import { runMaintenance } from "./maintenance.ts";
 import type { McpCaller } from "./mcp.ts";
 import { runMoodCheck } from "./mood.ts";
 import { autoKindOf } from "./policy/auto.ts";
@@ -342,6 +343,9 @@ export class AssistantService {
 			});
 			await runStage("reconcile", () => {
 				this.reconcileLaunches(now);
+			});
+			await runStage("maintenance", () => {
+				runMaintenance(this.store, now);
 			});
 			await runStage("resolvable", () => {
 				if (!output.batch) return;

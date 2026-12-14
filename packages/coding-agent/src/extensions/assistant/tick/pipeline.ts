@@ -82,7 +82,6 @@ export async function runTickPipeline(options: TickOptions): Promise<TickOutput>
 		const triageQueue = await runIngest(ctx, snapshots);
 		await runTriageStage(ctx, triageQueue);
 		const { batchItems, held, quiet } = runNotify(ctx);
-		store.cleanup(now);
 
 		const batch =
 			batchItems.length > 0
