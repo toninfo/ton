@@ -1,0 +1,255 @@
+/**
+ * Persistent assistant daemon: one long-lived process that ticks on the configured interval, keeps
+ * the MCP connections warm and reloads settings/models between rounds. The desktop keeps its own
+ * CLI tick as a fallback and skips it while this daemon's heartbeat is fresh.
+ *
+ * The pid lock uses the same named-lock rules as ticks and auto runs: a killed daemon leaves a
+ * file behind, and the next process clears it once the pid is gone.
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { acquireNamedLock } from "./locks.ts";
+import { getAssistantDir } from "./paths.ts";
+import { AssistantService } from "./service.ts";
+
+const DAY_MS = 24 * 60 * 60_000;
+const LOCK_MAX_AGE_MS = 30 * DAY_MS;
+const HEARTBEAT_SLACK_MS = 5 * 60_000;
+
+export interface AssistantDaemonStatus {
+	pid: number;
+	startedAt: string;
+	updatedAt: string;
+	running: boolean;
+	tickMinutes: number;
+	runs: number;
+	lastTickAt: string | null;
+	lastExitCode: number | null;
+	lastReason: string | null;
+	lastError: string | null;
+	note: string;
+}
+
+export function assistantDaemonPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "daemon.json");
+}
+
+export function assistantDaemonLogPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "daemon.log");
+}
+
+export function readAssistantDaemonStatus(agentDir: string): AssistantDaemonStatus | undefined {
+	try {
+		const raw = JSON.parse(readFileSync(assistantDaemonPath(agentDir), "utf8")) as Partial<AssistantDaemonStatus>;
+		if (typeof raw.pid !== "number" || typeof raw.updatedAt !== "string") return undefined;
+		return {
+			pid: raw.pid,
+			startedAt: typeof raw.startedAt === "string" ? raw.startedAt : raw.updatedAt,
+			updatedAt: raw.updatedAt,
+			running: raw.running === true,
+			tickMinutes: typeof raw.tickMinutes === "number" && raw.tickMinutes > 0 ? raw.tickMinutes : 15,
+			runs: typeof raw.runs === "number" ? raw.runs : 0,
+			lastTickAt: typeof raw.lastTickAt === "string" ? raw.lastTickAt : null,
+			lastExitCode: typeof raw.lastExitCode === "number" ? raw.lastExitCode : null,
+			lastReason: typeof raw.lastReason === "string" ? raw.lastReason : null,
+			lastError: typeof raw.lastError === "string" ? raw.lastError : null,
+			note: typeof raw.note === "string" ? raw.note : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+/** True when the daemon wrote a heartbeat recently enough to own the tick cadence. */
+export function assistantDaemonAlive(agentDir: string, now = new Date()): boolean {
+	const status = readAssistantDaemonStatus(agentDir);
+	if (!status?.running) return false;
+	const updated = Date.parse(status.updatedAt);
+	if (!Number.isFinite(updated)) return false;
+	const window = Math.max(status.tickMinutes * 2, 5) * 60_000 + HEARTBEAT_SLACK_MS;
+	return now.getTime() - updated <= window;
+}
+
+function writeStatus(agentDir: string, status: AssistantDaemonStatus): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	const path = assistantDaemonPath(agentDir);
+	const temp = `${path}.tmp-${process.pid}`;
+	writeFileSync(temp, `${JSON.stringify(status, null, 2)}\n`, { mode: 0o600 });
+	renameSync(temp, path);
+}
+
+function appendLog(agentDir: string, line: string): void {
+	try {
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		writeFileSync(assistantDaemonLogPath(agentDir), `${new Date().toISOString()} ${line}\n`, { flag: "a" });
+	} catch {
+		// Logging must never stop the daemon.
+	}
+}
+
+function parentAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) return resolve();
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+export interface DaemonOptions {
+	/** Tests inject these. */
+	service?: AssistantService;
+	signal?: AbortSignal;
+	sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+	/** Run one tick immediately instead of waiting a full interval first. */
+	immediate?: boolean;
+	now?: () => Date;
+}
+
+export async function runAssistantDaemon(
+	agentDir: string,
+	cwd: string,
+	options: DaemonOptions = {},
+): Promise<AssistantDaemonStatus> {
+	const lock = await acquireNamedLock(agentDir, "daemon", { kind: "assistant" }, 0, LOCK_MAX_AGE_MS);
+	if (!lock) {
+		const existing = readAssistantDaemonStatus(agentDir);
+		appendLog(agentDir, "another daemon is running; exit");
+		return (
+			existing ?? {
+				pid: process.pid,
+				startedAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+				running: false,
+				tickMinutes: 15,
+				runs: 0,
+				lastTickAt: null,
+				lastExitCode: null,
+				lastReason: null,
+				lastError: null,
+				note: "another daemon is running",
+			}
+		);
+	}
+
+	const clock = options.now ?? (() => new Date());
+	const sleep = options.sleep ?? defaultSleep;
+	const service = options.service ?? new AssistantService({ agentDir, cwd });
+	const startedAt = clock().toISOString();
+	const status: AssistantDaemonStatus = {
+		pid: process.pid,
+		startedAt,
+		updatedAt: startedAt,
+		running: true,
+		tickMinutes: service.settings.tickMinutes,
+		runs: 0,
+		lastTickAt: null,
+		lastExitCode: null,
+		lastReason: null,
+		lastError: null,
+		note: "starting",
+	};
+	writeStatus(agentDir, status);
+	appendLog(agentDir, `daemon start pid=${process.pid} tick=${status.tickMinutes}m`);
+	const parentPid = Number(process.env.TON_PARENT_PID);
+	let parentTimer: NodeJS.Timeout | undefined;
+	if (Number.isFinite(parentPid) && parentPid > 0) {
+		parentTimer = setInterval(() => {
+			if (!parentAlive(parentPid)) {
+				appendLog(agentDir, "parent exited; daemon stops");
+				process.exit(0);
+			}
+		}, 5_000);
+		parentTimer.unref();
+	}
+
+	try {
+		if (options.immediate) {
+			await tickOnce();
+		}
+		while (!options.signal?.aborted) {
+			// Settings are read from the runtime snapshot on every round, so an interval edit applies
+			// without restarting the daemon.
+			status.tickMinutes = service.settings.tickMinutes;
+			status.note = "idle";
+			status.updatedAt = clock().toISOString();
+			writeStatus(agentDir, status);
+			await sleep(Math.max(1, status.tickMinutes) * 60_000, options.signal);
+			if (options.signal?.aborted) break;
+			await tickOnce();
+		}
+	} finally {
+		if (parentTimer) clearInterval(parentTimer);
+		status.running = false;
+		status.note = "stopped";
+		status.updatedAt = clock().toISOString();
+		writeStatus(agentDir, status);
+		appendLog(agentDir, "daemon stop");
+		await service.close();
+		lock.release();
+	}
+	return status;
+
+	async function tickOnce(): Promise<void> {
+		const now = clock();
+		status.note = "ticking";
+		status.updatedAt = now.toISOString();
+		writeStatus(agentDir, status);
+		try {
+			const output = await service.tick("daemon", now);
+			status.runs += 1;
+			status.lastTickAt = output.finished_at;
+			status.lastExitCode = output.exit_code;
+			status.lastReason = output.reason;
+			status.lastError = output.degraded.length > 0 ? `degraded: ${output.degraded.join(", ")}` : null;
+			status.note = output.decision === "report" ? "reported" : "silent";
+			appendLog(agentDir, `tick #${status.runs} exit=${output.exit_code} ${output.reason}`);
+		} catch (error) {
+			status.runs += 1;
+			status.lastTickAt = now.toISOString();
+			status.lastExitCode = 1;
+			status.lastError = error instanceof Error ? error.message : String(error);
+			status.note = "tick failed";
+			appendLog(agentDir, `tick error: ${status.lastError}`);
+		}
+		status.updatedAt = clock().toISOString();
+		writeStatus(agentDir, status);
+	}
+}
+
+/** Stop a daemon started by `assistant daemon start`; the daemon clears its own lock. */
+export async function stopAssistantDaemon(
+	agentDir: string,
+	waitMs = 5_000,
+): Promise<{ stopped: boolean; pid?: number }> {
+	const status = readAssistantDaemonStatus(agentDir);
+	if (!status?.running) return { stopped: false };
+	try {
+		process.kill(status.pid, "SIGTERM");
+	} catch {
+		return { stopped: false, pid: status.pid };
+	}
+	const deadline = Date.now() + waitMs;
+	while (Date.now() < deadline) {
+		const next = readAssistantDaemonStatus(agentDir);
+		if (!next || !next.running) return { stopped: true, pid: status.pid };
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	return { stopped: true, pid: status.pid };
+}

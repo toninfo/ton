@@ -1,0 +1,97 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	assistantDaemonAlive,
+	assistantDaemonPath,
+	readAssistantDaemonStatus,
+	runAssistantDaemon,
+} from "../src/extensions/assistant/daemon.ts";
+import type { AssistantService } from "../src/extensions/assistant/service.ts";
+
+const dirs: string[] = [];
+
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function setup() {
+	const dir = mkdtempSync(join(tmpdir(), "ton-daemon-"));
+	dirs.push(dir);
+	return dir;
+}
+
+function fakeService(tick: (trigger: string, now: Date) => Promise<unknown>): AssistantService {
+	return {
+		settings: { tickMinutes: 1 },
+		tick,
+		close: async () => {},
+	} as unknown as AssistantService;
+}
+
+function writeStatus(dir: string, updatedAt: string, running = true) {
+	mkdirSync(join(dir, "assistant"), { recursive: true });
+	writeFileSync(
+		assistantDaemonPath(dir),
+		JSON.stringify({
+			pid: process.pid,
+			startedAt: updatedAt,
+			updatedAt,
+			running,
+			tickMinutes: 5,
+			runs: 0,
+			lastTickAt: null,
+			lastExitCode: null,
+			lastReason: null,
+			lastError: null,
+			note: "idle",
+		}),
+	);
+}
+
+describe("assistant daemon", () => {
+	it("ticks once, writes a heartbeat and releases the lock on stop", async () => {
+		const dir = setup();
+		const controller = new AbortController();
+		let ticks = 0;
+		const service = fakeService(async (_trigger, now) => {
+			ticks += 1;
+			return {
+				finished_at: now.toISOString(),
+				exit_code: 0,
+				reason: "没有新候选",
+				degraded: [],
+				decision: "silent",
+			};
+		});
+		const status = await runAssistantDaemon(dir, dir, {
+			service,
+			immediate: true,
+			signal: controller.signal,
+			sleep: async () => {
+				controller.abort();
+			},
+			now: () => new Date("2026-12-14T06:00:00.000Z"),
+		});
+		expect(ticks).toBe(1);
+		expect(status.runs).toBe(1);
+		expect(status.running).toBe(false);
+		expect(status.lastError).toBeNull();
+		expect(status.lastExitCode).toBe(0);
+		const saved = readAssistantDaemonStatus(dir);
+		expect(saved?.runs).toBe(1);
+		expect(saved?.note).toBe("stopped");
+	});
+});
+
+describe("daemon liveness", () => {
+	it("treats a fresh heartbeat as alive and an old one as stale", () => {
+		const dir = setup();
+		writeStatus(dir, "2026-12-14T06:00:00.000Z");
+		expect(assistantDaemonAlive(dir, new Date("2026-12-14T06:08:00.000Z"))).toBe(true);
+		expect(assistantDaemonAlive(dir, new Date("2026-12-14T07:00:00.000Z"))).toBe(false);
+		writeStatus(dir, "2026-12-14T06:00:00.000Z", false);
+		expect(assistantDaemonAlive(dir, new Date("2026-12-14T06:01:00.000Z"))).toBe(false);
+	});
+});
