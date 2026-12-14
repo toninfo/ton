@@ -24,6 +24,7 @@ import {
 	runSettingsCommand,
 	runStatusCommand,
 } from "./config.ts";
+import { runDaemonCommand } from "./daemon.ts";
 import {
 	runContractCommand,
 	runDoctorReportCommand,
@@ -58,6 +59,8 @@ export async function dispatch(
 	switch (command) {
 		case "tick":
 			return runTickCommand(rest, service, out);
+		case "daemon":
+			return runDaemonCommand(rest, service, out);
 		case "inbox":
 			return runInboxCommand(rest, service, out);
 		case "flow":

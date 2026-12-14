@@ -1,6 +1,5 @@
 import { loadMockFixture } from "../mock.ts";
 import type { AssistantService } from "../service.ts";
-import { runTick } from "../tick.ts";
 import { parse, parseNow, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 import { formatTick } from "./view.ts";
@@ -22,18 +21,12 @@ export async function runTickCommand(rest: string[], service: AssistantService, 
 		out(output, () => formatTick(output, now));
 		return output.exit_code;
 	}
-	// `--mock` replaces sources and triage: desktops and tests run without MCP or a model.
+	// `--mock` replaces sources and triage: desktops and tests run without MCP or a model. The
+	// service still runs the post stages, so the mock path exercises the real pipeline.
 	const fixture = loadMockFixture(mockPath, now);
-	const output = await runTick({
-		agentDir: service.agentDir,
-		store: service.store,
-		settings: service.settings,
-		now,
-		trigger,
+	const output = await service.tick(trigger, now, {
 		force,
-		probe: async () => [],
 		snapshots: fixture.snapshots,
-		completer: () => service.getCompleter(),
 		mockTriage: fixture.triage,
 	});
 	out(output, () => formatTick(output, now));

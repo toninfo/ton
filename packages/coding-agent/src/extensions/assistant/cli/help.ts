@@ -3,6 +3,7 @@ import { APP_NAME, CONFIG_DIR_NAME } from "../../../config.ts";
 
 export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant tick [--json] [--mock <file>] [--now <iso>] [--force] [--trigger <name>]
+  ${APP_NAME} assistant daemon run|start|stop|status [--json]   (常驻 tick 循环；桌面会自动回退)
   ${APP_NAME} assistant inbox [--json] [--history [--limit <n>] [--offset <n>]]
   ${APP_NAME} assistant activity [--limit <n>] [--before <event_id>] [--json]
   ${APP_NAME} assistant flow <id> [--limit <n>] [--json]   同一任务的通知时间线

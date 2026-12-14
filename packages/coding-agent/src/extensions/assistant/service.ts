@@ -54,7 +54,7 @@ import { latestPendingApprovalNote } from "./store/notes.ts";
 import { ackStatesSince, mutedKindsSince, notificationsPerDay } from "./store/stats.ts";
 import type { Actor, AssistantStore, EventRow, RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
-import { EXIT_DEGRADED, EXIT_SKIPPED, pausedUntil, runTick, setPause } from "./tick.ts";
+import { EXIT_DEGRADED, EXIT_SKIPPED, type MockTriage, pausedUntil, runTick, setPause } from "./tick.ts";
 import { buildWorkTrace } from "./trace-work.ts";
 import type { Completer } from "./triage.ts";
 import {
@@ -66,6 +66,7 @@ import {
 	type ItemRow,
 	type ItemState,
 	type ItemView,
+	type SourceSnapshot,
 	type TickOutput,
 } from "./types.ts";
 import { isRecord, str } from "./util.ts";
@@ -275,8 +276,16 @@ export class AssistantService {
 		};
 	}
 
-	/** One probe/triage round: the same work the desktop shell runs on its timer and "现在探测". */
-	async tick(trigger: string, now: Date, options: { force?: boolean } = {}): Promise<TickOutput> {
+	/**
+	 * One probe/triage round: the same work the desktop shell runs on its timer, the daemon's loop,
+	 * the TUI `/tick` and `--mock`. Tests and mock fixtures may inject snapshots/triage; the post
+	 * stages (verify/auto/mood/reconcile) still run so every caller exercises the same pipeline.
+	 */
+	async tick(
+		trigger: string,
+		now: Date,
+		options: { force?: boolean; snapshots?: SourceSnapshot[]; mockTriage?: MockTriage } = {},
+	): Promise<TickOutput> {
 		const lock = await acquireNamedLock(this.agentDir, "tick", { trigger }, 0, 10 * 60_000);
 		if (!lock) return this.skippedTick(trigger, now, "another tick is running");
 		try {
@@ -302,6 +311,8 @@ export class AssistantService {
 				probe: async () => runSources(mcp, await getDiscovery(), this.settings, this.agentDir, now),
 				completer: () => this.getCompleter(),
 				models: () => this.runtime.models(),
+				...(options.snapshots ? { snapshots: options.snapshots } : {}),
+				...(options.mockTriage ? { mockTriage: options.mockTriage } : {}),
 				skipReason,
 				fleetManaged,
 			});
