@@ -229,10 +229,10 @@ describe("wechat judge attribution", () => {
 
 	it("collects aliases from context and self ids", () => {
 		const parsed = judgeSelfAliases(
-			"- 用户本人：高亮 / Silen；家长群可能叫高尚爸爸。",
+			"- 用户本人：高亮 / Silen；家长群和学校群里可能被称为「高尚爸爸」。",
 			new Map([["wxid_me", "高亮"]]),
 			["wxid_me"],
 		);
-		expect(parsed).toEqual(expect.arrayContaining(["高亮", "Silen", "wxid_me"]));
+		expect(parsed).toEqual(expect.arrayContaining(["高亮", "Silen", "wxid_me", "高尚爸爸"]));
 	});
 });

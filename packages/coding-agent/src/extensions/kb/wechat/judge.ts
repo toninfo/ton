@@ -70,6 +70,9 @@ export function judgeSelfAliases(
 			if (alias.trim()) aliases.add(alias.trim());
 		}
 	}
+	// The same line often adds a parent-group alias in quotes: 被称为「高尚爸爸」.
+	const called = context.match(/被称为[「"']?([^」"'；;\n]+)[」"']?/);
+	if (called?.[1]) aliases.add(called[1].trim());
 	for (const id of selfIds) {
 		aliases.add(id);
 		const name = names.get(id);
