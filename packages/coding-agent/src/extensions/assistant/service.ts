@@ -65,6 +65,8 @@ export interface ServiceOptions {
 	spawnAuto?: (itemId: string) => void;
 	/** Tests inject a fixed registry so agent availability does not depend on the host PATH. */
 	agents?: CodingAgentInfo[];
+	/** Tests inject the mood judge completion; production uses the configured judge model. */
+	moodComplete?: Completer;
 }
 
 /** A dispatched agent run (the attempt count), regardless of whether it later succeeded. */
@@ -141,6 +143,7 @@ export class AssistantService {
 	private completer: Completer | undefined;
 	private launch: ((command: string, args: string[]) => void) | undefined;
 	private readonly agents: CodingAgentInfo[] | undefined;
+	private readonly moodComplete: Completer | undefined;
 
 	constructor(options: ServiceOptions) {
 		this.agentDir = options.agentDir;
@@ -154,6 +157,7 @@ export class AssistantService {
 		this.completer = options.completer;
 		this.launch = options.launch;
 		this.agents = options.agents;
+		this.moodComplete = options.moodComplete;
 		this.spawnAuto = options.spawnAuto ?? ((itemId: string) => spawnDetachedAuto(this.agentDir, itemId));
 	}
 
@@ -403,6 +407,7 @@ export class AssistantService {
 			events: lines,
 			context,
 			timeoutMs: 25_000,
+			...(this.moodComplete ? { complete: this.moodComplete } : {}),
 		});
 		if (!result.ok) return result.calls;
 		const moodChanged = Boolean(result.mood) && result.mood !== result.previousMood;

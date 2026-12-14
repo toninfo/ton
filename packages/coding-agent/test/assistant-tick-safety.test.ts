@@ -1,10 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { runTick } from "../src/extensions/assistant/tick.ts";
+import type { Candidate } from "../src/extensions/assistant/types.ts";
 
 const dirs: string[] = [];
 
@@ -78,6 +81,100 @@ describe("tick single-flight", () => {
 			await service.close();
 			store.close();
 			void settings;
+		}
+	});
+});
+
+describe("mood updates", () => {
+	it("updates mood and narrative when automatic portraits are off", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-mood-off-"));
+		dirs.push(dir);
+		saveSelf(dir, {
+			schema: 1,
+			revision: 1,
+			updated_at: "2026-12-01T00:00:00.000Z",
+			narrative: "我是 Shui。",
+			mood: "平静",
+			embodiment: "",
+			traits: [],
+			values: [],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "models.json"), JSON.stringify({ portrait: { auto: false } }));
+
+		const service = new AssistantService({
+			agentDir: dir,
+			cwd: dir,
+			mcp: {
+				async call() {
+					return {};
+				},
+				async listTools() {
+					return [];
+				},
+				enabledServers: () => [],
+				async close() {},
+			},
+			moodComplete: async () =>
+				JSON.stringify({
+					mood: "有点开心",
+					narrative: "今天把最后一件收尾了，心里轻了一点。",
+					reason: "收尾顺利",
+				}),
+		});
+		try {
+			const now = new Date("2026-12-14T05:00:00.000Z");
+			service.store.setCursor("mood_event_id", "0", now);
+			service.store.event({ now, actor: "user", action: "ack", detail: { note: "做完了" } });
+			const output = await service.tick("test", now, { force: true });
+			expect(output.exit_code).toBe(0);
+			expect(output.model_calls).toBe(1);
+			const self = loadSelf(dir);
+			expect(self?.mood).toBe("有点开心");
+			expect(self?.narrative).toContain("心里轻了一点");
+			expect(self?.revision).toBe(2);
+		} finally {
+			await service.close();
+		}
+	});
+});
+
+describe("store transactions", () => {
+	it("rolls back item state and events together", () => {
+		const { store } = setup();
+		try {
+			const now = new Date("2026-12-14T06:00:00.000Z");
+			const candidate: Candidate = {
+				id: "c1",
+				server: "test",
+				stream: "chat",
+				itemKey: "k1",
+				title: "一条测试",
+				context: "",
+				urgencyHint: "P1",
+				observedAt: now.toISOString(),
+				suggested: "none",
+				payload: {},
+			};
+			const item = store.insertItem(candidate, now);
+			const eventsBefore = store.eventsForItem(item.id).length;
+			expect(() => {
+				store.transaction(() => {
+					store.updateItem(item.id, { why: "changed" });
+					store.setState(item.id, { to: "reported", now, actor: "system" });
+					throw new Error("boom");
+				});
+			}).toThrow("boom");
+			const after = store.getItem(item.id);
+			expect(after?.state).toBe("new");
+			expect(after?.why).not.toBe("changed");
+			expect(store.eventsForItem(item.id)).toHaveLength(eventsBefore);
+		} finally {
+			store.close();
 		}
 	});
 });
