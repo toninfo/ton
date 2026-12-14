@@ -19,23 +19,20 @@ import { isDraftCandidate } from "./draft.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
-import { createMcpCaller, type McpCaller } from "./mcp.ts";
-import { createAssistantCompleter } from "./model.ts";
-import { loadModels } from "./models.ts";
+import type { McpCaller } from "./mcp.ts";
 import { runMoodCheck } from "./mood.ts";
 import { refreshPortrait } from "./portrait.ts";
 import { profileStatus } from "./profile/analyze.ts";
-import { readIdentity } from "./profile/identity.ts";
 import { resolveWorkspace } from "./repo-match.ts";
-import { ensureSelf } from "./self.ts";
-import { loadSettings, readPrefs } from "./settings.ts";
+import { AssistantRuntime } from "./runtime.ts";
+import { readPrefs } from "./settings.ts";
 import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
 import { runSources } from "./sources/index.ts";
 import { KB_SERVER } from "./sources/kb.ts";
 import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { zentaoBaseFromUrl } from "./sources/zentao.ts";
-import { type Actor, AssistantStore, type EventRow, type RunRow } from "./store.ts";
+import type { Actor, AssistantStore, EventRow, RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
 import { EXIT_DEGRADED, EXIT_SKIPPED, pausedUntil, runTick, setPause } from "./tick.ts";
 import { buildWorkTrace } from "./trace-work.ts";
@@ -58,6 +55,8 @@ export interface ServiceOptions {
 	agentDir: string;
 	cwd: string;
 	/** Tests inject these. */
+	runtime?: AssistantRuntime;
+	store?: AssistantStore;
 	completer?: Completer;
 	mcp?: McpCaller;
 	launch?: (command: string, args: string[]) => void;
@@ -135,12 +134,9 @@ export interface AckOptions {
 export class AssistantService {
 	readonly agentDir: string;
 	readonly cwd: string;
+	readonly runtime: AssistantRuntime;
 	readonly store: AssistantStore;
-	readonly settings: AssistantSettings;
-	readonly settingsErrors: string[];
-	private mcpCaller: McpCaller | undefined;
 	private readonly spawnAuto: (itemId: string) => void;
-	private completer: Completer | undefined;
 	private launch: ((command: string, args: string[]) => void) | undefined;
 	private readonly agents: CodingAgentInfo[] | undefined;
 	private readonly moodComplete: Completer | undefined;
@@ -148,22 +144,33 @@ export class AssistantService {
 	constructor(options: ServiceOptions) {
 		this.agentDir = options.agentDir;
 		this.cwd = options.cwd;
-		const loaded = loadSettings(options.agentDir);
-		this.settings = loaded.settings;
-		this.settingsErrors = loaded.errors;
-		this.store = AssistantStore.open(options.agentDir);
-		ensureSelf(options.agentDir, readIdentity(options.agentDir).text);
-		this.mcpCaller = options.mcp;
-		this.completer = options.completer;
+		this.runtime =
+			options.runtime ??
+			new AssistantRuntime({
+				agentDir: options.agentDir,
+				cwd: options.cwd,
+				...(options.store ? { store: options.store } : {}),
+				...(options.mcp ? { mcp: options.mcp } : {}),
+				...(options.completer ? { completer: options.completer } : {}),
+			});
+		this.store = this.runtime.store;
 		this.launch = options.launch;
 		this.agents = options.agents;
 		this.moodComplete = options.moodComplete;
 		this.spawnAuto = options.spawnAuto ?? ((itemId: string) => spawnDetachedAuto(this.agentDir, itemId));
 	}
 
+	/** Current settings snapshot; edits apply on the next read without restarting the process. */
+	get settings(): AssistantSettings {
+		return this.runtime.settings;
+	}
+
+	get settingsErrors(): string[] {
+		return this.runtime.settingsErrors;
+	}
+
 	mcp(): McpCaller {
-		this.mcpCaller ??= createMcpCaller({ agentDir: this.agentDir, cwd: this.cwd });
-		return this.mcpCaller;
+		return this.runtime.mcp();
 	}
 
 	/** Zentao UI base from the zentao MCP server's own endpoint; there is no separate setting. */
@@ -172,21 +179,11 @@ export class AssistantService {
 	}
 
 	async getCompleter(maxTokens?: number): Promise<Completer> {
-		if (!this.completer) {
-			const { complete } = await createAssistantCompleter({
-				agentDir: this.agentDir,
-				cwd: this.cwd,
-				modelRef: this.settings.triageModel,
-				maxTokens,
-			});
-			this.completer = complete;
-		}
-		return this.completer;
+		return this.runtime.completerFor(maxTokens);
 	}
 
 	async close(): Promise<void> {
-		await this.mcpCaller?.close();
-		this.store.close();
+		await this.runtime.close();
 	}
 
 	requireItem(ref: string): ItemRow {
@@ -297,6 +294,7 @@ export class AssistantService {
 				force: options.force,
 				probe: async () => runSources(mcp, await getDiscovery(), this.settings, this.agentDir, now),
 				completer: () => this.getCompleter(),
+				models: () => this.runtime.models(),
 				skipReason,
 				fleetManaged,
 			});
@@ -366,7 +364,7 @@ export class AssistantService {
 	 * narrative and portrait sooner. The local judge model writes only mood/narrative.
 	 */
 	private async updateMood(output: TickOutput, now: Date): Promise<number> {
-		const models = loadModels(this.agentDir);
+		const models = this.runtime.models();
 		const lastAt = this.store.getCursor(MOOD_CHECK_AT);
 		if (lastAt && now.getTime() - Date.parse(lastAt) < MOOD_CHECK_GAP_MS) return 0;
 		const cursor = this.store.getCursor(MOOD_EVENT_ID);

@@ -10,7 +10,7 @@ import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "./
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "./downrank.ts";
 import { isDraftCandidate } from "./draft.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
-import { loadModels } from "./models.ts";
+import { type AssistantModels, loadModels } from "./models.ts";
 import { portraitDue, refreshPortrait } from "./portrait.ts";
 import { maybeRequestProfileAnalysis } from "./profile/analyze.ts";
 import { readProfilePromptOrPrefs, readShuiContext } from "./profile/prompt.ts";
@@ -64,6 +64,8 @@ export interface TickOptions {
 	fleetManaged?: boolean;
 	/** Created on first use, so rounds without candidates never load a model. */
 	completer: () => Promise<Completer>;
+	/** Runtime config snapshot; tests and `--mock` may omit it and read models.json directly. */
+	models?: () => AssistantModels;
 	mockTriage?: MockTriage;
 }
 
@@ -351,7 +353,7 @@ export async function runTick(options: TickOptions): Promise<TickOutput> {
 					runId,
 					detail: { calls: review.calls, error: review.error ?? "" },
 				});
-				const models = loadModels(options.agentDir);
+				const models = options.models?.() ?? loadModels(options.agentDir);
 				const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
 				// The daily fallback must still run when the self-review model fails.
 				if (models.portrait.auto && (moodChanged || portraitDue(options.agentDir, now))) {
