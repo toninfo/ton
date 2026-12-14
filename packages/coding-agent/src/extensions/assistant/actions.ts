@@ -19,6 +19,7 @@ import {
 	resolveDraftContext,
 } from "./draft.ts";
 import { readShuiContext } from "./profile/prompt.ts";
+import { MEMORY_SERVER } from "./sources/memory.ts";
 import type { AssistantStore } from "./store.ts";
 import type { Completer } from "./triage.ts";
 import type { ActionKind, AssistantSettings, ItemRow } from "./types.ts";
@@ -58,6 +59,8 @@ export interface ActionContext {
 	launch?: (command: string, args: string[]) => void;
 	/** Replaces coding-agent detection in tests so the result does not depend on the host PATH. */
 	agents?: CodingAgentInfo[];
+	/** Starts the detached generic auto runner; service.act wires the real one. */
+	spawnAuto?: (itemId: string) => void;
 	openUrl?: (url: string) => void;
 	env?: NodeJS.ProcessEnv;
 	platform?: NodeJS.Platform;
@@ -70,6 +73,9 @@ export interface ActionContext {
 export function defaultAction(item: ItemRow): ActionKind | "none" {
 	const payload = parsePayload(item);
 	if (payload.origin === "zentao") return "open_zentao";
+	// A memory task is work to do, not a document to read. Its payload.path is the internal
+	// memory file, so "open" would put the note in an editor instead of starting the work.
+	if (item.server === MEMORY_SERVER) return "agent";
 	switch (item.suggested) {
 		case "draft_reply":
 			return isDraftCandidate(payload) ? "reply_draft" : "none";
@@ -281,6 +287,61 @@ export async function runAction(
 	};
 
 	switch (action) {
+		case "agent": {
+			if (item.needs_answer === 1) {
+				return record({
+					ok: true,
+					action,
+					result: "manual",
+					message: "工作代理还在等你回复；先回答它的问题，它会继续。",
+				});
+			}
+			const running = runningAgent(context.store, item.id, context.now);
+			if (running) {
+				return record({
+					ok: true,
+					action,
+					result: "manual",
+					message: `这个任务已经交给工作代理在跑（${running.minutes} 分钟前启动），没有重复派发。`,
+				});
+			}
+			if (!context.spawnAuto) {
+				return record({ ok: false, action, result: "manual", message: "没有可用的工作代理入口。" });
+			}
+			try {
+				context.spawnAuto(item.id);
+			} catch (error) {
+				return record({
+					ok: false,
+					action,
+					result: "failed",
+					message: `启动工作代理失败：${error instanceof Error ? error.message : String(error)}`,
+				});
+			}
+			const observed = str(payload.observedAt) || item.first_seen_at;
+			context.store.transaction(() => {
+				context.store.event({
+					now: context.now,
+					actor: context.auto ? "system" : "user",
+					action: "auto_handle",
+					itemId: item.id,
+					detail: {
+						kind: "agent",
+						ok: true,
+						observed,
+						result: "launched",
+						message: "你点了马上做，已交给工作代理",
+					},
+				});
+				context.store.setState(item.id, { to: "working", now: context.now, actor: "system", reason: "act_agent" });
+			});
+			return record({
+				ok: true,
+				action,
+				result: "launched",
+				message: "已交给工作代理，进展会出现在动态里。",
+			});
+		}
 		case "reply_draft": {
 			const reply = isRecord(payload.reply) ? payload.reply : undefined;
 			// The tick may have pre-drafted this exact version already (autoHandle); reuse it so the

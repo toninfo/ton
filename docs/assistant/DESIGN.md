@@ -520,7 +520,7 @@ ton assistant doctor [--json]
 | 按钮 | 命令 | 卡片行为 |
 |---|---|---|
 | 收到/完成/已处理 | `ton assistant ack <id> --state done` | 收起（通知、任务、邮件等按类型显示不同文案） |
-| 马上做 | `ton assistant ack <id> --state working` 然后 `ton assistant act <id>` | 展开结果区（仅可执行事项） |
+| 马上做 | `ton assistant ack <id> --state working` 然后 `ton assistant act <id>` | 展开结果区；memory 任务在这里交给工作代理执行，不会被当成「打开笔记」 |
 | 知道了（2 小时） | `ton assistant ack <id> --state later --for 2h` | 立刻收起该卡 |
 | 删除 | `ton assistant delete item <id>` | 收起 |
 | ⋯ → 已处理 | `ton assistant ack <id> --state done` | 收起 |

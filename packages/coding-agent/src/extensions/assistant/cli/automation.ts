@@ -40,8 +40,8 @@ export async function runActCommand(rest: string[], service: AssistantService, o
 	const [ref] = parsed.positionals;
 	if (!ref) throw new AssistantError(`Usage: ${APP_NAME} assistant act <id> [--action ...]`);
 	const action = text(parsed, "action");
-	if (action !== undefined && !["reply_draft", "open_zentao", "open"].includes(action)) {
-		throw new AssistantError("--action must be reply_draft, open_zentao or open");
+	if (action !== undefined && !["reply_draft", "open_zentao", "open", "agent"].includes(action)) {
+		throw new AssistantError("--action must be reply_draft, open_zentao, open or agent");
 	}
 	const result = await service.act(ref, action as ActionKind | undefined, new Date(), text(parsed, "hint"));
 	out({ schema: 1, ...result }, () => [result.message, result.text ?? ""].filter(Boolean).join("\n\n"));

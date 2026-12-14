@@ -1,4 +1,5 @@
 import { formatLocalIso, parseTime, toOutput } from "../time.ts";
+import { MEMORY_SERVER } from "./sources/memory.ts";
 import type { ItemRow, ItemView, Suggested } from "./types.ts";
 import { isRecord, str } from "./util.ts";
 
@@ -128,12 +129,13 @@ export function toView(item: ItemRow): ItemView {
 	const observed = typeof payload.observedAt === "string" ? payload.observedAt : item.first_seen_at;
 	const origin = str(payload.origin);
 	// Notification-like items are read-and-dismiss; offering "马上做 / 稍后 / 静默" invents work
-	// that does not exist. Tasks have no act target, so their primary button acknowledges instead
-	// of launching a failing "马上做".
+	// that does not exist. Memory tasks do have an action: dispatch the configured work agent.
+	// Other items only act when there is a source to open or a draft to write.
 	const simple = item.stream === "notify" || item.stream === "system" || origin === "github-actions";
 	const canAct =
 		!simple &&
-		(origin === "zentao" ||
+		(item.server === MEMORY_SERVER ||
+			origin === "zentao" ||
 			item.suggested === "draft_reply" ||
 			item.suggested === "open" ||
 			isRecord(payload.reply) ||

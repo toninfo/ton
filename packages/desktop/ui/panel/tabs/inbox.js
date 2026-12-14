@@ -78,7 +78,8 @@ async function renderInbox(ctx) {
 								ackButton(ctx, item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 							]
 						: [
-								doNowButton(ctx, item),
+								// A waiting agent owns the item; the reply box is the next step.
+								...(item.needs_answer ? [] : [doNowButton(ctx, item)]),
 								iconAckButton(ctx, item, "check", "已处理", "已处理", "--state", "done"),
 								ackButton(ctx, item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
 								ackButton(ctx, item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),

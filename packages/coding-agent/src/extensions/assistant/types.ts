@@ -40,7 +40,7 @@ export type CloseReason = "resolved" | "expired" | "recovered" | "migrated";
 export type Suggested = "draft_reply" | "open" | "none";
 export const SUGGESTED: readonly Suggested[] = ["draft_reply", "open", "none"];
 
-export type ActionKind = "reply_draft" | "open_zentao" | "open";
+export type ActionKind = "reply_draft" | "open_zentao" | "open" | "agent";
 
 /**
  * What a coding agent reports back after working on an item (`ton assistant note`).

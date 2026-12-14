@@ -1222,6 +1222,7 @@ export class AssistantService {
 				zentaoBase: this.zentaoBase(item.server),
 				completer: () => this.getCompleter(400),
 				launch: this.launch,
+				spawnAuto: this.spawnAuto,
 			},
 			hint,
 		);
