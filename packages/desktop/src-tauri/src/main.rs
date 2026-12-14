@@ -9,6 +9,7 @@
 mod away;
 mod bubble;
 mod bubbles;
+mod assistant_daemon;
 mod daemon;
 mod ipc;
 mod panel;
@@ -90,6 +91,11 @@ fn main() {
             ipc::autostart_state,
             ipc::set_autostart,
             ipc::daemon_state,
+            ipc::assistant_daemon_state,
+            ipc::assistant_daemon_start,
+            ipc::assistant_daemon_stop,
+            ipc::assistant_daemon_restart,
+            ipc::assistant_daemon_logs,
             ipc::daemon_start,
             ipc::daemon_stop,
             ipc::daemon_restart,
@@ -140,6 +146,7 @@ fn main() {
             tauri::async_runtime::spawn(watch::run(handle.clone()));
             tauri::async_runtime::spawn(bubbles::run(handle.clone()));
             tauri::async_runtime::spawn(daemon::run(handle.clone()));
+            tauri::async_runtime::spawn(assistant_daemon::run(handle.clone()));
             if !hidden {
                 panel::open(&handle, None);
             }

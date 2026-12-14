@@ -103,6 +103,7 @@ async function show(tab) {
 	const seq = ++renderSeq;
 	const next = Object.hasOwn(TABS, tab) ? tab : "inbox";
 	const switching = next !== ctx.current;
+	const previousScroll = switching ? 0 : content.scrollTop;
 	if (switching) TABS[ctx.current]?.leave?.(ctx);
 	ctx.current = next;
 	ctx.resetSelection();
@@ -132,6 +133,8 @@ async function show(tab) {
 			);
 		}
 		content.replaceChildren(...nodes);
+		// A save/re-render inside the same tab must not jump back to the top (settings is long).
+		if (!switching) content.scrollTop = previousScroll;
 		if (ctx.focusSearch) {
 			content.querySelector(".search")?.focus();
 			ctx.focusSearch = false;

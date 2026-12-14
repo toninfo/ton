@@ -198,11 +198,22 @@ export async function runAssistantDaemon(
 		parentTimer = setInterval(() => {
 			if (!parentAlive(parentPid)) {
 				appendLog(agentDir, "parent exited; daemon stops");
+				status.running = false;
+				status.note = "parent exited";
+				status.updatedAt = clock().toISOString();
+				writeStatus(agentDir, status);
 				process.exit(0);
 			}
 		}, 5_000);
 		parentTimer.unref();
 	}
+	// A heartbeat while sleeping lets the desktop distinguish "idle but alive" from a crashed
+	// daemon without waiting a whole tick interval.
+	const heartbeatTimer = setInterval(() => {
+		status.updatedAt = clock().toISOString();
+		writeStatus(agentDir, status);
+	}, 30_000);
+	heartbeatTimer.unref();
 
 	try {
 		if (options.immediate) {
@@ -221,6 +232,7 @@ export async function runAssistantDaemon(
 		}
 	} finally {
 		if (parentTimer) clearInterval(parentTimer);
+		clearInterval(heartbeatTimer);
 		status.running = false;
 		status.note = "stopped";
 		status.updatedAt = clock().toISOString();

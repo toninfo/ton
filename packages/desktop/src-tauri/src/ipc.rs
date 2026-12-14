@@ -101,6 +101,37 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub fn assistant_daemon_state(app: AppHandle) -> Value {
+    crate::assistant_daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn assistant_daemon_start(app: AppHandle) -> Value {
+    crate::assistant_daemon::start(&app);
+    crate::assistant_daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn assistant_daemon_stop(app: AppHandle) -> Value {
+    crate::assistant_daemon::stop(&app);
+    crate::assistant_daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub async fn assistant_daemon_restart(app: AppHandle) -> Value {
+    crate::assistant_daemon::stop(&app);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    crate::assistant_daemon::start(&app);
+    crate::assistant_daemon::status_json(&app)
+}
+
+#[tauri::command]
+pub fn assistant_daemon_logs(lines: Option<u32>) -> Value {
+    let lines = lines.unwrap_or(100).min(500) as usize;
+    serde_json::json!({ "lines": crate::assistant_daemon::logs(lines) })
+}
+
+#[tauri::command]
 pub fn daemon_state(app: AppHandle) -> Value {
     crate::daemon::status_json(&app)
 }

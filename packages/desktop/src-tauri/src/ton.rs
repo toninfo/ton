@@ -157,8 +157,17 @@ impl Ton {
 
     /// `ton collector run` daemon spawn; stdout/stderr stay piped for the supervisor.
     pub fn collector_command(&self) -> Command {
+        self.child_command(&["collector", "run"])
+    }
+
+    /// `ton assistant daemon run`, long-lived; the desktop supervisor owns the child.
+    pub fn assistant_daemon_command(&self) -> Command {
+        self.child_command(&["assistant", "daemon", "run"])
+    }
+
+    fn child_command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(&self.prefix).args(["collector", "run"]);
+        command.args(&self.prefix).args(args);
         command.env("TON_PARENT_PID", std::process::id().to_string());
         #[cfg(windows)]
         {
@@ -256,7 +265,7 @@ pub const ALLOWED: &[&str] = &[
     "inbox", "ack", "skip", "act", "dismiss", "delete", "status", "pause", "resume", "runs", "trace",
     "stats", "usage", "prefs", "settings", "activity", "doctor", "contract", "identity", "profile",
     "agents", "verify", "review", "retry", "approve", "reject", "answer", "flow",
-    "models", "portrait", "self",
+    "models", "portrait", "self", "daemon", "maintenance",
 ];
 
 /// `schedule` subcommands the panel may run. `execute` stays internal to the scheduler.
