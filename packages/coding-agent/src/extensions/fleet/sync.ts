@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { expandTildePath } from "../../config.ts";
+import { atomicWriteFile } from "../assistant/fs-atomic.ts";
 import { loadEmailAccountPassword, setEmailAccountPassword } from "../kb/archive/collector-secrets.ts";
 import {
 	type CollectorsConfig,
@@ -64,7 +65,7 @@ function readKbJson(agentDir: string, name: string): Record<string, unknown> {
 function writeKbJson(agentDir: string, name: string, value: Record<string, unknown>): void {
 	const file = join(agentDir, "kb", name);
 	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+	atomicWriteFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 function statePath(agentDir: string): string {
@@ -234,6 +235,7 @@ function applyShared(agentDir: string, shared: FleetConfig, secrets: FleetSecret
 		writeKbJson(agentDir, "judge.json", {
 			...currentJudge,
 			...shared.judge,
+			apiKey: currentJudge.apiKey,
 			apiKeyEnv: currentJudge.apiKeyEnv,
 			apiKeyFile: currentJudge.apiKeyFile,
 		});
