@@ -132,7 +132,12 @@ const ACCESSORIES = [
 	"a delicate pendant necklace",
 	"no visible accessories",
 ];
-const MAKEUP = ["soft natural makeup", "a bold red lip", "subtle eyeliner and glossy lips", "fresh dewy makeup"];
+const MAKEUP = [
+	"bare skin with no makeup",
+	"no makeup, natural skin texture with visible pores",
+	"very light natural makeup, no lipstick or eyeliner",
+	"minimal makeup, matte natural skin",
+];
 /** Expression follows Shui's current mood; it is never a random pick. */
 export function expressionForMood(mood: string): string {
 	const value = mood.toLowerCase();
@@ -177,6 +182,7 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
 		`Today's concrete look (styling must be visibly different from image 1): ${concreteLook}.`,
 		"Expression: make the chosen expression clearly visible in the face and eyes; do not fall back to a neutral or blank look.",
+		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture and a candid, unposed feeling.",
 		"Create a new portrait with that look. Same person, new styling; the expression comes from the current mood above, never copied from image 1.",
 		"The image must contain no text, no letters, no captions, no watermark.",
 	].join("\n\n");
@@ -193,10 +199,11 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 		"Create a separate candid half-body lifestyle portrait of Shui, an 18-year-old young woman with a youthful face and a little baby fat in her cheeks.",
 		"Pose: torso angled about 45 degrees, head turned slightly away from the camera, looking off-camera, relaxed natural shoulders, one hand can lightly touch her hair. Not a passport photo; not facing the camera straight.",
 		"Background: flat solid dark charcoal (#181b1f), uniform, no gradient, no vignette, no studio backdrop, no frame, no border. The subject should read naturally against a dark panel.",
-		"Wear a dark or saturated colored outfit, never white; hairstyle and outfit may differ from the main portrait.",
+		"Wear a dark or saturated colored outfit (never white, cream or beige); hairstyle and outfit may differ from the main portrait.",
 		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
 		`Today's concrete look: ${concreteLook}.`,
 		"Expression: a natural, lively expression that fits the mood; clearly visible in the face and eyes.",
+		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture and a candid, unposed feeling.",
 		"The image must contain no text, no letters, no captions, no watermark.",
 	].join("\n\n");
 }
@@ -223,7 +230,7 @@ async function generateOverviewPortrait(options: {
 				prompt,
 				size: "1024x1024",
 				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, white background, bright background, gradient, shadow, studio, passport photo, ID photo, frontal, facing camera, symmetrical, stiff, blank expression",
+					"text, letters, words, caption, watermark, signature, logo, border, frame, white background, bright background, gradient, shadow, studio, passport photo, ID photo, frontal, facing camera, symmetrical, stiff, blank expression, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched",
 				extra_body: { image: [options.base], response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
@@ -303,7 +310,7 @@ export async function refreshPortrait(
 				prompt,
 				size: "1024x1024",
 				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, serious, neutral face, blank expression, frown, sad",
+					"text, letters, words, caption, watermark, signature, logo, serious, neutral face, blank expression, frown, sad, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
