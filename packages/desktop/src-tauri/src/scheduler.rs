@@ -11,7 +11,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 const STARTUP_DELAY: Duration = Duration::from_secs(15);
-const TICK_TIMEOUT: Duration = Duration::from_secs(120);
+const TICK_TIMEOUT: Duration = Duration::from_secs(360);
 pub const SHORT_TIMEOUT: Duration = Duration::from_secs(20);
 const JITTER_SECONDS: u64 = 5 * 60;
 
