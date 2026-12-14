@@ -39,6 +39,11 @@ export function assistantDaemonLogPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "daemon.log");
 }
 
+/** The last finished tick, so the desktop can present daemon batches without calling the CLI. */
+export function assistantLastTickPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "last-tick.json");
+}
+
 export function readAssistantDaemonStatus(agentDir: string): AssistantDaemonStatus | undefined {
 	try {
 		const raw = JSON.parse(readFileSync(assistantDaemonPath(agentDir), "utf8")) as Partial<AssistantDaemonStatus>;
@@ -75,8 +80,28 @@ function writeStatus(agentDir: string, status: AssistantDaemonStatus): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
 	const path = assistantDaemonPath(agentDir);
 	const temp = `${path}.tmp-${process.pid}`;
-	writeFileSync(temp, `${JSON.stringify(status, null, 2)}\n`, { mode: 0o600 });
+	// `updatedAtMs` saves the desktop from parsing ISO timestamps in Rust.
+	const updatedAtMs = Date.parse(status.updatedAt) || Date.now();
+	writeFileSync(temp, `${JSON.stringify({ ...status, updatedAtMs }, null, 2)}\n`, { mode: 0o600 });
 	renameSync(temp, path);
+}
+
+function writeLastTick(agentDir: string, output: unknown): void {
+	try {
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		const path = assistantLastTickPath(agentDir);
+		const temp = `${path}.tmp-${process.pid}`;
+		const finishedAtMs =
+			typeof (output as { finished_at?: unknown }).finished_at === "string"
+				? Date.parse((output as { finished_at: string }).finished_at)
+				: Date.now();
+		writeFileSync(temp, `${JSON.stringify({ ...(output as object), finished_at_ms: finishedAtMs })}\n`, {
+			mode: 0o600,
+		});
+		renameSync(temp, path);
+	} catch {
+		// The desktop handoff is best effort; the tick itself already committed.
+	}
 }
 
 function appendLog(agentDir: string, line: string): void {
@@ -219,6 +244,7 @@ export async function runAssistantDaemon(
 			status.lastReason = output.reason;
 			status.lastError = output.degraded.length > 0 ? `degraded: ${output.degraded.join(", ")}` : null;
 			status.note = output.decision === "report" ? "reported" : "silent";
+			writeLastTick(agentDir, output);
 			appendLog(agentDir, `tick #${status.runs} exit=${output.exit_code} ${output.reason}`);
 		} catch (error) {
 			status.runs += 1;

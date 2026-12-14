@@ -6,7 +6,9 @@ use crate::tray::{self, Health};
 use crate::{away, bubble};
 use rand::Rng;
 use serde_json::Value;
-use std::sync::atomic::Ordering;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -14,6 +16,77 @@ const STARTUP_DELAY: Duration = Duration::from_secs(15);
 const TICK_TIMEOUT: Duration = Duration::from_secs(360);
 pub const SHORT_TIMEOUT: Duration = Duration::from_secs(20);
 const JITTER_SECONDS: u64 = 5 * 60;
+
+/// Last daemon tick the desktop already presented, so a restart does not replay the same batch.
+static LAST_DAEMON_TICK_MS: AtomicI64 = AtomicI64::new(0);
+/// The first read after launch seeds the cursor instead of replaying the last batch.
+static DAEMON_CURSOR_READY: AtomicBool = AtomicBool::new(false);
+
+fn assistant_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".ton")
+                .join("agent")
+                .join("assistant")
+        })
+}
+
+/// True while the assistant daemon's heartbeat is fresh; the desktop then skips its own CLI tick.
+fn daemon_alive() -> bool {
+    let Some(dir) = assistant_dir() else {
+        return false;
+    };
+    let Ok(text) = fs::read_to_string(dir.join("daemon.json")) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    if json["running"] != true {
+        return false;
+    }
+    let Some(updated) = json["updatedAtMs"].as_i64() else {
+        return false;
+    };
+    let minutes = json["tickMinutes"].as_u64().unwrap_or(15).max(1);
+    let window = (minutes * 2).max(5) * 60_000 + 5 * 60_000;
+    now_ms().saturating_sub(updated as u64) <= window
+}
+
+/// A daemon tick the desktop has not presented yet. Old ticks are ignored instead of replayed.
+fn daemon_tick() -> Option<(i32, Value)> {
+    let dir = assistant_dir()?;
+    let text = fs::read_to_string(dir.join("last-tick.json")).ok()?;
+    let json = serde_json::from_str::<Value>(&text).ok()?;
+    let finished = json["finished_at_ms"].as_i64()?;
+    if !DAEMON_CURSOR_READY.swap(true, Ordering::SeqCst) {
+        // A desktop restart must not pop the batch it already showed before exiting.
+        LAST_DAEMON_TICK_MS.store(finished, Ordering::SeqCst);
+        return None;
+    }
+    let last = LAST_DAEMON_TICK_MS.load(Ordering::SeqCst);
+    if finished <= last {
+        return None;
+    }
+    LAST_DAEMON_TICK_MS.store(finished, Ordering::SeqCst);
+    // A tick older than the daemon's heartbeat window is history, not news.
+    let minutes = read_daemon_tick_minutes().unwrap_or(15).max(1);
+    let window = (minutes * 2).max(5) * 60_000 + 5 * 60_000;
+    if now_ms().saturating_sub(finished.max(0) as u64) > window {
+        return None;
+    }
+    let code = json["exit_code"].as_i64().unwrap_or(0) as i32;
+    Some((code, json))
+}
+
+fn read_daemon_tick_minutes() -> Option<u64> {
+    let dir = assistant_dir()?;
+    let text = fs::read_to_string(dir.join("daemon.json")).ok()?;
+    let json = serde_json::from_str::<Value>(&text).ok()?;
+    json["tickMinutes"].as_u64()
+}
 
 pub async fn run(app: AppHandle) {
     let first = if app.state::<Shared>().mode == Mode::Live {
@@ -89,7 +162,10 @@ fn update_assistant(app: &AppHandle, change: impl FnOnce(&mut AssistantState)) {
 }
 
 async fn round(app: &AppHandle) {
-    let force = app.state::<Shared>().force_tick.swap(false, Ordering::SeqCst);
+    let force = app
+        .state::<Shared>()
+        .force_tick
+        .swap(false, Ordering::SeqCst);
     update_assistant(app, |state| {
         state.running = true;
         state.started_at_ms = now_ms();
@@ -106,6 +182,15 @@ async fn round(app: &AppHandle) {
 }
 
 async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
+    // A running daemon owns the cadence. Present its newest finished batch (the daemon cannot pop
+    // windows by itself) and only fall back to the CLI tick when its heartbeat is stale.
+    if !force && daemon_alive() {
+        if let Some((code, json)) = daemon_tick() {
+            return apply_tick(app, code, &json).await;
+        }
+        refresh_status(app).await;
+        return RoundOutcome::default();
+    }
     let shared = app.state::<Shared>();
     let mut args: Vec<String> = vec![
         "tick".into(),
@@ -161,6 +246,11 @@ async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
             ..RoundOutcome::default()
         };
     };
+    apply_tick(app, output.code, &json).await
+}
+
+async fn apply_tick(app: &AppHandle, code: i32, json: &Value) -> RoundOutcome {
+    let shared = app.state::<Shared>();
     let pending = json["pending"].as_u64().unwrap_or(0);
     let degraded: Vec<String> = json["degraded"]
         .as_array()
@@ -172,7 +262,7 @@ async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
         .unwrap_or_default();
     tray::update(app, |tray| {
         tray.pending = pending;
-        match output.code {
+        match code {
             0 | 3 => {
                 tray.health = Health::Ok;
                 tray.message.clear();
@@ -188,14 +278,14 @@ async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
         }
     });
     let outcome = RoundOutcome {
-        code: Some(output.code),
+        code: Some(code),
         decision: json["decision"].as_str().map(str::to_string),
         reason: json["reason"].as_str().map(str::to_string),
     };
-    if !matches!(output.code, 0 | 2) {
+    if !matches!(code, 0 | 2) {
         return outcome;
     }
-    let items = batch_items(&json);
+    let items = batch_items(json);
     if items.is_empty() {
         return outcome;
     }
