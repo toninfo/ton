@@ -1,0 +1,126 @@
+// Inbox tab: active, snoozed, muted and ignored items.
+
+import { el, errorText, ton } from "../../common.js";
+import { confirmIconButton, emptyState, iconButton } from "../../ui-kit.js";
+import {
+	ackButton,
+	ackMany,
+	deleteButton,
+	deleteMany,
+	doNowButton,
+	iconAckButton,
+	itemNode,
+	openAnswerBox,
+	selectableList,
+} from "../items.js";
+
+/** Keep the ignored group expanded across re-renders (delete, polling, focus). */
+let ignoredOpen = false;
+
+async function renderInbox(ctx) {
+	const query = ctx.search.inbox;
+	const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
+	const search = ctx.searchField("inbox", "搜索待办，回车");
+	if (inbox.items.length === 0) {
+		return [search, emptyState("inbox", query ? "没有匹配的待办" : "没有待办")];
+	}
+	const bulk = { text: "已处理所选", confirm: "处理", run: (ids) => ackMany(ctx, ids) };
+	const list = selectableList(ctx, "item", bulk);
+	/** Snoozed and muted items stay here; they only stop bubbling until their time is up. */
+	const snoozed = (item) => item.state === "later" || item.state === "muted";
+	const card = (item) => {
+		// Notification-like items are read-and-dismiss: one acknowledge button, no snooze/mute.
+		// Tasks have no act target, so their primary button acknowledges instead of a failing "马上做".
+		const replyButton = (node) =>
+			iconButton("message", "回复", () => openAnswerBox(ctx, item, node.querySelector(".item-body") ?? node));
+		const approvalButtons = item.needs_approval
+			? [
+					() =>
+						confirmIconButton(
+							"shield",
+							"确认执行",
+							async () => {
+								try {
+									const result = await ton("approve", item.id);
+									ctx.toast(result.message ?? "已确认，继续执行");
+									await ctx.navigate("activity");
+								} catch (error) {
+									ctx.toast(`失败：${errorText(error)}`);
+								}
+							},
+							"再次点击确认执行？",
+						),
+					() =>
+						iconButton("x", "拒绝", (event) =>
+							void ctx.action(event.currentTarget, "已拒绝", "reject", item.id, "--reason", "用户拒绝执行"),
+						),
+					() => deleteButton(ctx, "item", item.id),
+				]
+			: null;
+		const buttons = approvalButtons ?? (item.simple
+			? [ackButton(ctx, item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done")]
+			: item.state === "ignored"
+				? [
+						ackButton(ctx, item, "转为待办", "已转回待办", "--state", "reported"),
+						iconAckButton(ctx, item, "check", "已处理", "已处理", "--state", "done"),
+					]
+				: snoozed(item)
+					? [
+							iconAckButton(ctx, item, "check", "已处理", "已处理", "--state", "done"),
+							// Already snoozed; the card shows the wake-up time. Do not offer the same
+							// "改到明天" action again, otherwise it looks like the click did nothing
+							// and can be repeated indefinitely.
+						]
+					: item.primary === "done"
+						? [
+								ackButton(ctx, item, "完成", "已完成", "--state", "done"),
+								ackButton(ctx, item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
+								ackButton(ctx, item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
+							]
+						: [
+								doNowButton(ctx, item),
+								iconAckButton(ctx, item, "check", "已处理", "已处理", "--state", "done"),
+								ackButton(ctx, item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
+								ackButton(ctx, item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
+							]);
+		if (item.needs_answer) buttons.unshift(replyButton);
+		if (!item.simple && item.state !== "ignored" && !snoozed(item)) {
+			// Only sources that implement ton_assistant_resolve can actually cancel upstream; for
+			// the others "not mine" is weaker than 删除 (which leaves a local tombstone).
+			if (item.resolvable) {
+				buttons.push(() =>
+					el("button.small", {
+						text: "不是我的事",
+						onclick: (event) => void ctx.action(event.currentTarget, "已标为不是我的事", "dismiss", item.id),
+					}),
+				);
+			}
+		}
+		buttons.push(() => deleteButton(ctx, "item", item.id));
+		return list.add(itemNode(ctx, item, buttons), item.id);
+	};
+	const active = inbox.items.filter((item) => item.state !== "ignored");
+	const ignored = inbox.items.filter((item) => item.state === "ignored");
+	const nodes = active.map(card);
+	if (ignored.length > 0) {
+		const summary = el("summary", {}, el("span", { text: `低优先 · 已忽略 ${ignored.length}` }));
+		const clear = confirmIconButton("trash", "清空已忽略", () => void deleteMany(ctx, "item", ignored.map((item) => item.id)));
+		clear.classList.add("ignored-clear");
+		clear.addEventListener("click", (event) => event.stopPropagation());
+		summary.append(clear);
+		const group = el("details.ignored-group", { open: ignoredOpen }, summary, ...ignored.map(card));
+		group.addEventListener("toggle", () => {
+			ignoredOpen = group.open;
+		});
+		nodes.push(group);
+	}
+	list.refresh();
+	return [search, list.toolbar, ...nodes];
+}
+
+export const inboxTab = {
+	label: "待办",
+	icon: "inbox",
+	render: renderInbox,
+	live: true,
+};

@@ -1,0 +1,1060 @@
+// Settings tab: assistant, models, away notifications, MCP and desktop options.
+
+import {
+	assistantAvatarSrc,
+	assistantName,
+	el,
+	errorText,
+	invoke,
+	resetAssistantAvatar,
+	setAssistantAvatar,
+	setAssistantName,
+	setGeneratedPortrait,
+	shortTime,
+	ton,
+} from "../../common.js";
+import { icon } from "../../icons.js";
+import { cardHead, copyIconButton, field, iconButton } from "../../ui-kit.js";
+
+const KIND_LABEL = { contract: "契约源", zentao: "禅道适配器", kb: "内置知识源" };
+
+/** `doctor` / `contract check` source rows for the settings tab. */
+function sourceRows(checks, failed) {
+	const hasContract = checks.some((entry) => entry.kind === "contract");
+	return [
+		...checks.flatMap((entry) => {
+			const state = entry.skipped ? "off" : entry.ok ? "" : "bad";
+			const value = entry.skipped
+				? "跳过（未配置）"
+				: entry.ok
+					? `正常 ${entry.ms}ms · ${entry.items} 条${entry.streams.length > 0 ? ` · ${entry.streams.join(" / ")}` : ""}`
+					: `失败 ${entry.ms}ms${entry.error ? ` · ${entry.error}` : ""}`;
+			return [
+				el("dt", {}, el(`span.dot${state ? `.${state}` : ""}`), `${entry.server}（${KIND_LABEL[entry.kind] ?? entry.kind}）`),
+				el("dd", { text: value }),
+			];
+		}),
+		...(hasContract
+			? []
+			: [
+					el("dt", {}, el("span.dot.off"), "契约源"),
+					el("dd", { text: "暂无；MCP 实现 ton_assistant_items 后自动出现" }),
+				]),
+		...failed.flatMap((entry) => [
+			el("dt", {}, el("span.dot.bad"), entry.server),
+			el("dd", { text: `工具列表读取失败 · ${entry.error}` }),
+		]),
+	];
+}
+
+function readFileDataUrl(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result ?? ""));
+		reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+		reader.readAsDataURL(file);
+	});
+}
+
+function openAvatarLightbox(src, alt) {
+	const overlay = el("div.avatar-lightbox", {
+		onclick: () => overlay.remove(),
+	});
+	const image = el("img", { src, alt: alt ?? "" });
+	image.addEventListener("click", (event) => event.stopPropagation());
+	overlay.append(image);
+	document.body.append(overlay);
+	const onKey = (event) => {
+		if (event.key === "Escape") {
+			overlay.remove();
+			window.removeEventListener("keydown", onKey);
+		}
+	};
+	window.addEventListener("keydown", onKey);
+}
+
+/** Drag-to-position, wheel/slider zoom, crop exactly like the displayed badge. */
+function openAvatarCropper(src, onSave) {
+	const VIEW_W = 130;
+	const VIEW_H = 162;
+	const OUTPUT_SCALE = 4;
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		let base = 1;
+		let zoom = 1;
+		let offsetX = 0;
+		let offsetY = 0;
+		let drag = null;
+		const viewport = el("div.avatar-crop-view");
+		const imageEl = el("img.avatar-crop-img");
+		const slider = el("input.avatar-zoom", { type: "range", min: "1", max: "4", step: "0.01", value: "1" });
+		const overlay = el(
+			"div.avatar-crop-overlay",
+			{},
+			el(
+				"div.avatar-crop-dialog",
+				{},
+				el("h3", { text: "调整头像" }),
+				viewport,
+				slider,
+				el(
+					"div.card-foot",
+					{},
+					el("button.small", {
+						text: "取消",
+						onclick: () => {
+							overlay.remove();
+							resolve(false);
+						},
+					}),
+					el("button.small.primary", {
+						text: "使用这张图",
+						onclick: () => {
+							const displayScale = base * zoom;
+							const displayW = image.naturalWidth * displayScale;
+							const displayH = image.naturalHeight * displayScale;
+							const left = (VIEW_W - displayW) / 2 + offsetX;
+							const top = (VIEW_H - displayH) / 2 + offsetY;
+							const canvas = document.createElement("canvas");
+							canvas.width = VIEW_W * OUTPUT_SCALE;
+							canvas.height = VIEW_H * OUTPUT_SCALE;
+							const ctx = canvas.getContext("2d");
+							ctx.drawImage(
+								image,
+								-left / displayScale,
+								-top / displayScale,
+								VIEW_W / displayScale,
+								VIEW_H / displayScale,
+								0,
+								0,
+								canvas.width,
+								canvas.height,
+							);
+							overlay.remove();
+							onSave(canvas.toDataURL("image/png"));
+							resolve(true);
+						},
+					}),
+				),
+			),
+		);
+		viewport.append(imageEl);
+		overlay.addEventListener("click", (event) => {
+			if (event.target === overlay) {
+				overlay.remove();
+				resolve(false);
+			}
+		});
+		document.body.append(overlay);
+
+		const clampOffsets = () => {
+			const scale = base * zoom;
+			const maxX = Math.max(0, (image.naturalWidth * scale - VIEW_W) / 2);
+			const maxY = Math.max(0, (image.naturalHeight * scale - VIEW_H) / 2);
+			offsetX = Math.min(maxX, Math.max(-maxX, offsetX));
+			offsetY = Math.min(maxY, Math.max(-maxY, offsetY));
+		};
+		const render = () => {
+			clampOffsets();
+			const scale = base * zoom;
+			const width = image.naturalWidth * scale;
+			const height = image.naturalHeight * scale;
+			imageEl.style.width = `${width}px`;
+			imageEl.style.height = `${height}px`;
+			imageEl.style.left = `${(VIEW_W - width) / 2 + offsetX}px`;
+			imageEl.style.top = `${(VIEW_H - height) / 2 + offsetY}px`;
+		};
+		image.onload = () => {
+			base = Math.max(VIEW_W / image.naturalWidth, VIEW_H / image.naturalHeight);
+			imageEl.src = src;
+			render();
+		};
+		image.onerror = () => {
+			overlay.remove();
+			reject(new Error("无法读取图片"));
+		};
+		image.src = src;
+
+		viewport.addEventListener("pointerdown", (event) => {
+			drag = { x: event.clientX, y: event.clientY, ox: offsetX, oy: offsetY };
+			viewport.setPointerCapture(event.pointerId);
+		});
+		viewport.addEventListener("pointermove", (event) => {
+			if (!drag) return;
+			offsetX = drag.ox + event.clientX - drag.x;
+			offsetY = drag.oy + event.clientY - drag.y;
+			render();
+		});
+		const stopDrag = () => {
+			drag = null;
+		};
+		viewport.addEventListener("pointerup", stopDrag);
+		viewport.addEventListener("pointercancel", stopDrag);
+		viewport.addEventListener(
+			"wheel",
+			(event) => {
+				event.preventDefault();
+				zoom = Math.min(4, Math.max(1, zoom * (event.deltaY < 0 ? 1.1 : 0.9)));
+				slider.value = String(zoom);
+				render();
+			},
+			{ passive: false },
+		);
+		slider.addEventListener("input", () => {
+			zoom = Number(slider.value) || 1;
+			render();
+		});
+	});
+}
+
+function assistantCardHead(onRename) {
+	const head = cardHead("pulse", "");
+	const title = head.querySelector("h3");
+	const name = el("span.assistant-name", { text: assistantName(), title: "点击修改名字" });
+	const edit = iconButton("pencil", "修改名字", () => {
+		const input = el("input.assistant-name-input", { value: name.textContent ?? "", maxlength: "40" });
+		name.replaceWith(input);
+		input.focus();
+		input.select();
+		const previous = name.textContent ?? "";
+		const finish = (save) => {
+			if (!input.isConnected) return;
+			if (save) {
+				const next = setAssistantName(input.value);
+				name.textContent = next;
+				ton("settings", "set", `assistantName=${next}`).catch(() => {});
+				if (next !== previous) onRename?.(previous, next);
+			}
+			input.replaceWith(name);
+		};
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				finish(true);
+			} else if (event.key === "Escape") {
+				event.preventDefault();
+				finish(false);
+			}
+		});
+		input.addEventListener("blur", () => finish(true));
+	});
+	edit.classList.add("assistant-name-edit");
+	title.append(document.createTextNode("特助:"), name, edit);
+	head.classList.add("assistant-card-head");
+	return head;
+}
+
+async function renderSettings(ctx) {
+	// Doctor probes every MCP source and can take up to a minute; never block the page on it.
+	const doctorPromise = ton("doctor").catch(() => null);
+	const [loaded, identity, profileStatus, agentInfo, mcp, mcpInfo, mcpClients, autostartOn, usageStats, modelInfo] =
+		await Promise.all([
+			ton("settings"),
+			ton("identity", "show").catch(() => null),
+			ton("profile", "status").catch(() => null),
+			ton("agents", "--json").catch(() => null),
+			invoke("mcp_config").catch(() => null),
+			invoke("mcp_info", { args: ["info"] }).catch(() => null),
+			invoke("mcp_clients").catch(() => null),
+			invoke("autostart_state").catch(() => false),
+			ton("usage", "--days", "30").catch(() => null),
+			ton("models").catch(() => null),
+		]);
+	const settings = loaded.settings ?? {};
+	if (settings.assistantName) setAssistantName(settings.assistantName);
+
+	const identityArea = el("textarea", { spellcheck: "false" });
+	identityArea.value = identity?.text ?? "";
+	const identitySave = iconButton(
+		"save",
+		"保存身份设定",
+		(event) => void ctx.save(event.currentTarget, "身份设定已保存", "identity", "set", "--text", identityArea.value),
+		"primary",
+	);
+	const identityPanel = el("div.assistant-identity", {}, identityArea, identitySave);
+
+	const profileDaily = el("input", { type: "checkbox" });
+	profileDaily.checked = settings.profile?.enabled === true;
+	profileDaily.title = "每天自动做一次增量分析";
+	profileDaily.addEventListener("change", () =>
+		void ctx.save(null, "每日分析已更新", "settings", "set", `profile.enabled=${profileDaily.checked}`),
+	);
+	const profileHour = el("input", {
+		type: "number",
+		min: "0",
+		max: "23",
+		value: String(settings.profile?.dailyHour ?? 4),
+	});
+	profileHour.title = "每天几点开始分析（0–23 点）";
+	profileHour.addEventListener("change", () =>
+		void ctx.save(null, "分析时间已更新", "settings", "set", `profile.dailyHour=${Number(profileHour.value) || 4}`),
+	);
+	const reviewOn = el("input", { type: "checkbox" });
+	reviewOn.checked = settings.review?.enabled === true;
+	reviewOn.title = "每天让 Ton 逐条复查现有待办，关闭已完成或已经不需要处理的事项";
+	const reviewHour = el("input", {
+		type: "number",
+		min: "0",
+		max: "23",
+		value: String(settings.review?.hour ?? 9),
+	});
+	reviewHour.title = "每天几点开始复盘（0–23 点）";
+	const persistReview = () =>
+		void ctx.save(
+			null,
+			"复盘设置已更新",
+			"settings",
+			"set",
+			`review.enabled=${reviewOn.checked}`,
+			`review.hour=${Math.min(23, Math.max(0, Number(reviewHour.value) || 9))}`,
+		);
+	reviewOn.addEventListener("change", persistReview);
+	reviewHour.addEventListener("change", persistReview);
+	let profilePoll = 0;
+	let profileStartedAt = 0;
+	const setProfileState = (status) => {
+		const running = Boolean(status?.running);
+		profileIncremental.disabled = running;
+		profileFull.disabled = running;
+		if (running) {
+			profileIncremental.title = "分析中…";
+			profileFull.title = "分析中…";
+			return;
+		}
+		const last = status?.last_success_at
+			? `上次 ${shortTime(status.last_success_at)} · v${status?.revision ?? 0} · ${status?.items ?? 0} 条`
+			: "还没有分析过";
+		profileIncremental.title = `增量分析 · ${last}${status?.last_error ? ` · 上次失败：${status.last_error}` : ""}`;
+		profileFull.title = "全量分析：重新扫描全部会话与知识";
+		if (status) profileDaily.checked = Boolean(status.enabled);
+	};
+	const triggerProfile = (mode, button) => {
+		button.disabled = true;
+		ton("profile", "analyze", "--detach", ...(mode === "full" ? ["--full"] : []))
+			.then(() => {
+				ctx.toast(mode === "full" ? "已开始全量分析" : "已开始增量分析");
+				profileStartedAt = Date.now();
+				setProfileState({ running: true });
+				pollProfile();
+			})
+			.catch((error) => {
+				ctx.toast(`启动失败：${errorText(error)}`);
+				button.disabled = false;
+			});
+	};
+	const profileIncremental = iconButton(
+		"refresh",
+		"增量分析",
+		() => triggerProfile("incremental", profileIncremental),
+		"small.primary",
+	);
+	const profileFull = iconButton("sparkles", "全量分析：重新扫描全部会话与知识", () => {
+		if (!profileFull.classList.contains("armed")) {
+			profileFull.classList.add("armed");
+			profileFull.title = "再点一次确认全量分析";
+			clearTimeout(fullTimer);
+			fullTimer = setTimeout(() => {
+				profileFull.classList.remove("armed");
+				profileFull.title = "全量分析：重新扫描全部会话与知识";
+			}, 3000);
+			return;
+		}
+		clearTimeout(fullTimer);
+		profileFull.classList.remove("armed");
+		triggerProfile("full", profileFull);
+	});
+	let fullTimer = 0;
+	const pollProfile = () => {
+		clearTimeout(profilePoll);
+		profilePoll = setTimeout(async () => {
+			if (!profileIncremental.isConnected || Date.now() - profileStartedAt > 10 * 60_000) return;
+			const status = await ton("profile", "status").catch(() => null);
+			if (!profileIncremental.isConnected) return;
+			setProfileState(status);
+			if (status?.running) pollProfile();
+		}, 3000);
+	};
+	setProfileState(profileStatus);
+
+	const sourceList = el("div", {});
+	const renderSources = (checks, failed) => {
+		if (checks.length === 0 && failed.length === 0) {
+			sourceList.replaceChildren(el("div.card-hint", { text: "没有启用数据源" }));
+			return;
+		}
+		const zentaoBase = checks.find((entry) => entry.kind === "zentao")?.url;
+		sourceList.replaceChildren(
+			el("dl.source-list", {}, ...sourceRows(checks, failed)),
+			...(zentaoBase ? [el("div.source-note", { text: `禅道链接：${zentaoBase}（从 MCP 配置自动识别）` })] : []),
+		);
+	};
+	sourceList.replaceChildren(el("div.card-hint", { text: "检测数据源…" }));
+	void doctorPromise.then((doctor) => renderSources(doctor?.sources?.checks ?? [], doctor?.sources?.failed ?? []));
+	const checkButton = iconButton("refresh", "契约自检", async (event) => {
+		const button = event.currentTarget;
+		button.disabled = true;
+		button.replaceChildren(icon("pulse", 16));
+		button.title = "检测中…";
+		try {
+			const result = await ton("contract", "check");
+			renderSources(result.servers ?? [], result.failed ?? []);
+			const failed = (result.servers ?? []).filter((entry) => !entry.ok && !entry.skipped).length + (result.failed ?? []).length;
+			ctx.toast(result.ok ? "契约自检通过" : `契约自检：${failed} 项失败`);
+		} catch (error) {
+			ctx.toast(`自检失败：${errorText(error)}`);
+		} finally {
+			button.disabled = false;
+			button.replaceChildren(icon("refresh", 14));
+			button.title = "契约自检";
+		}
+	}, "primary");
+	const schemaPre = el("pre", { text: "展开后读取…" });
+	let schemaLoaded = false;
+	const schemaDetails = el(
+		"details.card-more",
+		{},
+		el("summary", { text: "契约字段与 JSON Schema（v1）" }),
+		schemaPre,
+	);
+	schemaDetails.addEventListener("toggle", () => {
+		if (!schemaDetails.open || schemaLoaded) return;
+		schemaLoaded = true;
+		ton("contract", "--schema", "items")
+			.then((result) => {
+				const schemas = Object.entries(result).filter(([name]) => name.endsWith(".json"));
+				schemaPre.textContent = schemas.map(([name, schema]) => `${name}\n${JSON.stringify(schema, null, 2)}`).join("\n\n");
+			})
+			.catch((error) => {
+				schemaLoaded = false;
+				schemaPre.textContent = `读取失败：${errorText(error)}`;
+			});
+	});
+	const assistantOn = el("input", { type: "checkbox" });
+	assistantOn.checked = settings.enabled !== false;
+	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
+	assistantTick.value = String(settings.tickMinutes ?? 15);
+	let assistantTimer;
+	const persistAssistant = () => {
+		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
+		void ctx.save(
+			null,
+			"Shui 设置已保存",
+			"settings",
+			"set",
+			`enabled=${assistantOn.checked}`,
+			`tickMinutes=${minutes}`,
+		);
+	};
+	const queueAssistant = () => {
+		clearTimeout(assistantTimer);
+		assistantTimer = setTimeout(persistAssistant, 150);
+	};
+	assistantOn.addEventListener("change", queueAssistant);
+	assistantTick.addEventListener("change", queueAssistant);
+	const agentSelect = el("select", { title: "自主工作使用哪个 Agent" });
+	agentSelect.append(el("option", { value: "auto" }, "自动（按优先级）"));
+	const detectedAgents = agentInfo?.agents ?? [];
+	for (const agent of detectedAgents) {
+		const option = el("option", { value: agent.id }, `${agent.label}${agent.available ? "" : "（未安装）"}`);
+		option.disabled = !agent.available;
+		agentSelect.append(option);
+	}
+	const selectedAgent = settings.codingAgent ?? "auto";
+	if (![...agentSelect.options].some((option) => option.value === selectedAgent)) {
+		agentSelect.append(el("option", { value: selectedAgent }, selectedAgent));
+	}
+	agentSelect.value = selectedAgent;
+	agentSelect.title = agentInfo?.resolved
+		? `当前实际使用：${agentInfo.resolved.label}${agentInfo.resolved.available ? "" : "（不可用）"}`
+		: "自主工作使用哪个 Agent";
+	agentSelect.addEventListener("change", () =>
+		void ctx.save(null, "工作 Agent 已更新", "settings", "set", `codingAgent=${agentSelect.value}`),
+	);
+	const assistantRow = (label, control) =>
+		el("div.assistant-row", {}, el("span.assistant-row-label", { text: label }), control);
+	const defaultBadge = "assistant-portrait.png";
+	const badgeImg = el("img.assistant-badge", {
+		src: assistantAvatarSrc(defaultBadge),
+		alt: `特助 ${assistantName()}`,
+		title: "点击查看大图",
+	});
+	const avatarInput = el("input", { type: "file", accept: "image/*", hidden: true });
+	const avatarRefresh = iconButton("refresh", "更新形象", async (event) => {
+		const button = event.currentTarget;
+		button.disabled = true;
+		button.title = "正在更新形象…";
+		try {
+			await ton("portrait", "refresh");
+			const portrait = await ton("portrait", "data");
+			if (portrait?.data) {
+				setGeneratedPortrait(portrait.data, portrait.overview_data);
+				badgeImg.src = portrait.data;
+			}
+			ctx.toast("形象已更新");
+		} catch (error) {
+			ctx.toast(`更新形象失败：${errorText(error)}`);
+		} finally {
+			button.disabled = false;
+			button.title = "更新形象";
+		}
+	});
+	const avatarEdit = iconButton("pencil", "更换头像", () => avatarInput.click());
+	const avatarReset = iconButton("undo", "恢复默认头像", () => {
+		resetAssistantAvatar();
+		badgeImg.src = defaultBadge;
+		avatarReset.hidden = true;
+		void invoke("portrait_reset_base").catch(() => {});
+		ctx.toast("已恢复默认头像");
+	});
+	avatarReset.hidden = badgeImg.getAttribute("src") === defaultBadge;
+	const avatarActions = el("div.assistant-avatar-actions", {}, avatarRefresh, avatarEdit, avatarReset);
+	const badgeWrap = el("div.assistant-badge-wrap", {}, badgeImg, avatarActions, avatarInput);
+	badgeImg.addEventListener("click", () => openAvatarLightbox(badgeImg.src, badgeImg.alt));
+	avatarInput.addEventListener("change", async () => {
+		const file = avatarInput.files?.[0];
+		avatarInput.value = "";
+		if (!file) return;
+		try {
+			const source = await readFileDataUrl(file);
+			await openAvatarCropper(source, (dataUrl) => {
+				setAssistantAvatar(dataUrl);
+				badgeImg.src = dataUrl;
+				avatarReset.hidden = false;
+				void invoke("portrait_set_base", { dataUrl }).catch(() => {});
+				ctx.toast("头像已更新");
+			});
+		} catch (error) {
+			ctx.toast(`更换头像失败：${errorText(error)}`);
+		}
+	});
+	const renameIdentity = (previous, next) => {
+		if (!identityArea.value.includes(previous)) return;
+		const updated = identityArea.value.split(previous).join(next);
+		identityArea.value = updated;
+		ton("identity", "set", "--text", updated).catch(() => {});
+	};
+	const assistantCard = el(
+		"section.card.card-wide",
+		{},
+		assistantCardHead(renameIdentity),
+		el(
+			"div.assistant-panel",
+			{},
+			badgeWrap,
+			el(
+				"div.assistant-settings",
+				{},
+				assistantRow("上班", el("label.switch", {}, assistantOn, el("span.switch-track"))),
+				assistantRow("汇报频率（分钟）", assistantTick),
+				assistantRow("工作 Agent", agentSelect),
+				el("div.assistant-divider"),
+				assistantRow("自动画像", el("label.switch", {}, profileDaily, el("span.switch-track"))),
+				assistantRow(
+					"分析时间",
+					el(
+						"div.assistant-inline-control",
+						{},
+						profileHour,
+						el("span", { text: "点" }),
+						el("div.assistant-icon-row", {}, profileIncremental, profileFull),
+					),
+				),
+				el("div.assistant-divider"),
+				assistantRow(
+					"每日复盘",
+					el(
+						"div.assistant-inline-control",
+						{},
+						el("label.switch", {}, reviewOn, el("span.switch-track")),
+						reviewHour,
+						el("span", { text: "点" }),
+					),
+				),
+			),
+			identityPanel,
+		),
+	);
+	const away = settings.awayNotify ?? {};
+	const awayOn = el("input", { type: "checkbox" });
+	awayOn.checked = away.enabled === true;
+	const awaySwitch = el("label.switch", {}, awayOn, el("span.switch-track"));
+	const awayCommand = el("input", {
+		type: "text",
+		spellcheck: "false",
+		placeholder: "例如：openclaw message send ... --message \"$TON_TEXT\"",
+	});
+	awayCommand.value = away.command ?? "";
+	const awayUrgency = el(
+		"select",
+		{},
+		...["P0", "P1", "P2"].map((level) => el("option", { value: level }, level)),
+	);
+	awayUrgency.value = away.minUrgency ?? "P1";
+	const persistAway = (button) =>
+		ctx.save(
+			button,
+			"已保存",
+			"settings",
+			"set",
+			`awayNotify.enabled=${awayOn.checked}`,
+			`awayNotify.command=${awayCommand.value}`,
+			`awayNotify.minUrgency=${awayUrgency.value}`,
+		);
+	const awaySave = iconButton("save", "保存", (event) => void persistAway(event.currentTarget), "primary");
+	awayOn.addEventListener("change", () => void persistAway(null));
+	awayUrgency.addEventListener("change", () => void persistAway(null));
+	awayCommand.addEventListener("blur", () => void persistAway(awaySave));
+	const awayCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("moon", "离机通知"),
+		el("div.card-hint", {
+			text: "锁屏或离开电脑时，把提醒交给命令发到手机。命令经 sh -lc 执行，正文在 TON_TEXT，JSON 在 stdin。",
+		}),
+		el(
+			"div.settings-grid.away-grid",
+			{},
+			field("启用", null, el("span.switch-row", {}, awaySwitch)),
+			field("最低级别", null, awayUrgency),
+			field("命令", null, awayCommand),
+		),
+		el(
+			"div.card-foot",
+			{},
+			awaySave,
+			iconButton("message", "测试气泡", async (event) => {
+				event.currentTarget.disabled = true;
+				try {
+					await invoke("notify_test");
+					ctx.toast("已发送测试提醒，可在待办里删除");
+				} catch (error) {
+					ctx.toast(`失败：${errorText(error)}`);
+				} finally {
+					event.currentTarget.disabled = false;
+				}
+			}),
+			iconButton("moon", "测试离机", async (event) => {
+				event.currentTarget.disabled = true;
+				try {
+					const result = await invoke("away_test");
+					ctx.toast(
+						!result.configured
+							? "离机通知未启用或命令为空"
+							: result.sent
+								? "离机通知命令已执行"
+								: "未发送（检查开关、最低级别和命令）",
+					);
+				} catch (error) {
+					ctx.toast(`失败：${errorText(error)}`);
+				} finally {
+					event.currentTarget.disabled = false;
+				}
+			}),
+		),
+	);
+	const autostartBox = el("input", { type: "checkbox" });
+	autostartBox.checked = autostartOn === true;
+	const autostartSwitch = el("label.switch", {}, autostartBox, el("span.switch-track"));
+	autostartBox.addEventListener("change", async (event) => {
+		const box = event.currentTarget;
+		box.disabled = true;
+		try {
+			const enabled = await invoke("set_autostart", { enabled: box.checked });
+			box.checked = enabled === true;
+			ctx.toast(enabled ? "已开启开机自启" : "已关闭开机自启");
+		} catch (error) {
+			box.checked = !box.checked;
+			ctx.toast(`失败：${errorText(error)}`);
+		} finally {
+			box.disabled = false;
+		}
+	});
+	const desktopCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("power", "Ton Desk"),
+		el(
+			"div.settings-inline",
+			{},
+			el("span.field-label", { text: "开机自启" }),
+			autostartSwitch,
+			el("span.field-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
+		),
+	);
+	const contractCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("book", "数据源与契约"),
+		el(
+			"details.card-more",
+			{},
+			el("summary", { text: "状态与契约" }),
+			el("div.card-hint", {
+				text: "自动检测已启用的 MCP；实现契约的标为「契约源」，禅道走内置适配器，知识库是内置源。",
+			}),
+			sourceList,
+			schemaDetails,
+			el("div.card-foot", {}, checkButton),
+		),
+	);
+	const quoteArg = (value) => (/[\s"]/u.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value);
+	const mcpCommand = [mcp?.command ?? "ton", ...(mcp?.args ?? ["mcp", "serve"])].map(quoteArg).join(" ");
+	const mcpJson = JSON.stringify(
+		{ mcpServers: { ton: { command: mcp?.command ?? "ton", args: mcp?.args ?? ["mcp", "serve"] } } },
+		null,
+		2,
+	);
+	const mcpConfigs = {
+		"通用 stdio": mcpCommand,
+		"Claude Code": `claude mcp add ton -- ${mcpCommand}`,
+		"Cursor / Claude Desktop": mcpJson,
+		Codex: `[mcp_servers.ton]\ncommand = ${JSON.stringify(mcp?.command ?? "ton")}\nargs = ${JSON.stringify(mcp?.args ?? ["mcp", "serve"])}`,
+	};
+	const mcpTest = iconButton("pulse", "测试连接", async (event) => {
+		event.currentTarget.disabled = true;
+		try {
+			const result = await invoke("mcp_info", { args: ["ping"] });
+			if (result.ok === false) throw new Error(result.error || "握手失败");
+			ctx.toast(`MCP 握手成功：${result.toolCount} 个工具`);
+		} catch (error) {
+			ctx.toast(`MCP 握手失败：${errorText(error)}`);
+		} finally {
+			event.currentTarget.disabled = false;
+		}
+	});
+	const clientRows = (mcpClients?.clients ?? [])
+		.filter((client) => client.present)
+		.map((client) =>
+			el(
+				"div.mcp-client",
+				{ title: client.path },
+				el(`span.health-dot.${client.configured ? "ok" : "warn"}`),
+				el("span.mcp-client-name", { text: client.name }),
+				el("span.mcp-client-state", { text: client.configured ? "已接入" : "未接入" }),
+			),
+		);
+	const mcpTools = mcpInfo?.tools ?? [];
+	const code = el("pre");
+	const selector = el("select", {
+		onchange: () => {
+			code.textContent = mcpConfigs[selector.value] ?? "";
+		},
+	});
+	for (const label of Object.keys(mcpConfigs)) selector.append(el("option", { value: label }, label));
+	selector.value = "通用 stdio";
+	code.textContent = mcpConfigs["通用 stdio"];
+	const configDetails = el(
+		"details.card-more.mcp-config",
+		{},
+		el("summary", { text: "接入配置" }),
+		selector,
+		el("div.mcp-code", {}, code, copyIconButton(() => code.textContent)),
+	);
+	const mcpCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("book", "MCP 接入"),
+		el(
+			"div.mcp-status",
+			{},
+			el("span", {
+				text: mcpInfo
+					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
+					: "工具信息读取失败",
+				title: mcpInfo?.protocols?.join(", ") ?? "",
+			}),
+			mcpTest,
+		),
+		clientRows.length > 0
+			? el("div.mcp-clients", {}, ...clientRows)
+			: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
+		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
+		configDetails,
+		mcpTools.length
+			? el(
+					"details.card-more",
+					{},
+					el("summary", { text: `工具清单（${mcpTools.length}）` }),
+					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· Shui 待办" }),
+					el(
+						"div.mcp-tools",
+						{},
+						...mcpTools.map((tool) =>
+							el(
+								"div.mcp-tool",
+								{},
+								el("code", { text: tool.name }),
+								el("span", { text: tool.description }),
+							),
+						),
+					),
+				)
+			: null,
+	);
+	const costLimitInput = el("input.cost-limit-input", {
+		type: "number",
+		min: "0",
+		step: "0.01",
+		inputmode: "decimal",
+		value: String(Number(settings.dailyCostLimit) || 0),
+		title: "0 = 不限",
+		"aria-label": "每日成本上限（美元，0 = 不限）",
+	});
+	let costSaveTimer;
+	let costSaving = false;
+	const persistCostLimit = async () => {
+		if (costSaving) {
+			costSaveTimer = setTimeout(() => void persistCostLimit(), 300);
+			return;
+		}
+		const raw = costLimitInput.value.trim();
+		const cost = raw === "" ? 0 : Number(raw);
+		if (!Number.isFinite(cost) || cost < 0) {
+			ctx.toast("成本上限必须是非负数");
+			return;
+		}
+		costSaving = true;
+		try {
+			await ton("settings", "set", `dailyCostLimit=${cost}`);
+			costLimitInput.classList.remove("failed");
+			costLimitInput.classList.add("saved");
+			setTimeout(() => costLimitInput.classList.remove("saved"), 1200);
+		} catch (error) {
+			costLimitInput.classList.add("failed");
+			ctx.toast(`保存失败：${errorText(error)}`);
+		} finally {
+			costSaving = false;
+		}
+	};
+	const queueCostLimit = () => {
+		clearTimeout(costSaveTimer);
+		costSaveTimer = setTimeout(() => void persistCostLimit(), 400);
+	};
+	costLimitInput.addEventListener("input", queueCostLimit);
+	costLimitInput.addEventListener("change", () => {
+		clearTimeout(costSaveTimer);
+		void persistCostLimit();
+	});
+	const textCatalog = Object.entries(modelInfo?.models?.textModels ?? {}).map(([id, entry]) => ({ id, ...entry }));
+	const imageCatalog = Object.entries(modelInfo?.models?.imageModels ?? {}).map(([id, entry]) => ({ id, ...entry }));
+	if (textCatalog.length === 0) {
+		textCatalog.push(
+			{ id: "deepseek-flash", label: "DeepSeek Flash", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-flash", runtime: "ton", apiKey: "auth:deepseek" },
+			{ id: "qwen", label: "Qwen（本地）", baseUrl: "", model: "text-proofread", runtime: "openai", apiKey: "file:~/.config/ton/qwen-key" },
+		);
+	}
+	if (imageCatalog.length === 0) {
+		imageCatalog.push(
+			{
+				id: "agnes-image-2.1-flash",
+				label: "Agnes 生图",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "file:~/.config/ton/agnes-key",
+			},
+			{
+				id: "agnes-image-2.0-flash",
+				label: "Agnes 编图",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "file:~/.config/ton/agnes-key",
+			},
+		);
+	}
+	const modelChoices = (value, entries) =>
+		el(
+			"select",
+			{},
+			...entries.map((entry) =>
+				el("option", { value: entry.id, text: entry.label, selected: entry.id === value }),
+			),
+		);
+	const triageModel = modelChoices(modelInfo?.models?.triage ?? "deepseek-flash", textCatalog);
+	const judgeModel = modelChoices(modelInfo?.models?.judge ?? "qwen", textCatalog);
+	const imageGenModel = modelChoices(modelInfo?.models?.imageGen ?? "agnes-image-2.1-flash", imageCatalog);
+	const imageEditModel = modelChoices(modelInfo?.models?.imageEdit ?? "agnes-image-2.0-flash", imageCatalog);
+	const saveModel = (key, value) => void ctx.save(null, "模型设置已保存", "models", "set", `${key}=${value}`);
+	triageModel.addEventListener("change", () => saveModel("triage", triageModel.value));
+	judgeModel.addEventListener("change", () => saveModel("judge", judgeModel.value));
+	imageGenModel.addEventListener("change", () => saveModel("imageGen", imageGenModel.value.trim()));
+	imageEditModel.addEventListener("change", () => saveModel("imageEdit", imageEditModel.value.trim()));
+	const modelListBody = el("div.model-list-body");
+	const modelRow = (entry, kind) => {
+		const label = el("input", { type: "text", value: entry.label ?? "" });
+		const id = el("input", { type: "text", value: entry.id ?? "" });
+		const baseUrl = el("input", { type: "text", value: entry.baseUrl ?? "", placeholder: "https://…" });
+		const model = el("input", { type: "text", value: entry.model ?? "" });
+		const key = el("input", { type: "text", value: entry.apiKey ? "*****" : "", placeholder: "Key" });
+		let keyDirty = false;
+		key.addEventListener("focus", () => {
+			if (!keyDirty) key.value = "";
+		});
+		key.addEventListener("input", () => {
+			keyDirty = true;
+		});
+		key.addEventListener("blur", () => {
+			if (!keyDirty) key.value = entry.apiKey ? "*****" : "";
+		});
+		const runtime = el(
+			"select",
+			{},
+			el("option", { value: "openai", text: "OpenAI 兼容", selected: entry.runtime !== "ton" }),
+			el("option", { value: "ton", text: "Ton Agent", selected: entry.runtime === "ton" }),
+		);
+		const bind = () => {
+			entry.id = id.value.trim();
+			entry.label = label.value.trim();
+			entry.baseUrl = baseUrl.value.trim();
+			if (kind === "text") {
+				entry.model = model.value.trim();
+				entry.runtime = runtime.value === "ton" ? "ton" : "openai";
+			}
+			if (keyDirty && key.value.trim()) entry.apiKey = key.value.trim();
+		};
+		for (const input of [label, id, baseUrl, model, key, runtime]) {
+			input.addEventListener("input", bind);
+			input.addEventListener("change", bind);
+		}
+		const remove = iconButton("trash", "删除", () => {
+			const list = kind === "text" ? textCatalog : imageCatalog;
+			const index = list.indexOf(entry);
+			if (index >= 0) list.splice(index, 1);
+			renderModelList();
+		});
+		const summary = el(
+			"summary",
+			{},
+			el("span", { text: entry.label || entry.id || "未命名" }),
+			el("span.model-id", { text: entry.id || "" }),
+		);
+		const fields =
+			kind === "text"
+				? [
+						field("名称", null, label),
+						field("ID", null, id),
+						field("接口", null, baseUrl),
+						field("模型", null, model),
+						field("Key", null, key),
+						field("接入", null, runtime),
+					]
+				: [field("名称", null, label), field("模型 ID", null, id), field("接口", null, baseUrl), field("Key", null, key)];
+		return el("details.model-item", {}, summary, el("div.settings-grid", {}, ...fields, remove));
+	};
+	const renderModelList = () => {
+		const addText = iconButton("plus", "添加文本模型", () => {
+			textCatalog.push({ id: `text-${Date.now()}`, label: "新文本模型", baseUrl: "", model: "", runtime: "openai", apiKey: "" });
+			renderModelList();
+		});
+		const addImage = iconButton("plus", "添加图片模型", () => {
+			imageCatalog.push({
+				id: `image-${Date.now()}`,
+				label: "新图片模型",
+				provider: "agnes",
+				baseUrl: "https://apihub.agnes-ai.com/v1",
+				apiKey: "",
+			});
+			renderModelList();
+		});
+		const saveCatalog = iconButton(
+			"save",
+			"保存模型列表",
+			async (event) => {
+				const button = event.currentTarget;
+				button.disabled = true;
+				try {
+					const textModels = Object.fromEntries(
+						textCatalog.filter((entry) => entry.id && entry.label).map(({ id, ...entry }) => [id, entry]),
+					);
+					const imageModels = Object.fromEntries(
+						imageCatalog.filter((entry) => entry.id && entry.label).map(({ id, ...entry }) => [id, entry]),
+					);
+					const models = {
+						...(modelInfo?.models ?? {}),
+						triage: textModels[modelInfo?.models?.triage] ? modelInfo.models.triage : Object.keys(textModels)[0],
+						judge: textModels[modelInfo?.models?.judge] ? modelInfo.models.judge : Object.keys(textModels)[0],
+						imageGen: imageModels[modelInfo?.models?.imageGen] ? modelInfo.models.imageGen : Object.keys(imageModels)[0],
+						imageEdit: imageModels[modelInfo?.models?.imageEdit] ? modelInfo.models.imageEdit : Object.keys(imageModels)[0],
+						textModels,
+						imageModels,
+					};
+					await ton("models", "set-json", JSON.stringify(models));
+					ctx.toast("模型列表已保存");
+					await ctx.navigate("settings");
+				} catch (error) {
+					ctx.toast(`保存模型列表失败：${errorText(error)}`);
+				} finally {
+					button.disabled = false;
+				}
+			},
+			"primary",
+		);
+		modelListBody.replaceChildren(
+			el("div.model-list-head", {}, el("span.field-label", { text: "文本模型" }), addText),
+			...textCatalog.map((entry) => modelRow(entry, "text")),
+			el("div.model-list-head", {}, el("span.field-label", { text: "图片模型" }), addImage),
+			...imageCatalog.map((entry) => modelRow(entry, "image")),
+			el("div.model-list-actions", {}, saveCatalog),
+		);
+	};
+	renderModelList();
+	const modelList = el(
+		"details.card-more.model-list",
+		{},
+		el("summary", { text: "模型列表" }),
+		modelListBody,
+	);
+
+	const modelCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("sliders", "模型"),
+		el(
+			"div.settings-grid",
+			{},
+			field("助理模型", null, triageModel),
+			field("微信判官", null, judgeModel),
+			field("生图模型", null, imageGenModel),
+			field("编图模型", null, imageEditModel),
+		),
+		modelList,
+	);
+	const usageLimitCard = el(
+		"section.card.card-wide",
+		{},
+		cardHead("chart", "每日上限"),
+		el(
+			"div.settings-inline",
+			{},
+			el("span.field-label", { text: "每日花费上限" }),
+			el(
+				"span.cost-limit-inline",
+				{ title: "0 = 不限" },
+				el("span.cost-limit-unit", { text: "$" }),
+				costLimitInput,
+			),
+			el("span.field-hint", { text: "所有模型 + 外部 Agent；0 = 不限。" }),
+		),
+	);
+	const settingsErrors =
+		(loaded.errors ?? []).length > 0 ? el("pre", { text: (loaded.errors ?? []).join("\n") }) : null;
+	return [
+		settingsErrors,
+		el(
+			"div.cards.settings",
+			{},
+			assistantCard,
+			modelCard,
+			usageLimitCard,
+			awayCard,
+			desktopCard,
+			contractCard,
+			mcpCard,
+		),
+	].filter(Boolean);
+}
+
+export const settingsTab = {
+	label: "设置",
+	icon: "sliders",
+	render: renderSettings,
+};
