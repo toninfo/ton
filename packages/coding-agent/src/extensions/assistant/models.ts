@@ -6,9 +6,10 @@
  * feature assignment, and the portrait policy.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveConfigValue } from "./config-value.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 
 export type TextModelRuntime = "ton" | "openai";
@@ -201,35 +202,12 @@ export function loadModels(agentDir: string): AssistantModels {
 
 export function saveModels(agentDir: string, models: AssistantModels): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	writeFileSync(modelsPath(agentDir), `${JSON.stringify(models, null, 2)}\n`, { mode: 0o600 });
-}
-
-function expandHome(path: string): string {
-	return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+	atomicWriteFile(modelsPath(agentDir), `${JSON.stringify(models, null, 2)}\n`);
 }
 
 /** Resolve an entry key reference; literal values are returned as-is. */
 export function resolveModelKey(agentDir: string, ref: string | undefined): string | undefined {
-	if (!ref) return undefined;
-	if (ref.startsWith("env:")) return process.env[ref.slice(4)]?.trim() || undefined;
-	if (ref.startsWith("file:")) {
-		try {
-			return readFileSync(expandHome(ref.slice(5)), "utf8").trim() || undefined;
-		} catch {
-			return undefined;
-		}
-	}
-	if (ref === "auth:deepseek") {
-		try {
-			const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as {
-				deepseek?: { key?: string };
-			};
-			return auth.deepseek?.key;
-		} catch {
-			return undefined;
-		}
-	}
-	return ref;
+	return resolveConfigValue(agentDir, ref).value;
 }
 
 export function textModel(agentDir: string, id: string): TextModelEntry {

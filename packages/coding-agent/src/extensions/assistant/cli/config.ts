@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { APP_NAME } from "../../../config.ts";
 import { formatLocalIso } from "../../time.ts";
 import { CODING_AGENT_ORDER, detectCodingAgents, resolveCodingAgent } from "../agents.ts";
+import { maskModels } from "../config-value.ts";
 import { type AssistantModels, agnesKeyConfigured, loadModels, modelsPath, saveModels } from "../models.ts";
 import { getIdentityPath, getPrefsPath, getProfileJsonPath, getSettingsPath, getStateDbPath } from "../paths.ts";
 import { loadPortraitState, portraitImagePath, portraitStatePath } from "../portrait.ts";
@@ -194,7 +195,7 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 			{
 				schema: 1,
 				path: modelsPath(service.agentDir),
-				models,
+				models: maskModels(models),
 				agnes_key: agnesKeyConfigured(service.agentDir) ? "*****" : "",
 				portrait: portrait ?? null,
 				portrait_path: portraitImagePath(service.agentDir),
@@ -222,7 +223,7 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 		} catch (error) {
 			throw new AssistantError(`模型列表 JSON 无效：${error instanceof Error ? error.message : String(error)}`);
 		}
-		out({ schema: 1, ok: true, models: loadModels(service.agentDir) }, () => "模型列表已保存");
+		out({ schema: 1, ok: true, models: maskModels(loadModels(service.agentDir)) }, () => "模型列表已保存");
 		return 0;
 	}
 	if (action === "set") {

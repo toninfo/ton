@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import type { Api, Model } from "@ton/pi-ai";
 import { resolveCliModel } from "../../core/model-resolver.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
@@ -69,13 +68,7 @@ export async function createOpenAICompleter(
 	if (!baseUrl.trim() || !modelId.trim()) {
 		throw new Error(`模型 ${entry.label} 未配置 baseUrl/model`);
 	}
-	const key =
-		resolveModelKey(agentDir, entry.apiKey) ??
-		(config.apiKeyEnv
-			? process.env[config.apiKeyEnv]
-			: config.apiKeyFile
-				? readFileSync(config.apiKeyFile, "utf8").trim()
-				: undefined);
+	const key = resolveModelKey(agentDir, entry.apiKey) ?? config.apiKey;
 	const complete: Completer = async (system, user, signal) => {
 		const response = await fetch(chatEndpoint(baseUrl), {
 			method: "POST",

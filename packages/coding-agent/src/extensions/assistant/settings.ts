@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isValidHhmm } from "../time.ts";
 import { CODING_AGENT_ORDER } from "./agents.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
 import { ensureAssistantDir, getPrefsPath, getSettingsPath } from "./paths.ts";
 import type { AssistantSettings } from "./types.ts";
 
@@ -196,7 +197,7 @@ export function loadSettings(agentDir: string): LoadedSettings {
 	const settings = defaultSettings();
 	const errors: string[] = [];
 	if (!existsSync(path)) {
-		writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+		atomicWriteFile(path, `${JSON.stringify(settings, null, 2)}\n`);
 		return { settings, path, errors, created: true };
 	}
 	let parsed: unknown;
@@ -273,7 +274,7 @@ function mergeRaw(base: Record<string, unknown>, patch: Record<string, unknown>)
 export function updateSettings(agentDir: string, patch: Record<string, unknown>): AssistantSettings {
 	const { path } = loadSettings(agentDir);
 	const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-	writeFileSync(path, `${JSON.stringify(mergeRaw(parsed, patch), null, 2)}\n`);
+	atomicWriteFile(path, `${JSON.stringify(mergeRaw(parsed, patch), null, 2)}\n`);
 	return loadSettings(agentDir).settings;
 }
 
@@ -285,7 +286,7 @@ export function writeUsageLimits(agentDir: string, limits: Record<string, number
 	const { path } = loadSettings(agentDir);
 	const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 	parsed.usageLimits = sanitizeUsageLimits(limits, []);
-	writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`);
+	atomicWriteFile(path, `${JSON.stringify(parsed, null, 2)}\n`);
 	return loadSettings(agentDir).settings;
 }
 
@@ -299,7 +300,7 @@ export function readPrefs(agentDir: string): string {
 
 export function writePrefs(agentDir: string, text: string): void {
 	ensureAssistantDir(agentDir);
-	writeFileSync(getPrefsPath(agentDir), text.endsWith("\n") || text === "" ? text : `${text}\n`);
+	atomicWriteFile(getPrefsPath(agentDir), text.endsWith("\n") || text === "" ? text : `${text}\n`);
 }
 
 /** Append one bullet to prefs.md unless the same line is already there. */

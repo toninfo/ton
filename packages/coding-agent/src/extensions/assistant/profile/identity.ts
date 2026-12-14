@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
 
 export const IDENTITY_MAX_BYTES = 8192;
@@ -65,8 +66,7 @@ export function writeIdentity(agentDir: string, text: string): { path: string; b
 	}
 	const path = getIdentityPath(agentDir);
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	writeFileSync(path, text.endsWith("\n") || text === "" ? text : `${text}\n`, { mode: 0o600 });
-	chmodSync(path, 0o600);
+	atomicWriteFile(path, text.endsWith("\n") || text === "" ? text : `${text}\n`);
 	return { path, bytes: Buffer.byteLength(text) };
 }
 

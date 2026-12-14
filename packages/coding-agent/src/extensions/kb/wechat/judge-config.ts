@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveConfigValue } from "../../assistant/config-value.ts";
 import { loadModels, resolveModelKey } from "../../assistant/models.ts";
 
 /** ~/.ton/agent/kb/judge.json */
@@ -68,7 +69,17 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 		};
 		const models = loadModels(agentDir);
 		const entry = models.textModels[models.judge];
-		if (!entry) return parsed;
+		// judge.json's apiKeyEnv/apiKeyFile used to be discarded whenever a model entry existed, so
+		// users could not override a broken model key. Resolve both sides and prefer the model's key.
+		const userRef = parsed.apiKeyEnv
+			? `env:${parsed.apiKeyEnv}`
+			: parsed.apiKeyFile
+				? `file:${parsed.apiKeyFile}`
+				: undefined;
+		const userKey = userRef ? resolveConfigValue(agentDir, userRef).value : undefined;
+		const entryKey = entry ? resolveModelKey(agentDir, entry.apiKey) : undefined;
+		const apiKey = entryKey ?? userKey;
+		if (!entry) return { ...parsed, apiKey };
 		if (entry.model === "deepseek-flash") {
 			return {
 				...parsed,
@@ -76,7 +87,7 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 				model: "deepseek-flash",
 				apiKeyEnv: undefined,
 				apiKeyFile: undefined,
-				apiKey: resolveModelKey(agentDir, entry.apiKey),
+				apiKey,
 			};
 		}
 		return {
@@ -85,7 +96,7 @@ export function loadJudgeConfig(agentDir: string): WechatJudgeConfig {
 			model: entry.model || parsed.model,
 			apiKeyEnv: undefined,
 			apiKeyFile: undefined,
-			apiKey: resolveModelKey(agentDir, entry.apiKey),
+			apiKey,
 		};
 	} catch {
 		return { ...DEFAULTS };
