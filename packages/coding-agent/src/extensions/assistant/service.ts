@@ -15,12 +15,12 @@ import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } 
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { spawnDetachedAuto } from "./auto.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
-import { isDraftCandidate } from "./draft.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
 import type { McpCaller } from "./mcp.ts";
 import { runMoodCheck } from "./mood.ts";
+import { autoKindOf } from "./policy/auto.ts";
 import { refreshPortrait } from "./portrait.ts";
 import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
@@ -456,7 +456,7 @@ export class AssistantService {
 		let handled = 0;
 		for (const item of this.autoTargets(output)) {
 			if (handled >= AUTO_HANDLE_PER_TICK || Date.now() > deadline) break;
-			const kind = this.autoKind(item);
+			const kind = autoKindOf(item);
 			if (kind === "none") continue;
 			const payload = parsePayload(item);
 			const observed = str(payload.observedAt) || item.first_seen_at;
@@ -607,7 +607,7 @@ export class AssistantService {
 		// enforce attempt limits, user questions and running work, so enabling autoHandle gradually
 		// covers the existing inbox instead of only items seen in this tick.
 		for (const item of this.store.listByStates(["reported"])) {
-			if (this.autoKind(item) === "none") continue;
+			if (autoKindOf(item) === "none") continue;
 			ids.push(item.id);
 		}
 		// Triage may decide a task is not worth interrupting the user, but an explicit
@@ -635,23 +635,6 @@ export class AssistantService {
 	}
 
 	/** What ton can do for this item without a click. `none` means only report it. */
-	private autoKind(item: ItemRow): "agent" | "draft" | "none" {
-		const payload = parsePayload(item);
-		// Triage can persist `draft` for an item that has neither a conversation nor an email.
-		// Attempting it can only fail, so treat it as a plain card instead of spending a draft.
-		if (item.auto_kind === "draft" && !isDraftCandidate(payload)) return "none";
-		if (item.auto_kind === "agent" || item.auto_kind === "draft") return item.auto_kind;
-		// A task explicitly tagged `auto-publish` is an instruction to act, not an advisory card.
-		if (item.server === MEMORY_SERVER && payload.allow_publish === true) return "agent";
-		// Zentao (including R&D stories) is delegated to the coding agent; it decides what it can do.
-		if (payload.origin === "zentao" || payload.origin === "github-actions") return "agent";
-		const doc = isRecord(payload.doc) ? payload.doc : undefined;
-		const mailWorthAnswering =
-			doc !== undefined && doc.automated !== true && (item.urgency === "P0" || item.urgency === "P1");
-		if (item.suggested === "draft_reply" && (isRecord(payload.reply) || mailWorthAnswering)) return "draft";
-		return "none";
-	}
-
 	async ack(ref: string, options: AckOptions): Promise<{ item: ItemView; changed: boolean; note?: string }> {
 		const item = this.requireMutableItem(ref);
 		const applied = this.applyAck(item, options);
@@ -1178,7 +1161,7 @@ export class AssistantService {
 				result: result.result,
 			};
 		}
-		if (this.autoKind(item) !== "agent") {
+		if (autoKindOf(item) !== "agent") {
 			throw new AssistantError("这条事项不是编码代理任务，不能重新运行。");
 		}
 		try {
