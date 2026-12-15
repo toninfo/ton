@@ -105,7 +105,7 @@ function assistantOverview(selfData) {
 				{},
 				paragraphs.length > 0
 					? paragraphs.map((paragraph) => el("p", { text: paragraph }))
-					: el("p", { text: "还没有自述，等我慢慢长出来 🌱" }),
+					: el("p", { text: "我还没什么好讲的，等等我 🌱" }),
 			),
 		),
 	);
@@ -238,11 +238,12 @@ async function renderOverview(ctx) {
 					el("pre", { text: status.settings_errors.join("\n") }),
 				)
 			: null;
+	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	return [
 		el(
 			"div.overview",
 			{},
-			assistantOverview(selfData),
+			assistantOnDuty ? assistantOverview(selfData) : null,
 			usageSection(ctx),
 			statusGroup,
 			infraGroup,
