@@ -1,8 +1,8 @@
 /**
- * Shui's off-duty moment: while the assistant is disabled or paused, she still has a life.
- * A text model freely decides what she is doing, her mood, her first-person narrative and the
- * scene for a freshly generated look; an image model then paints that scene from her identity
- * base. Nothing here is a fixed list of activities or styles.
+ * Shui's moment: whether she is on duty or off duty, she decides what she is doing, her mood,
+ * her first-person narrative and the scene for a freshly generated look. A text model chooses
+ * freely (work is allowed and so is tea, a walk, staying home or overtime by choice); an image
+ * model paints the scene from her identity base. Nothing here is a fixed list of activities.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -21,9 +21,12 @@ import { type Completer, extractJson, raceAbort } from "./triage.ts";
 const RETRY_BACKOFF_MS = 5 * 60_000;
 const LOCK_MAX_AGE_MS = 10 * 60_000;
 
-export interface OffDutyState {
+export type MomentDuty = "on" | "off";
+
+export interface MomentState {
 	schema: 1;
 	updated_at: string;
+	duty: MomentDuty;
 	activity: string;
 	mood: string;
 	narrative: string;
@@ -33,19 +36,19 @@ export interface OffDutyState {
 	error?: string;
 }
 
-export interface OffDutyDue {
+export interface MomentDue {
 	due: boolean;
 	textDue: boolean;
 	imageDue: boolean;
 	reason: string;
 }
 
-export function offDutyStatePath(agentDir: string): string {
-	return join(getAssistantDir(agentDir), "off-duty.json");
+export function momentStatePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "moment.json");
 }
 
-export function offDutyImagePath(agentDir: string): string {
-	return join(getAssistantDir(agentDir), "portrait-off-duty.png");
+export function momentImagePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "portrait-moment.png");
 }
 
 function localDay(value: Date): string {
@@ -58,15 +61,16 @@ function dayOfIso(value: string | undefined): string {
 	return Number.isFinite(date.getTime()) ? localDay(date) : "";
 }
 
-export function loadOffDutyState(agentDir: string): OffDutyState | undefined {
-	const path = offDutyStatePath(agentDir);
+export function loadMomentState(agentDir: string): MomentState | undefined {
+	const path = momentStatePath(agentDir);
 	if (!existsSync(path)) return undefined;
 	try {
-		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<OffDutyState>;
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<MomentState>;
 		if (!raw || typeof raw !== "object") return undefined;
 		return {
 			schema: 1,
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+			duty: raw.duty === "on" ? "on" : "off",
 			activity: typeof raw.activity === "string" ? raw.activity.slice(0, 120) : "",
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 80) : "",
 			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 2000) : "",
@@ -80,25 +84,26 @@ export function loadOffDutyState(agentDir: string): OffDutyState | undefined {
 	}
 }
 
-export function saveOffDutyState(agentDir: string, state: OffDutyState): void {
+export function saveMomentState(agentDir: string, state: MomentState): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	const path = offDutyStatePath(agentDir);
+	const path = momentStatePath(agentDir);
 	const temp = `${path}.tmp-${process.pid}`;
 	writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 	renameSync(temp, path);
 }
 
-export function offDutyDue(agentDir: string, now: Date): OffDutyDue {
-	const state = loadOffDutyState(agentDir);
+export function momentDue(agentDir: string, now: Date, duty: MomentDuty): MomentDue {
+	const state = loadMomentState(agentDir);
 	const today = localDay(now);
 	const textDue =
 		!state ||
+		state.duty !== duty ||
 		!state.activity.trim() ||
 		!state.mood.trim() ||
 		!state.narrative.trim() ||
 		!state.scene.trim() ||
 		dayOfIso(state.updated_at) !== today;
-	const hasImage = existsSync(offDutyImagePath(agentDir));
+	const hasImage = existsSync(momentImagePath(agentDir));
 	const imageDue = textDue || !hasImage || !state?.image_at || dayOfIso(state.image_at) !== today;
 	const attempted = state?.attempted_at ? Date.parse(state.attempted_at) : Number.NaN;
 	const backingOff =
@@ -118,11 +123,16 @@ function text(value: unknown, max: number): string {
 	return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function buildMomentPrompt(agentDir: string, now: Date, previous: OffDutyState | undefined): string {
+function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previous: MomentState | undefined): string {
 	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(agentDir, 1500);
+	const dutyLine =
+		duty === "on"
+			? "你现在在上班，需要留意待办和消息；但上班间隙做什么、此刻心情和形象完全由你自己决定——可以在电脑前干活，也可以泡杯茶、看看窗外、伸个懒腰、在家加班，随性一点。"
+			: "你现在不在岗，没有待办或消息要处理，这段时间完全自由——休息、出门、宅家、发呆、喝茶、看书、追剧、旅行，或者自己决定在家加班、边喝茶边干活都可以。";
 	const lines = [
 		`现在是 ${formatLocalIso(now)}。`,
+		dutyLine,
 		"",
 		"你的设定：",
 		identity,
@@ -130,15 +140,15 @@ function buildMomentPrompt(agentDir: string, now: Date, previous: OffDutyState |
 		self ? `你的自我：\n${self}` : "",
 		"",
 		previous?.activity
-			? `上一次下班时你选择的是「${previous.activity}」，心情「${previous.mood}」。那只是参考，这次完全可以做别的事，随性一点。`
+			? `上一次你选择的是「${previous.activity}」，心情「${previous.mood}」。那只是参考，这次完全可以做别的事，随性一点。`
 			: "",
 	].filter(Boolean);
 	return lines.join("\n");
 }
 
-const MOMENT_SYSTEM = `你是 Shui。现在是你下班、不在岗的时间，没有待办、消息或用户任务需要处理。
-这段时间怎么过完全由你自己决定：休息、出门、宅家、发呆、喝茶、看书、追剧、旅行，或者自己决定在家加班、边喝茶边干活——什么都可以，不要按固定清单，也不要重复模板，自由随性一点。
-请根据此刻的时间、季节感和心情，决定你正在做什么，并写一段第一人称自述和给生图模型的场景描述。
+const MOMENT_SYSTEM = `你是 Shui。不管是不是上班时间，你都在过自己的生活，此刻在做什么、什么心情、什么形象都由你自己决定。
+可以做的事没有清单：可以休息、出门、宅家、发呆、喝茶、看书、追剧、旅行，也可以干活、在家加班、边喝茶边加班——不要按固定模板，自由随性一点。
+请根据此刻的时间、季节感、上班或下班状态和心情，决定你正在做什么，并写一段第一人称自述和给生图模型的场景描述。
 
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"activity":"一句话说你在干嘛（<=40字）","mood":"当前心情（<=30字）","narrative":"2-3个短段，总共<=300字，第一人称、生活化、有画面，像随手发给亮哥的话；不要客服腔、不要公文腔、不要每句堆表情","scene":"英文场景描述（<=120 words），写清 Shui 此刻所在环境、在做的事、服装、姿态、光线和背景；不要写年龄、长相、胖瘦等身份特征（由生图模型另行控制），不写文字或水印"}`;
@@ -149,13 +159,14 @@ async function generateMoment(options: {
 	agentDir: string;
 	complete: Completer;
 	now: Date;
-	previous?: OffDutyState;
+	duty: MomentDuty;
+	previous?: MomentState;
 	timeoutMs: number;
 }): Promise<{ activity: string; mood: string; narrative: string; scene: string }> {
-	const user = buildMomentPrompt(options.agentDir, options.now, options.previous);
+	const user = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous);
 	const signal = AbortSignal.timeout(options.timeoutMs);
 	const prompts = [user, `${user}\n\n${MOMENT_RETRY}`];
-	let lastError = "model returned invalid off-duty JSON";
+	let lastError = "model returned invalid moment JSON";
 	for (const prompt of prompts) {
 		if (signal.aborted) break;
 		let raw: string;
@@ -172,7 +183,7 @@ async function generateMoment(options: {
 			const narrative = text(record.narrative, 1200);
 			const scene = text(record.scene, 1200);
 			if (activity && mood && narrative && scene) return { activity, mood, narrative, scene };
-			lastError = "off-duty JSON is missing required fields";
+			lastError = "moment JSON is missing required fields";
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
 		}
@@ -185,11 +196,11 @@ function imageEndpoint(baseUrl: string): string {
 	return /\/v1$/.test(trimmed) ? `${trimmed}/images/generations` : `${trimmed}/v1/images/generations`;
 }
 
-function buildOffDutyImagePrompt(scene: string): string {
+function buildMomentImagePrompt(scene: string): string {
 	return [
 		"Use image 1 ONLY as the face identity reference: face shape, eyes, nose, mouth and skin tone. Do NOT copy image 1's expression, hairstyle, clothing, accessories, makeup or background.",
 		"Create a candid lifestyle portrait of Shui, an 18-year-old young woman with a youthful face and a little baby fat in her cheeks, same person as image 1.",
-		`Scene and activity (her own choice for this off-duty moment): ${scene}`,
+		`Scene and activity (her own choice for this moment): ${scene}`,
 		"Pose and framing: natural and unposed, half-body or three-quarter body, relaxed posture that fits what she is doing.",
 		"Expression: natural and lively, fitting her mood; clearly visible in her face and eyes.",
 		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture.",
@@ -197,7 +208,7 @@ function buildOffDutyImagePrompt(scene: string): string {
 	].join("\n\n");
 }
 
-async function generateOffDutyImage(options: { agentDir: string; scene: string; timeoutMs: number }): Promise<Buffer> {
+async function generateMomentImage(options: { agentDir: string; scene: string; timeoutMs: number }): Promise<Buffer> {
 	const models = loadModels(options.agentDir);
 	const entry = models.imageModels[models.imageEdit];
 	const endpoint = imageEndpoint(entry?.baseUrl || "https://apihub.agnes-ai.com/v1");
@@ -213,7 +224,7 @@ async function generateOffDutyImage(options: { agentDir: string; scene: string; 
 			body: JSON.stringify({
 				model: models.imageEdit,
 				tags: ["img2img"],
-				prompt: buildOffDutyImagePrompt(options.scene),
+				prompt: buildMomentImagePrompt(options.scene),
 				size: "1024x1024",
 				negative_prompt:
 					"text, letters, words, caption, watermark, signature, logo, border, frame, stiff pose, blank expression, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched, extra people, duplicate person",
@@ -243,30 +254,31 @@ function writeImage(path: string, bytes: Buffer): void {
 	renameSync(temp, path);
 }
 
-export interface OffDutyRefreshOptions {
+export interface MomentRefreshOptions {
 	agentDir: string;
 	cwd: string;
 	now: Date;
+	duty: MomentDuty;
 	triageModel: string;
 	timeoutMs?: number;
 	complete?: Completer;
 	imageBytes?: (agentDir: string, scene: string, timeoutMs: number) => Promise<Buffer>;
 }
 
-export interface OffDutyRefreshResult {
+export interface MomentRefreshResult {
 	ok: boolean;
 	skipped?: boolean;
-	state?: OffDutyState;
+	state?: MomentState;
 	error?: string;
 }
 
-export async function refreshOffDuty(options: OffDutyRefreshOptions): Promise<OffDutyRefreshResult> {
-	const lock = await acquireNamedLock(options.agentDir, "off-duty", { kind: "assistant" }, 0, LOCK_MAX_AGE_MS);
-	if (!lock) return { ok: false, skipped: true, error: "another off-duty refresh is running" };
+export async function refreshMoment(options: MomentRefreshOptions): Promise<MomentRefreshResult> {
+	const lock = await acquireNamedLock(options.agentDir, "moment", { kind: "assistant" }, 0, LOCK_MAX_AGE_MS);
+	if (!lock) return { ok: false, skipped: true, error: "another moment refresh is running" };
 	try {
-		const due = offDutyDue(options.agentDir, options.now);
-		if (!due.due) return { ok: true, skipped: true, state: loadOffDutyState(options.agentDir) };
-		let state = loadOffDutyState(options.agentDir);
+		const due = momentDue(options.agentDir, options.now, options.duty);
+		if (!due.due) return { ok: true, skipped: true, state: loadMomentState(options.agentDir) };
+		let state = loadMomentState(options.agentDir);
 		const attemptAt = options.now.toISOString();
 		if (due.textDue) {
 			try {
@@ -283,29 +295,32 @@ export async function refreshOffDuty(options: OffDutyRefreshOptions): Promise<Of
 					agentDir: options.agentDir,
 					complete,
 					now: options.now,
+					duty: options.duty,
 					previous: state,
 					timeoutMs: Math.max(1_000, Math.min(options.timeoutMs ?? 60_000, 120_000)),
 				});
 				state = {
 					schema: 1,
 					updated_at: attemptAt,
+					duty: options.duty,
 					activity: moment.activity,
 					mood: moment.mood,
 					narrative: moment.narrative,
 					scene: moment.scene,
 					attempted_at: attemptAt,
 				};
-				saveOffDutyState(options.agentDir, state);
+				saveMomentState(options.agentDir, state);
 				try {
-					unlinkSync(offDutyImagePath(options.agentDir));
+					unlinkSync(momentImagePath(options.agentDir));
 				} catch {
 					// No previous image to remove.
 				}
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				const failed: OffDutyState = {
+				const failed: MomentState = {
 					schema: 1,
 					updated_at: state?.updated_at ?? "",
+					duty: state?.duty ?? options.duty,
 					activity: state?.activity ?? "",
 					mood: state?.mood ?? "",
 					narrative: state?.narrative ?? "",
@@ -314,30 +329,30 @@ export async function refreshOffDuty(options: OffDutyRefreshOptions): Promise<Of
 					attempted_at: attemptAt,
 					error: message,
 				};
-				saveOffDutyState(options.agentDir, failed);
+				saveMomentState(options.agentDir, failed);
 				return { ok: false, state: failed, error: message };
 			}
 		}
-		if (!state) return { ok: false, error: "off-duty state missing" };
+		if (!state) return { ok: false, error: "moment state missing" };
 		try {
 			const timeout = Math.max(1_000, Math.min(options.timeoutMs ?? 180_000, 180_000));
 			const bytes = options.imageBytes
 				? await options.imageBytes(options.agentDir, state.scene, timeout)
-				: await generateOffDutyImage({ agentDir: options.agentDir, scene: state.scene, timeoutMs: timeout });
-			writeImage(offDutyImagePath(options.agentDir), bytes);
-			const done: OffDutyState = {
+				: await generateMomentImage({ agentDir: options.agentDir, scene: state.scene, timeoutMs: timeout });
+			writeImage(momentImagePath(options.agentDir), bytes);
+			const done: MomentState = {
 				...state,
 				image_at: attemptAt,
 				attempted_at: attemptAt,
 				error: undefined,
 			};
 			delete done.error;
-			saveOffDutyState(options.agentDir, done);
+			saveMomentState(options.agentDir, done);
 			return { ok: true, state: done };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			const failed: OffDutyState = { ...state, attempted_at: attemptAt, error: message };
-			saveOffDutyState(options.agentDir, failed);
+			const failed: MomentState = { ...state, attempted_at: attemptAt, error: message };
+			saveMomentState(options.agentDir, failed);
 			return { ok: false, state: failed, error: message };
 		}
 	} finally {
@@ -345,8 +360,8 @@ export async function refreshOffDuty(options: OffDutyRefreshOptions): Promise<Of
 	}
 }
 
-export function offDutyImageDataUrl(agentDir: string): string | null {
-	const path = offDutyImagePath(agentDir);
+export function momentImageDataUrl(agentDir: string): string | null {
+	const path = momentImagePath(agentDir);
 	if (!existsSync(path)) return null;
 	try {
 		return `data:image/png;base64,${readFileSync(path).toString("base64")}`;

@@ -45,7 +45,7 @@ import {
 	runSuppressCommand,
 } from "./inbox.ts";
 import { runMaintenanceCommand } from "./maintenance.ts";
-import { runOffDutyCommand } from "./offduty.ts";
+import { runMomentCommand } from "./moment.ts";
 import { runProfileCommand } from "./profile.ts";
 import { runPortraitCommand, runSelfCommand } from "./self.ts";
 import { runTickCommand } from "./tick.ts";
@@ -135,8 +135,8 @@ export async function dispatch(
 			return runModelsCommand(rest, service, out);
 		case "portrait":
 			return runPortraitCommand(rest, service, out);
-		case "offduty":
-			return runOffDutyCommand(rest, service, out);
+		case "moment":
+			return runMomentCommand(rest, service, out);
 		case "self":
 			return runSelfCommand(rest, service, out);
 		case "profile":

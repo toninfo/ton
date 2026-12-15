@@ -42,7 +42,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant self [show] | review [--json]
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
   ${APP_NAME} assistant portrait [show] | prompt | refresh [--mood <text>] [--fresh] | data [--json]
-  ${APP_NAME} assistant offduty [show] | refresh [--detach] [--json]   (下班时的自主状态与形象)
+  ${APP_NAME} assistant moment [show] | refresh [--detach] [--json]   (此刻在做什么、心情、自述与形象)
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)

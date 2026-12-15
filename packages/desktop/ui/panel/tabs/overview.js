@@ -82,25 +82,21 @@ function ovSummaryLink(text, action) {
 	});
 }
 
-let offDutyPending = false;
+let momentPending = false;
 
-function assistantOverview(selfData, offDuty, offDutyData) {
+function assistantOverview(selfData, momentData, onDuty) {
 	const self = selfData?.self;
 	const name = assistantName();
-	const offState = offDuty ? offDutyData?.state : null;
-	const mood = offDuty
-		? offState?.mood?.trim() || "下班中"
-		: self?.mood?.trim() || "平静";
-	const narrative = offDuty ? (offState?.narrative ?? "").trim() : (self?.narrative ?? "").trim();
+	const moment = momentData?.state;
+	const mood = moment?.mood?.trim() || (onDuty ? self?.mood?.trim() || "平静" : "下班中");
+	const narrative = moment?.narrative?.trim() || (onDuty ? (self?.narrative ?? "").trim() : "");
 	const paragraphs = narrative
 		.split(/\n{2,}/)
 		.flatMap((paragraph) => paragraph.split(/\n/))
 		.map((paragraph) => paragraph.trim())
 		.filter(Boolean);
-	const fallbackText = offDuty
-		? "下班啦，让我想想这会儿做点什么… 🌱"
-		: "我还没什么好讲的，等等我 🌱";
-	const photo = offDuty && offDutyData?.image ? offDutyData.image : assistantOverviewSrc("assistant-portrait.png");
+	const fallbackText = onDuty ? "我还没什么好讲的，等等我 🌱" : "下班啦，让我想想这会儿做点什么… 🌱";
+	const photo = momentData?.image || assistantOverviewSrc("assistant-portrait.png");
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
@@ -121,17 +117,17 @@ function assistantOverview(selfData, offDuty, offDutyData) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, offDutyData] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
-		ton("offduty", "show").catch(() => null),
+		ton("moment", "show").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
-	offDutyPending = Boolean(!assistantOnDuty && offDutyData?.pending);
-	if (!assistantOnDuty && offDutyData?.pending && !offDutyData?.running) {
-		void ton("offduty", "refresh", "--detach").catch(() => {});
+	momentPending = Boolean(momentData?.pending);
+	if (momentData?.pending && !momentData?.running) {
+		void ton("moment", "refresh", "--detach").catch(() => {});
 	}
 	const running = (activity?.entries ?? []).filter(
 		(entry) => entry.kind === "agent" && RUNNING_STATUS.has(entry.status),
@@ -257,7 +253,7 @@ async function renderOverview(ctx) {
 		el(
 			"div.overview",
 			{},
-			assistantOverview(selfData, !assistantOnDuty, offDutyData),
+			assistantOverview(selfData, momentData, assistantOnDuty),
 			usageSection(ctx),
 			statusGroup,
 			infraGroup,
@@ -276,6 +272,6 @@ export const overviewTab = {
 	live: true,
 	pollEvery: 5000,
 	poll(ctx) {
-		if (offDutyPending) void ctx.navigate("overview");
+		if (momentPending) void ctx.navigate("overview");
 	},
 };

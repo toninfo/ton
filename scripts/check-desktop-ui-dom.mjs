@@ -27,7 +27,7 @@ function fixture(command, payload) {
 		switch (args[0]) {
 			case "status":
 				return {
-					enabled: process.env.TON_DOM_OFF_DUTY !== "1",
+					enabled: true,
 					paused_until: null,
 					counts: { pending: 1 },
 					health: {},
@@ -44,13 +44,13 @@ function fixture(command, payload) {
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
-			case "offduty":
-				if (args[1] === "show" && process.env.TON_DOM_OFF_DUTY === "1") {
+			case "moment":
+				if (args[1] === "show" && process.env.TON_DOM_MOMENT === "1") {
 					return {
 						state: {
 							activity: "在阳台发呆",
 							mood: "放空中",
-							narrative: "下班了，我在阳台吹风发呆。",
+							narrative: "忙里偷闲，我在阳台吹风发呆。",
 							scene: "balcony",
 						},
 						image: "data:image/png;base64,iVBORw0KGgo=",
@@ -210,14 +210,14 @@ async function runTab(tab) {
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
 		assert(photo, "overview: assistant card missing");
-		const offDuty = process.env.TON_DOM_OFF_DUTY === "1";
+		const withMoment = process.env.TON_DOM_MOMENT === "1";
 		assert(
-			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === offDuty,
-			`overview: unexpected assistant photo for offDuty=${offDuty}`,
+			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === withMoment,
+			`overview: unexpected assistant photo for moment=${withMoment}`,
 		);
-		if (offDuty) {
-			assert(state.text.includes("下班了，我在阳台吹风发呆。"), "overview: off-duty narrative missing");
-			assert(state.text.includes("放空中"), "overview: off-duty mood missing");
+		if (withMoment) {
+			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: moment narrative missing");
+			assert(state.text.includes("放空中"), "overview: moment mood missing");
 		}
 	}
 
@@ -252,6 +252,6 @@ for (const tab of TABS) {
 }
 execFileSync(process.execPath, [import.meta.filename, "--tab", "overview"], {
 	stdio: "inherit",
-	env: { ...process.env, TON_DOM_OFF_DUTY: "1" },
+	env: { ...process.env, TON_DOM_MOMENT: "1" },
 });
-console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render (including off-duty overview)`);
+console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render (including autonomous moment overview)`);
