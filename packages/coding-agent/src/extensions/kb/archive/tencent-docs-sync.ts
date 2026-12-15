@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import JSZip from "jszip";
+import mammoth from "mammoth";
 import { request } from "undici";
 import { expandTildePath } from "../../../config.ts";
 import { loadCollectorsConfig } from "./collectors-config.ts";
@@ -237,7 +238,7 @@ async function asyncExportText(ctx: ApiContext, fileId: string): Promise<string>
 async function asyncExportBuffer(
 	ctx: ApiContext,
 	fileId: string,
-	exportType: "text" | "xlsx",
+	exportType: "text" | "xlsx" | "docx",
 ): Promise<Buffer | undefined> {
 	const encoded = encodeURIComponent(fileId);
 	const created = (await apiPost(ctx, `/drive/v2/files/${encoded}/async-export`, { exportType })) as {
@@ -325,6 +326,17 @@ async function getFileMetadata(ctx: ApiContext, fileId: string): Promise<ListedF
 	}
 }
 
+async function exportDocxText(ctx: ApiContext, fileId: string): Promise<string> {
+	const buffer = await asyncExportBuffer(ctx, fileId, "docx");
+	if (!buffer) return "";
+	try {
+		const result = await mammoth.extractRawText({ buffer });
+		return (result.value ?? "").replaceAll("\u0000", "").trim();
+	} catch {
+		return "";
+	}
+}
+
 async function exportText(ctx: ApiContext, fileId: string, fileType: string): Promise<string> {
 	if (SHEET_TYPES.has(fileType)) {
 		const buffer = await asyncExportBuffer(ctx, fileId, "xlsx");
@@ -332,17 +344,25 @@ async function exportText(ctx: ApiContext, fileId: string, fileType: string): Pr
 		const text = await workbookToMarkdown(buffer);
 		return text || decodeExportBuffer(buffer);
 	}
+	let fallback = "";
 	try {
 		const data = await apiGet(ctx, `/document/v3/files/${encodeURIComponent(fileId)}/export`, {
 			exportType: "text",
 		});
 		const parsed = textOf(data);
-		if (parsed) return parsed;
+		if (parsed && !looksBinaryText(parsed)) return parsed;
+		if (parsed) fallback = parsed;
 	} catch (err) {
 		if (err instanceof TencentDocsApiBudgetError) throw err;
 		// 退回异步导出
 	}
-	return asyncExportText(ctx, fileId);
+	const asyncText = await asyncExportText(ctx, fileId);
+	if (asyncText) {
+		if (!looksBinaryText(asyncText)) return asyncText;
+		const docxText = await exportDocxText(ctx, fileId);
+		return docxText || asyncText;
+	}
+	return fallback;
 }
 
 function decodeExportBuffer(buffer: Buffer): string {
@@ -354,13 +374,27 @@ function decodeExportBuffer(buffer: Buffer): string {
 	return text.replaceAll("\u0000", "");
 }
 
-/** 旧版 sheet 同步把 xlsx 二进制当文本写进 .md；这类文件即使 mtime 未变也要重新导出。 */
-function sheetOutputNeedsRepair(path: string): boolean {
+function looksBinaryText(text: string): boolean {
+	if (text.includes("\u0000")) return true;
+	const replacementCount = text.match(/�/g)?.length ?? 0;
+	if (replacementCount > 20) return true;
+	let control = 0;
+	const sample = text.slice(0, 2000);
+	for (const ch of sample) {
+		const code = ch.codePointAt(0) ?? 0;
+		if (code < 0x20 && ch !== "\n" && ch !== "\r" && ch !== "\t") control += 1;
+	}
+	return control > 20;
+}
+
+/** 旧版同步把二进制当文本写进 .md；这类文件即使 mtime 未变也要重新导出。 */
+function outputNeedsRepair(path: string, fileType: string): boolean {
 	try {
 		const text = readFileSync(path, "utf8");
 		const bodyStart = text.indexOf("\n---\n", 4);
 		const body = bodyStart >= 0 ? text.slice(bodyStart + 5) : text;
-		return body.includes("\u0000") || !/^## /m.test(body);
+		if (looksBinaryText(body)) return true;
+		return SHEET_TYPES.has(fileType) && !/^## /m.test(body);
 	} catch {
 		return true;
 	}
@@ -734,7 +768,7 @@ export async function syncTencentDocsArchive(
 			const hash = createHash("sha1").update(file.id).digest("hex").slice(0, 10);
 			const out = join(docsDir, `${safeName(file.title, "doc")}-${hash}.md`);
 			if (file.mtime && state.files[file.id] === file.mtime) {
-				if (!(SHEET_TYPES.has(file.type) && sheetOutputNeedsRepair(out))) {
+				if (!outputNeedsRepair(out, file.type)) {
 					skipped += 1;
 					continue;
 				}
