@@ -25,6 +25,7 @@ describe("assistant memory source", () => {
 		expect(candidate?.itemKey).toBe(`task:${item.id}`);
 		expect(candidate?.urgencyHint).toBe("P1");
 		expect(candidate?.payload.due_at).toBe("2026-12-05");
+		expect(candidate?.direct).toBe(true);
 		expect(snapshot.resolve).toBeDefined();
 	});
 
@@ -109,6 +110,7 @@ describe("assistant memory source", () => {
 		});
 		const snapshot = await probeMemory(agentDir, new Date("2026-12-09T03:00:00Z"));
 		const candidate = snapshot.candidates.find((entry) => entry.title === "开会");
+		expect(candidate?.direct).toBe(false);
 		expect(candidate?.context).toContain("新征程");
 		expect(candidate?.context).toContain("J.Y.R");
 		expect(candidate?.context).not.toContain("群_17200631199");

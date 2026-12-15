@@ -103,6 +103,9 @@ function toCandidate(
 		urgencyHint: urgencyOf(item, now),
 		observedAt,
 		suggested: "none",
+		// Tasks the user (or ton) created explicitly must not be triaged away as "not worth
+		// interrupting"; only judge-extracted WeChat tasks go through triage.
+		direct: item.writer !== "judge" && item.writer !== "judge-self",
 		payload: {
 			due_at: item.due,
 			priority: item.priority,
