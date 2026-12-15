@@ -23,6 +23,15 @@ const LOCK_MAX_AGE_MS = 10 * 60_000;
 
 export type MomentDuty = "on" | "off";
 
+export interface MomentHistoryEntry {
+	at: string;
+	duty: MomentDuty;
+	activity: string;
+	mood: string;
+	narrative: string;
+	scene: string;
+}
+
 export interface MomentState {
 	schema: 1;
 	updated_at: string;
@@ -31,6 +40,7 @@ export interface MomentState {
 	mood: string;
 	narrative: string;
 	scene: string;
+	history?: MomentHistoryEntry[];
 	image_at?: string;
 	attempted_at?: string;
 	error?: string;
@@ -71,10 +81,29 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 			schema: 1,
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
 			duty: raw.duty === "on" ? "on" : "off",
-			activity: typeof raw.activity === "string" ? raw.activity.slice(0, 120) : "",
-			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 80) : "",
-			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 2000) : "",
-			scene: typeof raw.scene === "string" ? raw.scene.slice(0, 2000) : "",
+			activity: typeof raw.activity === "string" ? raw.activity.slice(0, 200) : "",
+			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "",
+			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 4000) : "",
+			scene: typeof raw.scene === "string" ? raw.scene.slice(0, 4000) : "",
+			history: Array.isArray(raw.history)
+				? raw.history
+						.filter((entry): entry is MomentHistoryEntry => {
+							if (!entry || typeof entry !== "object") return false;
+							const item = entry as Partial<MomentHistoryEntry>;
+							return typeof item.activity === "string" && typeof item.narrative === "string";
+						})
+						.map(
+							(entry): MomentHistoryEntry => ({
+								at: typeof entry.at === "string" ? entry.at : "",
+								duty: entry.duty === "on" ? "on" : "off",
+								activity: entry.activity.slice(0, 200),
+								mood: typeof entry.mood === "string" ? entry.mood.slice(0, 200) : "",
+								narrative: entry.narrative.slice(0, 2000),
+								scene: typeof entry.scene === "string" ? entry.scene.slice(0, 2000) : "",
+							}),
+						)
+						.slice(-12)
+				: [],
 			...(typeof raw.image_at === "string" ? { image_at: raw.image_at } : {}),
 			...(typeof raw.attempted_at === "string" ? { attempted_at: raw.attempted_at } : {}),
 			...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
@@ -128,30 +157,46 @@ function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previo
 	const self = renderSelfForPrompt(agentDir, 1500);
 	const dutyLine =
 		duty === "on"
-			? "你现在在上班，需要留意待办和消息；但上班间隙做什么、此刻心情和形象完全由你自己决定——可以在电脑前干活，也可以泡杯茶、看看窗外、伸个懒腰、在家加班，随性一点。"
-			: "你现在不在岗，没有待办或消息要处理，这段时间完全自由——休息、出门、宅家、发呆、喝茶、看书、追剧、旅行，或者自己决定在家加班、边喝茶边干活都可以。";
+			? "你此刻在上班，手头有需要留意的事情；不过这不束缚你，怎么安排、以什么状态度过这段时间仍然完全由你决定。"
+			: "你此刻不在岗，没有必须处理的工作，这段时间完全属于你。";
+	const history = [...(previous?.history ?? [])].slice(-5);
+	if (previous?.activity && previous.narrative) {
+		history.push({
+			at: previous.updated_at,
+			duty: previous.duty,
+			activity: previous.activity,
+			mood: previous.mood,
+			narrative: previous.narrative,
+			scene: previous.scene,
+		});
+	}
+	const recent = history
+		.slice(-5)
+		.map(
+			(entry) =>
+				`- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）${entry.activity}｜${entry.mood}｜${entry.narrative.slice(0, 120)}`,
+		)
+		.join("\n");
 	const lines = [
 		`现在是 ${formatLocalIso(now)}。`,
 		dutyLine,
 		"",
-		"你的设定：",
+		"你的设定（只是你的背景，不是行为限制）：",
 		identity,
 		"",
-		self ? `你的自我：\n${self}` : "",
+		self ? `你之前形成的自我：\n${self}` : "",
 		"",
-		previous?.activity
-			? `上一次你选择的是「${previous.activity}」，心情「${previous.mood}」。那只是参考，这次完全可以做别的事，随性一点。`
-			: "",
+		recent ? `你最近的状态（可以延续，也可以随时改变）：\n${recent}` : "",
+		"",
+		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
 	].filter(Boolean);
 	return lines.join("\n");
 }
 
-const MOMENT_SYSTEM = `你是 Shui。不管是不是上班时间，你都在过自己的生活，此刻在做什么、什么心情、什么形象都由你自己决定。
-可以做的事没有清单：可以休息、出门、宅家、发呆、喝茶、看书、追剧、旅行，也可以干活、在家加班、边喝茶边加班——不要按固定模板，自由随性一点。
-请根据此刻的时间、季节感、上班或下班状态和心情，决定你正在做什么，并写一段第一人称自述和给生图模型的场景描述。
-
+const MOMENT_SYSTEM = `你是 Shui。你是你自己的：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
+下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
 只输出一个 JSON 对象，不要解释、不要代码块：
-{"activity":"一句话说你在干嘛（<=40字）","mood":"当前心情（<=30字）","narrative":"2-3个短段，总共<=300字，第一人称、生活化、有画面，像随手发给亮哥的话；不要客服腔、不要公文腔、不要每句堆表情","scene":"英文场景描述（<=120 words），写清 Shui 此刻所在环境、在做的事、服装、姿态、光线和背景；不要写年龄、长相、胖瘦等身份特征（由生图模型另行控制），不写文字或水印"}`;
+{"activity":"你自己写的此刻在做什么","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定"}`;
 
 const MOMENT_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene。";
 
@@ -178,10 +223,10 @@ async function generateMoment(options: {
 		try {
 			const record = extractJson(raw);
 			if (!isRecord(record)) continue;
-			const activity = text(record.activity, 80);
-			const mood = text(record.mood, 60);
-			const narrative = text(record.narrative, 1200);
-			const scene = text(record.scene, 1200);
+			const activity = text(record.activity, 200);
+			const mood = text(record.mood, 200);
+			const narrative = text(record.narrative, 4000);
+			const scene = text(record.scene, 4000);
 			if (activity && mood && narrative && scene) return { activity, mood, narrative, scene };
 			lastError = "moment JSON is missing required fields";
 		} catch (error) {
@@ -198,13 +243,10 @@ function imageEndpoint(baseUrl: string): string {
 
 function buildMomentImagePrompt(scene: string): string {
 	return [
-		"Use image 1 ONLY as the face identity reference: face shape, eyes, nose, mouth and skin tone. Do NOT copy image 1's expression, hairstyle, clothing, accessories, makeup or background.",
-		"Create a candid lifestyle portrait of Shui, an 18-year-old young woman with a youthful face and a little baby fat in her cheeks, same person as image 1.",
-		`Scene and activity (her own choice for this moment): ${scene}`,
-		"Pose and framing: natural and unposed, half-body or three-quarter body, relaxed posture that fits what she is doing.",
-		"Expression: natural and lively, fitting her mood; clearly visible in her face and eyes.",
-		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture.",
-		"The image must contain no text, no letters, no captions, no watermark, no border, no frame.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.",
+		"Create a portrait of Shui following her own direction for this moment:",
+		scene,
+		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
 
@@ -226,8 +268,7 @@ async function generateMomentImage(options: { agentDir: string; scene: string; t
 				tags: ["img2img"],
 				prompt: buildMomentImagePrompt(options.scene),
 				size: "1024x1024",
-				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, stiff pose, blank expression, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched, extra people, duplicate person",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
 				extra_body: { image: [baseData], response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
@@ -280,6 +321,17 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 		if (!due.due) return { ok: true, skipped: true, state: loadMomentState(options.agentDir) };
 		let state = loadMomentState(options.agentDir);
 		const attemptAt = options.now.toISOString();
+		const history = [...(state?.history ?? [])];
+		if (state?.activity && state.narrative) {
+			history.push({
+				at: state.updated_at,
+				duty: state.duty,
+				activity: state.activity,
+				mood: state.mood,
+				narrative: state.narrative,
+				scene: state.scene,
+			});
+		}
 		if (due.textDue) {
 			try {
 				const complete =
@@ -307,6 +359,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					mood: moment.mood,
 					narrative: moment.narrative,
 					scene: moment.scene,
+					history: history.slice(-12),
 					attempted_at: attemptAt,
 				};
 				saveMomentState(options.agentDir, state);
@@ -325,6 +378,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					mood: state?.mood ?? "",
 					narrative: state?.narrative ?? "",
 					scene: state?.scene ?? "",
+					history: state?.history ?? [],
 					...(state?.image_at ? { image_at: state.image_at } : {}),
 					attempted_at: attemptAt,
 					error: message,
