@@ -27,7 +27,7 @@ function fixture(command, payload) {
 		switch (args[0]) {
 			case "status":
 				return {
-					enabled: true,
+					enabled: process.env.TON_DOM_OFF_DUTY !== "1",
 					paused_until: null,
 					counts: { pending: 1 },
 					health: {},
@@ -193,6 +193,16 @@ async function runTab(tab) {
 	assert(state.children > 0, `${tab}: rendered an empty page`);
 	assert(!state.error, `${tab}: renderer fell back to 读取失败`);
 
+	if (tab === "overview") {
+		const photo = window.document.querySelector(".ov-assistant-photo");
+		assert(photo, "overview: assistant card missing");
+		const offDuty = process.env.TON_DOM_OFF_DUTY === "1";
+		assert(
+			Boolean(photo.getAttribute("src")?.includes("off-duty-")) === offDuty,
+			`overview: unexpected assistant photo for offDuty=${offDuty}`,
+		);
+	}
+
 	if (tab === "inbox") {
 		// One interactive pass: the nav buttons must actually switch tabs, not just exist.
 		for (const [next] of visible) {
@@ -222,4 +232,8 @@ if (process.argv[2] === "--tab") {
 for (const tab of TABS) {
 	execFileSync(process.execPath, [import.meta.filename, "--tab", tab], { stdio: "inherit" });
 }
-console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render`);
+execFileSync(process.execPath, [import.meta.filename, "--tab", "overview"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_OFF_DUTY: "1" },
+});
+console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render (including off-duty overview)`);

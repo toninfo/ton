@@ -82,20 +82,61 @@ function ovSummaryLink(text, action) {
 	});
 }
 
-function assistantOverview(selfData) {
+const OFF_DUTY_SCENES = [
+	{
+		key: "vacation",
+		photo: "off-duty-vacation.jpg",
+		mood: "惬意度假中",
+		story: [
+			"今天休假，不盯消息啦。找了片海边吹吹风、晒晒太阳，脑袋彻底放空一下 🌊☀️",
+			"工作的事先放一放，等我充好电再回来。",
+		],
+	},
+	{
+		key: "cozy",
+		photo: "off-duty-cozy.jpg",
+		mood: "宅家充电中",
+		story: [
+			"今天窝在家里，哪儿也不去。裹着毯子窝在沙发上，泡杯热茶，追追剧 🛋️🍵",
+			"手机调成静音，谁也别叫我出门，等我歇够了再说。",
+		],
+	},
+	{
+		key: "tea",
+		photo: "off-duty-tea.jpg",
+		mood: "下午茶时光",
+		story: [
+			"偷得浮生半日闲，出来喝个下午茶 ☕🍰",
+			"窗边阳光刚好，茶和点心都不错。今天不想谈工作，只想慢慢坐一会儿。",
+		],
+	},
+];
+
+function offDutyScene(now = new Date()) {
+	const day = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+	return OFF_DUTY_SCENES[day % OFF_DUTY_SCENES.length];
+}
+
+function assistantOverview(selfData, offDuty) {
+	const scene = offDuty ? offDutyScene() : null;
 	const self = selfData?.self;
 	const name = assistantName();
-	const mood = self?.mood?.trim() || "平静";
-	const narrative = (self?.narrative ?? "").trim();
-	const paragraphs = narrative
-		.split(/\n{2,}/)
-		.flatMap((paragraph) => paragraph.split(/\n/))
-		.map((paragraph) => paragraph.trim())
-		.filter(Boolean);
+	const mood = scene ? scene.mood : self?.mood?.trim() || "平静";
+	const paragraphs = scene
+		? scene.story
+		: (self?.narrative ?? "")
+				.trim()
+				.split(/\n{2,}/)
+				.flatMap((paragraph) => paragraph.split(/\n/))
+				.map((paragraph) => paragraph.trim())
+				.filter(Boolean);
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
-		el("img.ov-assistant-photo", { src: assistantOverviewSrc("assistant-portrait.png"), alt: name }),
+		el("img.ov-assistant-photo", {
+			src: scene ? scene.photo : assistantOverviewSrc("assistant-portrait.png"),
+			alt: name,
+		}),
 		el(
 			"div.ov-assistant-content",
 			{},
@@ -243,7 +284,7 @@ async function renderOverview(ctx) {
 		el(
 			"div.overview",
 			{},
-			assistantOnDuty ? assistantOverview(selfData) : null,
+			assistantOverview(selfData, !assistantOnDuty),
 			usageSection(ctx),
 			statusGroup,
 			infraGroup,
