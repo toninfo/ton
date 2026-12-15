@@ -7,10 +7,14 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPackageDir } from "../../config.ts";
+import { formatLocalIso } from "../time.ts";
 import { assistantFetch } from "./http.ts";
+import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
-import { loadSelf } from "./self.ts";
+import { readIdentity } from "./profile/identity.ts";
+import { loadSelf, renderSelfForPrompt } from "./self.ts";
+import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 export interface PortraitState {
 	schema: 1;
@@ -110,102 +114,88 @@ export function portraitDue(agentDir: string, now: Date): boolean {
 	return day(now) - day(new Date(at)) >= models.portrait.maxDays;
 }
 
-const HAIRSTYLES = [
-	"a short textured bob with wispy bangs",
-	"a high ponytail with face-framing strands",
-	"loose shoulder-length waves",
-	"a sleek low bun",
-	"layered mid-length hair with curtain bangs",
-	"a messy half-up bun",
-];
-const OUTFITS = [
-	"an oversized cream knit sweater",
-	"a black tailored blazer over a white shirt",
-	"a vintage denim jacket",
-	"a white linen shirt",
-	"a dark green bomber jacket",
-	"a simple black dress",
-];
-const ACCESSORIES = [
-	"small silver hoop earrings",
-	"a thin gold necklace",
-	"a black beanie",
-	"a delicate pendant necklace",
-	"no visible accessories",
-];
-const MAKEUP = [
-	"bare skin with no makeup",
-	"no makeup, natural skin texture with visible pores",
-	"very light natural makeup, no lipstick or eyeliner",
-	"minimal makeup, matte natural skin",
-];
-/** Expression follows Shui's current mood; it is never a random pick. */
-export function expressionForMood(mood: string): string {
-	const value = mood.toLowerCase();
-	if (/(不顺利|不太顺利|不顺|不开心|不高兴|不好|难受|失败|搞砸|frustrated|upset)/.test(value)) {
-		return "a quiet, wry smile";
+async function choosePortraitDirection(options: {
+	agentDir: string;
+	now: Date;
+	mood: string;
+	previousLook?: string;
+	complete: Completer;
+	timeoutMs: number;
+}): Promise<string> {
+	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
+	const self = renderSelfForPrompt(options.agentDir, 1500);
+	const user = [
+		`现在是 ${formatLocalIso(options.now)}。`,
+		`你此刻的心情：${options.mood || "平静"}。`,
+		"",
+		"你的设定（背景，不是限制）：",
+		identity,
+		"",
+		self ? `你之前形成的自我：\n${self}` : "",
+		options.previousLook
+			? `你上一次的形象描述（可以延续其中一部分，也可以随时完全换掉）：\n${options.previousLook.slice(0, 1500)}`
+			: "",
+		"",
+		"这是你自己的新形象照。你想以什么样子出现完全由你决定：发型、妆容、服装、配饰、表情、姿态、场景、光线和画面风格全部随你。没有清单，没有标准答案，也没有固定风格；怎么自在怎么来，可以延续，也可以彻底改变。",
+	]
+		.filter(Boolean)
+		.join("\n");
+	const system = `你是 Shui。这是你自己的一张新的形象照。你想怎么呈现自己都由你完整决定，没有固定风格、没有清单、没有限制；可以延续之前的自己，也可以随时换一个方向。
+只输出一个 JSON 对象，不要解释、不要代码块：
+{"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、场景、光线和氛围，用你自己的话写，语言随你"}`;
+	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));
+	const retry = "上一次输出无法解析或缺少 direction。只输出一个 JSON 对象，必须包含 direction。";
+	let lastError = "形象方向生成失败";
+	for (const prompt of [user, `${user}\n\n${retry}`]) {
+		if (signal.aborted) break;
+		let raw: string;
+		try {
+			raw = await raceAbort(options.complete(system, prompt, signal), signal);
+		} catch (error) {
+			throw new Error(error instanceof Error ? error.message : String(error));
+		}
+		try {
+			const record = extractJson(raw) as Record<string, unknown>;
+			const text = [record.direction, record.scene, record.look, record.prompt].find(
+				(value): value is string => typeof value === "string" && value.trim().length > 0,
+			);
+			if (text) return text.trim().slice(0, 3000);
+			lastError = "形象方向为空";
+		} catch (error) {
+			lastError = error instanceof Error ? error.message : String(error);
+		}
 	}
-	if (/(开心|高兴|兴奋|顺利|完成|成功|庆祝|happy|excited|great|proud|celebrate)/.test(value)) {
-		return "a bright, happy laugh";
-	}
-	if (/(累|疲惫|困|压力|很忙|太忙|忙碌|tired|exhausted|stress)/.test(value)) {
-		return "a gentle, slightly tired smile";
-	}
-	if (/(烦|郁闷|低落|难过|生气|无力|失落|沮丧|frustrated|sad|angry)/.test(value)) {
-		return "a quiet, wry smile";
-	}
-	if (/(自信|满足|骄傲|confident|content|proud)/.test(value)) {
-		return "a confident, satisfied smile";
-	}
-	return "a warm, natural smile";
-}
-
-function pick<T>(items: T[]): T {
-	return items[Math.floor(Math.random() * items.length)] as T;
-}
-
-/** A concrete look so the editor changes the styling instead of copying image 1. */
-export function choosePortraitLook(mood: string, avoidWhite = false): string {
-	const outfits = avoidWhite ? OUTFITS.filter((outfit) => !/white/i.test(outfit)) : OUTFITS;
-	return `hairstyle: ${pick(HAIRSTYLES)}; outfit: ${pick(outfits)}; accessories: ${pick(ACCESSORIES)}; makeup: ${pick(MAKEUP)}; expression: ${expressionForMood(mood)}`;
+	throw new Error(lastError);
 }
 
 export function buildPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
 	const self = loadSelf(agentDir);
 	const currentMood = mood ?? self?.mood ?? "平静";
-	const traits = self?.traits.slice(0, 3).join(", ") || "calm, direct, quietly confident";
-	const concreteLook = look ?? choosePortraitLook(currentMood);
+	const direction = look?.trim();
 	return [
-		"Use image 1 ONLY as the face identity reference: face shape, eyes, nose, mouth and skin tone. Do NOT copy its expression; expression is not part of identity.",
-		"Do NOT copy image 1's hairstyle, clothing, accessories, makeup or background.",
-		"If image 2 is present, it is the previous portrait: evolve the styling; do not repeat the exact same hairstyle or outfit.",
-		"Shui is an 18-year-old young woman with a youthful face and a little baby fat in her cheeks.",
-		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
-		`Today's concrete look (styling must be visibly different from image 1): ${concreteLook}.`,
-		"Expression: make the chosen expression clearly visible in the face and eyes; do not fall back to a neutral or blank look.",
-		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture and a candid, unposed feeling.",
-		"Create a new portrait with that look. Same person, new styling; the expression comes from the current mood above, never copied from image 1.",
-		"The image must contain no text, no letters, no captions, no watermark.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, background and visual style are hers to choose freely and may evolve in any direction.",
+		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
+		`Her current mood: ${currentMood}.`,
+		direction
+			? `Her own direction for this portrait:\n${direction}`
+			: "She decides her own look freely for this portrait; follow her own aesthetic without imposing any fixed style.",
+		"Create a new portrait of Shui following her own choices.",
+		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
 
-/** A separate, candid overview image: dark panel background, no frame or ID framing. */
 export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
 	const self = loadSelf(agentDir);
 	const currentMood = mood ?? self?.mood ?? "平静";
-	const traits = self?.traits.slice(0, 3).join(", ") || "calm, direct, quietly confident";
-	const concreteLook = look ?? choosePortraitLook(currentMood, true);
+	const direction = look?.trim();
 	return [
-		"Use image 1 ONLY as the face identity reference: face shape, eyes, nose, mouth and skin tone. Do NOT copy its expression or its background.",
-		"Create a separate candid half-body lifestyle portrait of Shui, an 18-year-old young woman with a youthful face and a little baby fat in her cheeks.",
-		"Pose: torso angled about 45 degrees, head turned slightly away from the camera, looking off-camera, relaxed natural shoulders, one hand can lightly touch her hair. Not a passport photo; not facing the camera straight.",
-		"Background: flat solid dark charcoal (#181b1f), uniform, no gradient, no vignette, no studio backdrop, no frame, no border. The subject should read naturally against a dark panel.",
-		"Wear a dark or saturated colored outfit (never white, cream or beige); hairstyle and outfit may differ from the main portrait.",
-		`Current mood: ${currentMood}. Visual direction: ${traits}.`,
-		`Today's concrete look: ${concreteLook}.`,
-		"Expression: a natural, lively expression that fits the mood; clearly visible in the face and eyes.",
-		"Natural everyday appearance: no beauty filter, no airbrushing, no heavy makeup, no lipstick, no eyeliner, no eyeshadow, no glossy lips. Keep realistic skin texture and a candid, unposed feeling.",
-		"The image must contain no text, no letters, no captions, no watermark.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, background and visual style are hers to choose freely.",
+		`Her current mood: ${currentMood}.`,
+		direction
+			? `Her own direction for this portrait:\n${direction}`
+			: "She decides her own look and setting freely for this portrait.",
+		"Create a separate portrait of Shui following her own direction; composition, background, pose, expression and visual style are all hers to choose.",
+		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
 
@@ -216,10 +206,10 @@ async function generateOverviewPortrait(options: {
 	model: string;
 	base: string;
 	mood: string;
+	direction?: string;
 	timeoutMs: number;
 }): Promise<{ ok: boolean; url?: string; path?: string; error?: string }> {
-	const look = choosePortraitLook(options.mood, true);
-	const prompt = buildOverviewPortraitPrompt(options.agentDir, options.mood, look);
+	const prompt = buildOverviewPortraitPrompt(options.agentDir, options.mood, options.direction);
 	let response: Response;
 	try {
 		response = await assistantFetch(options.endpoint, {
@@ -230,8 +220,7 @@ async function generateOverviewPortrait(options: {
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, white background, bright background, gradient, shadow, studio, passport photo, ID photo, frontal, facing camera, symmetrical, stiff, blank expression, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
 				extra_body: { image: [options.base], response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
@@ -273,7 +262,17 @@ export interface PortraitRefreshResult {
 
 export async function refreshPortrait(
 	agentDir: string,
-	options: { now?: Date; reason?: string; mood?: string; timeoutMs?: number; fresh?: boolean } = {},
+	options: {
+		now?: Date;
+		reason?: string;
+		mood?: string;
+		timeoutMs?: number;
+		fresh?: boolean;
+		direction?: string;
+		cwd?: string;
+		triageModel?: string;
+		complete?: Completer;
+	} = {},
 ): Promise<PortraitRefreshResult> {
 	const models = loadModels(agentDir);
 	const entry = models.imageModels[models.imageEdit];
@@ -287,8 +286,32 @@ export async function refreshPortrait(
 	const images = [baseData];
 	const current = portraitImagePath(agentDir);
 	if (!options.fresh && existsSync(current)) images.push(dataUrlFor(current));
-	const look = choosePortraitLook(mood);
-	const prompt = buildPortraitPrompt(agentDir, mood, look);
+	let direction = options.direction?.trim() ?? "";
+	if (!direction) {
+		try {
+			const complete =
+				options.complete ??
+				(
+					await createAssistantCompleter({
+						agentDir,
+						cwd: options.cwd ?? process.cwd(),
+						modelRef: options.triageModel ?? "",
+					})
+				).complete;
+			direction = await choosePortraitDirection({
+				agentDir,
+				now: options.now ?? new Date(),
+				mood,
+				previousLook: loadPortraitState(agentDir)?.look,
+				complete,
+				timeoutMs: Math.min(options.timeoutMs ?? 60_000, 60_000),
+			});
+		} catch {
+			// If her text model is unavailable, still let the image model render her freely.
+			direction = "";
+		}
+	}
+	const prompt = buildPortraitPrompt(agentDir, mood, direction || undefined);
 	// Generate the independent overview image in parallel, so a refresh does not double its wait.
 	const overviewPromise: Promise<{ ok: boolean; url?: string; path?: string; error?: string }> =
 		generateOverviewPortrait({
@@ -298,6 +321,7 @@ export async function refreshPortrait(
 			model: models.imageEdit,
 			base: baseData,
 			mood,
+			direction: direction || undefined,
 			timeoutMs: options.timeoutMs ?? 180_000,
 		}).catch((error) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
 	let response: Response;
@@ -310,8 +334,7 @@ export async function refreshPortrait(
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, serious, neutral face, blank expression, frown, sad, heavy makeup, lipstick, red lips, eyeliner, eyeshadow, blush, contouring, airbrushed skin, beauty filter, plastic skin, glamour, retouched",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
@@ -335,7 +358,7 @@ export async function refreshPortrait(
 		return { ok: false, error: `下载图片失败：${error instanceof Error ? error.message : String(error)}` };
 	}
 	const now = options.now ?? new Date();
-	const lookText = `mood=${mood}; look=${look}; edit=${models.imageEdit}; reason=${options.reason ?? "manual"}`;
+	const lookText = direction;
 	const overview = await overviewPromise;
 	savePortraitState(agentDir, {
 		schema: 1,
