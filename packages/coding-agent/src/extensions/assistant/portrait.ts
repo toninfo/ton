@@ -298,11 +298,15 @@ export async function refreshPortrait(
 						modelRef: options.triageModel ?? "",
 					})
 				).complete;
+			const previous = loadPortraitState(agentDir)?.look?.trim() ?? "";
+			// Old versions stored "mood=...; look=hairstyle: ...; outfit: ..." here; those fixed
+			// pool strings must not anchor her free choices.
+			const previousLook = previous && !previous.startsWith("mood=") ? previous : undefined;
 			direction = await choosePortraitDirection({
 				agentDir,
 				now: options.now ?? new Date(),
 				mood,
-				previousLook: loadPortraitState(agentDir)?.look,
+				previousLook,
 				complete,
 				timeoutMs: Math.min(options.timeoutMs ?? 60_000, 60_000),
 			});
