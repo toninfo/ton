@@ -329,6 +329,53 @@ describe("tencent docs sync", () => {
 		expect(content).toContain("| ZWDE0073 | i7-12700H | 2024-09-27 |");
 	});
 
+	it("extracts docx text when the async text export actually returns a ZIP buffer", async () => {
+		const { agentDir, root } = setup({ folderIds: ["/"] });
+		const zip = new JSZip();
+		zip.file(
+			"[Content_Types].xml",
+			'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+		);
+		zip.file(
+			"_rels/.rels",
+			'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+		);
+		zip.file(
+			"word/document.xml",
+			'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Tencent docx body</w:t></w:r></w:p></w:body></w:document>',
+		);
+		const docx = await zip.generateAsync({ type: "nodebuffer" });
+		const request: TencentDocsHttpRequest = async (url, init) => {
+			const u = new URL(String(url));
+			if (u.pathname.startsWith("/openapi/drive/v2/folders")) {
+				return json({
+					list: [{ ID: "doc-1", title: "Docx Thing", type: "doc", lastModifyTime: 1 }],
+					next: 0,
+				});
+			}
+			if (u.pathname.includes("/document/v3/files/")) return apiError(-1, "need async export");
+			if (u.pathname.endsWith("/async-export")) {
+				const body = JSON.parse(String(init.body ?? "{}")) as { exportType?: string };
+				expect(body.exportType).toBe("text");
+				return json({ operationID: "op-docx" });
+			}
+			if (u.pathname.endsWith("/export-progress")) {
+				return json({ progress: 100, url: "https://export.example.test/doc.docx" });
+			}
+			if (u.host === "export.example.test") return binaryResponse(docx);
+			throw new Error(`unexpected request ${init.method} ${u.pathname}`);
+		};
+
+		const result = await syncTencentDocsArchive(agentDir, root, { request });
+		expect(result).toMatchObject({ written: 1, skipped: 0, apiCalls: 5 });
+		const docs = archivedDocs(root, "Docx Thing-");
+		expect(docs).toHaveLength(1);
+		const name = docs[0];
+		if (!name) throw new Error("missing archived doc");
+		const content = readFileSync(join(root, "tencent-docs", name), "utf8");
+		expect(content).toContain("Tencent docx body");
+	});
+
 	it("keeps the unchanged note when tencent docs is not configured", async () => {
 		const names = ["TON_TENCENT_DOCS_CLIENT_ID", "TON_TENCENT_DOCS_OPEN_ID", "TON_TENCENT_DOCS_ACCESS_TOKEN"];
 		const saved = names.map((name) => process.env[name]);

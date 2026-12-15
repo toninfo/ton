@@ -229,10 +229,12 @@ async function apiPost(ctx: ApiContext, path: string, body: unknown): Promise<un
 	return typeof json === "object" && json && "data" in json ? (json as { data: unknown }).data : json;
 }
 
-/** v3 同步导出对部分文档返回 404；退回异步导出（先 text，轮询 progress，再下载）。 */
-async function asyncExportText(ctx: ApiContext, fileId: string): Promise<string> {
-	const buffer = await asyncExportBuffer(ctx, fileId, "text");
-	return buffer ? decodeExportBuffer(buffer) : "";
+/** 部分文档异步导出选 text 实际返回的是 docx（ZIP）字节流。 */
+function isZipBuffer(buffer: Buffer): boolean {
+	if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) return false;
+	return (
+		(buffer[2] === 3 || buffer[2] === 5 || buffer[2] === 7) && (buffer[3] === 4 || buffer[3] === 6 || buffer[3] === 8)
+	);
 }
 
 async function asyncExportBuffer(
@@ -326,15 +328,19 @@ async function getFileMetadata(ctx: ApiContext, fileId: string): Promise<ListedF
 	}
 }
 
-async function exportDocxText(ctx: ApiContext, fileId: string): Promise<string> {
-	const buffer = await asyncExportBuffer(ctx, fileId, "docx");
-	if (!buffer) return "";
+async function docxBufferToText(buffer: Buffer): Promise<string> {
 	try {
 		const result = await mammoth.extractRawText({ buffer });
 		return (result.value ?? "").replaceAll("\u0000", "").trim();
 	} catch {
 		return "";
 	}
+}
+
+async function exportDocxText(ctx: ApiContext, fileId: string): Promise<string> {
+	const buffer = await asyncExportBuffer(ctx, fileId, "docx");
+	if (!buffer) return "";
+	return docxBufferToText(buffer);
 }
 
 async function exportText(ctx: ApiContext, fileId: string, fileType: string): Promise<string> {
@@ -356,11 +362,21 @@ async function exportText(ctx: ApiContext, fileId: string, fileType: string): Pr
 		if (err instanceof TencentDocsApiBudgetError) throw err;
 		// 退回异步导出
 	}
-	const asyncText = await asyncExportText(ctx, fileId);
-	if (asyncText) {
-		if (!looksBinaryText(asyncText)) return asyncText;
+	const buffer = await asyncExportBuffer(ctx, fileId, "text");
+	if (buffer) {
+		if (isZipBuffer(buffer)) {
+			const docxText = await docxBufferToText(buffer);
+			if (docxText) return docxText;
+		} else {
+			const asyncText = decodeExportBuffer(buffer);
+			if (asyncText && !looksBinaryText(asyncText)) return asyncText;
+		}
 		const docxText = await exportDocxText(ctx, fileId);
-		return docxText || asyncText;
+		if (docxText) return docxText;
+		if (!isZipBuffer(buffer)) {
+			const asyncText = decodeExportBuffer(buffer);
+			if (asyncText) return asyncText;
+		}
 	}
 	return fallback;
 }
@@ -374,8 +390,23 @@ function decodeExportBuffer(buffer: Buffer): string {
 	return text.replaceAll("\u0000", "");
 }
 
+function hasLoneSurrogate(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = text.charCodeAt(i + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+			else return true;
+		} else if (code >= 0xdc00 && code <= 0xdfff) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function looksBinaryText(text: string): boolean {
 	if (text.includes("\u0000")) return true;
+	if (hasLoneSurrogate(text)) return true;
 	const replacementCount = text.match(/�/g)?.length ?? 0;
 	if (replacementCount > 20) return true;
 	let control = 0;
