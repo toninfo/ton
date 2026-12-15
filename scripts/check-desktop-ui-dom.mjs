@@ -44,6 +44,20 @@ function fixture(command, payload) {
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
+			case "offduty":
+				if (args[1] === "show" && process.env.TON_DOM_OFF_DUTY === "1") {
+					return {
+						state: {
+							activity: "在阳台发呆",
+							mood: "放空中",
+							narrative: "下班了，我在阳台吹风发呆。",
+							scene: "balcony",
+						},
+						image: "data:image/png;base64,iVBORw0KGgo=",
+						pending: false,
+					};
+				}
+				return { state: null, image: null, pending: false };
 			case "usage":
 				return {
 					totals: { calls: 0, input: 0, output: 0, cacheRead: 0, totalTokens: 0, cost: 0 },
@@ -198,9 +212,13 @@ async function runTab(tab) {
 		assert(photo, "overview: assistant card missing");
 		const offDuty = process.env.TON_DOM_OFF_DUTY === "1";
 		assert(
-			Boolean(photo.getAttribute("src")?.includes("off-duty-")) === offDuty,
+			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === offDuty,
 			`overview: unexpected assistant photo for offDuty=${offDuty}`,
 		);
+		if (offDuty) {
+			assert(state.text.includes("下班了，我在阳台吹风发呆。"), "overview: off-duty narrative missing");
+			assert(state.text.includes("放空中"), "overview: off-duty mood missing");
+		}
 	}
 
 	if (tab === "inbox") {

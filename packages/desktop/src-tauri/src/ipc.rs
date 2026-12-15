@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 const ACT_TIMEOUT: Duration = Duration::from_secs(90);
+const PORTRAIT_TIMEOUT: Duration = Duration::from_secs(240);
 /// `contract` / `doctor` probe every source; 20 s cuts off slow MCP servers.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -657,7 +658,8 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
         return Err("profile analyze must use --detach from the desktop".into());
     }
     let limit = match command.as_str() {
-        "act" | "portrait" => ACT_TIMEOUT,
+        "act" => ACT_TIMEOUT,
+        "portrait" => PORTRAIT_TIMEOUT,
         "contract" | "doctor" => PROBE_TIMEOUT,
         _ => scheduler::SHORT_TIMEOUT,
     };

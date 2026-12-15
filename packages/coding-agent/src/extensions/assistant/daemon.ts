@@ -10,6 +10,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acquireNamedLock } from "./locks.ts";
+import { offDutyDue, refreshOffDuty } from "./off-duty.ts";
 import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
 
@@ -265,6 +266,31 @@ export async function runAssistantDaemon(
 			status.lastError = error instanceof Error ? error.message : String(error);
 			status.note = "tick failed";
 			appendLog(agentDir, `tick error: ${status.lastError}`);
+		}
+		const paused = service.store.getCursor("paused_until");
+		const offDuty = !service.settings.enabled || Boolean(paused && paused > now.toISOString());
+		if (offDuty && offDutyDue(agentDir, now).due) {
+			status.note = "off-duty";
+			status.updatedAt = clock().toISOString();
+			writeStatus(agentDir, status);
+			try {
+				const result = await refreshOffDuty({
+					agentDir,
+					cwd: service.cwd,
+					now: clock(),
+					triageModel: service.settings.triageModel,
+				});
+				appendLog(
+					agentDir,
+					result.ok
+						? result.skipped
+							? "off-duty skipped"
+							: `off-duty refreshed: ${result.state?.activity ?? ""}`
+						: `off-duty error: ${result.error ?? "unknown"}`,
+				);
+			} catch (error) {
+				appendLog(agentDir, `off-duty error: ${error instanceof Error ? error.message : String(error)}`);
+			}
 		}
 		status.updatedAt = clock().toISOString();
 		writeStatus(agentDir, status);

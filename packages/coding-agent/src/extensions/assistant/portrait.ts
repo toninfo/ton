@@ -7,6 +7,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPackageDir } from "../../config.ts";
+import { assistantFetch } from "./http.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSelf } from "./self.ts";
@@ -221,7 +222,7 @@ async function generateOverviewPortrait(options: {
 	const prompt = buildOverviewPortraitPrompt(options.agentDir, options.mood, look);
 	let response: Response;
 	try {
-		response = await fetch(options.endpoint, {
+		response = await assistantFetch(options.endpoint, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${options.key}`, "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -246,7 +247,7 @@ async function generateOverviewPortrait(options: {
 	const url = data.data?.[0]?.url;
 	if (!url) return { ok: false, error: "Agnes 没有返回概览图 URL" };
 	try {
-		const image = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+		const image = await assistantFetch(url, { signal: AbortSignal.timeout(120_000) });
 		if (!image.ok) return { ok: false, error: `下载概览图失败 HTTP ${image.status}` };
 		const overview = Buffer.from(await image.arrayBuffer());
 		mkdirSync(getAssistantDir(options.agentDir), { recursive: true });
@@ -301,7 +302,7 @@ export async function refreshPortrait(
 		}).catch((error) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
 	let response: Response;
 	try {
-		response = await fetch(endpoint, {
+		response = await assistantFetch(endpoint, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -326,7 +327,7 @@ export async function refreshPortrait(
 	const url = data.data?.[0]?.url;
 	if (!url) return { ok: false, error: "Agnes 没有返回图片 URL" };
 	try {
-		const image = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+		const image = await assistantFetch(url, { signal: AbortSignal.timeout(120_000) });
 		if (!image.ok) return { ok: false, error: `下载图片失败 HTTP ${image.status}` };
 		mkdirSync(getAssistantDir(agentDir), { recursive: true });
 		writeFileSync(portraitImagePath(agentDir), Buffer.from(await image.arrayBuffer()), { mode: 0o600 });

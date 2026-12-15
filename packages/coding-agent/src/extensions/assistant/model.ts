@@ -5,6 +5,7 @@ import { SettingsManager } from "../../core/settings-manager.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
 import { assertWithinDailyLimit } from "../../core/usage-limits.ts";
 import { loadJudgeConfig } from "../kb/wechat/judge-config.ts";
+import { assistantFetch } from "./http.ts";
 import { loadModels, resolveModelKey, type TextModelEntry, textModel } from "./models.ts";
 import type { Completer } from "./triage.ts";
 
@@ -70,7 +71,7 @@ export async function createOpenAICompleter(
 	}
 	const key = resolveModelKey(agentDir, entry.apiKey) ?? config.apiKey;
 	const complete: Completer = async (system, user, signal) => {
-		const response = await fetch(chatEndpoint(baseUrl), {
+		const response = await assistantFetch(chatEndpoint(baseUrl), {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
