@@ -9,6 +9,7 @@ import {
 	runAssistantDaemon,
 } from "../src/extensions/assistant/daemon.ts";
 import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
+import { momentImagePath, momentStatePath } from "../src/extensions/assistant/moment.ts";
 import type { AssistantService } from "../src/extensions/assistant/service.ts";
 
 const dirs: string[] = [];
@@ -23,12 +24,32 @@ function setup() {
 	return dir;
 }
 
-function fakeService(tick: (trigger: string, now: Date) => Promise<unknown>): AssistantService {
+function fakeService(dir: string, tick: (trigger: string, now: Date) => Promise<unknown>): AssistantService {
 	return {
-		settings: { tickMinutes: 1 },
+		cwd: dir,
+		settings: { tickMinutes: 1, enabled: false },
+		store: { getCursor: () => undefined },
 		tick,
 		close: async () => {},
 	} as unknown as AssistantService;
+}
+
+function writeFreshMoment(dir: string, at: Date): void {
+	mkdirSync(join(dir, "assistant"), { recursive: true });
+	writeFileSync(
+		momentStatePath(dir),
+		JSON.stringify({
+			schema: 1,
+			updated_at: at.toISOString(),
+			duty: "off",
+			activity: "testing",
+			mood: "calm",
+			narrative: "testing the daemon",
+			scene: "a quiet test runner",
+			image_at: at.toISOString(),
+		}),
+	);
+	writeFileSync(momentImagePath(dir), "fake-png");
 }
 
 function writeStatus(dir: string, updatedAt: string, running = true) {
@@ -54,12 +75,14 @@ function writeStatus(dir: string, updatedAt: string, running = true) {
 describe("assistant daemon", () => {
 	it("ticks once, writes a heartbeat and releases the lock on stop", async () => {
 		const dir = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		writeFreshMoment(dir, now);
 		const controller = new AbortController();
 		let ticks = 0;
-		const service = fakeService(async (_trigger, now) => {
+		const service = fakeService(dir, async (_trigger, tickNow) => {
 			ticks += 1;
 			return {
-				finished_at: now.toISOString(),
+				finished_at: tickNow.toISOString(),
 				exit_code: 0,
 				reason: "没有新候选",
 				degraded: [],
@@ -73,7 +96,7 @@ describe("assistant daemon", () => {
 			sleep: async () => {
 				controller.abort();
 			},
-			now: () => new Date("2026-12-14T06:00:00.000Z"),
+			now: () => now,
 		});
 		expect(ticks).toBe(1);
 		expect(status.runs).toBe(1);
@@ -93,7 +116,7 @@ describe("daemon single-flight", () => {
 		expect(held).toBeDefined();
 		try {
 			let ticks = 0;
-			const service = fakeService(async () => {
+			const service = fakeService(dir, async () => {
 				ticks += 1;
 				return {
 					finished_at: new Date().toISOString(),
