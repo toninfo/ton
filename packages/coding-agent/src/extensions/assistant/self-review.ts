@@ -69,11 +69,13 @@ export async function runSelfReview(options: {
 	const identity = readIdentity(options.agentDir);
 	const current = ensureSelf(options.agentDir, identity.text);
 	const experience = renderExperienceForPrompt(options.agentDir, 30, 3000);
+	const currentSelf = renderSelfForPrompt(options.agentDir);
+	const currentBlock = currentSelf.trim() || `（尚未形成；身份设定参考：\n${identity.text.trim().slice(0, 2000)}）`;
 	const user = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		"",
 		"当前自我：",
-		renderSelfForPrompt(options.agentDir) || "（尚未形成）",
+		currentBlock,
 		"",
 		"最近行为：",
 		recentBehavior(options.store),

@@ -81,10 +81,32 @@ describe("Shui self-model", () => {
 		}
 	});
 
-	it("seeds from the identity card when self.json is absent", () => {
+	it("seeds an empty self-model instead of copying the identity card", () => {
 		const agentDir = tempAgentDir();
 		const self = ensureSelf(agentDir, "我是 Shui，直接、简短。");
-		expect(self.narrative).toContain("直接");
+		expect(self.narrative).toBe("");
 		expect(loadSelf(agentDir)).toBeDefined();
+		expect(renderSelfForPrompt(agentDir)).toBe("");
+	});
+
+	it("clears a legacy identity-seeded narrative", () => {
+		const agentDir = tempAgentDir();
+		ensureSelf(agentDir, "我是 Shui，直接、简短。");
+		saveSelf(agentDir, {
+			schema: 1,
+			revision: 1,
+			updated_at: new Date("2026-12-10T00:00:00Z").toISOString(),
+			narrative: "我是 Shui，直接、简短。",
+			mood: "平静",
+			embodiment: "",
+			traits: [],
+			values: [],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		const self = ensureSelf(agentDir, "我是 Shui，直接、简短。");
+		expect(self.narrative).toBe("");
 	});
 });

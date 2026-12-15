@@ -59,10 +59,9 @@ function normalizeList(value: unknown, max = 12, maxChars = 160): string[] {
 		.slice(0, max);
 }
 
-/** Seed a minimal self from the hand-authored identity; the review fills it in later. */
-export function seedSelf(agentDir: string, identity: string): SelfModel {
+/** Seed an empty self-model; the narrative and traits grow from mood checks and self-review. */
+export function seedSelf(agentDir: string, _identity: string): SelfModel {
 	const model = emptySelf();
-	model.narrative = identity.trim().slice(0, 2000);
 	saveSelf(agentDir, model);
 	return model;
 }
@@ -120,10 +119,21 @@ function quarantineSelf(agentDir: string): void {
 	}
 }
 
-/** Read the self-model, seeding from identity the first time. */
+function isLegacyIdentitySeed(model: SelfModel, identity: string): boolean {
+	return model.revision === 1 && model.narrative.trim() === identity.trim().slice(0, 2000);
+}
+
+/** Read the self-model, seeding an empty one the first time. */
 export function ensureSelf(agentDir: string, identity: string): SelfModel {
 	const existing = loadSelf(agentDir);
-	if (existing) return existing;
+	if (existing) {
+		if (isLegacyIdentitySeed(existing, identity)) {
+			const cleared = { ...existing, narrative: "" };
+			saveSelf(agentDir, cleared);
+			return cleared;
+		}
+		return existing;
+	}
 	const path = filePath(agentDir);
 	if (existsSync(path)) {
 		// The file exists but cannot be parsed. Preserve the bytes, try the backup, then seed.
@@ -143,7 +153,6 @@ export function ensureSelf(agentDir: string, identity: string): SelfModel {
 		}
 	}
 	const model = emptySelf();
-	model.narrative = identity.trim().slice(0, 2000);
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
 	try {
 		writeFileSync(path, `${JSON.stringify(model, null, 2)}\n`, { flag: "wx", mode: 0o600 });
@@ -161,9 +170,23 @@ function section(title: string, items: string[]): string[] {
 	return items.length ? [`## ${title}`, ...items.map((item) => `- ${item}`), ""] : [];
 }
 
+function isPristineSelf(model: SelfModel): boolean {
+	return (
+		!model.narrative.trim() &&
+		model.mood === "平静" &&
+		!model.embodiment.trim() &&
+		model.traits.length === 0 &&
+		model.values.length === 0 &&
+		model.boundaries.length === 0 &&
+		model.voice.length === 0 &&
+		model.limits.length === 0 &&
+		model.reflections.length === 0
+	);
+}
+
 export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES): string {
 	const model = loadSelf(agentDir);
-	if (!model) return "";
+	if (!model || isPristineSelf(model)) return "";
 	const lines: string[] = ["# 我（Shui）的自我"];
 	if (model.narrative.trim()) lines.push(model.narrative.trim(), "");
 	if (model.mood.trim()) lines.push(`## 当前心情`, model.mood.trim(), "");

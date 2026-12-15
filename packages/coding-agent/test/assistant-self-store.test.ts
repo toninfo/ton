@@ -67,7 +67,7 @@ describe("self store", () => {
 		const dir = setup();
 		writeFileSync(getSelfPath(dir), "{not json", "utf8");
 		const self = ensureSelf(dir, "我是 Shui。");
-		expect(self.narrative).toBe("我是 Shui。");
+		expect(self.narrative).toBe("");
 		expect(readdirSync(join(dir, "assistant")).some((name) => name.startsWith("self.json.corrupt-"))).toBe(true);
 	});
 });
