@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import JSZip from "jszip";
 import { afterEach, describe, expect, it } from "vitest";
 import { patchCollectorsConfig } from "../src/extensions/kb/archive/collectors-config.ts";
 import {
@@ -21,6 +22,17 @@ function response(payload: string): TencentDocsHttpResponse {
 
 function json(data: unknown): TencentDocsHttpResponse {
 	return response(JSON.stringify({ ret: 0, data }));
+}
+
+function binaryResponse(buffer: Buffer): TencentDocsHttpResponse {
+	return {
+		statusCode: 200,
+		body: {
+			text: async () => buffer.toString("utf8"),
+			arrayBuffer: async () =>
+				buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer,
+		},
+	};
 }
 
 function apiError(ret: number, msg: string): TencentDocsHttpResponse {
@@ -256,6 +268,65 @@ describe("tencent docs sync", () => {
 		expect(result.note).toContain("写入 2 篇");
 		expect(result.note).toContain("跳过 0 篇");
 		expect(exported).toHaveLength(2);
+	});
+
+	it("exports sheets as xlsx and converts them to markdown tables", async () => {
+		const { agentDir, root } = setup({ folderIds: ["/"] });
+		const zip = new JSZip();
+		zip.file(
+			"xl/workbook.xml",
+			'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="工作表1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+		);
+		zip.file(
+			"xl/_rels/workbook.xml.rels",
+			'<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+		);
+		zip.file(
+			"xl/sharedStrings.xml",
+			"<sst><si><t>编号</t></si><si><t>型号</t></si><si><t>购买时间</t></si><si><t>ZWDE0073</t></si><si><t>i7-12700H</t></si></sst>",
+		);
+		zip.file(
+			"xl/styles.xml",
+			'<styleSheet><numFmts count="1"><numFmt numFmtId="301" formatCode="yyyy/m/d;@"/></numFmts><cellXfs count="1"><xf numFmtId="301"/></cellXfs></styleSheet>',
+		);
+		zip.file(
+			"xl/worksheets/sheet1.xml",
+			'<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c><c r="C2" s="0"><v>45562</v></c></row></sheetData></worksheet>',
+		);
+		const xlsx = await zip.generateAsync({ type: "nodebuffer" });
+		let exportType = "";
+		const request: TencentDocsHttpRequest = async (url, init) => {
+			const u = new URL(String(url));
+			if (u.pathname.startsWith("/openapi/drive/v2/folders")) {
+				return json({
+					list: [{ ID: "sheet-1", title: "Asset Sheet", type: "sheet", lastModifyTime: 1 }],
+					next: 0,
+				});
+			}
+			if (u.pathname.includes("/document/v3/files/")) throw new Error("sheet should skip v3 text export");
+			if (u.pathname.endsWith("/async-export")) {
+				const body = JSON.parse(String(init.body ?? "{}")) as { exportType?: string };
+				exportType = body.exportType ?? "";
+				return json({ operationID: "op-sheet" });
+			}
+			if (u.pathname.endsWith("/export-progress")) {
+				return json({ progress: 100, url: "https://export.example.test/sheet.xlsx" });
+			}
+			if (u.host === "export.example.test") return binaryResponse(xlsx);
+			throw new Error(`unexpected request ${init.method} ${u.pathname}`);
+		};
+
+		const result = await syncTencentDocsArchive(agentDir, root, { request });
+		expect(result).toMatchObject({ written: 1, skipped: 0, apiCalls: 4 });
+		expect(exportType).toBe("xlsx");
+		const docs = archivedDocs(root, "Asset Sheet-");
+		expect(docs).toHaveLength(1);
+		const name = docs[0];
+		if (!name) throw new Error("missing archived sheet");
+		const content = readFileSync(join(root, "tencent-docs", name), "utf8");
+		expect(content).toContain("## 工作表1");
+		expect(content).toContain("| 编号 | 型号 | 购买时间 |");
+		expect(content).toContain("| ZWDE0073 | i7-12700H | 2024-09-27 |");
 	});
 
 	it("keeps the unchanged note when tencent docs is not configured", async () => {

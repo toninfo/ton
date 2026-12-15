@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import JSZip from "jszip";
 import { request } from "undici";
 import { expandTildePath } from "../../../config.ts";
 import { loadCollectorsConfig } from "./collectors-config.ts";
@@ -25,6 +26,7 @@ const DEFAULT_POLL_INITIAL_DELAY_MS = 500;
 const DEFAULT_POLL_MAX_DELAY_MS = 8_000;
 const DEFAULT_POLL_TIMEOUT_MS = 30_000;
 const EXPORTABLE_TYPES = new Set(["doc", "document", "smartsheet", "sheet", ""]);
+const SHEET_TYPES = new Set(["sheet", "smartsheet"]);
 
 export interface TencentDocsSyncResult {
 	archiveRoot: string;
@@ -228,12 +230,21 @@ async function apiPost(ctx: ApiContext, path: string, body: unknown): Promise<un
 
 /** v3 同步导出对部分文档返回 404；退回异步导出（先 text，轮询 progress，再下载）。 */
 async function asyncExportText(ctx: ApiContext, fileId: string): Promise<string> {
+	const buffer = await asyncExportBuffer(ctx, fileId, "text");
+	return buffer ? decodeExportBuffer(buffer) : "";
+}
+
+async function asyncExportBuffer(
+	ctx: ApiContext,
+	fileId: string,
+	exportType: "text" | "xlsx",
+): Promise<Buffer | undefined> {
 	const encoded = encodeURIComponent(fileId);
-	const created = (await apiPost(ctx, `/drive/v2/files/${encoded}/async-export`, { exportType: "text" })) as {
+	const created = (await apiPost(ctx, `/drive/v2/files/${encoded}/async-export`, { exportType })) as {
 		operationID?: string;
 	};
 	const operation = created?.operationID;
-	if (!operation) return "";
+	if (!operation) return undefined;
 	const deadline = ctx.client.now() + ctx.client.pollTimeoutMs;
 	let delay = ctx.client.pollInitialDelayMs;
 	for (;;) {
@@ -243,16 +254,15 @@ async function asyncExportText(ctx: ApiContext, fileId: string): Promise<string>
 		const url = typeof progress?.url === "string" ? progress.url : "";
 		if ((progress?.progress ?? 0) >= 100 && url) {
 			const res = await send(ctx.client, url, { method: "GET" });
-			const buffer = Buffer.from(await res.body.arrayBuffer());
-			return decodeExportBuffer(buffer);
+			return Buffer.from(await res.body.arrayBuffer());
 		}
-		if ((progress?.progress ?? 0) < 0) return "";
+		if ((progress?.progress ?? 0) < 0) return undefined;
 		const remaining = deadline - ctx.client.now();
-		if (remaining <= 0) return "";
+		if (remaining <= 0) return undefined;
 		const wait = Math.min(delay, remaining);
 		await ctx.client.sleep(wait);
 		// 等待被总预算截断，说明预算已用完，不再多发一次进度查询。
-		if (wait < delay) return "";
+		if (wait < delay) return undefined;
 		delay = Math.min(delay * 2, ctx.client.pollMaxDelayMs);
 	}
 }
@@ -315,7 +325,13 @@ async function getFileMetadata(ctx: ApiContext, fileId: string): Promise<ListedF
 	}
 }
 
-async function exportText(ctx: ApiContext, fileId: string): Promise<string> {
+async function exportText(ctx: ApiContext, fileId: string, fileType: string): Promise<string> {
+	if (SHEET_TYPES.has(fileType)) {
+		const buffer = await asyncExportBuffer(ctx, fileId, "xlsx");
+		if (!buffer) return "";
+		const text = await workbookToMarkdown(buffer);
+		return text || decodeExportBuffer(buffer);
+	}
 	try {
 		const data = await apiGet(ctx, `/document/v3/files/${encodeURIComponent(fileId)}/export`, {
 			exportType: "text",
@@ -336,6 +352,219 @@ function decodeExportBuffer(buffer: Buffer): string {
 		if (utf16.replaceAll("\u0000", "").trim()) text = utf16;
 	}
 	return text.replaceAll("\u0000", "");
+}
+
+/** 旧版 sheet 同步把 xlsx 二进制当文本写进 .md；这类文件即使 mtime 未变也要重新导出。 */
+function sheetOutputNeedsRepair(path: string): boolean {
+	try {
+		const text = readFileSync(path, "utf8");
+		const bodyStart = text.indexOf("\n---\n", 4);
+		const body = bodyStart >= 0 ? text.slice(bodyStart + 5) : text;
+		return body.includes("\u0000") || !/^## /m.test(body);
+	} catch {
+		return true;
+	}
+}
+
+interface CellStyleInfo {
+	date: boolean;
+	time: boolean;
+}
+
+function decodeXml(value: string): string {
+	return value
+		.replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+		.replace(/&#(\d+);/g, (_, num: string) => String.fromCodePoint(Number.parseInt(num, 10)))
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
+function xmlAttr(tag: string, name: string): string {
+	const match = new RegExp(`\\b${name}="([^"]*)"`).exec(tag);
+	return match?.[1] ?? "";
+}
+
+function xmlText(block: string): string {
+	const parts: string[] = [];
+	const re = /<t\b[^>]*\/>|<t\b[^>]*>([\s\S]*?)<\/t>/g;
+	for (const match of block.matchAll(re)) {
+		parts.push(decodeXml(match[1] ?? ""));
+	}
+	return parts.join("");
+}
+
+function parseSharedStrings(xml: string): string[] {
+	const out: string[] = [];
+	const re = /<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g;
+	for (const match of xml.matchAll(re)) {
+		out.push(xmlText(match[1] ?? ""));
+	}
+	return out;
+}
+
+function parseCellStyles(xml: string): CellStyleInfo[] {
+	if (!xml) return [];
+	const customFormats = new Map<number, string>();
+	for (const match of xml.matchAll(/<numFmt\b[^>]*>/g)) {
+		const tag = match[0];
+		const id = Number.parseInt(xmlAttr(tag, "numFmtId"), 10);
+		const code = decodeXml(xmlAttr(tag, "formatCode"));
+		if (Number.isFinite(id)) customFormats.set(id, code);
+	}
+	const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml)?.[1] ?? "";
+	const builtinDateIds = new Set([
+		14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55,
+		56, 57, 58,
+	]);
+	const out: CellStyleInfo[] = [];
+	for (const match of cellXfs.matchAll(/<xf\b[^>]*>/g)) {
+		const tag = match[0];
+		const id = Number.parseInt(xmlAttr(tag, "numFmtId") || "0", 10);
+		const code = customFormats.get(id) ?? "";
+		const cleaned = code.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "");
+		const date = builtinDateIds.has(id) || /[ymd]/i.test(cleaned);
+		const time = [18, 19, 20, 21, 22, 45, 46, 47].includes(id) || /[hs]/i.test(cleaned);
+		out.push({ date, time });
+	}
+	return out;
+}
+
+function formatExcelDate(serial: number, withTime: boolean): string {
+	if (!Number.isFinite(serial)) return "";
+	const date = new Date(Math.round((serial - 25569) * 86_400_000));
+	if (Number.isNaN(date.getTime())) return String(serial);
+	const pad = (value: number) => String(value).padStart(2, "0");
+	const day = `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+	if (!withTime) return day;
+	return `${day} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+function columnIndex(ref: string): number {
+	let index = 0;
+	for (const ch of ref) index = index * 26 + (ch.charCodeAt(0) - 64);
+	return index - 1;
+}
+
+function parseWorksheet(xml: string, sharedStrings: string[], styles: CellStyleInfo[]): string[][] {
+	const rows: string[][] = [];
+	const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+	for (const rowMatch of xml.matchAll(rowRe)) {
+		const cells: string[] = [];
+		let nextColumn = 0;
+		const rowXml = rowMatch[1] ?? "";
+		const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+		for (const cellMatch of rowXml.matchAll(cellRe)) {
+			const attrs = cellMatch[1] ?? "";
+			const body = cellMatch[2] ?? "";
+			const ref = xmlAttr(attrs, "r");
+			const column = ref ? columnIndex(ref.replace(/\d+$/, "")) : nextColumn;
+			nextColumn = column + 1;
+			const type = xmlAttr(attrs, "t");
+			const styleIndex = Number.parseInt(xmlAttr(attrs, "s") || "-1", 10);
+			let value = "";
+			if (type === "inlineStr") {
+				const inline = /<is\b[^>]*>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "";
+				value = xmlText(inline);
+			} else {
+				const raw = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? "";
+				if (type === "s") {
+					const index = Number.parseInt(raw.trim(), 10);
+					value = Number.isFinite(index) ? (sharedStrings[index] ?? "") : "";
+				} else if (type === "b") {
+					value = raw.trim() === "1" ? "TRUE" : raw.trim() === "0" ? "FALSE" : "";
+				} else if (type === "str" || type === "e") {
+					value = decodeXml(raw);
+				} else if (raw !== "") {
+					const info = styles[styleIndex];
+					const numeric = Number(raw);
+					value = info?.date && Number.isFinite(numeric) ? formatExcelDate(numeric, info.time) : decodeXml(raw);
+				}
+			}
+			cells[column] = value;
+		}
+		for (let i = 0; i < cells.length; i += 1) {
+			if (cells[i] === undefined) cells[i] = "";
+		}
+		rows.push(cells);
+	}
+	return rows;
+}
+
+async function readZipText(zip: JSZip, path: string): Promise<string> {
+	const entry = zip.file(path);
+	return entry ? entry.async("string") : "";
+}
+
+async function workbookToMarkdown(buffer: Buffer): Promise<string> {
+	let zip: JSZip;
+	try {
+		zip = await JSZip.loadAsync(buffer);
+	} catch {
+		return "";
+	}
+	const workbookXml = await readZipText(zip, "xl/workbook.xml");
+	if (!workbookXml) return "";
+	const relsXml = await readZipText(zip, "xl/_rels/workbook.xml.rels");
+	const rels = new Map<string, string>();
+	for (const match of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+		const tag = match[0];
+		const id = xmlAttr(tag, "Id");
+		const target = xmlAttr(tag, "Target");
+		if (id && target) rels.set(id, target);
+	}
+	const sharedStrings = parseSharedStrings(await readZipText(zip, "xl/sharedStrings.xml"));
+	const styles = parseCellStyles(await readZipText(zip, "xl/styles.xml"));
+	const sheets: Array<{ name: string; path: string }> = [];
+	for (const match of workbookXml.matchAll(/<sheet\b[^>]*>/g)) {
+		const tag = match[0];
+		const name = decodeXml(xmlAttr(tag, "name")) || `Sheet${sheets.length + 1}`;
+		let target = rels.get(xmlAttr(tag, "r:id")) ?? "";
+		target = target.replace(/^\/+/, "");
+		if (target && !target.startsWith("xl/")) target = `xl/${target}`;
+		sheets.push({ name, path: target });
+	}
+	if (sheets.length === 0) {
+		const worksheetPaths = Object.keys(zip.files)
+			.filter((path) => /^xl\/worksheets\/sheet\d+\.xml$/.test(path))
+			.sort();
+		for (const path of worksheetPaths) {
+			const name =
+				path
+					.split("/")
+					.pop()
+					?.replace(/\.xml$/, "") ?? "Sheet";
+			sheets.push({ name, path });
+		}
+	}
+	const sections: string[] = [];
+	for (const sheet of sheets) {
+		const xml = sheet.path ? await readZipText(zip, sheet.path) : "";
+		if (!xml) continue;
+		const rows = parseWorksheet(xml, sharedStrings, styles)
+			.map((row) => {
+				let last = row.length - 1;
+				while (last >= 0 && !row[last]?.trim()) last -= 1;
+				return last >= 0 ? row.slice(0, last + 1) : [];
+			})
+			.filter((row) => row.some((cell) => cell.trim()));
+		if (rows.length === 0) continue;
+		const width = Math.max(...rows.map((row) => row.length));
+		const escapeCell = (cell: string) => cell.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+		const line = (row: string[]) =>
+			`| ${Array.from({ length: width }, (_, index) => escapeCell(row[index] ?? "")).join(" | ")} |`;
+		const lines = [
+			`## ${sheet.name}`,
+			"",
+			line(rows[0] ?? []),
+			`| ${Array.from({ length: width }, () => "---").join(" | ")} |`,
+			...rows.slice(1).map(line),
+		];
+		sections.push(lines.join("\n"));
+	}
+	return sections.join("\n\n");
 }
 
 function textOf(data: unknown): string {
@@ -502,13 +731,17 @@ export async function syncTencentDocsArchive(
 				skipped += 1;
 				continue;
 			}
+			const hash = createHash("sha1").update(file.id).digest("hex").slice(0, 10);
+			const out = join(docsDir, `${safeName(file.title, "doc")}-${hash}.md`);
 			if (file.mtime && state.files[file.id] === file.mtime) {
-				skipped += 1;
-				continue;
+				if (!(SHEET_TYPES.has(file.type) && sheetOutputNeedsRepair(out))) {
+					skipped += 1;
+					continue;
+				}
 			}
 			let body = "";
 			try {
-				body = await exportText(ctx, file.id);
+				body = await exportText(ctx, file.id, file.type);
 			} catch (err) {
 				if (err instanceof TencentDocsApiBudgetError) {
 					budgetExceeded = true;
@@ -526,8 +759,6 @@ export async function syncTencentDocsArchive(
 				skipped += 1;
 				continue;
 			}
-			const hash = createHash("sha1").update(file.id).digest("hex").slice(0, 10);
-			const out = join(docsDir, `${safeName(file.title, "doc")}-${hash}.md`);
 			writeFileSync(
 				out,
 				[
