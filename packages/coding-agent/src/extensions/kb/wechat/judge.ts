@@ -81,6 +81,21 @@ export function judgeSelfAliases(
 	return [...aliases];
 }
 
+/** 背景里写的孩子姓名（班级群/家长群里老师 @孩子 = 通知家长）。 */
+export function judgeChildAliases(context: string): string[] {
+	const aliases: string[] = [];
+	for (const line of context.split("\n")) {
+		const match = line.match(/^-\s*([^：:，,]{1,12})[：:].*学号/);
+		if (match?.[1]?.trim()) aliases.push(match[1].trim());
+	}
+	return aliases;
+}
+
+/** 班级/家长/学校群。 */
+export function isSchoolChat(sessionLabel: string): boolean {
+	return /班|家长|学校|年级/.test(sessionLabel);
+}
+
 function mentionsAlias(text: string, alias: string): boolean {
 	const needle = `@${alias}`;
 	let index = text.indexOf(needle);
@@ -392,6 +407,7 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 	const context =
 		config.contextFile && existsSync(config.contextFile) ? readFileSync(config.contextFile, "utf8").trim() : "";
 	const selfAliases = judgeSelfAliases(context, names, selfIds);
+	const childAliases = judgeChildAliases(context);
 	const labels = new Map<number, LineLabel>();
 	for (const line of candidates) {
 		const peerKey = line.peer.trim() || sessionPeer(line.session);
@@ -433,7 +449,10 @@ export async function runWechatJudge(agentDir: string, options: JudgeRunOptions 
 		const result = judged.get(line.id);
 		if (!result) continue;
 		// The model sometimes treats a group request aimed at someone else as mine. Ignore that.
-		if (!directedAtMe(line, labels.get(line.id)?.afterMe === true, selfAliases)) continue;
+		// In class/parent groups a teacher's @孩子 is addressed to the parent, so include the child.
+		const chatLabel = labels.get(line.id)?.session ?? line.session;
+		const aliases = isSchoolChat(chatLabel) ? [...selfAliases, ...childAliases] : selfAliases;
+		if (!directedAtMe(line, labels.get(line.id)?.afterMe === true, aliases)) continue;
 		const wantsAction = result.needs_action === true || result.kind === "todo" || result.kind === "commitment";
 		if (!wantsAction) continue;
 		// 两台机器的本地行号不同，用内容指纹做跨节点幂等键，避免同一消息各写一份。

@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordExperience } from "../src/extensions/assistant/experience.ts";
 import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
-import { directedAtMe, judgeSelfAliases, runWechatJudge, shouldJudge } from "../src/extensions/kb/wechat/judge.ts";
+import {
+	directedAtMe,
+	isSchoolChat,
+	judgeChildAliases,
+	judgeSelfAliases,
+	runWechatJudge,
+	shouldJudge,
+} from "../src/extensions/kb/wechat/judge.ts";
 import { createMemoryService } from "../src/extensions/memory/service.ts";
 
 function setup() {
@@ -234,5 +241,15 @@ describe("wechat judge attribution", () => {
 			["wxid_me"],
 		);
 		expect(parsed).toEqual(expect.arrayContaining(["高亮", "Silen", "wxid_me", "高尚爸爸"]));
+	});
+
+	it("counts @child in class/parent groups as addressing the parent", () => {
+		const context = "- 用户本人：高亮 / Silen；家长群可能被称为「高尚爸爸」。\n- 高尚：上外松外八年级3班，学号 28。";
+		const children = judgeChildAliases(context);
+		expect(children).toEqual(["高尚"]);
+		expect(isSchoolChat("八年级3班·班级群")).toBe(true);
+		expect(isSchoolChat("（内部）国元二期")).toBe(false);
+		expect(directedAtMe({ ...base, text: "@高尚 课前测错1题" }, false, [...aliases, ...children])).toBe(true);
+		expect(directedAtMe({ ...base, text: "@高尚 课前测错1题" }, false, aliases)).toBe(false);
 	});
 });
