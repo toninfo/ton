@@ -116,3 +116,43 @@ describe("memory task actions", () => {
 		}
 	});
 });
+
+describe("agent-assigned alerts", () => {
+	it("dispatches a triaged alert instead of trying to open a missing source", async () => {
+		const { store, settings } = setup();
+		const now = new Date("2026-12-15T01:50:00.000Z");
+		try {
+			const item = store.insertItem(
+				{
+					id: "c1",
+					server: "prometheus",
+					stream: "alerts",
+					itemKey: "alert:mem",
+					title: "主机 192.168.1.204 内存使用率超90%",
+					context: "192.168.1.204:9101 内存使用率已经超过阈值 90%",
+					urgencyHint: "P2",
+					observedAt: now.toISOString(),
+					suggested: "open",
+					payload: { attrs: { hosts: ["192.168.1.204"] } },
+				},
+				now,
+			);
+			store.updateItem(item.id, { auto_kind: "agent" });
+			const updated = store.getItem(item.id)!;
+			expect(defaultAction(updated)).toBe("agent");
+			const spawns: string[] = [];
+			const result = await runAction(updated, undefined, {
+				store,
+				settings,
+				now,
+				completer: never,
+				spawnAuto: (itemId) => spawns.push(itemId),
+			});
+			expect(result).toMatchObject({ ok: true, action: "agent", result: "launched" });
+			expect(spawns).toEqual([item.id]);
+			expect(store.getItem(item.id)?.state).toBe("working");
+		} finally {
+			store.close();
+		}
+	});
+});

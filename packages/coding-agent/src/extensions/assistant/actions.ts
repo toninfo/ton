@@ -76,6 +76,10 @@ export function defaultAction(item: ItemRow): ActionKind | "none" {
 	// A memory task is work to do, not a document to read. Its payload.path is the internal
 	// memory file, so "open" would put the note in an editor instead of starting the work.
 	if (item.server === MEMORY_SERVER) return "agent";
+	// Triage assigned this item to a work agent (e.g. a Prometheus alert). "马上做" must dispatch
+	// it; falling through to suggested=open has no URL and just shows a manual message.
+	if (item.auto_kind === "agent") return "agent";
+	if (item.auto_kind === "draft" && isDraftCandidate(payload)) return "reply_draft";
 	switch (item.suggested) {
 		case "draft_reply":
 			return isDraftCandidate(payload) ? "reply_draft" : "none";
