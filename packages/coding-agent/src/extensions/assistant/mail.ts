@@ -328,7 +328,7 @@ export async function sendAssistantMail(
 			user: account.info.user,
 			pass: account.password,
 			from: account.info.user,
-			fromName: account.info.fromName || "Shui",
+			fromName: account.info.fromName || "Shui (Auto Assistant)",
 			to,
 			cc: ccFinal,
 			bcc,
