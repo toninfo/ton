@@ -1,6 +1,6 @@
 // Overview tab: assistant portrait, usage, status, health and running work.
 
-import { assistantName, assistantOverviewSrc, el, invoke, relativeTime, shortTime, ton } from "../../common.js";
+import { assistantName, assistantOverviewSrc, el, errorText, invoke, relativeTime, shortTime, ton } from "../../common.js";
 import { icon } from "../../icons.js";
 import { formatBytes, healthRow } from "../../ui-kit.js";
 import { AGENT_STATUS_LABEL, AGENT_STATUS_TONE } from "../items.js";
@@ -83,20 +83,131 @@ function ovSummaryLink(text, action) {
 }
 
 let momentPending = false;
+let replyWatch = null;
+const MOMENT_PAGE_SIZE = 20;
+let momentFeed = null;
+let momentObserver = null;
 
-function assistantOverview(selfData, momentData, onDuty) {
+function disconnectMomentObserver() {
+	momentObserver?.disconnect();
+	momentObserver = null;
+}
+
+function momentParagraphs(narrative) {
+	return String(narrative ?? "")
+		.split(/\n{2,}/)
+		.flatMap((paragraph) => paragraph.split(/\n/))
+		.map((paragraph) => paragraph.trim())
+		.filter(Boolean);
+}
+
+function momentTimeLabel(at) {
+	const date = new Date(at);
+	if (Number.isNaN(date.getTime())) return "";
+	const pad = (value) => String(value).padStart(2, "0");
+	const sameYear = date.getFullYear() === new Date().getFullYear();
+	const dateText = sameYear
+		? `${date.getMonth() + 1}月${date.getDate()}日`
+		: `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+	return `${dateText} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function momentReplyNode(reply, name) {
+	return el(
+		"div.ov-reply",
+		{ dataset: { author: reply.author } },
+		el("span.ov-reply-author", { text: reply.author === "user" ? "亮哥" : name }),
+		el("span.ov-reply-text", { text: reply.text }),
+		el("time.ov-reply-time", { text: momentTimeLabel(reply.at) }),
+	);
+}
+
+function momentReplyArea(item, name, ctx) {
+	const replies = Array.isArray(item.replies) ? item.replies : [];
+	const replyList = el(
+		"div.ov-moment-replies",
+		{ hidden: replies.length === 0 },
+		...replies.map((reply) => momentReplyNode(reply, name)),
+	);
+	const input = el("input.ov-reply-input", {
+		type: "text",
+		maxlength: "1000",
+		placeholder: `回复 ${name}…`,
+		autocomplete: "off",
+		"aria-label": `回复 ${name}`,
+	});
+	const send = el("button.ov-reply-send", { type: "submit", text: "发送" });
+	const form = el("form.ov-reply-form", { hidden: true }, input, send);
+	const toggle = el("button.ov-reply-toggle", { type: "button", text: "回复" });
+	toggle.addEventListener("click", () => {
+		form.hidden = !form.hidden;
+		if (!form.hidden) input.focus();
+	});
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const message = input.value.trim();
+		if (!message || send.disabled) return;
+		send.disabled = true;
+		try {
+			await ton("moment", "reply", "--id", item.id, "--text", message, "--json");
+			input.value = "";
+			replyWatch = { id: item.id, startedAt: Date.now() };
+			momentFeed = null;
+			await ctx.navigate("overview");
+		} catch (error) {
+			ctx.toast(`回复失败：${errorText(error)}`);
+		} finally {
+			send.disabled = false;
+		}
+	});
+	return el("div.ov-moment-interaction", {}, replyList, el("div.ov-moment-reply-actions", {}, toggle, form));
+}
+
+function momentPost(item, name, fallbackPhoto, ctx) {
+	const paragraphs = momentParagraphs(item.narrative);
+	return el(
+		"article.ov-moment",
+		{ dataset: { momentId: item.id } },
+		el("img.ov-moment-avatar", {
+			src: item.image || fallbackPhoto,
+			alt: name,
+			loading: "lazy",
+		}),
+		el(
+			"div.ov-moment-main",
+			{},
+			el(
+				"div.ov-moment-head",
+				{},
+				el("h3", { text: name }),
+				item.mood ? el("span.ov-moment-mood", { text: item.mood }) : null,
+				el("span.ov-moment-time", { text: momentTimeLabel(item.at) }),
+			),
+			el(
+				"div.ov-moment-story",
+				{},
+				paragraphs.length > 0
+					? paragraphs.map((paragraph) => el("p", { text: paragraph }))
+					: el("p", { text: "—" }),
+			),
+			momentReplyArea(item, name, ctx),
+		),
+	);
+}
+
+function assistantOverview(selfData, momentData, onDuty, ctx) {
 	const self = selfData?.self;
 	const name = assistantName();
 	const moment = momentData?.state;
 	const mood = moment?.mood?.trim() || (onDuty ? self?.mood?.trim() || "平静" : "下班中");
 	const narrative = moment?.narrative?.trim() || (onDuty ? (self?.narrative ?? "").trim() : "");
-	const paragraphs = narrative
-		.split(/\n{2,}/)
-		.flatMap((paragraph) => paragraph.split(/\n/))
-		.map((paragraph) => paragraph.trim())
-		.filter(Boolean);
+	const paragraphs = momentParagraphs(narrative);
 	const fallbackText = onDuty ? "我还没什么好讲的，等等我 🌱" : "下班啦，让我想想这会儿做点什么… 🌱";
 	const photo = momentData?.image || assistantOverviewSrc("assistant-portrait.png");
+	const current = {
+		id: moment?.id ?? "current",
+		replies: Array.isArray(momentData?.replies) ? momentData.replies : [],
+	};
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
@@ -112,8 +223,143 @@ function assistantOverview(selfData, momentData, onDuty) {
 					? paragraphs.map((paragraph) => el("p", { text: paragraph }))
 					: el("p", { text: fallbackText }),
 			),
+			momentReplyArea(current, name, ctx),
 		),
 	);
+}
+
+async function ensureMomentFeed(signature) {
+	if (momentFeed?.signature === signature) return momentFeed;
+	const next = { signature, items: [], total: 0, hasMore: false, offset: 0, loading: false };
+	const page = await ton(
+		"moment",
+		"history",
+		"--limit",
+		String(MOMENT_PAGE_SIZE),
+		"--offset",
+		"0",
+		"--exclude-current",
+	);
+	const items = Array.isArray(page?.items) ? page.items.filter((item) => !item.is_current) : [];
+	next.items = items;
+	next.total = Number(page?.total ?? items.length);
+	next.hasMore = Boolean(page?.has_more);
+	next.offset = Number(page?.offset ?? 0) + (page?.items?.length ?? items.length);
+	momentFeed = next;
+	return momentFeed;
+}
+
+function attachMomentPagination(scrollRoot, sentinel, onLoadMore) {
+	disconnectMomentObserver();
+	if (!sentinel || sentinel.hidden) return;
+	if (typeof IntersectionObserver === "undefined") {
+		sentinel.addEventListener("click", onLoadMore);
+		return;
+	}
+	momentObserver = new IntersectionObserver(
+		(entries) => {
+			if (entries.some((entry) => entry.isIntersecting)) void onLoadMore();
+		},
+		{ root: scrollRoot, rootMargin: "120px 0px" },
+	);
+	momentObserver.observe(sentinel);
+	sentinel.addEventListener("click", onLoadMore);
+}
+
+async function renderAssistantTimeline(ctx, momentData) {
+	const name = assistantName();
+	const fallbackPhoto = assistantOverviewSrc("assistant-portrait.png");
+	const state = momentData?.state;
+	const signature = `${state?.id ?? state?.updated_at ?? ""}|${state?.image_at ?? ""}|${state?.mood ?? ""}`;
+	let feed;
+	try {
+		feed = await ensureMomentFeed(signature);
+	} catch {
+		momentFeed = null;
+		return null;
+	}
+	if (!feed || feed.items.length === 0) return null;
+	disconnectMomentObserver();
+	const list = el("div.ov-moment-list", {});
+	for (const item of feed.items) list.append(momentPost(item, name, fallbackPhoto, ctx));
+	const sentinel = el("button.ov-moment-more", { type: "button" });
+	const status = el("span.ov-moment-status", { text: "" });
+	const scroll = el("div.ov-moment-scroll", {}, list, sentinel);
+	const updateSentinel = () => {
+		if (!momentFeed?.hasMore) {
+			sentinel.hidden = true;
+			return;
+		}
+		sentinel.hidden = false;
+		sentinel.disabled = Boolean(momentFeed.loading);
+		sentinel.textContent = momentFeed.loading ? "加载中…" : "加载更多";
+	};
+	const loadMore = async () => {
+		if (!momentFeed || momentFeed.loading || !momentFeed.hasMore) return;
+		const currentFeed = momentFeed;
+		currentFeed.loading = true;
+		status.textContent = "";
+		updateSentinel();
+		try {
+			const page = await ton(
+				"moment",
+				"history",
+				"--limit",
+				String(MOMENT_PAGE_SIZE),
+				"--offset",
+				String(currentFeed.offset),
+				"--exclude-current",
+			);
+			if (!document.contains(list) || momentFeed !== currentFeed) return;
+			const items = Array.isArray(page?.items) ? page.items.filter((item) => !item.is_current) : [];
+			const existing = new Set(currentFeed.items.map((item) => item.id));
+			const fresh = items.filter((item) => !existing.has(item.id));
+			currentFeed.items.push(...fresh);
+			currentFeed.total = Number(page?.total ?? currentFeed.total);
+			currentFeed.hasMore = Boolean(page?.has_more);
+			currentFeed.offset = Number(page?.offset ?? currentFeed.offset) + (page?.items?.length ?? items.length);
+			for (const item of fresh) list.append(momentPost(item, name, fallbackPhoto, ctx));
+		} catch {
+			if (document.contains(list)) status.textContent = "加载失败，请稍后重试";
+		} finally {
+			currentFeed.loading = false;
+			updateSentinel();
+			if (document.contains(sentinel) && currentFeed.hasMore) {
+				momentObserver?.unobserve(sentinel);
+				momentObserver?.observe(sentinel);
+			}
+		}
+	};
+	updateSentinel();
+	attachMomentPagination(scroll, sentinel, loadMore);
+	return el(
+		"section.ov-group.ov-moment-group",
+		{},
+		el("h3", { text: "自述时间轴" }),
+		el("div.ov-moment-section", {}, scroll, status),
+	);
+}
+
+function pollReplyWatch(ctx) {
+	if (!replyWatch) return;
+	const watch = replyWatch;
+	if (Date.now() - watch.startedAt > 60_000) {
+		replyWatch = null;
+		momentFeed = null;
+		return;
+	}
+	void ton("moment", "replies", "--id", watch.id)
+		.then((data) => {
+			if (replyWatch !== watch) return;
+			const replies = Array.isArray(data?.replies) ? data.replies : [];
+			const last = replies[replies.length - 1];
+			const done = last?.author === "shui" || (!data?.pending && Date.now() - watch.startedAt > 8_000);
+			if (!done) return;
+			replyWatch = null;
+			momentFeed = null;
+			void ctx.navigate("overview");
+		})
+		.catch(() => {});
 }
 
 async function renderOverview(ctx) {
@@ -129,6 +375,7 @@ async function renderOverview(ctx) {
 	if (momentData?.pending && !momentData?.running) {
 		void ton("moment", "refresh", "--detach").catch(() => {});
 	}
+	const timeline = await renderAssistantTimeline(ctx, momentData);
 	const running = (activity?.entries ?? []).filter(
 		(entry) => entry.kind === "agent" && RUNNING_STATUS.has(entry.status),
 	);
@@ -253,7 +500,8 @@ async function renderOverview(ctx) {
 		el(
 			"div.overview",
 			{},
-			assistantOverview(selfData, momentData, assistantOnDuty),
+			assistantOverview(selfData, momentData, assistantOnDuty, ctx),
+			timeline,
 			usageSection(ctx),
 			statusGroup,
 			infraGroup,
@@ -271,7 +519,11 @@ export const overviewTab = {
 	render: renderOverview,
 	live: true,
 	pollEvery: 5000,
+	leave() {
+		disconnectMomentObserver();
+	},
 	poll(ctx) {
 		if (momentPending) void ctx.navigate("overview");
+		if (replyWatch) pollReplyWatch(ctx);
 	},
 };

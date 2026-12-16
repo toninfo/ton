@@ -3487,3 +3487,290 @@ button.primary.icon-button.failed {
 .lang-icon {
 	display: block;
 }
+
+/* Overview: Shui's moment timeline */
+.ov-moment-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-moment-scroll {
+  max-height: min(360px, 42vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.ov-moment-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.ov-moment-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.ov-moment-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+.ov-moment-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-moment {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ov-moment:first-child {
+  padding-top: 0;
+}
+
+.ov-moment:last-child {
+  border-bottom: 0;
+}
+
+.ov-moment-avatar {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: #232a33;
+  object-fit: cover;
+}
+
+.ov-moment-main {
+  min-width: 0;
+}
+
+.ov-moment-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.ov-moment-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ov-moment-mood {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.ov-moment-time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ov-moment-story {
+  margin-top: 8px;
+  padding: 10px 0 10px 14px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0));
+}
+
+.ov-moment-story p {
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 12.8px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.ov-moment-story p:first-child {
+  color: var(--text);
+  font-size: 13.2px;
+}
+
+.ov-moment-story p:last-child {
+  margin-bottom: 0;
+}
+
+.ov-moment-more {
+  align-self: center;
+  margin: 16px 0 2px;
+  padding: 7px 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ov-moment-more:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ov-moment-more:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ov-moment-status {
+  align-self: center;
+  min-height: 16px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+@media (max-width: 640px) {
+  .ov-moment {
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .ov-moment-avatar {
+    width: 36px;
+    height: 36px;
+  }
+
+  .ov-moment-time {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+.ov-moment-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ov-reply {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ov-reply-author {
+  flex: none;
+  color: var(--accent-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ov-reply[data-author="user"] .ov-reply-author {
+  color: var(--text-dim);
+}
+
+.ov-reply-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ov-reply-time {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.ov-moment-reply-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.ov-reply-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ov-reply-toggle:hover {
+  color: var(--accent-soft);
+}
+
+.ov-reply-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.ov-reply-form[hidden] {
+  display: none;
+}
+
+.ov-reply-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ov-reply-input:focus {
+  border-color: rgba(96, 165, 250, 0.55);
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.12);
+}
+
+.ov-reply-send {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  border-radius: 8px;
+  background: rgba(96, 165, 250, 0.14);
+  color: var(--accent-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ov-reply-send:hover {
+  background: rgba(96, 165, 250, 0.22);
+  color: var(--text);
+}
+
+.ov-reply-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

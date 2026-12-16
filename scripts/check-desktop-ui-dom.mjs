@@ -48,13 +48,59 @@ function fixture(command, payload) {
 				if (args[1] === "show" && process.env.TON_DOM_MOMENT === "1") {
 					return {
 						state: {
+							id: "m-current",
+							updated_at: "2026-12-16T02:42:37.365Z",
 							activity: "在阳台发呆",
 							mood: "放空中",
 							narrative: "忙里偷闲，我在阳台吹风发呆。",
 							scene: "balcony",
 						},
 						image: "data:image/png;base64,iVBORw0KGgo=",
+						replies: [
+							{ id: "r1", at: "2026-12-16T03:00:00.000Z", author: "user", text: "测试留言" },
+							{ id: "r2", at: "2026-12-16T03:01:00.000Z", author: "shui", text: "收到啦" },
+						],
 						pending: false,
+					};
+				}
+				if (args[1] === "history" && process.env.TON_DOM_MOMENT === "1") {
+					const excludeCurrent = args.includes("--exclude-current");
+					const items = [
+						{
+							id: "m-current",
+							at: "2026-12-16T02:42:37.365Z",
+							duty: "on",
+							activity: "在阳台发呆",
+							mood: "放空中",
+							narrative: "忙里偷闲，我在阳台吹风发呆。",
+							scene: "balcony",
+							is_current: true,
+							image: "data:image/jpeg;base64,iVBORw0KGgo=",
+							replies: [
+								{ id: "r1", at: "2026-12-16T03:00:00.000Z", author: "user", text: "测试留言" },
+								{ id: "r2", at: "2026-12-16T03:01:00.000Z", author: "shui", text: "收到啦" },
+							],
+						},
+						{
+							id: "m-old",
+							at: "2026-12-15T05:37:21.935Z",
+							duty: "on",
+							activity: "整理上午的记录",
+							mood: "安静",
+							narrative: "上午把记录整理完了，泡了一杯茶。",
+							scene: "desk",
+							is_current: false,
+							image: "data:image/jpeg;base64,iVBORw0KGgo=",
+							replies: [],
+						},
+					].filter((item) => !excludeCurrent || !item.is_current);
+					return {
+						schema: 1,
+						total: items.length,
+						limit: 20,
+						offset: 0,
+						has_more: false,
+						items,
 					};
 				}
 				return { state: null, image: null, pending: false };
@@ -209,15 +255,23 @@ async function runTab(tab) {
 
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
-		assert(photo, "overview: assistant card missing");
+		assert(photo, "overview: current assistant photo missing");
 		const withMoment = process.env.TON_DOM_MOMENT === "1";
 		assert(
 			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === withMoment,
 			`overview: unexpected assistant photo for moment=${withMoment}`,
 		);
 		if (withMoment) {
-			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: moment narrative missing");
-			assert(state.text.includes("放空中"), "overview: moment mood missing");
+			const posts = window.document.querySelectorAll(".ov-moment");
+			const avatar = window.document.querySelector(".ov-moment-avatar");
+			assert(avatar && posts.length === 1, `overview: expected 1 history moment post, got ${posts.length}`);
+			assert(window.document.querySelector(".ov-moment-scroll"), "overview: history scroll container missing");
+			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: current narrative missing");
+			assert(state.text.includes("放空中"), "overview: current mood missing");
+			assert(state.text.includes("上午把记录整理完了，泡了一杯茶。"), "overview: older moment missing");
+			assert(window.document.querySelectorAll(".ov-reply").length === 2, "overview: flat replies missing");
+			assert(state.text.includes("测试留言") && state.text.includes("收到啦"), "overview: reply text missing");
+			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
 	}
 

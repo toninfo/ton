@@ -1,8 +1,23 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadMomentState, momentDue, momentImagePath, refreshMoment } from "../src/extensions/assistant/moment.ts";
+import {
+	appendMomentReply,
+	loadMomentState,
+	momentDue,
+	momentHistoryPage,
+	momentImagePath,
+	momentRepliesState,
+	refreshMoment,
+	refreshMomentReplies,
+} from "../src/extensions/assistant/moment.ts";
+import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
+
+const TINY_PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+	"base64",
+);
 
 const dirs: string[] = [];
 
@@ -128,5 +143,150 @@ describe("assistant moment", () => {
 		expect(retried.ok).toBe(true);
 		expect(textCalls).toBe(1);
 		expect(existsSync(momentImagePath(agentDir))).toBe(true);
+	});
+
+	it("keeps moment history in newest-first timeline pages with thumbnails", async () => {
+		const agentDir = setup();
+		let reply = 0;
+		const complete = async () => {
+			reply += 1;
+			return JSON.stringify({
+				activity: `活动 ${reply}`,
+				mood: `心情 ${reply}`,
+				narrative: `自述 ${reply}`,
+				scene: `场景 ${reply}`,
+			});
+		};
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date("2026-12-15T07:00:00.000Z"),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(first.ok).toBe(true);
+		expect(first.state?.id).toMatch(/^m-/);
+		await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date("2026-12-15T09:00:00.000Z"),
+			duty: "off",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		const page1 = await momentHistoryPage(agentDir, { limit: 1, offset: 0 });
+		expect(page1.total).toBe(2);
+		expect(page1.has_more).toBe(true);
+		expect(page1.items).toHaveLength(1);
+		expect(page1.items[0]).toMatchObject({ activity: "活动 2", is_current: true });
+		expect(page1.items[0]!.image).toMatch(/^data:image\/(png|jpeg);base64,/);
+		const page2 = await momentHistoryPage(agentDir, { limit: 1, offset: 1 });
+		expect(page2.has_more).toBe(false);
+		expect(page2.items[0]).toMatchObject({ activity: "活动 1", is_current: false });
+		expect(page2.items[0]!.image).toMatch(/^data:image\/(png|jpeg);base64,/);
+	});
+
+	it("migrates legacy history without dropping entries beyond 12", async () => {
+		const agentDir = setup();
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		const history = Array.from({ length: 15 }, (_, index) => ({
+			at: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+			duty: "on",
+			activity: `旧活动 ${index}`,
+			mood: "旧心情",
+			narrative: `旧自述 ${index}`,
+			scene: "旧场景",
+		}));
+		writeFileSync(
+			join(getAssistantDir(agentDir), "moment.json"),
+			JSON.stringify({
+				schema: 1,
+				updated_at: "2026-12-16T00:00:00.000Z",
+				duty: "on",
+				activity: "当前活动",
+				mood: "当前心情",
+				narrative: "当前自述",
+				scene: "当前场景",
+				history,
+			}),
+		);
+		const page = await momentHistoryPage(agentDir, { limit: 20, offset: 0 });
+		expect(page.total).toBe(16);
+		expect(page.items[0]).toMatchObject({ activity: "当前活动", is_current: true });
+		expect(page.items.filter((item) => item.id)).toHaveLength(16);
+		expect(loadMomentState(agentDir)?.history).toHaveLength(15);
+	});
+
+	it("supports flat replies and lets the exchange affect mood and future prompts", async () => {
+		const agentDir = setup();
+		let promptSeen = "";
+		const complete = async (_system: string, user: string) => {
+			promptSeen = user;
+			return JSON.stringify({
+				activity: "在窗边喝茶",
+				mood: "平静",
+				narrative: "下午在窗边喝茶，等亮哥忙完。",
+				scene: "window seat, tea",
+			});
+		};
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date("2026-12-16T07:00:00.000Z"),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		const momentId = first.state!.id!;
+		await appendMomentReply(
+			agentDir,
+			momentId,
+			"user",
+			"今天辛苦啦，晚上早点休息。",
+			new Date("2026-12-16T07:05:00.000Z"),
+		);
+		const replied = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId,
+			now: new Date("2026-12-16T07:06:00.000Z"),
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ reply: "知道啦，等忙完就歇会儿。", mood: "被关心后有点开心" }),
+		});
+		expect(replied.ok).toBe(true);
+		expect(replied.replies?.map((reply) => reply.author)).toEqual(["user", "shui"]);
+		expect(replied.replies?.[1]?.text).toBe("知道啦，等忙完就歇会儿。");
+		expect(loadMomentState(agentDir)?.mood).toBe("被关心后有点开心");
+		expect(momentRepliesState(agentDir, momentId).replies).toHaveLength(2);
+
+		const history = await momentHistoryPage(agentDir);
+		expect(history.items[0]?.replies).toHaveLength(2);
+		await appendMomentReply(agentDir, momentId, "user", "别忘了喝水。", new Date("2026-12-16T07:07:00.000Z"));
+		const second = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId,
+			now: new Date("2026-12-16T07:08:00.000Z"),
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ reply: "好，这就去倒。", mood: "轻快" }),
+		});
+		expect(second.replies?.map((reply) => reply.author)).toEqual(["user", "shui", "user", "shui"]);
+		expect(loadMomentState(agentDir)?.mood).toBe("轻快");
+
+		await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date("2026-12-17T07:00:00.000Z"),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(promptSeen).toContain("你和亮哥最近的留言交流");
+		expect(promptSeen).toContain("今天辛苦啦，晚上早点休息。");
 	});
 });
