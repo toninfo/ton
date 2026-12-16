@@ -343,6 +343,9 @@ describe("assistant outbound mail", () => {
 		expect(prompt).toContain("自主判断与对外发邮件");
 		expect(prompt).toContain("ton assistant mail send");
 		expect(prompt).toContain("提醒或同步而不是催促或施压");
+		expect(prompt).toContain("同事，您好：");
+		expect(prompt).toContain("邮件只提供已核实的事实");
+		expect(prompt).toContain("不要给处理建议、操作步骤、方案或判断");
 		expect(prompt).toContain("--dedupe-key");
 		expect(prompt).toContain("机器或环境资源即将耗尽");
 		expect(prompt).toContain("若返回 duplicate");
