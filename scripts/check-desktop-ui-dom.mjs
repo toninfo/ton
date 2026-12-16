@@ -262,10 +262,10 @@ async function runTab(tab) {
 			`overview: unexpected assistant photo for moment=${withMoment}`,
 		);
 		if (withMoment) {
-			const posts = window.document.querySelectorAll(".ov-moment");
-			const avatar = window.document.querySelector(".ov-moment-avatar");
-			assert(avatar && posts.length === 1, `overview: expected 1 history moment post, got ${posts.length}`);
-			assert(window.document.querySelector(".ov-moment-scroll"), "overview: history scroll container missing");
+			const posts = window.document.querySelectorAll(".ov-assistant-timeline .ov-moment");
+			const avatar = window.document.querySelector(".ov-assistant-timeline .ov-moment-avatar");
+			assert(avatar && posts.length === 2, `overview: expected 2 timeline posts (current + history), got ${posts.length}`);
+			assert(window.document.querySelector(".ov-assistant-timeline.ov-moment-scroll"), "overview: timeline scroll container missing");
 			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: current narrative missing");
 			assert(state.text.includes("放空中"), "overview: current mood missing");
 			assert(state.text.includes("上午把记录整理完了，泡了一杯茶。"), "overview: older moment missing");
