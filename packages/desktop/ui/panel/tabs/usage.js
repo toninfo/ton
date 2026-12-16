@@ -89,17 +89,14 @@ function usageTable(report, byDay) {
 
 function usageLimitProgress(report, ctx) {
 	const costLimit = Number(report.dailyCostLimit) || 0;
-	const block = el(
-		"div.usage-limit-block",
-		{},
-		el("div.usage-limit-title", { text: costLimit > 0 ? "今日成本 / 上限" : "今日用量 / 上限" }),
-	);
+	const block = el("div.usage-limit-block", {});
 	if (costLimit > 0) {
 		const used = Number(report.today?.totals?.cost) || 0;
 		const ratio = costLimit > 0 ? used / costLimit : 0;
 		const tone = used >= costLimit ? "bad" : ratio >= 0.8 ? "warn" : "ok";
 		const width = Math.min(100, Math.max(used > 0 ? 2 : 0, ratio * 100));
 		block.append(
+			el("div.usage-limit-title", { text: "今日成本 / 上限" }),
 			el(
 				"div.usage-limit-row",
 				{},
@@ -112,12 +109,13 @@ function usageLimitProgress(report, ctx) {
 		return block;
 	}
 	const limits = (report.limits ?? []).filter((entry) => Number(entry.limit) > 0);
+	block.append(el("div.usage-limit-title", { text: "今日用量 / 上限" }));
 	if (limits.length === 0) {
 		block.append(
 			el(
 				"div.usage-limit-empty",
 				{},
-				el("span", { text: "没有生效的分模型日上限。" }),
+				el("span", { text: "未设置分模型日上限" }),
 				el("button.link", { type: "button", text: "去设置", onclick: () => void ctx.navigate("settings") }),
 			),
 		);
@@ -150,16 +148,25 @@ function usageLimitProgress(report, ctx) {
 	return block;
 }
 
+function usageStat(label, value) {
+	return el(
+		"div.usage-stat",
+		{},
+		el("span.usage-stat-label", { text: label }),
+		el("span.usage-stat-value", { text: value }),
+	);
+}
+
 function usageBodyNodes(report, ctx) {
 	const nodes = [
 		el(
 			"div.usage-summary",
 			{},
-			el("span.metric", { text: `调用 ${formatCount(report.totals.calls)} 次` }),
-			el("span.metric", { text: `tokens ${formatCount(report.totals.totalTokens)}` }),
-			el("span.metric", { text: `成本 ${formatCost(report.totals.cost)}` }),
+			usageStat("调用", `${formatCount(report.totals.calls)} 次`),
+			usageStat("Tokens", formatCount(report.totals.totalTokens)),
+			usageStat("成本", formatCost(report.totals.cost)),
 			report.assistant?.model_calls > 0
-				? el("span.metric", { text: `助理调用 ${formatCount(report.assistant.model_calls)} 次` })
+				? usageStat("助理调用", `${formatCount(report.assistant.model_calls)} 次`)
 				: null,
 		),
 	];
@@ -168,8 +175,8 @@ function usageBodyNodes(report, ctx) {
 			el(
 				"div.usage-empty",
 				{},
-				icon("chart", 18),
-				el("span", { text: "该时间段没有用量记录。运行一次会话后，这里会按模型汇总 tokens 与成本。" }),
+				icon("chart", 16),
+				el("span", { text: "这段时间没有用量记录。" }),
 			),
 		);
 	} else {

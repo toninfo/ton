@@ -2123,11 +2123,11 @@ details.origin .origin-path {
 .overview {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .ov-group {
-  padding-top: 18px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
 }
 
@@ -2137,7 +2137,7 @@ details.origin .origin-path {
 }
 
 .ov-group h3 {
-  margin: 0 0 10px;
+  margin: 0 0 9px;
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -2147,8 +2147,8 @@ details.origin .origin-path {
 .ov-fold > summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 9px;
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -2182,87 +2182,41 @@ details.origin .origin-path {
   color: var(--text);
 }
 
-.ov-fold > .ov-list,
+.ov-fold > .ov-fields,
 .ov-fold > .health-list {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .ov-assistant {
   display: flex;
   align-items: flex-start;
-  gap: 18px;
+  gap: 16px;
 }
 
 .ov-assistant-photo {
   flex: none;
-  width: 131px;
-  height: 163px;
-  margin: 30px;
+  width: 120px;
+  height: 150px;
+  margin: 0;
   object-fit: cover;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #232a33;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
 }
 
 .ov-assistant-content {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 30px 150px 30px 0;
-}
-
-.ov-assistant-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.ov-assistant-head h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.ov-assistant-mood {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-soft);
-  font-size: 11.5px;
-}
-
-.ov-assistant-story {
-  max-width: none;
-  padding: 9px 0 9px 16px;
-  border-left: 2px solid var(--accent);
-  border-radius: 0 var(--radius-control) var(--radius-control) 0;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0));
-}
-
-.ov-assistant-story p {
-  margin: 0 0 8px;
-  color: var(--text-soft);
-  font-size: 12.8px;
-  line-height: 1.7;
-}
-
-.ov-assistant-story p:first-child {
-  color: var(--text);
-  font-size: 13.2px;
-}
-
-.ov-assistant-story p:last-child {
-  margin-bottom: 0;
+  padding: 0;
 }
 
 @media (max-width: 1100px) {
-  .ov-assistant-photo {
-    margin: 24px;
-  }
-
-  .ov-assistant-content {
-    padding: 24px 24px 24px 0;
+  .ov-assistant {
+    gap: 14px;
   }
 }
 
@@ -2270,60 +2224,112 @@ details.origin .origin-path {
   .ov-assistant {
     flex-direction: column;
   }
+
+  .ov-assistant-photo {
+    width: 96px;
+    height: 120px;
+  }
+
+  .ov-assistant-content {
+    width: 100%;
+  }
 }
 
-.ov-list {
+.ov-fields {
   display: grid;
-  grid-template-columns: var(--ov-label-width) minmax(0, 1fr);
-  gap: 8px 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 28px;
   margin: 0;
 }
 
-.ov-list dt {
+.ov-field {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.ov-field.wide {
+  grid-column: 1 / -1;
+}
+
+.ov-field dt {
+  margin: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.ov-list dd {
+.ov-field dd {
   margin: 0;
+  min-width: 0;
   color: var(--text);
   font-size: 12.5px;
-  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ov-status-value,
+.ov-source-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ov-status-value .dot,
+.ov-source-label .dot {
+  margin-right: 0;
+}
+
+@media (max-width: 640px) {
+  .ov-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ov-field.wide {
+    grid-column: auto;
+  }
 }
 
 .ov-links {
   display: flex;
-  gap: 14px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 8px;
 }
 
 .ov-line {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: 12.5px;
+}
+
+.ov-line .icon {
+  color: var(--ok-text);
 }
 
 .ov-runs {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ov-run {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 3px;
+  padding: 9px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-block);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 .ov-run-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ov-run-title {
@@ -2339,13 +2345,12 @@ details.origin .origin-path {
 
 .ov-run-meta {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .ov-run-note {
-  color: var(--text);
-  font-size: 12.5px;
-  opacity: 0.85;
+  color: var(--text-soft);
+  font-size: 12px;
 }
 
 /* 图标按钮：默认无边框无底色，悬浮显示底色与即时 tooltip */
@@ -2437,15 +2442,22 @@ button.icon-button:disabled {
 
 .health-list {
   display: grid;
-  gap: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 28px;
 }
 
 .health-row {
   display: grid;
-  grid-template-columns: 8px calc(var(--ov-label-width) - 8px) minmax(0, 1fr);
-  gap: 9px;
+  grid-template-columns: 8px 68px minmax(0, 1fr);
+  gap: 8px;
   align-items: baseline;
   font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .health-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .health-dot {
@@ -3109,15 +3121,33 @@ button.primary.icon-button.failed {
 .usage-summary {
   display: flex;
   flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-bottom: 12px;
+}
+
+.usage-stat {
+  display: flex;
+  align-items: baseline;
   gap: 6px;
-  margin-bottom: 10px;
+}
+
+.usage-stat-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.usage-stat-value {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .usage-scroll {
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-block);
-  background: rgba(0, 0, 0, 0.14);
+  background: rgba(0, 0, 0, 0.16);
 }
 
 .usage-table {
@@ -3165,12 +3195,13 @@ button.primary.icon-button.failed {
 .usage-empty {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 14px 12px;
+  gap: 8px;
+  padding: 11px 12px;
   border: 1px dashed var(--border);
   border-radius: var(--radius-block);
+  background: rgba(255, 255, 255, 0.015);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .usage-empty .icon {
@@ -3195,31 +3226,37 @@ button.primary.icon-button.failed {
 }
 
 .usage-limit-block {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
 .usage-limit-title {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .usage-limit-empty {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.usage-limit-empty .link {
   font-size: 12px;
 }
 
 .usage-limit-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1.2fr) minmax(120px, 2fr) auto auto;
+  grid-template-columns: minmax(110px, 180px) minmax(120px, 340px) auto auto;
   gap: 10px;
   align-items: center;
+  justify-content: start;
   padding: 5px 0;
   font-size: 12px;
 }
@@ -3495,10 +3532,10 @@ button.primary.icon-button.failed {
 }
 
 .ov-moment-scroll {
-  max-height: min(360px, 42vh);
+  max-height: min(240px, 30vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 6px;
+  padding-right: 4px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
@@ -3525,9 +3562,9 @@ button.primary.icon-button.failed {
 
 .ov-moment {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  gap: 14px;
-  padding: 18px 0;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 10px;
+  padding: 11px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -3540,8 +3577,8 @@ button.primary.icon-button.failed {
 }
 
 .ov-moment-avatar {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   flex: none;
   border-radius: 50%;
   border: 1px solid var(--border);
@@ -3557,50 +3594,50 @@ button.primary.icon-button.failed {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 4px 8px;
 }
 
 .ov-moment-head h3 {
   margin: 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .ov-moment-mood {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   color: var(--text-soft);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .ov-moment-time {
   margin-left: auto;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .ov-moment-story {
-  margin-top: 8px;
-  padding: 10px 0 10px 14px;
+  margin-top: 6px;
+  padding: 7px 0 7px 12px;
   border-left: 2px solid var(--accent);
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0));
 }
 
 .ov-moment-story p {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: var(--text-soft);
-  font-size: 12.8px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 
 .ov-moment-story p:first-child {
   color: var(--text);
-  font-size: 13.2px;
+  font-size: 12.8px;
 }
 
 .ov-moment-story p:last-child {
@@ -3609,8 +3646,8 @@ button.primary.icon-button.failed {
 
 .ov-moment-more {
   align-self: center;
-  margin: 16px 0 2px;
-  padding: 7px 16px;
+  margin: 10px 0 2px;
+  padding: 5px 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.04);
@@ -3633,21 +3670,21 @@ button.primary.icon-button.failed {
 
 .ov-moment-status {
   align-self: center;
-  min-height: 16px;
-  margin-top: 8px;
+  min-height: 0;
+  margin-top: 4px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 @media (max-width: 640px) {
   .ov-moment {
-    grid-template-columns: 36px minmax(0, 1fr);
-    gap: 10px;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 8px;
   }
 
   .ov-moment-avatar {
-    width: 36px;
-    height: 36px;
+    width: 30px;
+    height: 30px;
   }
 
   .ov-moment-time {
@@ -3659,16 +3696,16 @@ button.primary.icon-button.failed {
 .ov-moment-replies {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 4px;
+  margin-top: 6px;
 }
 
 .ov-reply {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 7px 10px;
+  gap: 3px 8px;
+  padding: 5px 9px;
   border: 1px solid rgba(255, 255, 255, 0.055);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.035);
@@ -3677,7 +3714,7 @@ button.primary.icon-button.failed {
 .ov-reply-author {
   flex: none;
   color: var(--accent-soft);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -3689,8 +3726,8 @@ button.primary.icon-button.failed {
   flex: 1 1 180px;
   min-width: 0;
   color: var(--text-soft);
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
@@ -3705,8 +3742,8 @@ button.primary.icon-button.failed {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  margin-top: 7px;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .ov-reply-toggle {
@@ -3715,7 +3752,7 @@ button.primary.icon-button.failed {
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3737,14 +3774,14 @@ button.primary.icon-button.failed {
 .ov-reply-input {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   outline: none;
 }
 
@@ -3754,8 +3791,8 @@ button.primary.icon-button.failed {
 }
 
 .ov-reply-send {
-  height: 30px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 11px;
   border: 1px solid rgba(96, 165, 250, 0.35);
   border-radius: 8px;
   background: rgba(96, 165, 250, 0.14);

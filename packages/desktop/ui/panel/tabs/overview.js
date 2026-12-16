@@ -82,6 +82,16 @@ function ovSummaryLink(text, action) {
 	});
 }
 
+function ovField(label, value, options = {}) {
+	const dt = el("dt");
+	if (label instanceof Node) dt.append(label);
+	else dt.textContent = String(label ?? "");
+	const dd = el("dd", options.title ? { title: options.title } : {});
+	if (value instanceof Node) dd.append(value);
+	else dd.textContent = value == null ? "" : String(value);
+	return el(options.wide ? "div.ov-field.wide" : "div.ov-field", {}, dt, dd);
+}
+
 let momentPending = false;
 let replyWatch = null;
 const MOMENT_PAGE_SIZE = 20;
@@ -407,6 +417,12 @@ async function renderOverview(ctx) {
 	const lastRunText = status.last_run
 		? `${shortTime(status.last_run.started_at)} · ${status.last_run.reason ?? ""}`
 		: "还没有运行";
+	const statusValue = el(
+		"span.ov-status-value",
+		{},
+		el(`span.dot${status.enabled ? "" : ".off"}`),
+		status.enabled ? "已启用" : "已停用",
+	);
 	const statusGroup = el(
 		"details.ov-group.ov-fold",
 		{ open: true },
@@ -419,28 +435,21 @@ async function renderOverview(ctx) {
 			ovSummaryLink("日志", () => ctx.navigate("runs")),
 		),
 		el(
-			"dl.ov-list",
+			"dl.ov-fields",
 			{},
-			el("dt", { text: "状态" }),
-			el("dd", { text: status.enabled ? "已启用" : "已停用" }),
-			el("dt", { text: "自动处理" }),
-			el("dd", {
-				text: status.auto_handle === false ? "关" : `开 · ${status.coding_agent_label ?? status.coding_agent ?? "自动"}`,
-			}),
-			status.paused_until ? el("dt", { text: "暂停" }) : null,
-			status.paused_until ? el("dd", { text: `至 ${shortTime(status.paused_until)}` }) : null,
-			el("dt", { text: "静默时段" }),
-			el("dd", {
-				text: `${status.quiet_hours?.start ?? ""}–${status.quiet_hours?.end ?? ""}${status.quiet_now ? "（当前）" : ""}`,
-			}),
-			el("dt", { text: "今日提醒" }),
-			el("dd", {
-				text: `${status.notified_today ?? 0}${status.daily_cap > 0 ? ` / ${status.daily_cap}` : ""}`,
-			}),
-			el("dt", { text: "上一轮" }),
-			el("dd.clamp", { text: lastRunText, title: lastRunText }),
-			status.triage_failing ? el("dt", { text: "模型" }) : null,
-			status.triage_failing ? el("dd", { text: `连续失败 ${status.triage_failing} 轮` }) : null,
+			ovField("状态", statusValue),
+			ovField(
+				"自动处理",
+				status.auto_handle === false ? "关" : `开 · ${status.coding_agent_label ?? status.coding_agent ?? "自动"}`,
+			),
+			ovField(
+				"静默时段",
+				`${status.quiet_hours?.start ?? ""}–${status.quiet_hours?.end ?? ""}${status.quiet_now ? "（当前）" : ""}`,
+			),
+			ovField("今日提醒", `${status.notified_today ?? 0}${status.daily_cap > 0 ? ` / ${status.daily_cap}` : ""}`),
+			status.paused_until ? ovField("暂停", `至 ${shortTime(status.paused_until)}`) : null,
+			status.triage_failing ? ovField("模型", `连续失败 ${status.triage_failing} 轮`) : null,
+			ovField("上一轮", lastRunText, { wide: true, title: lastRunText }),
 		),
 	);
 	const healthGroup =
@@ -450,14 +459,17 @@ async function renderOverview(ctx) {
 					{},
 					el("h3", { text: "数据源" }),
 					healthOK
-						? el("div.ov-line", {}, icon("check", 12), el("span", { text: `${health.map(([source]) => source).join(" · ")} 正常` }))
+						? el("div.ov-line", {}, icon("check", 13), el("span", { text: `${health.map(([source]) => source).join(" · ")} 正常` }))
 						: el(
-								"dl.ov-list",
+								"dl.ov-fields",
 								{},
-								...health.flatMap(([source, entry]) => {
+								...health.map(([source, entry]) => {
 									const state = !entry.enabled ? "off" : entry.failing > 0 ? "bad" : "";
 									const text = !entry.enabled ? "关闭" : entry.failing > 0 ? `连续失败 ${entry.failing} 轮` : "正常";
-									return [el("dt", {}, el(`span.dot${state ? `.${state}` : ""}`), source), el("dd", { text })];
+									return ovField(
+										el("span.ov-source-label", {}, el(`span.dot${state ? `.${state}` : ""}`), source),
+										text,
+									);
 								}),
 							),
 				)
