@@ -437,7 +437,7 @@ ton assistant doctor [--json]
 
 - 只读动作（知识库/禅道/Jenkins/CI 查询、git log/status、只读 SQL、SSH 只读排查、curl GET）和可回滚的对外动作直接执行。
 - 助理可自主决定发邮件：当它发现一件事最好由自己提醒/同步给相关人（不限于任务卡点、资源告警、部署影响等），并自行评估低风险（明确的内部同事、事实客观、语气客气、提醒而非催促、不涉及敏感信息或承诺）时，可直接用 `ton assistant mail send` 发送，无需用户确认；工具按事项/收件人/相似主题和稳定 `dedupe-key` 强制防重复并写入 `outbound_mail` 审计表。收到 duplicate 不得换说法重发。
-  发信账号复用 `collectors.json` 的邮箱账号（可选 `smtpHost`/`smtpPort`/`smtpSecure`/`fromName`/`defaultSend`；未配 `smtpHost` 时由 `imap.*` 推导为 `smtp.*`，默认 465 SSL），密码沿用 `collector-secrets.json` / `passwordEnv`。同一收件人 + 相同事项/相同 `dedupe-key`/相似主题或共同标识（IP、单号等）在 `TON_MAIL_DEDUPE_HOURS`（默认 24 小时）内会被工具拒绝并返回已有发送记录。`assistant mail accounts|verify|sent` 用于查看账号、连接自检和审计。
+  每封助理邮件自动抄送发件账号本人（即用户邮箱）；如果用户已在 To/Cc/Bcc 中则不重复添加。发信账号复用 `collectors.json` 的邮箱账号（可选 `smtpHost`/`smtpPort`/`smtpSecure`/`fromName`/`defaultSend`；未配 `smtpHost` 时由 `imap.*` 推导为 `smtp.*`，默认 465 SSL），密码沿用 `collector-secrets.json` / `passwordEnv`。同一收件人 + 相同事项/相同 `dedupe-key`/相似主题或共同标识（IP、单号等）在 `TON_MAIL_DEDUPE_HOURS`（默认 24 小时）内会被工具拒绝并返回已有发送记录。`assistant mail accounts|verify|sent` 用于查看账号、连接自检和审计。
 - 高风险邮件/消息（外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务、需要承诺或催促施压、群发等）、删除远端数据、force push、支付、生产库写入/迁移、权限/凭证变更属于高风险：代理必须先停下，写 `agent_note`，带 `status=waiting_user`、`approval=true`、具体命令/目标/影响/回滚方式。
 - 事项进入 `needs_approval=1`，面板和气泡卡片显示「需确认」，提供「确认执行」（两段确认）和「拒绝」。
 - 普通 `waiting_user`（不是高风险审批）进入 `needs_answer=1`，面板和气泡卡片显示「回复」输入框；提交后调用 `answer` 继续处理。

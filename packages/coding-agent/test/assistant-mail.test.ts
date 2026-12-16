@@ -103,7 +103,7 @@ function tempAgentDir(port: number): string {
 					smtpHost: "127.0.0.1",
 					smtpPort: port,
 					smtpSecure: false,
-					fromName: "高亮",
+					fromName: "Shui",
 					defaultSend: true,
 					tls: true,
 				},
@@ -144,7 +144,7 @@ describe("assistant outbound mail", () => {
 			smtpHost: "127.0.0.1",
 			smtpPort: port,
 			smtpSecure: false,
-			fromName: "高亮",
+			fromName: "Shui",
 			hasPassword: true,
 			defaultSend: true,
 			usable: true,
@@ -183,7 +183,8 @@ describe("assistant outbound mail", () => {
 		expect(first.messageId).toMatch(/^<.+@example\.test>$/);
 		expect(mails).toHaveLength(1);
 		expect(mails[0]!.from).toBe("sender@example.test");
-		expect(mails[0]!.rcpt).toEqual(["colleague@example.test", "lead@example.test"]);
+		expect(mails[0]!.rcpt).toEqual(["colleague@example.test", "lead@example.test", "sender@example.test"]);
+		expect(first.cc).toEqual(["lead@example.test", "sender@example.test"]);
 		expect(mails[0]!.data).toContain("Message-ID:");
 		const decoded = Buffer.from(mails[0]!.data.split("\r\n\r\n")[1]!.replace(/\r\n/g, "").trim(), "base64").toString(
 			"utf8",
@@ -209,6 +210,32 @@ describe("assistant outbound mail", () => {
 		const events = store.eventsForItem(item.id).filter((event) => event.action === "mail_sent");
 		expect(events).toHaveLength(1);
 		expect(store.recentOutboundMail(10)).toHaveLength(1);
+	});
+
+	it("auto-CCs the owner and avoids duplicating it when the owner is already a recipient", async () => {
+		const { port, mails } = await fakeSmtp();
+		const dir = tempAgentDir(port);
+		process.env.TON_SMTP_ALLOW_PLAINTEXT = "1";
+		cleanup.push(() => {
+			delete process.env.TON_SMTP_ALLOW_PLAINTEXT;
+		});
+		const store = AssistantStore.open(dir);
+		cleanup.push(() => store.close());
+		const result = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "sender@example.test",
+				subject: "自测邮件",
+				body: "仅发给本人，不应重复抄送。",
+				reason: "低风险自测",
+			},
+			NOW,
+		);
+		expect(result.ok).toBe(true);
+		expect(result.to).toEqual(["sender@example.test"]);
+		expect(result.cc).toEqual([]);
+		expect(mails[0]!.rcpt).toEqual(["sender@example.test"]);
 	});
 
 	it("suppresses similar subjects to the same recipient across items but allows a different topic", async () => {

@@ -283,7 +283,11 @@ export async function sendAssistantMail(
 	if (to.length === 0) throw new Error("至少需要一个收件人（--to）");
 	if (to.length + cc.length + bcc.length > MAX_RECIPIENTS) throw new Error(`收件人过多（最多 ${MAX_RECIPIENTS} 个）`);
 	const account = resolveAccount(agentDir, input.account);
-	const recipients = [...to, ...cc];
+	// Every assistant mail copies the owner (the sending mailbox) unless they are already a recipient.
+	const autoCc = account.info.user.trim().toLowerCase();
+	const ccFinal = [...cc];
+	const present = new Set([...to, ...cc, ...bcc].map((address) => address.toLowerCase()));
+	if (autoCc && !present.has(autoCc)) ccFinal.push(autoCc);
 	const normalizedSubject = normalizeSubject(subject);
 	const dedupeKey = input.dedupeKey?.trim()
 		? `k:${input.dedupeKey.trim().toLowerCase().slice(0, 160)}`
@@ -297,7 +301,7 @@ export async function sendAssistantMail(
 		const since = new Date(now.getTime() - cooldown * 3600_000).toISOString();
 		const duplicate = findDuplicate(store.outboundMailSince(since), {
 			itemId: input.itemId,
-			recipients,
+			recipients: to,
 			subject,
 			body,
 			dedupeKey,
@@ -324,9 +328,9 @@ export async function sendAssistantMail(
 			user: account.info.user,
 			pass: account.password,
 			from: account.info.user,
-			fromName: account.info.fromName || undefined,
+			fromName: account.info.fromName || "Shui",
 			to,
-			cc,
+			cc: ccFinal,
 			bcc,
 			subject,
 			text: body,
@@ -339,7 +343,7 @@ export async function sendAssistantMail(
 				account: account.info.name,
 				from: account.info.user,
 				to,
-				cc,
+				cc: ccFinal,
 				subject,
 				bodySha256,
 				bodyPreview: body,
@@ -357,7 +361,7 @@ export async function sendAssistantMail(
 						account: account.info.name,
 						from: account.info.user,
 						to,
-						cc,
+						cc: ccFinal,
 						bcc: bcc.length > 0 ? bcc : undefined,
 						subject,
 						dedupe_key: dedupeKey,
@@ -373,7 +377,7 @@ export async function sendAssistantMail(
 			account: account.info.name,
 			from: account.info.user,
 			to,
-			cc,
+			cc: ccFinal,
 			subject,
 			dedupeKey,
 			cooldownHours: cooldown,
