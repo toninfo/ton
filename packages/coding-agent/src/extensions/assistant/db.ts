@@ -139,5 +139,31 @@ UPDATE items SET needs_approval = 1
                      WHERE x.item_id = e.item_id AND x.action = 'agent_note')
    );`,
 		},
+		{
+			version: 9,
+			up: `
+CREATE TABLE IF NOT EXISTS outbound_mail (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts           TEXT NOT NULL,
+  item_id      TEXT,
+  account      TEXT NOT NULL,
+  from_addr    TEXT NOT NULL,
+  to_addrs     TEXT NOT NULL,
+  cc_addrs     TEXT,
+  subject      TEXT NOT NULL,
+  body_sha256  TEXT NOT NULL,
+  dedupe_key   TEXT NOT NULL,
+  message_id   TEXT,
+  reason       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outbound_mail_ts ON outbound_mail(ts);
+CREATE INDEX IF NOT EXISTS idx_outbound_mail_key ON outbound_mail(dedupe_key, ts);
+CREATE INDEX IF NOT EXISTS idx_outbound_mail_item ON outbound_mail(item_id, ts);
+`,
+		},
+		{
+			version: 10,
+			up: "ALTER TABLE outbound_mail ADD COLUMN body_preview TEXT;",
+		},
 	]);
 }

@@ -18,6 +18,15 @@ export interface EmailAccountConfig {
 	passwordEnv?: string;
 	folders?: string[];
 	tls?: boolean;
+	/** 发信 SMTP 主机；留空时由 IMAP host 推导（imap.example.com → smtp.example.com） */
+	smtpHost?: string;
+	smtpPort?: number;
+	/** true=SSL/TLS 直连（默认 465）；false=明文/STARTTLS（默认 587） */
+	smtpSecure?: boolean;
+	/** 发件人显示名 */
+	fromName?: string;
+	/** 多个邮箱时优先用此账号发信 */
+	defaultSend?: boolean;
 }
 
 /** 邮件账号数组；数组顺序决定设置页顺序 */

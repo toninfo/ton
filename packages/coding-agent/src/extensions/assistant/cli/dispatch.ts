@@ -44,6 +44,7 @@ import {
 	runSkipCommand,
 	runSuppressCommand,
 } from "./inbox.ts";
+import { runMailCommand } from "./mail.ts";
 import { runMaintenanceCommand } from "./maintenance.ts";
 import { runMomentCommand } from "./moment.ts";
 import { runProfileCommand } from "./profile.ts";
@@ -65,6 +66,8 @@ export async function dispatch(
 			return runDaemonCommand(rest, service, out);
 		case "maintenance":
 			return runMaintenanceCommand(rest, service, out);
+		case "mail":
+			return runMailCommand(rest, service, out);
 		case "inbox":
 			return runInboxCommand(rest, service, out);
 		case "flow":

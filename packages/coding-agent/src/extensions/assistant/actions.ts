@@ -1,6 +1,6 @@
 /**
  * "马上做" actions. Boundaries (docs/assistant/README.md): WeChat and mail replies are drafts only,
- * never sent; Zentao items are handed to a coding agent (Claude Code by default, cursor-agent
+ * never sent (proactive low-risk internal mail uses the separate assistant mail tool); Zentao items are handed to a coding agent (Claude Code by default, cursor-agent
  * optional), which decides what it can do or prepare, fixes code in a GitLab checkout, commits, and
  * writes the result back to Zentao. A bug is marked resolved, never closed.
  */

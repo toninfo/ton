@@ -407,6 +407,32 @@ export async function handleSettingsApi(
 			// 接管后立刻拉一次共享配置/密钥，避免“租约已到手但还没有凭据”的空窗。
 			await pullFleet(ctx.agentDir).catch(() => undefined);
 		}
+		if (Array.isArray(payload.email)) {
+			const incoming = payload.email as Array<Record<string, unknown>>;
+			const current = emailAccounts(loadCollectorsConfig(ctx.agentDir));
+			const byUser = new Map(
+				current.map((account) => [
+					String(account.user ?? "")
+						.trim()
+						.toLowerCase(),
+					account as Record<string, unknown>,
+				]),
+			);
+			const preservedKeys = ["smtpHost", "smtpPort", "smtpSecure", "fromName", "defaultSend"] as const;
+			payload.email = incoming.map((account) => {
+				const previous = byUser.get(
+					String(account.user ?? "")
+						.trim()
+						.toLowerCase(),
+				);
+				if (!previous) return account;
+				const next = { ...account };
+				for (const key of preservedKeys) {
+					if (next[key] === undefined && previous[key] !== undefined) next[key] = previous[key];
+				}
+				return next;
+			});
+		}
 		const config = patchCollectorsConfig(ctx.agentDir, payload as never);
 		reconcileArchiveKbRoots(ctx.agentDir);
 		void pushFleet(ctx.agentDir).catch(() => undefined);

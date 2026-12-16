@@ -1,0 +1,324 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { autoTaskPrompt } from "../src/extensions/assistant/auto.ts";
+import { describeMailAccounts, sendAssistantMail } from "../src/extensions/assistant/mail.ts";
+import { defaultSettings } from "../src/extensions/assistant/settings.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+import { SYSTEM_PROMPT } from "../src/extensions/assistant/triage.ts";
+import type { Candidate, ItemRow } from "../src/extensions/assistant/types.ts";
+
+const NOW = new Date("2026-12-16T10:00:00+08:00");
+const cleanup: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+	for (const fn of cleanup.splice(0).reverse()) await fn();
+});
+
+interface CapturedMail {
+	from: string;
+	rcpt: string[];
+	data: string;
+}
+
+async function fakeSmtp(): Promise<{ port: number; mails: CapturedMail[] }> {
+	const mails: CapturedMail[] = [];
+	const server: Server = createServer((socket: Socket) => {
+		let buffer = "";
+		let inData = false;
+		let data = "";
+		let current: CapturedMail = { from: "", rcpt: [], data: "" };
+		socket.write("220 test ESMTP\r\n");
+		socket.on("data", (chunk) => {
+			buffer += chunk.toString("utf8");
+			for (;;) {
+				if (inData) {
+					const end = buffer.indexOf("\r\n.\r\n");
+					if (end < 0) return;
+					data += buffer.slice(0, end);
+					buffer = buffer.slice(end + 5);
+					current.data = data.replace(/\.\./g, ".");
+					mails.push(current);
+					current = { from: "", rcpt: [], data: "" };
+					data = "";
+					inData = false;
+					socket.write("250 2.0.0 queued\r\n");
+					continue;
+				}
+				const nl = buffer.indexOf("\n");
+				if (nl < 0) return;
+				const line = buffer.slice(0, nl).replace(/\r$/, "");
+				buffer = buffer.slice(nl + 1);
+				const upper = line.toUpperCase();
+				if (upper.startsWith("EHLO") || upper.startsWith("HELO")) {
+					socket.write("250-test\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n");
+				} else if (upper.startsWith("AUTH PLAIN")) {
+					socket.write("235 2.7.0 Authentication successful\r\n");
+				} else if (upper.startsWith("MAIL FROM:")) {
+					current.from = line.slice(10).replace(/[<>]/g, "").trim();
+					socket.write("250 2.1.0 OK\r\n");
+				} else if (upper.startsWith("RCPT TO:")) {
+					current.rcpt.push(line.slice(8).replace(/[<>]/g, "").trim());
+					socket.write("250 2.1.5 OK\r\n");
+				} else if (upper === "DATA") {
+					inData = true;
+					socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+				} else if (upper === "QUIT") {
+					socket.write("221 2.0.0 Bye\r\n");
+					socket.end();
+				} else {
+					socket.write("250 OK\r\n");
+				}
+			}
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("no address");
+	cleanup.push(
+		() =>
+			new Promise<void>((resolve) => {
+				server.close(() => resolve());
+			}),
+	);
+	return { port: address.port, mails };
+}
+
+function tempAgentDir(port: number): string {
+	const dir = mkdtempSync(join(tmpdir(), "ton-mail-"));
+	cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, "assistant"), { recursive: true });
+	mkdirSync(join(dir, "kb"), { recursive: true });
+	writeFileSync(
+		join(dir, "kb", "collectors.json"),
+		JSON.stringify({
+			email: [
+				{
+					name: "work",
+					host: "imap.example.test",
+					port: 993,
+					user: "sender@example.test",
+					smtpHost: "127.0.0.1",
+					smtpPort: port,
+					smtpSecure: false,
+					fromName: "高亮",
+					defaultSend: true,
+					tls: true,
+				},
+			],
+		}),
+	);
+	writeFileSync(
+		join(dir, "kb", "collector-secrets.json"),
+		JSON.stringify({ email: { passwords: { "sender@example.test": "secret-pass" } } }),
+	);
+	return dir;
+}
+
+function candidate(): Candidate {
+	return {
+		id: "c1",
+		server: "ton-memory",
+		stream: "tasks",
+		itemKey: "task:1",
+		title: "等待上游同事确认接口",
+		context: "接口变更尚未回复",
+		urgencyHint: "P2",
+		observedAt: NOW.toISOString(),
+		suggested: "none",
+		payload: { title: "等待上游同事确认接口", body: "部署被上游接口变更卡住" },
+	};
+}
+
+describe("assistant outbound mail", () => {
+	it("lists sendable accounts without exposing secrets", async () => {
+		const { port } = await fakeSmtp();
+		const dir = tempAgentDir(port);
+		const accounts = describeMailAccounts(dir);
+		expect(accounts).toHaveLength(1);
+		expect(accounts[0]).toMatchObject({
+			name: "work",
+			user: "sender@example.test",
+			smtpHost: "127.0.0.1",
+			smtpPort: port,
+			smtpSecure: false,
+			fromName: "高亮",
+			hasPassword: true,
+			defaultSend: true,
+			usable: true,
+		});
+		expect(JSON.stringify(accounts)).not.toContain("secret-pass");
+	});
+
+	it("sends a UTF-8 mail and blocks duplicate reminders", async () => {
+		const { port, mails } = await fakeSmtp();
+		const dir = tempAgentDir(port);
+		process.env.TON_SMTP_ALLOW_PLAINTEXT = "1";
+		cleanup.push(() => {
+			delete process.env.TON_SMTP_ALLOW_PLAINTEXT;
+		});
+		const store = AssistantStore.open(dir);
+		cleanup.push(() => store.close());
+		const item: ItemRow = store.insertItem(candidate(), NOW);
+		store.updateItem(item.id, { why: "等待上游同事", reported_at: NOW.toISOString(), auto_kind: "agent" });
+
+		const first = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				cc: "lead@example.test",
+				subject: "提醒：接口变更确认待回复",
+				body: "你好，\n\n想提醒一下接口变更确认还等你回复，方便时看一下，谢谢。\n\n高亮的特助",
+				itemId: item.id,
+				dedupeKey: "task:1:colleague",
+				reason: "内部同事，语气客气，仅提醒",
+			},
+			NOW,
+		);
+		expect(first.ok).toBe(true);
+		expect(first.duplicate).toBeFalsy();
+		expect(first.messageId).toMatch(/^<.+@example\.test>$/);
+		expect(mails).toHaveLength(1);
+		expect(mails[0]!.from).toBe("sender@example.test");
+		expect(mails[0]!.rcpt).toEqual(["colleague@example.test", "lead@example.test"]);
+		expect(mails[0]!.data).toContain("Message-ID:");
+		const decoded = Buffer.from(mails[0]!.data.split("\r\n\r\n")[1]!.replace(/\r\n/g, "").trim(), "base64").toString(
+			"utf8",
+		);
+		expect(decoded).toContain("想提醒一下接口变更确认还等你回复");
+
+		const second = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "接口变更确认提醒",
+				body: "另一封内容略有不同的提醒",
+				itemId: item.id,
+			},
+			new Date(NOW.getTime() + 15 * 60_000),
+		);
+		expect(second.ok).toBe(false);
+		expect(second.duplicate).toBe(true);
+		expect(second.existing?.subject).toBe("提醒：接口变更确认待回复");
+		expect(mails).toHaveLength(1);
+
+		const events = store.eventsForItem(item.id).filter((event) => event.action === "mail_sent");
+		expect(events).toHaveLength(1);
+		expect(store.recentOutboundMail(10)).toHaveLength(1);
+	});
+
+	it("suppresses similar subjects to the same recipient across items but allows a different topic", async () => {
+		const { port, mails } = await fakeSmtp();
+		const dir = tempAgentDir(port);
+		process.env.TON_SMTP_ALLOW_PLAINTEXT = "1";
+		cleanup.push(() => {
+			delete process.env.TON_SMTP_ALLOW_PLAINTEXT;
+		});
+		const store = AssistantStore.open(dir);
+		cleanup.push(() => store.close());
+		await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "提醒：192.168.1.16 磁盘空间即将耗尽",
+				body: "检测到 192.168.1.16 磁盘使用率过高，请关注。",
+				reason: "内部资源提醒",
+			},
+			NOW,
+		);
+		const duplicate = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "192.168.1.16 磁盘余量提醒",
+				body: "机器 192.168.1.16 磁盘快满了。",
+				reason: "内部资源提醒",
+			},
+			new Date(NOW.getTime() + 3600_000),
+		);
+		expect(duplicate.ok).toBe(false);
+		expect(duplicate.duplicate).toBe(true);
+		expect(mails).toHaveLength(1);
+
+		const different = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "部署窗口协调：支付服务灰度",
+				body: "想确认周五的部署窗口是否方便。",
+				reason: "内部同步",
+			},
+			new Date(NOW.getTime() + 2 * 3600_000),
+		);
+		expect(different.ok).toBe(true);
+		expect(mails).toHaveLength(2);
+
+		await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "ops@example.test",
+				subject: "资源使用情况同步",
+				body: "注意 10.20.30.40 这台机器内存偏高。",
+				reason: "内部提醒",
+			},
+			new Date(NOW.getTime() + 3 * 3600_000),
+		);
+		const sameHost = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "ops@example.test",
+				subject: "机器内存告警",
+				body: "10.20.30.40 内存快用完了，请留意。",
+				reason: "内部提醒",
+			},
+			new Date(NOW.getTime() + 4 * 3600_000),
+		);
+		expect(sameHost.ok).toBe(false);
+		expect(sameHost.duplicate).toBe(true);
+	});
+
+	it("prompts the assistant to self-assess low-risk mail and phrase reminders politely", () => {
+		const item: ItemRow = {
+			id: "item-123456",
+			server: "ton-memory",
+			stream: "tasks",
+			item_key: "task:1",
+			title: "等待上游同事确认接口",
+			why: "接口变更尚未回复",
+			context: "部署被上游接口变更卡住",
+			urgency: "P2",
+			state: "working",
+			suggested: "none",
+			auto_kind: "agent",
+			needs_approval: 0,
+			needs_answer: 0,
+			payload: JSON.stringify({ title: "等待上游同事确认接口", body: "部署被上游接口变更卡住" }),
+			first_seen_at: NOW.toISOString(),
+			last_seen_at: NOW.toISOString(),
+			reported_at: NOW.toISOString(),
+			notified_at: null,
+			snooze_until: null,
+			muted_until: null,
+			closed_at: null,
+			close_reason: null,
+			batch_id: null,
+		};
+		const prompt = autoTaskPrompt(item, defaultSettings(), { memories: [], kb: [], skills: [], lessons: [] }, []);
+		expect(prompt).toContain("自主判断与对外发邮件");
+		expect(prompt).toContain("ton assistant mail send");
+		expect(prompt).toContain("提醒或同步而不是催促或施压");
+		expect(prompt).toContain("--dedupe-key");
+		expect(prompt).toContain("机器或环境资源即将耗尽");
+		expect(prompt).toContain("若返回 duplicate");
+		expect(SYSTEM_PROMPT).toContain("低风险内部提醒邮件");
+	});
+});

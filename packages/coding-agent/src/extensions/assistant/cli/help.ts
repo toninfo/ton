@@ -5,6 +5,8 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant tick [--json] [--mock <file>] [--now <iso>] [--force] [--trigger <name>]
   ${APP_NAME} assistant daemon run|start|stop|status [--json]   (常驻 tick 循环；桌面会自动回退)
   ${APP_NAME} assistant maintenance [--force] [--json]   (清理/optimize/checkpoint/VACUUM)
+  ${APP_NAME} assistant mail accounts | verify [--account <name|email>] | sent [--limit <n>] [--json]
+  ${APP_NAME} assistant mail send --to <a,b> [--cc <a,b>] --subject <text> --body <text> [--item <id>] [--dedupe-key <key>] [--reason <why safe>] [--account <name>] [--json]
   ${APP_NAME} assistant inbox [--json] [--history [--limit <n>] [--offset <n>]]
   ${APP_NAME} assistant activity [--limit <n>] [--before <event_id>] [--json]
   ${APP_NAME} assistant flow <id> [--limit <n>] [--json]   同一任务的通知时间线
@@ -55,7 +57,7 @@ Sources are auto-detected from mcp.json, no configuration: any MCP server exposi
 Zentao's tools is parsed as Zentao, and ton's own archive knowledge base always takes part. Before
 the cards are shown, ton already does what it can: Zentao items go to the coding agent (Claude Code
 by default, which judges what it can do or prepare), and conversations or urgent mail get a ready
-reply draft. Replies are never sent automatically.
+reply draft. Low-risk internal reminder/sync mail may be sent autonomously after the assistant's own risk assessment; duplicate sends are suppressed and logged.
 
 Runtime files: ~/${CONFIG_DIR_NAME}/agent/assistant/ (settings.json, identity.md, profile/, state.db)
 

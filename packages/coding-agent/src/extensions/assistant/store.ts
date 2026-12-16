@@ -24,6 +24,22 @@ export interface EventRow {
 	detail: string | null;
 }
 
+export interface OutboundMailRow {
+	id: number;
+	ts: string;
+	item_id: string | null;
+	account: string;
+	from_addr: string;
+	to_addrs: string;
+	cc_addrs: string | null;
+	subject: string;
+	body_sha256: string;
+	body_preview: string | null;
+	dedupe_key: string;
+	message_id: string | null;
+	reason: string | null;
+}
+
 export interface RunRow {
 	id: number;
 	started_at: string;
@@ -154,6 +170,58 @@ export class AssistantStore {
 	hideEvent(id: number): boolean {
 		const result = this.db.prepare("UPDATE events SET hidden = 1 WHERE id = ?").run(id);
 		return Number(result.changes) > 0;
+	}
+
+	// outbound mail -----------------------------------------------------------
+
+	/** Mail sent since an ISO timestamp, oldest first. Used for duplicate detection and audit. */
+	outboundMailSince(sinceIso: string): OutboundMailRow[] {
+		return this.db
+			.prepare("SELECT * FROM outbound_mail WHERE ts >= ? ORDER BY id")
+			.all(sinceIso) as unknown as OutboundMailRow[];
+	}
+
+	recentOutboundMail(limit = 50): OutboundMailRow[] {
+		const n = Math.max(1, Math.min(200, Math.trunc(limit)));
+		return this.db
+			.prepare("SELECT * FROM outbound_mail ORDER BY id DESC LIMIT ?")
+			.all(n) as unknown as OutboundMailRow[];
+	}
+
+	recordOutboundMail(entry: {
+		now: Date;
+		itemId?: string;
+		account: string;
+		from: string;
+		to: string[];
+		cc: string[];
+		subject: string;
+		bodySha256: string;
+		bodyPreview?: string;
+		dedupeKey: string;
+		messageId: string;
+		reason?: string;
+	}): number {
+		const result = this.db
+			.prepare(
+				`INSERT INTO outbound_mail(ts, item_id, account, from_addr, to_addrs, cc_addrs, subject, body_sha256, body_preview, dedupe_key, message_id, reason)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				toStored(entry.now),
+				entry.itemId ?? null,
+				entry.account,
+				entry.from,
+				JSON.stringify(entry.to),
+				entry.cc.length > 0 ? JSON.stringify(entry.cc) : null,
+				entry.subject,
+				entry.bodySha256,
+				entry.bodyPreview?.slice(0, 1000) ?? null,
+				entry.dedupeKey,
+				entry.messageId,
+				entry.reason ?? null,
+			);
+		return Number(result.lastInsertRowid);
 	}
 
 	// items -------------------------------------------------------------------
