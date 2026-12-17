@@ -120,6 +120,7 @@ export function createJob(store: ScheduleStore, input: JobInput, now: Date): Job
 		tools: input.noTools ? null : input.tools?.trim() || null,
 		noTools: input.noTools ?? false,
 		approve: input.approve ?? false,
+		workAgent: input.workAgent ?? false,
 		script,
 		scriptArgs: scriptArgsOf(input.scriptArgs),
 		scriptTimeoutSeconds: positive(input.scriptTimeoutSeconds ?? 60, "scriptTimeoutSeconds", 3600),
@@ -168,6 +169,7 @@ export function updateJob(store: ScheduleStore, ref: string, patch: JobUpdate, n
 		job.noTools = false;
 	}
 	if (patch.approve !== undefined) job.approve = patch.approve;
+	if (patch.workAgent !== undefined) job.workAgent = patch.workAgent;
 	if (patch.script !== undefined) job.script = scriptOf(patch.script);
 	if (patch.scriptArgs !== undefined) job.scriptArgs = scriptArgsOf(patch.scriptArgs);
 	if (patch.scriptTimeoutSeconds !== undefined)

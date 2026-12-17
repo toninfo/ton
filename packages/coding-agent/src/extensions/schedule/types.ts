@@ -15,6 +15,7 @@ export interface Job {
 	tools: string | null;
 	noTools: boolean;
 	approve: boolean;
+	workAgent: boolean;
 	script: string | null;
 	scriptArgs: string[];
 	scriptTimeoutSeconds: number;
@@ -62,6 +63,7 @@ export interface JobInput {
 	tools?: string | null;
 	noTools?: boolean;
 	approve?: boolean;
+	workAgent?: boolean;
 	script?: string | null;
 	scriptArgs?: string[];
 	scriptTimeoutSeconds?: number;
@@ -82,6 +84,7 @@ export interface JobUpdate {
 	tools?: string | null;
 	noTools?: boolean;
 	approve?: boolean;
+	workAgent?: boolean;
 	script?: string | null;
 	scriptArgs?: string[];
 	scriptTimeoutSeconds?: number;

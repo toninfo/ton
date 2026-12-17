@@ -1,17 +1,21 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { detectCodingAgents } from "../src/extensions/assistant/agents.ts";
 import { executeRun } from "../src/extensions/schedule/runner.ts";
 import { createJob, createManualRun } from "../src/extensions/schedule/service.ts";
 import { ScheduleStore } from "../src/extensions/schedule/store.ts";
 
 const dirs: string[] = [];
 const originalBin = process.env.TON_BIN;
+const originalPath = process.env.PATH;
 afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	if (originalBin === undefined) delete process.env.TON_BIN;
 	else process.env.TON_BIN = originalBin;
+	process.env.PATH = originalPath;
+	detectCodingAgents({ refresh: true });
 });
 
 function setup(script: string, timeoutSeconds = 30) {
@@ -50,6 +54,31 @@ describe("schedule runner", () => {
 		const run = await executeRun(dir, runId);
 		expect(run.status).toBe("failed");
 		expect(run.exitCode).toBe(3);
+	});
+
+	it("runs a prompt job through the configured work Agent", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-schedule-workagent-"));
+		dirs.push(dir);
+		const binDir = join(dir, "bin");
+		mkdirSync(binDir, { recursive: true });
+		const claude = join(binDir, "claude");
+		writeFileSync(claude, "#!/bin/sh\nprintf 'agent:%s\\n' \"$5\"\n", { mode: 0o755 });
+		chmodSync(claude, 0o755);
+		process.env.PATH = `${binDir}:${originalPath}`;
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ codingAgent: "claude" }));
+		detectCodingAgents({ refresh: true });
+		const store = ScheduleStore.open(dir);
+		const job = createJob(
+			store,
+			{ name: "work", cron: "0 * * * *", prompt: "work prompt body", cwd: dir, workAgent: true },
+			new Date(),
+		);
+		const manual = createManualRun(store, job.name, new Date());
+		store.close();
+		const run = await executeRun(dir, manual.run.id);
+		expect(run.status).toBe("ok");
+		expect(run.outputTail).toContain("agent:work prompt body");
 	});
 
 	it("kills a child that exceeds the timeout", async () => {

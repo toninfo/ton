@@ -48,6 +48,17 @@ describe("schedule store and service", () => {
 		store.close();
 	});
 
+	it("stores and updates the work-agent flag", () => {
+		const { store, dir } = storeFor();
+		const job = add(store, dir);
+		expect(job.workAgent).toBe(false);
+		expect(store.getJob(job.id)?.workAgent).toBe(false);
+		const updated = updateJob(store, job.name, { workAgent: true }, NOW);
+		expect(updated.workAgent).toBe(true);
+		expect(store.getJob(job.id)?.workAgent).toBe(true);
+		store.close();
+	});
+
 	it("claims a due job once and records a queued run", () => {
 		const { store, dir } = storeFor();
 		const job = add(store, dir);
@@ -209,9 +220,15 @@ describe("schedule CLI", () => {
 		const lines: string[] = [];
 		const options = { agentDir: dir, cwd: dir, now: NOW, log: (line: string) => lines.push(line) };
 		expect(
-			await runScheduleCommand(["add", "早报", "--daily", "09:00", "--prompt", "hello", "--json"], options),
+			await runScheduleCommand(
+				["add", "早报", "--daily", "09:00", "--prompt", "hello", "--work-agent", "--json"],
+				options,
+			),
 		).toBe(0);
-		const added = JSON.parse(lines.pop() ?? "{}") as { job?: { id?: string; next_run_at?: string } };
+		const added = JSON.parse(lines.pop() ?? "{}") as {
+			job?: { id?: string; next_run_at?: string; work_agent?: boolean };
+		};
+		expect(added.job?.work_agent).toBe(true);
 		expect(added.job?.id).toBeTruthy();
 		expect(added.job?.next_run_at).toBe("2026-11-14T01:00:00.000Z");
 		expect(await runScheduleCommand(["list", "--json"], options)).toBe(0);

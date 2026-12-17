@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   tools              TEXT,
   no_tools           INTEGER NOT NULL DEFAULT 0,
   approve            INTEGER NOT NULL DEFAULT 0,
+  work_agent         INTEGER NOT NULL DEFAULT 0,
   script             TEXT,
   script_args        TEXT NOT NULL DEFAULT '[]',
   script_timeout_seconds INTEGER NOT NULL DEFAULT 60,
@@ -60,7 +61,15 @@ CREATE TABLE IF NOT EXISTS meta (
 `;
 
 export function openScheduleDb(path: string): DatabaseSync {
-	return openTonDb(path, [{ version: 1, up: upgrade }], { mode: 0o700 });
+	return openTonDb(
+		path,
+		[
+			{ version: 1, up: upgrade },
+			// v2: run jobs through ton's configured work Agent when requested.
+			{ version: 2, up: ensureColumns },
+		],
+		{ mode: 0o700 },
+	);
 }
 
 /** v1: tables plus the columns added after the first build (`ensureColumns` is idempotent). */
@@ -78,6 +87,7 @@ function ensureColumns(db: DatabaseSync): void {
 		}
 	};
 	add("jobs", "kind", "TEXT NOT NULL DEFAULT 'prompt'");
+	add("jobs", "work_agent", "INTEGER NOT NULL DEFAULT 0");
 	add("jobs", "script", "TEXT");
 	add("jobs", "script_args", "TEXT NOT NULL DEFAULT '[]'");
 	add("jobs", "script_timeout_seconds", "INTEGER NOT NULL DEFAULT 60");

@@ -9,7 +9,7 @@
 ```text
 ton schedule add <name> (--cron "0 9 * * 1-5" | --daily 09:00 | --weekly mon-fri 09:00 | --every 2h)
     (--prompt "..." | --prompt-file <path|->) [--cwd DIR] [--model ID] [--thinking LEVEL]
-    [--tools LIST|--no-tools] [--approve|--no-approve] [--session-id ID]
+    [--tools LIST|--no-tools] [--approve|--no-approve] [--work-agent] [--session-id ID]
     [--timeout-minutes N] [--catch-up-minutes N] [--disabled]
 ton schedule list|show|runs|status [--json]
 ton schedule update <id|name> ...
@@ -73,6 +73,8 @@ stdout 只输出一个 JSON 对象：
   且不计入 20 次。
 - 直发任务默认 `--no-session`；gated 任务默认固定会话 `schedule-<job-id>`。两者默认
   `--no-approve`，同一任务不会并发写同一会话。
+- `--work-agent` 把任务交给 ton 设置里配置的工作 Agent（`codingAgent`，如 Claude Code）执行；
+  每次运行时按当前设置解析，未指定模型/工具等 ton 专属参数。未开启时仍由 `ton -p` 执行。
 - 子进程用 `-p` 文本模式运行，超时用进程组 kill；退出码 0 为 `ok`，非 0 为 `failed`。
 - 任务只在 Ton Desk 运行时执行。桌面每约一分钟调用一次 `run-due`；桌面退出即暂停。
 

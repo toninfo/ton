@@ -3,6 +3,8 @@ import { createWriteStream, existsSync, unlinkSync, type WriteStream } from "nod
 import { spawnProcess, waitForChildProcess } from "../../utils/child-process.ts";
 import { killProcessTree } from "../../utils/shell.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
+import { agentInvocation, resolveCodingAgent } from "../assistant/agents.ts";
+import { loadSettings as loadAssistantSettings } from "../assistant/settings.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
 import { toStored } from "../time.ts";
 import { getRepairLogPath, getRunLogPaths } from "./paths.ts";
@@ -58,6 +60,31 @@ function agentArgs(job: Job): string[] {
 	if (job.noTools) args.push("--no-tools");
 	else if (job.tools) args.push("--tools", job.tools);
 	return args;
+}
+
+interface JobInvocation {
+	file: string;
+	args: string[];
+	/** Written to stdin; absent when the prompt is already part of the arguments. */
+	stdin?: string;
+}
+
+/** Resolve the job executor: ton's own print mode, or the configured work Agent. */
+function jobInvocation(job: Job, agentDir: string, prompt: string): JobInvocation {
+	if (job.workAgent) {
+		const agent = resolveCodingAgent(loadAssistantSettings(agentDir).settings.codingAgent);
+		if (!agent.info.available) {
+			throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
+		}
+		if (agent.id === "ton") {
+			const [file, ...prefix] = tonCommand();
+			return { file, args: [...prefix, ...agentArgs(job)], stdin: prompt };
+		}
+		const invocation = agentInvocation(agent.id, prompt);
+		return { file: invocation.file, args: invocation.args };
+	}
+	const [file, ...prefix] = tonCommand();
+	return { file, args: [...prefix, ...agentArgs(job)], stdin: prompt };
 }
 
 /** Start the wrapper that owns one run; used by `run-due` after the claim commits. */
@@ -189,7 +216,8 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 			}
 			if (run.manual) store.updateRun(runId, { sent: true });
 
-			child = spawnProcess(tonCommand()[0], [...tonCommand().slice(1), ...agentArgs(job)], {
+			const invocation = jobInvocation(job, agentDir, prompt);
+			child = spawnProcess(invocation.file, invocation.args, {
 				cwd: job.cwd,
 				stdio: ["pipe", "pipe", "pipe"],
 				windowsHide: true,
@@ -208,7 +236,7 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 				err.write(text);
 			});
 			child.stdin?.on("error", () => {});
-			child.stdin?.end(prompt);
+			child.stdin?.end(invocation.stdin);
 			const timer = setTimeout(() => {
 				timedOut = true;
 				if (child?.pid) killProcessTree(child.pid);
