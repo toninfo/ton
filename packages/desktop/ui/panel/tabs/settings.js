@@ -566,7 +566,7 @@ async function renderSettings(ctx) {
 						{},
 						profileHour,
 						el("span", { text: "点" }),
-						el("div.assistant-icon-row", {}, profileIncremental, profileFull),
+						el("div.assistant-icon-row", {}, profileFull, profileIncremental),
 					),
 				),
 				el("div.assistant-divider"),
