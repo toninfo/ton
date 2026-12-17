@@ -575,9 +575,9 @@ async function renderSettings(ctx) {
 					el(
 						"div.assistant-inline-control",
 						{},
-						el("label.switch", {}, reviewOn, el("span.switch-track")),
 						reviewHour,
 						el("span", { text: "点" }),
+						el("label.switch", {}, reviewOn, el("span.switch-track")),
 					),
 				),
 			),
