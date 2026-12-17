@@ -3804,7 +3804,7 @@ button.primary.icon-button.failed {
 .ov-reply-send {
   position: absolute;
   top: 50%;
-  right: 4px;
+  right: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3812,14 +3812,14 @@ button.primary.icon-button.failed {
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
-  background: rgba(96, 165, 250, 0.16);
-  color: var(--accent-soft);
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
   transform: translateY(-50%);
-  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+  transition: opacity 0.15s ease, color 0.15s ease;
 }
 
 .ov-reply-form:hover .ov-reply-send,
@@ -3829,8 +3829,8 @@ button.primary.icon-button.failed {
 }
 
 .ov-reply-send:hover {
-  background: rgba(96, 165, 250, 0.28);
-  color: var(--text);
+  background: none;
+  color: var(--accent-soft);
 }
 
 .ov-reply-send:disabled {

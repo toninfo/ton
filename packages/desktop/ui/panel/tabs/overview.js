@@ -149,7 +149,7 @@ function momentReplyArea(item, name, ctx) {
 	const send = el(
 		"button.ov-reply-send",
 		{ type: "submit", title: "发送", "aria-label": "发送" },
-		icon("send", 13),
+		icon("arrow-up", 14),
 	);
 	const form = el(
 		"form.ov-reply-form",
@@ -159,7 +159,7 @@ function momentReplyArea(item, name, ctx) {
 	const toggle = el(
 		"button.ov-reply-toggle",
 		{ type: "button", title: "回复", "aria-label": "回复" },
-		icon("reply", 14),
+		icon("message", 14),
 	);
 	toggle.addEventListener("click", () => {
 		form.hidden = !form.hidden;
