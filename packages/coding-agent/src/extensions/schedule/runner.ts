@@ -69,22 +69,127 @@ interface JobInvocation {
 	stdin?: string;
 }
 
-/** Resolve the job executor: ton's own print mode, or the configured work Agent. */
-function jobInvocation(job: Job, agentDir: string, prompt: string): JobInvocation {
-	if (job.workAgent) {
-		const agent = resolveCodingAgent(loadAssistantSettings(agentDir).settings.codingAgent);
-		if (!agent.info.available) {
-			throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
-		}
-		if (agent.id === "ton") {
-			const [file, ...prefix] = tonCommand();
-			return { file, args: [...prefix, ...agentArgs(job)], stdin: prompt };
-		}
-		const invocation = agentInvocation(agent.id, prompt);
-		return { file: invocation.file, args: invocation.args };
-	}
+function tonInvocation(job: Job, prompt: string): JobInvocation {
 	const [file, ...prefix] = tonCommand();
 	return { file, args: [...prefix, ...agentArgs(job)], stdin: prompt };
+}
+
+function workAgentInvocation(job: Job, agentDir: string, prompt: string): JobInvocation {
+	const agent = resolveCodingAgent(loadAssistantSettings(agentDir).settings.codingAgent);
+	if (!agent.info.available) {
+		throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
+	}
+	if (agent.id === "ton") return tonInvocation(job, prompt);
+	const invocation = agentInvocation(agent.id, prompt);
+	return { file: invocation.file, args: invocation.args };
+}
+
+const AUTO_ROUTE_TIMEOUT_MS = 30_000;
+
+function autoRoutePrompt(job: Job, prompt: string): string {
+	return [
+		"你是 ton 的任务调度判断器。下面是一个定时任务，请判断它应该由你自己（Ton Agent）完成，还是交给工作 Agent（Work Agent，通常是 Claude Code 等完整编码 Agent）完成。",
+		"",
+		"优先交给 Work Agent：需要读写或修改代码/仓库文件、运行测试或构建、调试、跨文件工程改动、Git/部署/系统配置操作、复杂多步骤实现、需要完整编码工具链的工作。",
+		"优先由 Ton Agent 自己完成：简单提醒/查询/总结、少量命令或只读检查、短文案、问答、通知等轻量任务。",
+		"",
+		"只输出一个 JSON 对象，不要解释、不要代码块：",
+		'{"executor":"ton"或"work","reason":"一句话理由"}',
+		"",
+		`任务名称：${job.name}`,
+		`工作目录：${job.cwd}`,
+		`任务内容：\n${prompt.slice(0, 6000)}`,
+	].join("\n");
+}
+
+function parseAutoRoute(raw: string): { executor: "ton" | "work"; reason: string } | undefined {
+	const match = /\{[^{}]*"executor"\s*:\s*"(ton|work)"[^{}]*\}/i.exec(raw);
+	if (!match) return undefined;
+	try {
+		const record = JSON.parse(match[0]) as { executor?: unknown; reason?: unknown };
+		if (record.executor !== "ton" && record.executor !== "work") return undefined;
+		return {
+			executor: record.executor,
+			reason: typeof record.reason === "string" ? record.reason.trim().slice(0, 200) : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+/** In auto mode the built-in ton agent (no tools) decides ton vs the configured work Agent. */
+async function decideAutoExecutor(
+	job: Job,
+	agentDir: string,
+	prompt: string,
+): Promise<{ executor: "ton" | "work"; reason: string }> {
+	const [file, ...prefix] = tonCommand();
+	const child = spawnProcess(file, [...prefix, "-p", "--no-session", "--no-approve", "--no-tools"], {
+		cwd: job.cwd,
+		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
+		detached: false,
+		env: { ...process.env, TON_CODING_AGENT_DIR: agentDir, TON_SCHEDULE_JOB_ID: job.id },
+	});
+	let stdout = "";
+	let stderr = "";
+	let timedOut = false;
+	child.stdout?.on("data", (chunk: Buffer) => {
+		stdout = appendTail(stdout, chunk.toString("utf8"));
+	});
+	child.stderr?.on("data", (chunk: Buffer) => {
+		stderr = appendTail(stderr, chunk.toString("utf8"));
+	});
+	child.stdin?.on("error", () => {});
+	child.stdin?.end(autoRoutePrompt(job, prompt));
+	const timer = setTimeout(() => {
+		timedOut = true;
+		if (child.pid) killProcessTree(child.pid);
+	}, AUTO_ROUTE_TIMEOUT_MS);
+	let code: number | null = null;
+	try {
+		code = await waitForChildProcess(child);
+	} catch (error) {
+		stderr = `${stderr}\n${error instanceof Error ? error.message : String(error)}`;
+	} finally {
+		clearTimeout(timer);
+	}
+	const decision = parseAutoRoute(stdout);
+	if (timedOut) return { executor: "ton", reason: "auto route timed out; fallback to ton" };
+	if (code !== 0 || !decision) {
+		const detail = (stderr || stdout).trim().replace(/\s+/g, " ").slice(0, 160);
+		return { executor: "ton", reason: `auto route failed${detail ? `: ${detail}` : ""}; fallback to ton` };
+	}
+	return decision;
+}
+
+/** Resolve the job executor, including the auto decision made by the built-in ton agent. */
+async function jobInvocation(
+	job: Job,
+	agentDir: string,
+	prompt: string,
+	note: (line: string) => void,
+): Promise<JobInvocation> {
+	let executor = job.executor;
+	if (executor === "auto") {
+		const decision = await decideAutoExecutor(job, agentDir, prompt);
+		executor = decision.executor;
+		note(`[dispatch] auto -> ${executor}${decision.reason ? ` (${decision.reason})` : ""}\n`);
+	}
+	if (executor === "work") {
+		try {
+			return workAgentInvocation(job, agentDir, prompt);
+		} catch (error) {
+			if (job.executor === "auto") {
+				note(
+					`[dispatch] work agent unavailable, fallback to ton: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
+				return tonInvocation(job, prompt);
+			}
+			throw error;
+		}
+	}
+	return tonInvocation(job, prompt);
 }
 
 /** Start the wrapper that owns one run; used by `run-due` after the claim commits. */
@@ -216,7 +321,10 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 			}
 			if (run.manual) store.updateRun(runId, { sent: true });
 
-			const invocation = jobInvocation(job, agentDir, prompt);
+			const invocation = await jobInvocation(job, agentDir, prompt, (line) => {
+				outputTail = appendTail(outputTail, line);
+				out.write(line);
+			});
 			child = spawnProcess(invocation.file, invocation.args, {
 				cwd: job.cwd,
 				stdio: ["pipe", "pipe", "pipe"],

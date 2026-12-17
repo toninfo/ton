@@ -4,7 +4,7 @@ import { transaction } from "../sqlite.ts";
 import { toStored } from "../time.ts";
 import { openScheduleDb } from "./db.ts";
 import { getScheduleDbPath } from "./paths.ts";
-import type { Job, Run, RunStatus } from "./types.ts";
+import type { Job, JobExecutor, Run, RunStatus } from "./types.ts";
 
 interface JobRow {
 	id: string;
@@ -19,6 +19,7 @@ interface JobRow {
 	no_tools: number;
 	approve: number;
 	work_agent: number;
+	executor: string | null;
 	script: string | null;
 	script_args: string;
 	script_timeout_seconds: number;
@@ -55,7 +56,13 @@ interface RunRow {
 	error: string | null;
 }
 
+function executorOf(row: JobRow): JobExecutor {
+	if (row.executor === "ton" || row.executor === "work" || row.executor === "auto") return row.executor;
+	return row.work_agent === 1 ? "work" : "auto";
+}
+
 function toJob(row: JobRow): Job {
+	const executor = executorOf(row);
 	return {
 		id: row.id,
 		name: row.name,
@@ -68,7 +75,7 @@ function toJob(row: JobRow): Job {
 		tools: row.tools,
 		noTools: row.no_tools === 1,
 		approve: row.approve === 1,
-		workAgent: row.work_agent === 1,
+		executor,
 		script: row.script,
 		scriptArgs: JSON.parse(row.script_args) as string[],
 		scriptTimeoutSeconds: row.script_timeout_seconds,
@@ -143,10 +150,10 @@ export class ScheduleStore {
 	insertJob(job: Job): void {
 		this.db
 			.prepare(
-				`INSERT INTO jobs(id,name,kind,cron,prompt,cwd,model,thinking,tools,no_tools,approve,work_agent,script,script_args,
+				`INSERT INTO jobs(id,name,kind,cron,prompt,cwd,model,thinking,tools,no_tools,approve,work_agent,executor,script,script_args,
 				 script_timeout_seconds,session_id,timeout_seconds,catch_up_minutes,enabled,created_at,updated_at,
 				 last_run_at,last_status,last_checked_at,last_gate,next_run_at)
-				 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			)
 			.run(
 				job.id,
@@ -160,7 +167,8 @@ export class ScheduleStore {
 				job.tools,
 				job.noTools ? 1 : 0,
 				job.approve ? 1 : 0,
-				job.workAgent ? 1 : 0,
+				job.executor === "work" ? 1 : 0,
+				job.executor,
 				job.script,
 				JSON.stringify(job.scriptArgs),
 				job.scriptTimeoutSeconds,
@@ -182,7 +190,7 @@ export class ScheduleStore {
 		this.db
 			.prepare(
 				`UPDATE jobs SET name=?, kind=?, cron=?, prompt=?, cwd=?, model=?, thinking=?, tools=?, no_tools=?,
-				 approve=?, work_agent=?, script=?, script_args=?, script_timeout_seconds=?, session_id=?, timeout_seconds=?,
+				 approve=?, work_agent=?, executor=?, script=?, script_args=?, script_timeout_seconds=?, session_id=?, timeout_seconds=?,
 				 catch_up_minutes=?, enabled=?, updated_at=?, last_run_at=?, last_status=?, last_checked_at=?, last_gate=?, next_run_at=? WHERE id=?`,
 			)
 			.run(
@@ -196,7 +204,8 @@ export class ScheduleStore {
 				job.tools,
 				job.noTools ? 1 : 0,
 				job.approve ? 1 : 0,
-				job.workAgent ? 1 : 0,
+				job.executor === "work" ? 1 : 0,
+				job.executor,
 				job.script,
 				JSON.stringify(job.scriptArgs),
 				job.scriptTimeoutSeconds,

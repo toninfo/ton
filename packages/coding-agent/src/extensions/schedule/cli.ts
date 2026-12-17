@@ -12,12 +12,12 @@ import { cronSummary, nextCronOccurrence } from "./cron.ts";
 import { executeRepair, executeRun, spawnDetachedExecute, spawnDetachedRepair } from "./runner.ts";
 import { createJob, createManualRun, presetCron, runDue, ScheduleError, status, updateJob } from "./service.ts";
 import { ScheduleStore } from "./store.ts";
-import type { Job, JobInput, JobUpdate, Run } from "./types.ts";
+import { JOB_EXECUTORS, type Job, type JobExecutor, type JobInput, type JobUpdate, type Run } from "./types.ts";
 
 const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} schedule add <name> (--cron "0 9 * * 1-5" | --daily 09:00 | --weekly mon-fri 09:00 | --every 2h)
       (--prompt "..." | --prompt-file <path|->) [--cwd <dir>] [--model <id>] [--thinking <level>]
-      [--tools <list>|--no-tools] [--approve|--no-approve] [--work-agent] [--session-id <id>]
+      [--tools <list>|--no-tools] [--approve|--no-approve] [--executor auto|ton|work] [--session-id <id>]
       [--timeout-minutes <n>] [--catch-up-minutes <n>] [--disabled]
   ${APP_NAME} schedule add <name> --script <exe> [--script-arg <arg>...] [--script-timeout-seconds <n>]
       --cron ... [--prompt <fallback>]   # 脚本前置：send=true 才调用模型
@@ -40,7 +40,9 @@ per rolling hour across all schedules; manual \`run\` bypasses both limits.
 Cron: minute hour day month weekday; supports * , - / and month/weekday names.
 Presets: --daily HH:MM, --weekly mon-fri HH:MM, --every 30m|2h.
 Defaults: cwd=current, no session, --no-approve, timeout 30 minutes, catch-up 60 minutes.
---work-agent runs the job through ton's configured work Agent (settings.json codingAgent, e.g. Claude Code).
+--executor auto|ton|work selects who runs the job: default auto lets the built-in ton agent decide
+between itself and the configured work Agent (settings.json codingAgent); ton forces the built-in
+agent; work forces the configured work Agent. Legacy --work-agent/--no-work-agent still work.
 Runtime files: ~/${CONFIG_DIR_NAME}/agent/schedule/ (state.db, runs/)`;
 
 interface Options {
@@ -89,6 +91,13 @@ async function promptFrom(args: CliArgs): Promise<string | undefined> {
 	return inline;
 }
 
+function executorValue(raw: string | undefined): JobExecutor | undefined {
+	if (raw === undefined) return undefined;
+	const value = raw.trim() as JobExecutor;
+	if (!JOB_EXECUTORS.includes(value)) throw new ScheduleError(`executor must be one of ${JOB_EXECUTORS.join(", ")}`);
+	return value;
+}
+
 function scheduleFrom(args: CliArgs): string | undefined {
 	const cron = args.value("cron");
 	const daily = args.value("daily");
@@ -118,7 +127,9 @@ function jobInput(args: CliArgs, baseCwd: string, prompt: string, cron: string):
 		tools: args.value("tools"),
 		noTools: args.flag("no-tools"),
 		approve: args.flag("approve"),
-		workAgent: args.flag("work-agent"),
+		executor:
+			executorValue(args.value("executor")) ??
+			(args.flag("work-agent") ? "work" : args.flag("no-work-agent") ? "ton" : undefined),
 		script: script ?? null,
 		scriptArgs: args.valuesOf("script-arg"),
 		scriptTimeoutSeconds: args.value("script-timeout-seconds")
@@ -143,8 +154,10 @@ function patchFrom(args: CliArgs, baseCwd: string, prompt?: string, cron?: strin
 	if (args.flag("no-tools")) patch.noTools = true;
 	if (args.flag("approve")) patch.approve = true;
 	if (args.flag("no-approve")) patch.approve = false;
-	if (args.flag("work-agent")) patch.workAgent = true;
-	if (args.flag("no-work-agent")) patch.workAgent = false;
+	const executor = executorValue(args.value("executor"));
+	if (executor !== undefined) patch.executor = executor;
+	else if (args.flag("work-agent")) patch.executor = "work";
+	else if (args.flag("no-work-agent")) patch.executor = "ton";
 	if (args.value("kind") !== undefined) {
 		if (args.value("kind") !== "prompt" && args.value("kind") !== "gated") {
 			throw new ScheduleError("--kind must be prompt or gated");
@@ -181,7 +194,8 @@ function jobJson(job: Job): Record<string, unknown> {
 		tools: job.tools,
 		no_tools: job.noTools,
 		approve: job.approve,
-		work_agent: job.workAgent,
+		executor: job.executor,
+		work_agent: job.executor === "work",
 		script: job.script,
 		script_args: job.scriptArgs,
 		script_timeout_seconds: job.scriptTimeoutSeconds,
@@ -238,6 +252,7 @@ const JOB_OPTIONS: Record<string, OptionKind> = {
 	"no-tools": "flag",
 	approve: "flag",
 	"no-approve": "flag",
+	executor: "value",
 	"work-agent": "flag",
 	"no-work-agent": "flag",
 	kind: "value",

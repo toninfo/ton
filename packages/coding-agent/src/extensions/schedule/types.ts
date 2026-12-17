@@ -2,6 +2,8 @@
 
 export type RunStatus = "queued" | "running" | "ok" | "failed" | "timeout" | "skipped" | "error" | "gated" | "capped";
 export type JobKind = "prompt" | "gated";
+export type JobExecutor = "auto" | "ton" | "work";
+export const JOB_EXECUTORS: readonly JobExecutor[] = ["auto", "ton", "work"];
 
 export interface Job {
 	id: string;
@@ -15,7 +17,7 @@ export interface Job {
 	tools: string | null;
 	noTools: boolean;
 	approve: boolean;
-	workAgent: boolean;
+	executor: JobExecutor;
 	script: string | null;
 	scriptArgs: string[];
 	scriptTimeoutSeconds: number;
@@ -63,6 +65,8 @@ export interface JobInput {
 	tools?: string | null;
 	noTools?: boolean;
 	approve?: boolean;
+	executor?: JobExecutor;
+	/** Legacy alias: true → work, false → ton. */
 	workAgent?: boolean;
 	script?: string | null;
 	scriptArgs?: string[];
@@ -84,6 +88,8 @@ export interface JobUpdate {
 	tools?: string | null;
 	noTools?: boolean;
 	approve?: boolean;
+	executor?: JobExecutor;
+	/** Legacy alias: true → work, false → ton. */
 	workAgent?: boolean;
 	script?: string | null;
 	scriptArgs?: string[];

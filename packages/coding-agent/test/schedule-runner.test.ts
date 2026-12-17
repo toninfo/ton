@@ -28,7 +28,7 @@ function setup(script: string, timeoutSeconds = 30) {
 	const store = ScheduleStore.open(dir);
 	const job = createJob(
 		store,
-		{ name: "run", cron: "0 * * * *", prompt: "hello\nworld", cwd: dir, timeoutSeconds },
+		{ name: "run", cron: "0 * * * *", prompt: "hello\nworld", cwd: dir, timeoutSeconds, executor: "ton" },
 		new Date(),
 	);
 	const manual = createManualRun(store, job.name, new Date());
@@ -71,7 +71,7 @@ describe("schedule runner", () => {
 		const store = ScheduleStore.open(dir);
 		const job = createJob(
 			store,
-			{ name: "work", cron: "0 * * * *", prompt: "work prompt body", cwd: dir, workAgent: true },
+			{ name: "work", cron: "0 * * * *", prompt: "work prompt body", cwd: dir, executor: "work" },
 			new Date(),
 		);
 		const manual = createManualRun(store, job.name, new Date());
@@ -79,6 +79,81 @@ describe("schedule runner", () => {
 		const run = await executeRun(dir, manual.run.id);
 		expect(run.status).toBe("ok");
 		expect(run.outputTail).toContain("agent:work prompt body");
+	});
+
+	it("lets the ton agent route auto jobs to the configured work Agent", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-schedule-auto-work-"));
+		dirs.push(dir);
+		const binDir = join(dir, "bin");
+		mkdirSync(binDir, { recursive: true });
+		const claude = join(binDir, "claude");
+		writeFileSync(claude, "#!/bin/sh\nprintf 'agent:%s\\n' \"$5\"\n", { mode: 0o755 });
+		chmodSync(claude, 0o755);
+		process.env.PATH = `${binDir}:${originalPath}`;
+		const fakeTon = join(dir, "fake-ton");
+		writeFileSync(
+			fakeTon,
+			`#!/bin/sh
+if echo "$*" | grep -q -- "--no-tools"; then
+  cat >/dev/null
+  printf '%s\\n' '{"executor":"work","reason":"needs repo edits"}'
+else
+  input=$(cat)
+  printf 'ton:%s\\n' "$input"
+fi
+`,
+			{ mode: 0o755 },
+		);
+		chmodSync(fakeTon, 0o755);
+		process.env.TON_BIN = fakeTon;
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ codingAgent: "claude" }));
+		detectCodingAgents({ refresh: true });
+		const store = ScheduleStore.open(dir);
+		const job = createJob(
+			store,
+			{ name: "auto-work", cron: "0 * * * *", prompt: "work prompt body", cwd: dir },
+			new Date(),
+		);
+		const manual = createManualRun(store, job.name, new Date());
+		store.close();
+		const run = await executeRun(dir, manual.run.id);
+		expect(run.status).toBe("ok");
+		expect(run.outputTail).toContain("[dispatch] auto -> work");
+		expect(run.outputTail).toContain("agent:work prompt body");
+	});
+
+	it("lets the ton agent keep a simple auto job on the ton agent", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-schedule-auto-ton-"));
+		dirs.push(dir);
+		const fakeTon = join(dir, "fake-ton");
+		writeFileSync(
+			fakeTon,
+			`#!/bin/sh
+if echo "$*" | grep -q -- "--no-tools"; then
+  cat >/dev/null
+  printf '%s\\n' '{"executor":"ton","reason":"simple reminder"}'
+else
+  input=$(cat)
+  printf 'ton:%s\\n' "$input"
+fi
+`,
+			{ mode: 0o755 },
+		);
+		chmodSync(fakeTon, 0o755);
+		process.env.TON_BIN = fakeTon;
+		const store = ScheduleStore.open(dir);
+		const job = createJob(
+			store,
+			{ name: "auto-ton", cron: "0 * * * *", prompt: "simple prompt body", cwd: dir },
+			new Date(),
+		);
+		const manual = createManualRun(store, job.name, new Date());
+		store.close();
+		const run = await executeRun(dir, manual.run.id);
+		expect(run.status).toBe("ok");
+		expect(run.outputTail).toContain("[dispatch] auto -> ton");
+		expect(run.outputTail).toContain("ton:simple prompt body");
 	});
 
 	it("kills a child that exceeds the timeout", async () => {
@@ -104,7 +179,15 @@ describe("gated schedule runner", () => {
 		const store = ScheduleStore.open(dir);
 		const job = createJob(
 			store,
-			{ name: "gate", kind: "gated", cron: "* * * * *", prompt: "fallback", cwd: dir, script: gate },
+			{
+				name: "gate",
+				kind: "gated",
+				cron: "* * * * *",
+				prompt: "fallback",
+				cwd: dir,
+				script: gate,
+				executor: "ton",
+			},
 			new Date(),
 		);
 		const manual = createManualRun(store, job.name, new Date());
@@ -139,7 +222,7 @@ describe("gated schedule runner", () => {
 		const store = ScheduleStore.open(dir);
 		const job = createJob(
 			store,
-			{ name: "gate", kind: "gated", cron: "* * * * *", prompt: "", cwd: dir, script: gate },
+			{ name: "gate", kind: "gated", cron: "* * * * *", prompt: "", cwd: dir, script: gate, executor: "ton" },
 			new Date(),
 		);
 		const manual = createManualRun(store, job.name, new Date());

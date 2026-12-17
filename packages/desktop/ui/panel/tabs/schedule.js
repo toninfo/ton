@@ -30,8 +30,9 @@ async function renderSchedule(ctx) {
 		el("option", { value: "gated", text: "脚本前置（最少 1 分钟）" }),
 	);
 	const executor = el("select", {},
-		el("option", { value: "ton", text: "Ton 内置" }),
-		el("option", { value: "work", text: "工作 Agent（Ton 设置）" }),
+		el("option", { value: "auto", text: "自动" }),
+		el("option", { value: "ton", text: "Ton Agent" }),
+		el("option", { value: "work", text: "Work Agent" }),
 	);
 	const mode = el("select", {},
 		el("option", { value: "daily", text: "每天" }),
@@ -53,7 +54,7 @@ async function renderSchedule(ctx) {
 
 	const nameField = field("名称", null, name);
 	const kindField = field("类型", null, kind);
-	const executorField = field("执行者", "工作 Agent 走 Ton 设置里配置的 codingAgent", executor);
+	const executorField = field("执行者", null, executor);
 	const modeField = field("频率", null, mode);
 	const dailyField = field("时间", null, time);
 	const weeklyField = field("星期与时间", "例如 mon-fri 09:00", el("div.schedule-row", {}, days, weekTime));
@@ -145,7 +146,7 @@ async function renderSchedule(ctx) {
 		else if (mode.value === "every") args.push("--every", every.value.trim());
 		else args.push("--cron", cron.value.trim());
 		args.push("--kind", kind.value);
-		args.push(executor.value === "work" ? "--work-agent" : "--no-work-agent");
+		args.push("--executor", executor.value);
 		if (kind.value === "gated") {
 			args.push("--script", script.value.trim());
 			for (const arg of scriptArgs.value.split("\n").map((line) => line.trim()).filter(Boolean)) {
@@ -175,7 +176,7 @@ async function renderSchedule(ctx) {
 		prompt.value = job.prompt ?? "";
 		cwd.value = job.cwd ?? "~";
 		kind.value = job.kind === "gated" ? "gated" : "prompt";
-		executor.value = job.work_agent ? "work" : "ton";
+		executor.value = job.executor ?? (job.work_agent ? "work" : "auto");
 		script.value = job.script ?? "";
 		scriptArgs.value = (job.script_args ?? []).join("\n");
 		const parsed = scheduleModeOf(job.cron ?? "* * * * *");
@@ -265,7 +266,11 @@ async function renderSchedule(ctx) {
 				"div.schedule-field",
 				{},
 				el("span.schedule-key", { text: "执行者" }),
-				el("span.schedule-val", { text: job.work_agent ? "工作 Agent" : "Ton 内置" }),
+				el("span.schedule-val", {
+					text:
+						{ auto: "自动", ton: "Ton Agent", work: "Work Agent" }[job.executor] ??
+						(job.work_agent ? "Work Agent" : "自动"),
+				}),
 			),
 			el(
 				"div.schedule-field",

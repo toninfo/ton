@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   no_tools           INTEGER NOT NULL DEFAULT 0,
   approve            INTEGER NOT NULL DEFAULT 0,
   work_agent         INTEGER NOT NULL DEFAULT 0,
+  executor           TEXT NOT NULL DEFAULT 'auto',
   script             TEXT,
   script_args        TEXT NOT NULL DEFAULT '[]',
   script_timeout_seconds INTEGER NOT NULL DEFAULT 60,
@@ -67,6 +68,14 @@ export function openScheduleDb(path: string): DatabaseSync {
 			{ version: 1, up: upgrade },
 			// v2: run jobs through ton's configured work Agent when requested.
 			{ version: 2, up: ensureColumns },
+			// v3: three-state executor (auto / ton / work); preserve legacy --work-agent jobs.
+			{
+				version: 3,
+				up: (db) => {
+					ensureColumns(db);
+					db.exec("UPDATE jobs SET executor = 'work' WHERE work_agent = 1 AND executor = 'auto'");
+				},
+			},
 		],
 		{ mode: 0o700 },
 	);
@@ -88,6 +97,7 @@ function ensureColumns(db: DatabaseSync): void {
 	};
 	add("jobs", "kind", "TEXT NOT NULL DEFAULT 'prompt'");
 	add("jobs", "work_agent", "INTEGER NOT NULL DEFAULT 0");
+	add("jobs", "executor", "TEXT NOT NULL DEFAULT 'auto'");
 	add("jobs", "script", "TEXT");
 	add("jobs", "script_args", "TEXT NOT NULL DEFAULT '[]'");
 	add("jobs", "script_timeout_seconds", "INTEGER NOT NULL DEFAULT 60");

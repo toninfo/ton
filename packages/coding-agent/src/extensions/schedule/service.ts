@@ -3,7 +3,15 @@ import { isAbsolute } from "node:path";
 import { toStored, ulid } from "../time.ts";
 import { cronFromPreset, minimumIntervalSeconds, nextCronOccurrence, parseCron } from "./cron.ts";
 import type { ScheduleStore } from "./store.ts";
-import type { DueResult, Job, JobInput, JobUpdate, Run } from "./types.ts";
+import {
+	type DueResult,
+	JOB_EXECUTORS,
+	type Job,
+	type JobExecutor,
+	type JobInput,
+	type JobUpdate,
+	type Run,
+} from "./types.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const SESSION_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
@@ -92,6 +100,12 @@ function validateSession(value: string | null | undefined): string | null {
 	return value;
 }
 
+function executorOf(value: JobExecutor | undefined): JobExecutor {
+	if (value === undefined) return "auto";
+	if (!JOB_EXECUTORS.includes(value)) throw new ScheduleError(`invalid executor: ${String(value)}`);
+	return value;
+}
+
 function positive(value: number, label: string, max: number): number {
 	if (!Number.isInteger(value) || value <= 0 || value > max) throw new ScheduleError(`${label} must be 1..${max}`);
 	return value;
@@ -120,7 +134,7 @@ export function createJob(store: ScheduleStore, input: JobInput, now: Date): Job
 		tools: input.noTools ? null : input.tools?.trim() || null,
 		noTools: input.noTools ?? false,
 		approve: input.approve ?? false,
-		workAgent: input.workAgent ?? false,
+		executor: executorOf(input.executor ?? (input.workAgent === true ? "work" : undefined)),
 		script,
 		scriptArgs: scriptArgsOf(input.scriptArgs),
 		scriptTimeoutSeconds: positive(input.scriptTimeoutSeconds ?? 60, "scriptTimeoutSeconds", 3600),
@@ -169,7 +183,8 @@ export function updateJob(store: ScheduleStore, ref: string, patch: JobUpdate, n
 		job.noTools = false;
 	}
 	if (patch.approve !== undefined) job.approve = patch.approve;
-	if (patch.workAgent !== undefined) job.workAgent = patch.workAgent;
+	if (patch.executor !== undefined) job.executor = executorOf(patch.executor);
+	if (patch.workAgent !== undefined) job.executor = patch.workAgent ? "work" : "ton";
 	if (patch.script !== undefined) job.script = scriptOf(patch.script);
 	if (patch.scriptArgs !== undefined) job.scriptArgs = scriptArgsOf(patch.scriptArgs);
 	if (patch.scriptTimeoutSeconds !== undefined)
