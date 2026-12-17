@@ -223,13 +223,52 @@ async function renderSchedule(ctx) {
 				ctx.toast(`删除失败：${errorText(error)}`);
 			}
 		});
+		const head = cardHead("clock", job.name);
+		head.append(
+			el("span.spacer"),
+			el("span.schedule-kind", { text: job.kind === "gated" ? "脚本前置" : "直发" }),
+			el(
+				`span.badge.${job.enabled ? "ok" : "muted"}`,
+				{},
+				el("span.badge-dot"),
+				job.enabled ? "启用" : "停用",
+			),
+		);
+		const fields = el(
+			"div.schedule-fields",
+			{},
+			el(
+				"div.schedule-field",
+				{},
+				el("span.schedule-key", { text: "频率" }),
+				el("span.schedule-val", { text: job.summary ?? job.cron }),
+			),
+			el(
+				"div.schedule-field",
+				{},
+				el("span.schedule-key", { text: "下次运行" }),
+				el("span.schedule-val", { text: shortTime(job.next_run_at) || "—" }),
+			),
+			el(
+				"div.schedule-field",
+				{},
+				el("span.schedule-key", { text: "上次运行" }),
+				el("span.schedule-val", { text: runState }),
+			),
+			checked
+				? el(
+						"div.schedule-field.wide",
+						{},
+						el("span.schedule-key", { text: "上次检查" }),
+						el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") }),
+					)
+				: null,
+		);
 		return el(
 			"section.card.schedule-card",
 			{},
-			cardHead("clock", job.name),
-			el("div.schedule-meta", { text: `${job.kind === "gated" ? "脚本前置" : "直发"} · ${job.summary ?? job.cron} · ${job.enabled ? "启用" : "停用"}` }),
-			el("div.schedule-meta", { text: `下次 ${shortTime(job.next_run_at)} · 上次 ${runState}` }),
-			checked ? el(`div.schedule-meta${checkedTone}`, { text: checked }) : null,
+			head,
+			fields,
 			el("div.item-actions", {}, run, detail, iconButton("pencil", "编辑", () => edit(job)), toggle, remove),
 			output,
 		);

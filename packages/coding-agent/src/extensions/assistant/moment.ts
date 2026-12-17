@@ -5,7 +5,7 @@
  * model paints the scene from her identity base. Nothing here is a fixed list of activities.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resizeImageInProcess } from "../../utils/image-resize-core.ts";
@@ -764,6 +764,27 @@ const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。亮哥�
 
 const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
 
+function replyTimeOfDay(now: Date): string {
+	const hour = now.getHours();
+	if (hour < 5) return "凌晨";
+	if (hour < 9) return "早上";
+	if (hour < 12) return "上午";
+	if (hour < 14) return "中午";
+	if (hour < 18) return "下午";
+	return "晚上";
+}
+
+function naturalReplyDelayMs(text: string): number {
+	const chars = [...text.trim()].length;
+	const readAndType = 12_000 + Math.min(24_000, chars * 260);
+	const jitter = randomInt(0, 7_000);
+	return readAndType + jitter;
+}
+
+function waitMs(ms: number): Promise<void> {
+	return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
 async function generateMomentReply(options: {
 	agentDir: string;
 	target: { at: string; duty: MomentDuty; activity: string; mood: string; narrative: string };
@@ -775,7 +796,9 @@ async function generateMomentReply(options: {
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const lines = [
-		`现在是 ${formatLocalIso(options.now)}。`,
+		`现在是 ${formatLocalIso(options.now)}（${replyTimeOfDay(options.now)}）。回复必须符合当前时刻和当前日期。`,
+		"注意：下面那条自述是之前写的，里面提到的时间（如零点、明早、今天）都是当时的语境，不代表现在；不要沿用错误的时段，也不要说「等早上起来看」之类不符合当前时间的话，除非现在确实还没到早上。",
+		"",
 		"你的设定（只是你的背景，不是行为限制）：",
 		identity,
 		"",
@@ -845,6 +868,8 @@ export interface MomentReplyRefreshOptions {
 	now: Date;
 	triageModel: string;
 	timeoutMs?: number;
+	/** Tests can set 0; production waits like a person reading and typing. */
+	delayMs?: number;
 	complete?: Completer;
 }
 
@@ -870,6 +895,11 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 		let complete = options.complete;
 		let lastMood = "";
 		for (let round = 0; round < 5; round += 1) {
+			let replies = repliesForMoment(options.agentDir, options.momentId);
+			const lastUser = replies.at(-1);
+			if (!lastUser || lastUser.author !== "user") break;
+			const delay = options.delayMs ?? naturalReplyDelayMs(lastUser.text);
+			if (delay > 0) await waitMs(delay);
 			const target = momentEntryById(options.agentDir, options.momentId);
 			if (!target)
 				return {
@@ -877,7 +907,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 					error: "这条自述不存在",
 					replies: repliesForMoment(options.agentDir, options.momentId),
 				};
-			const replies = repliesForMoment(options.agentDir, options.momentId);
+			replies = repliesForMoment(options.agentDir, options.momentId);
 			if (replies.at(-1)?.author !== "user") break;
 			if (!complete) {
 				complete = (
@@ -888,20 +918,21 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 					})
 				).complete;
 			}
+			const generatedAt = options.delayMs === 0 ? options.now : new Date();
 			try {
 				const result = await generateMomentReply({
 					agentDir: options.agentDir,
 					target,
 					replies,
-					now: options.now,
+					now: generatedAt,
 					complete,
 					timeoutMs: Math.max(1_000, Math.min(options.timeoutMs ?? 45_000, 120_000)),
 				});
 				if (result.mood) {
 					lastMood = result.mood;
-					await updateCurrentMomentMood(options.agentDir, result.mood, options.now);
+					await updateCurrentMomentMood(options.agentDir, result.mood, generatedAt);
 				}
-				await appendMomentReply(options.agentDir, options.momentId, "shui", result.reply, options.now);
+				await appendMomentReply(options.agentDir, options.momentId, "shui", result.reply, generatedAt);
 			} catch (error) {
 				return {
 					ok: false,

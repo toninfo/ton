@@ -255,7 +255,11 @@ describe("assistant moment", () => {
 			momentId,
 			now: new Date("2026-12-16T07:06:00.000Z"),
 			triageModel: "deepseek-flash",
-			complete: async () => JSON.stringify({ reply: "知道啦，等忙完就歇会儿。", mood: "被关心后有点开心" }),
+			delayMs: 0,
+			complete: async (_system: string, prompt: string) => {
+				expect(prompt).toContain("回复必须符合当前时刻和当前日期");
+				return JSON.stringify({ reply: "知道啦，等忙完就歇会儿。", mood: "被关心后有点开心" });
+			},
 		});
 		expect(replied.ok).toBe(true);
 		expect(replied.replies?.map((reply) => reply.author)).toEqual(["user", "shui"]);
@@ -272,6 +276,7 @@ describe("assistant moment", () => {
 			momentId,
 			now: new Date("2026-12-16T07:08:00.000Z"),
 			triageModel: "deepseek-flash",
+			delayMs: 0,
 			complete: async () => JSON.stringify({ reply: "好，这就去倒。", mood: "轻快" }),
 		});
 		expect(second.replies?.map((reply) => reply.author)).toEqual(["user", "shui", "user", "shui"]);

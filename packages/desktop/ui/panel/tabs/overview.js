@@ -163,6 +163,7 @@ function momentReplyArea(item, name, ctx) {
 			input.value = "";
 			replyWatch = { id: item.id, startedAt: Date.now() };
 			momentFeed = null;
+			ctx.toast("已发送，等 Shui 回你…");
 			await ctx.navigate("overview");
 		} catch (error) {
 			ctx.toast(`回复失败：${errorText(error)}`);
@@ -334,7 +335,7 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 function pollReplyWatch(ctx) {
 	if (!replyWatch) return;
 	const watch = replyWatch;
-	if (Date.now() - watch.startedAt > 60_000) {
+	if (Date.now() - watch.startedAt > 180_000) {
 		replyWatch = null;
 		momentFeed = null;
 		return;
