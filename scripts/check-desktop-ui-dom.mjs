@@ -80,6 +80,7 @@ function fixture(command, payload) {
 								{ id: "r1", at: "2026-12-16T03:00:00.000Z", author: "user", text: "测试留言" },
 								{ id: "r2", at: "2026-12-16T03:01:00.000Z", author: "shui", text: "收到啦" },
 							],
+							pending: false,
 						},
 						{
 							id: "m-old",
@@ -92,6 +93,7 @@ function fixture(command, payload) {
 							is_current: false,
 							image: "data:image/jpeg;base64,iVBORw0KGgo=",
 							replies: [],
+							pending: true,
 						},
 					].filter((item) => !excludeCurrent || !item.is_current);
 					return {
@@ -271,6 +273,10 @@ async function runTab(tab) {
 			assert(state.text.includes("上午把记录整理完了，泡了一杯茶。"), "overview: older moment missing");
 			assert(window.document.querySelectorAll(".ov-reply").length === 2, "overview: flat replies missing");
 			assert(state.text.includes("测试留言") && state.text.includes("收到啦"), "overview: reply text missing");
+			assert(
+				window.document.querySelector(".ov-reply-typing")?.getAttribute("aria-label")?.includes("正在输入"),
+				"overview: pending reply typing indicator missing",
+			);
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
 	}

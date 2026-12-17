@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import {
 	appendMomentReply,
 	buildMomentImagePrompt,
@@ -11,8 +12,10 @@ import {
 	momentHistoryPage,
 	momentImagePath,
 	momentRepliesState,
+	momentReplyPending,
 	refreshMoment,
 	refreshMomentReplies,
+	replyLockName,
 	requestMomentRefresh,
 } from "../src/extensions/assistant/moment.ts";
 import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
@@ -190,6 +193,40 @@ describe("assistant moment", () => {
 		expect(page2.has_more).toBe(false);
 		expect(page2.items[0]).toMatchObject({ activity: "活动 1", is_current: false });
 		expect(page2.items[0]!.image).toMatch(/^data:image\/(png|jpeg);base64,/);
+	});
+
+	it("marks a moment as pending while Shui is preparing a reply", async () => {
+		const agentDir = setup();
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(2026, 11, 16, 15, 0),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async () =>
+				JSON.stringify({
+					activity: "在窗边喝茶",
+					mood: "平静",
+					narrative: "下午在窗边喝茶。",
+					scene: "window seat, tea",
+				}),
+			imageBytes: async () => TINY_PNG,
+		});
+		const momentId = first.state!.id!;
+		await appendMomentReply(agentDir, momentId, "user", "在忙什么？", new Date(2026, 11, 16, 15, 5));
+		const lock = await acquireNamedLock(agentDir, replyLockName(momentId), { kind: "assistant" }, 0, 10 * 60_000);
+		expect(lock).toBeDefined();
+		try {
+			expect(momentReplyPending(agentDir, momentId)).toBe(true);
+			expect(momentRepliesState(agentDir, momentId).pending).toBe(true);
+			const pendingPage = await momentHistoryPage(agentDir);
+			expect(pendingPage.items.find((item) => item.id === momentId)?.pending).toBe(true);
+		} finally {
+			lock?.release();
+		}
+		expect(momentReplyPending(agentDir, momentId)).toBe(false);
+		const settledPage = await momentHistoryPage(agentDir);
+		expect(settledPage.items.find((item) => item.id === momentId)?.pending).toBe(false);
 	});
 
 	it("migrates legacy history without dropping entries beyond 12", async () => {

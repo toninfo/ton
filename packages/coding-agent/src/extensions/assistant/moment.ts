@@ -398,15 +398,19 @@ export function replyLockName(momentId: string): string {
 	return `moment-reply-${safeMomentId(momentId)}`;
 }
 
+/** True while the detached reply generator holds the lock for this moment, including its reading/typing pause. */
+export function momentReplyPending(agentDir: string, momentId: string): boolean {
+	return Boolean(inspectNamedLock(agentDir, replyLockName(momentId), LOCK_MAX_AGE_MS));
+}
+
 export function momentRepliesState(
 	agentDir: string,
 	momentId: string,
 ): { id: string; replies: MomentReply[]; pending: boolean } {
-	const lockMaxAge = 10 * 60_000;
 	return {
 		id: momentId,
 		replies: repliesForMoment(agentDir, momentId),
-		pending: Boolean(inspectNamedLock(agentDir, replyLockName(momentId), lockMaxAge)),
+		pending: momentReplyPending(agentDir, momentId),
 	};
 }
 
@@ -987,6 +991,8 @@ export interface MomentTimelineItem {
 	is_current: boolean;
 	image: string | null;
 	replies: MomentReply[];
+	/** Shui is currently reading/writing a reply under this moment. */
+	pending: boolean;
 }
 
 export interface MomentTimelinePage {
@@ -1050,6 +1056,7 @@ export async function momentHistoryPage(
 			is_current: entry.is_current,
 			image,
 			replies: allReplies[entry.id] ?? [],
+			pending: momentReplyPending(agentDir, entry.id),
 		});
 	}
 	return {
@@ -1199,7 +1206,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 		replyLockName(options.momentId),
 		{ kind: "assistant" },
 		0,
-		10 * 60_000,
+		LOCK_MAX_AGE_MS,
 	);
 	if (!lock) return { ok: true, skipped: true, replies: repliesForMoment(options.agentDir, options.momentId) };
 	try {

@@ -134,10 +134,20 @@ function momentReplyNode(reply, name) {
 
 function momentReplyArea(item, name, ctx) {
 	const replies = Array.isArray(item.replies) ? item.replies : [];
+	const typing = Boolean(item.pending) || replyWatch?.id === item.id;
+	const typingNode = typing
+		? el(
+				"div.ov-reply-typing",
+				{ role: "status", "aria-label": `${name} 正在输入…` },
+				el("span.ov-reply-author", { text: name }),
+				el("span.ov-typing-dots", { "aria-hidden": "true" }, el("i"), el("i"), el("i")),
+			)
+		: null;
 	const replyList = el(
 		"div.ov-moment-replies",
-		{ hidden: replies.length === 0 },
+		{ hidden: replies.length === 0 && !typing },
 		...replies.map((reply) => momentReplyNode(reply, name)),
+		typingNode,
 	);
 	const input = el("input.ov-reply-input", {
 		type: "text",
@@ -235,6 +245,7 @@ function fallbackMomentItem(momentData, selfData, onDuty) {
 		is_current: true,
 		image: momentData?.image || null,
 		replies: Array.isArray(momentData?.replies) ? momentData.replies : [],
+		pending: Boolean(momentData?.replies_pending),
 	};
 }
 
@@ -529,6 +540,15 @@ export const overviewTab = {
 	},
 	poll(ctx) {
 		if (momentPending) void ctx.navigate("overview");
-		if (replyWatch) pollReplyWatch(ctx);
+		if (replyWatch) {
+			pollReplyWatch(ctx);
+			return;
+		}
+		// Reopening the panel during a pending reply loses the in-memory watch; follow the server
+		// pending flag so the typing indicator clears and the reply appears on its own.
+		if (momentFeed?.items.some((item) => item.pending)) {
+			momentFeed = null;
+			void ctx.navigate("overview");
+		}
 	},
 };
