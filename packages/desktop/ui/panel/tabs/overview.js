@@ -146,9 +146,21 @@ function momentReplyArea(item, name, ctx) {
 		autocomplete: "off",
 		"aria-label": `回复 ${name}`,
 	});
-	const send = el("button.ov-reply-send", { type: "submit", text: "发送" });
-	const form = el("form.ov-reply-form", { hidden: true }, input, send);
-	const toggle = el("button.ov-reply-toggle", { type: "button", text: "回复" });
+	const send = el(
+		"button.ov-reply-send",
+		{ type: "submit", title: "发送", "aria-label": "发送" },
+		icon("send", 13),
+	);
+	const form = el(
+		"form.ov-reply-form",
+		{ hidden: true },
+		el("div.ov-reply-field", {}, input, send),
+	);
+	const toggle = el(
+		"button.ov-reply-toggle",
+		{ type: "button", title: "回复", "aria-label": "回复" },
+		icon("reply", 14),
+	);
 	toggle.addEventListener("click", () => {
 		form.hidden = !form.hidden;
 		if (!form.hidden) input.focus();
