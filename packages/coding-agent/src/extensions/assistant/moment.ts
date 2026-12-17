@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSy
 import { dirname, join } from "node:path";
 import { resizeImageInProcess } from "../../utils/image-resize-core.ts";
 import { formatLocalIso } from "../time.ts";
+import { appendLesson } from "./auto-context.ts";
 import { assistantFetch } from "./http.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { createAssistantCompleter } from "./model.ts";
@@ -1074,9 +1075,10 @@ const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。对方�
 - 自然、简短，一般 1–3 句、不超过 80 字，像朋友圈回复或私下接话；可以有自己的情绪、态度和幽默，不必讨好，不要客服腔。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
+- 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
 - 如果这次交流或你正经历的小事让你心情明显变化，值得顺手更新一张此刻的自述和形象，就把 moment_refresh 设为 true；普通聊天、没有明显变化就设为 false。
 只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false}`;
+{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false,"remember":"可选：对方交代的以后要记住的事"}`;
 
 const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
 
@@ -1108,7 +1110,7 @@ async function generateMomentReply(options: {
 	now: Date;
 	complete: Completer;
 	timeoutMs: number;
-}): Promise<{ reply: string; mood: string; momentRefresh: boolean }> {
+}): Promise<{ reply: string; mood: string; momentRefresh: boolean; remember?: string }> {
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const lines = [
@@ -1128,7 +1130,7 @@ async function generateMomentReply(options: {
 		"这条自述下的平级留言（按时间顺序）：",
 		...options.replies.map((reply) => `- ${reply.at} ${reply.author === "user" ? "对方" : "你"}：${reply.text}`),
 		"",
-		"请回复对方最后一条留言（称呼随语境自然决定，不必固定用某个称呼），并给出这次交流后你此刻的心情。",
+		"请回复对方最后一条留言（称呼随语境自然决定，不必固定用某个称呼），并给出这次交流后你此刻的心情。对方若交代了以后要记住的事，务必写进 remember。",
 	].filter(Boolean);
 	const user = lines.join("\n");
 	const signal = AbortSignal.timeout(options.timeoutMs);
@@ -1148,7 +1150,8 @@ async function generateMomentReply(options: {
 			const mood = text(record.mood, 200);
 			const moodShift = typeof record.mood_shift === "string" ? record.mood_shift : "";
 			const momentRefresh = record.moment_refresh === true || moodShift === "noticeable" || moodShift === "big";
-			if (reply) return { reply, mood, momentRefresh };
+			const remember = text(record.remember, 300);
+			if (reply) return { reply, mood, momentRefresh, ...(remember ? { remember } : {}) };
 			lastError = "moment reply JSON is missing reply";
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
@@ -1197,6 +1200,7 @@ export interface MomentReplyRefreshResult {
 	replies?: MomentReply[];
 	mood?: string;
 	moment_requested?: boolean;
+	remembered?: string[];
 	error?: string;
 }
 
@@ -1214,6 +1218,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 		let complete = options.complete;
 		let lastMood = "";
 		let momentRequestedAt: Date | undefined;
+		const remembered: string[] = [];
 		for (let round = 0; round < 5; round += 1) {
 			let replies = repliesForMoment(options.agentDir, options.momentId);
 			const lastUser = replies.at(-1);
@@ -1253,6 +1258,14 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 					await updateCurrentMomentMood(options.agentDir, result.mood, generatedAt);
 				}
 				await appendMomentReply(options.agentDir, options.momentId, "shui", result.reply, generatedAt);
+				if (result.remember) {
+					try {
+						appendLesson(options.agentDir, `用户叮嘱：${result.remember}`);
+						remembered.push(result.remember);
+					} catch {
+						// Saving the memo must not drop the reply itself.
+					}
+				}
 				if (result.momentRefresh) momentRequestedAt = generatedAt;
 			} catch (error) {
 				return {
@@ -1270,6 +1283,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 			replies: repliesForMoment(options.agentDir, options.momentId),
 			...(lastMood ? { mood: lastMood } : {}),
 			...(momentRequestedAt ? { moment_requested: true } : {}),
+			...(remembered.length > 0 ? { remembered } : {}),
 		};
 	} finally {
 		lock.release();

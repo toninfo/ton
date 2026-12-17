@@ -169,7 +169,7 @@ function appendLessonLine(agentDir: string, line: string): void {
 	writeFileSync(path, `${prefix}${line}\n`);
 }
 
-function recentLessons(agentDir: string, terms: readonly string[]): string[] {
+export function recentLessons(agentDir: string, terms: readonly string[]): string[] {
 	const path = lessonsPath(agentDir);
 	if (!existsSync(path)) return [];
 	let lines: string[];
@@ -182,10 +182,15 @@ function recentLessons(agentDir: string, terms: readonly string[]): string[] {
 	}
 	const scored = lines.map((line) => ({ line, score: scoreText(terms, line) }));
 	scored.sort((a, b) => b.score - a.score);
-	return scored
-		.filter((entry) => entry.score > 0)
-		.slice(0, 5)
-		.map((entry) => entry.line);
+	const picked: string[] = [];
+	// Explicit instructions from the user are durable: keep the newest ones even when the current
+	// item shares no keywords with them.
+	for (const line of lines.filter((entry) => entry.includes("用户叮嘱：")).slice(-2)) picked.push(line);
+	for (const entry of scored) {
+		if (picked.length >= 5) break;
+		if (entry.score > 0 && !picked.includes(entry.line)) picked.push(entry.line);
+	}
+	return picked;
 }
 
 /** Assemble bounded, fail-open context. A broken KB or memory root must never block the agent. */

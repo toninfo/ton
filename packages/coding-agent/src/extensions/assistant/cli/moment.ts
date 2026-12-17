@@ -137,7 +137,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 			result.ok
 				? result.skipped
 					? "已有回复正在生成"
-					: `已回复（${result.replies?.length ?? 0} 条留言）`
+					: `已回复（${result.replies?.length ?? 0} 条留言${result.remembered?.length ? `，记下 ${result.remembered.length} 条备忘` : ""}）`
 				: `回复生成失败：${result.error ?? "unknown"}`,
 		);
 		return result.ok ? 0 : 1;

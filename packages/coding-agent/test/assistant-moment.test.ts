@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { extractTerms, lessonsPath, recentLessons } from "../src/extensions/assistant/auto-context.ts";
 import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import {
 	appendMomentReply,
@@ -329,6 +330,74 @@ describe("assistant moment", () => {
 		expect(promptSeen).toContain("今天辛苦啦，晚上早点休息。");
 		expect(promptSeen).toContain("要不要在自述里写时间");
 		expect(promptSeen).not.toContain("亮哥");
+	});
+
+	it("saves durable instructions from a reply as a lesson for later auto work", async () => {
+		const agentDir = setup();
+		const at = new Date(2026, 11, 17, 16, 0);
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: at,
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async () =>
+				JSON.stringify({
+					activity: "在工位上整理清单",
+					mood: "平静",
+					narrative: "下午在工位上整理清单。",
+					scene: "desk, checklist",
+				}),
+			imageBytes: async () => TINY_PNG,
+		});
+		const momentId = first.state!.id!;
+		await appendMomentReply(
+			agentDir,
+			momentId,
+			"user",
+			"jenkins 前面那个报错，后面再遇到的话可以找 claudecode 修复：先给 214（win-14）的 customize/CBDT_P_ZUIWEN 工作区做 reset --hard HEAD 和 clean -fd，删掉残留的 index.lock，保留 build-super 走增量构建。",
+			new Date(at.getTime() + 60_000),
+		);
+		let systemSeen = "";
+		const replied = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId,
+			now: new Date(at.getTime() + 120_000),
+			triageModel: "deepseek-flash",
+			delayMs: 0,
+			complete: async (system: string) => {
+				systemSeen = system;
+				return JSON.stringify({
+					reply: "记下了，下次 214 上 customize 报错就按这套来。",
+					mood: "被托付了一点事，认真起来",
+					remember:
+						"Jenkins 构建失败或 214（win-14）customize/CBDT_P_ZUIWEN 报错时找 claudecode 修复：先 reset --hard HEAD + clean -fd，删 index.lock，保留 build-super 走增量构建。",
+				});
+			},
+		});
+		expect(systemSeen).toContain("remember");
+		expect(replied.ok).toBe(true);
+		expect(replied.remembered).toHaveLength(1);
+		const lessons = readFileSync(lessonsPath(agentDir), "utf8");
+		expect(lessons).toContain("用户叮嘱：");
+		expect(lessons).toContain("build-super");
+		const terms = extractTerms("CBDTPZUIWEN 742 构建失败（39s）\n耗时 39s");
+		expect(recentLessons(agentDir, terms).join("\n")).toContain("build-super");
+
+		await appendMomentReply(agentDir, momentId, "user", "辛苦啦。", new Date(at.getTime() + 180_000));
+		const casual = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId,
+			now: new Date(at.getTime() + 240_000),
+			triageModel: "deepseek-flash",
+			delayMs: 0,
+			complete: async () => JSON.stringify({ reply: "不辛苦，应该的。", mood: "轻松" }),
+		});
+		expect(casual.ok).toBe(true);
+		expect(casual.remembered).toBeUndefined();
+		expect(readFileSync(lessonsPath(agentDir), "utf8").match(/用户叮嘱：/g)).toHaveLength(1);
 	});
 
 	it("moves through a natural day rhythm without a midnight reset", async () => {
