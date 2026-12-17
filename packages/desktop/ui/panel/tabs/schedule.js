@@ -29,6 +29,10 @@ async function renderSchedule(ctx) {
 		el("option", { value: "prompt", text: "直发 prompt（最少 1 小时）" }),
 		el("option", { value: "gated", text: "脚本前置（最少 1 分钟）" }),
 	);
+	const executor = el("select", {},
+		el("option", { value: "ton", text: "Ton 内置" }),
+		el("option", { value: "work", text: "工作 Agent（Ton 设置）" }),
+	);
 	const mode = el("select", {},
 		el("option", { value: "daily", text: "每天" }),
 		el("option", { value: "weekly", text: "每周" }),
@@ -49,6 +53,7 @@ async function renderSchedule(ctx) {
 
 	const nameField = field("名称", null, name);
 	const kindField = field("类型", null, kind);
+	const executorField = field("执行者", "工作 Agent 走 Ton 设置里配置的 codingAgent", executor);
 	const modeField = field("频率", null, mode);
 	const dailyField = field("时间", null, time);
 	const weeklyField = field("星期与时间", "例如 mon-fri 09:00", el("div.schedule-row", {}, days, weekTime));
@@ -80,7 +85,7 @@ async function renderSchedule(ctx) {
 	};
 	mode.addEventListener("change", syncMode);
 	syncMode();
-	for (const input of [name, kind, mode, time, weekTime, days, every, cron, prompt, cwd, script, scriptArgs]) {
+	for (const input of [name, kind, executor, mode, time, weekTime, days, every, cron, prompt, cwd, script, scriptArgs]) {
 		input.addEventListener("input", () => {
 			scheduleDirty = true;
 		});
@@ -90,7 +95,18 @@ async function renderSchedule(ctx) {
 		"form.card.schedule-form",
 		{ hidden: true },
 		cardHead("clock", "新建 / 编辑定时任务"),
-		el("div.settings-grid", {}, nameField, kindField, modeField, dailyField, weeklyField, everyField, cronField),
+		el(
+			"div.settings-grid",
+			{},
+			nameField,
+			kindField,
+			executorField,
+			modeField,
+			dailyField,
+			weeklyField,
+			everyField,
+			cronField,
+		),
 		promptField,
 		cwdField,
 		scriptBlock,
@@ -129,6 +145,7 @@ async function renderSchedule(ctx) {
 		else if (mode.value === "every") args.push("--every", every.value.trim());
 		else args.push("--cron", cron.value.trim());
 		args.push("--kind", kind.value);
+		args.push(executor.value === "work" ? "--work-agent" : "--no-work-agent");
 		if (kind.value === "gated") {
 			args.push("--script", script.value.trim());
 			for (const arg of scriptArgs.value.split("\n").map((line) => line.trim()).filter(Boolean)) {
@@ -158,6 +175,7 @@ async function renderSchedule(ctx) {
 		prompt.value = job.prompt ?? "";
 		cwd.value = job.cwd ?? "~";
 		kind.value = job.kind === "gated" ? "gated" : "prompt";
+		executor.value = job.work_agent ? "work" : "ton";
 		script.value = job.script ?? "";
 		scriptArgs.value = (job.script_args ?? []).join("\n");
 		const parsed = scheduleModeOf(job.cron ?? "* * * * *");
@@ -242,6 +260,12 @@ async function renderSchedule(ctx) {
 				{},
 				el("span.schedule-key", { text: "频率" }),
 				el("span.schedule-val", { text: job.summary ?? job.cron }),
+			),
+			el(
+				"div.schedule-field",
+				{},
+				el("span.schedule-key", { text: "执行者" }),
+				el("span.schedule-val", { text: job.work_agent ? "工作 Agent" : "Ton 内置" }),
 			),
 			el(
 				"div.schedule-field",
