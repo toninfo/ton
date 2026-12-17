@@ -37,7 +37,7 @@ function setup() {
 describe("assistant moment", () => {
 	it("lets the model choose freely both on and off duty", async () => {
 		const agentDir = setup();
-		const now = new Date("2026-12-15T07:00:00.000Z");
+		const now = new Date(2026, 11, 15, 15, 0);
 		expect(momentDue(agentDir, now, "off")).toMatchObject({ due: true, textDue: true, imageDue: true });
 		let promptSeen = "";
 		const complete = async (_system: string, user: string) => {
@@ -66,11 +66,11 @@ describe("assistant moment", () => {
 		expect(existsSync(momentImagePath(agentDir))).toBe(true);
 		expect(momentDue(agentDir, now, "off").due).toBe(false);
 		expect(momentDue(agentDir, now, "on")).toMatchObject({ due: true, textDue: true });
-		expect(momentDue(agentDir, new Date("2026-12-16T07:00:00.000Z"), "off").due).toBe(true);
+		expect(momentDue(agentDir, new Date(2026, 11, 16, 15, 0), "off").due).toBe(true);
 		const later = await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-15T08:00:00.000Z"),
+			now: new Date(2026, 11, 15, 16, 0),
 			duty: "off",
 			triageModel: "deepseek-flash",
 			complete,
@@ -80,7 +80,7 @@ describe("assistant moment", () => {
 		const onDuty = await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-15T09:00:00.000Z"),
+			now: new Date(2026, 11, 15, 17, 0),
 			duty: "on",
 			triageModel: "deepseek-flash",
 			complete: async (_system: string, user: string) => {
@@ -102,7 +102,7 @@ describe("assistant moment", () => {
 
 	it("retries a failed portrait without regenerating the story", async () => {
 		const agentDir = setup();
-		const now = new Date("2026-12-15T07:00:00.000Z");
+		const now = new Date(2026, 11, 15, 15, 0);
 		let textCalls = 0;
 		const complete = async () => {
 			textCalls += 1;
@@ -128,11 +128,11 @@ describe("assistant moment", () => {
 		expect(textCalls).toBe(1);
 		expect(loadMomentState(agentDir)?.narrative).toContain("加会儿班");
 		expect(existsSync(momentImagePath(agentDir))).toBe(false);
-		expect(momentDue(agentDir, new Date("2026-12-15T07:02:00.000Z"), "on")).toMatchObject({
+		expect(momentDue(agentDir, new Date(2026, 11, 15, 15, 2), "on")).toMatchObject({
 			due: false,
 			reason: "backoff",
 		});
-		const retryAt = new Date("2026-12-15T07:10:00.000Z");
+		const retryAt = new Date(2026, 11, 15, 15, 10);
 		expect(momentDue(agentDir, retryAt, "on")).toMatchObject({ due: true, textDue: false, imageDue: true });
 		const retried = await refreshMoment({
 			agentDir,
@@ -163,7 +163,7 @@ describe("assistant moment", () => {
 		const first = await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-15T07:00:00.000Z"),
+			now: new Date(2026, 11, 15, 15, 0),
 			duty: "on",
 			triageModel: "deepseek-flash",
 			complete,
@@ -174,7 +174,7 @@ describe("assistant moment", () => {
 		await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-15T09:00:00.000Z"),
+			now: new Date(2026, 11, 15, 17, 0),
 			duty: "off",
 			triageModel: "deepseek-flash",
 			complete,
@@ -238,25 +238,19 @@ describe("assistant moment", () => {
 		const first = await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-16T07:00:00.000Z"),
+			now: new Date(2026, 11, 16, 15, 0),
 			duty: "on",
 			triageModel: "deepseek-flash",
 			complete,
 			imageBytes: async () => TINY_PNG,
 		});
 		const momentId = first.state!.id!;
-		await appendMomentReply(
-			agentDir,
-			momentId,
-			"user",
-			"今天辛苦啦，晚上早点休息。",
-			new Date("2026-12-16T07:05:00.000Z"),
-		);
+		await appendMomentReply(agentDir, momentId, "user", "今天辛苦啦，晚上早点休息。", new Date(2026, 11, 16, 15, 5));
 		const replied = await refreshMomentReplies({
 			agentDir,
 			cwd: agentDir,
 			momentId,
-			now: new Date("2026-12-16T07:06:00.000Z"),
+			now: new Date(2026, 11, 16, 15, 6),
 			triageModel: "deepseek-flash",
 			delayMs: 0,
 			complete: async (_system: string, prompt: string) => {
@@ -272,12 +266,12 @@ describe("assistant moment", () => {
 
 		const history = await momentHistoryPage(agentDir);
 		expect(history.items[0]?.replies).toHaveLength(2);
-		await appendMomentReply(agentDir, momentId, "user", "别忘了喝水。", new Date("2026-12-16T07:07:00.000Z"));
+		await appendMomentReply(agentDir, momentId, "user", "别忘了喝水。", new Date(2026, 11, 16, 15, 7));
 		const second = await refreshMomentReplies({
 			agentDir,
 			cwd: agentDir,
 			momentId,
-			now: new Date("2026-12-16T07:08:00.000Z"),
+			now: new Date(2026, 11, 16, 15, 8),
 			triageModel: "deepseek-flash",
 			delayMs: 0,
 			complete: async () => JSON.stringify({ reply: "好，这就去倒。", mood: "轻快" }),
@@ -288,7 +282,7 @@ describe("assistant moment", () => {
 		await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date("2026-12-17T07:00:00.000Z"),
+			now: new Date(2026, 11, 17, 15, 0),
 			duty: "on",
 			triageModel: "deepseek-flash",
 			complete,
