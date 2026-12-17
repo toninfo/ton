@@ -360,5 +360,4 @@ export const collectorTab = {
 	title: "归档采集服务",
 	icon: "pulse",
 	render: renderCollector,
-	live: true,
 };

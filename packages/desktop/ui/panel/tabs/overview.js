@@ -97,6 +97,21 @@ let replyWatch = null;
 const MOMENT_PAGE_SIZE = 20;
 let momentFeed = null;
 let momentObserver = null;
+let overviewView = null;
+
+function momentDataSignature(momentData) {
+	const state = momentData?.state;
+	const replies = Array.isArray(momentData?.replies)
+		? momentData.replies.map((reply) => reply.id).join(",")
+		: "";
+	return [
+		state?.id ?? state?.updated_at ?? "",
+		state?.image_at ?? "",
+		state?.mood ?? "",
+		momentData?.replies_pending ? "1" : "0",
+		replies,
+	].join("|");
+}
 
 function disconnectMomentObserver() {
 	momentObserver?.disconnect();
@@ -186,7 +201,7 @@ function momentReplyArea(item, name, ctx) {
 			replyWatch = { id: item.id, startedAt: Date.now() };
 			momentFeed = null;
 			ctx.toast("已发送，等 Shui 回你…");
-			await ctx.navigate("overview");
+			if (!(await refreshOverviewAssistant(ctx, { force: true }))) await ctx.navigate("overview");
 		} catch (error) {
 			ctx.toast(`回复失败：${errorText(error)}`);
 		} finally {
@@ -293,7 +308,7 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	const fallbackPhoto = assistantOverviewSrc("assistant-portrait.png");
 	const photo = momentData?.image || fallbackPhoto;
 	const state = momentData?.state;
-	const signature = `${state?.id ?? state?.updated_at ?? ""}|${state?.image_at ?? ""}|${state?.mood ?? ""}`;
+	const signature = momentDataSignature(momentData);
 	const feed = await ensureMomentFeed(signature, momentData, selfData, onDuty);
 	disconnectMomentObserver();
 	const list = el("div.ov-moment-list", {});
@@ -355,6 +370,39 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	);
 }
 
+async function refreshOverviewAssistant(ctx, options = {}) {
+	if (ctx.current !== "overview" || !overviewView) return false;
+	const view = overviewView;
+	try {
+		const [selfData, momentData] = await Promise.all([
+			ton("self", "show").catch(() => view.selfData),
+			ton("moment", "show").catch(() => null),
+		]);
+		if (!momentData || ctx.current !== "overview" || overviewView !== view) return true;
+		const pending = Boolean(momentData.pending);
+		momentPending = pending;
+		if (pending && !momentData.running) {
+			void ton("moment", "refresh", "--detach").catch(() => {});
+		}
+		const signature = momentDataSignature(momentData);
+		if (!options.force && signature === view.signature && pending === view.pending) return true;
+		const oldScroll = view.assistant.querySelector(".ov-assistant-timeline")?.scrollTop ?? 0;
+		const nextAssistant = await assistantOverview(ctx, selfData, momentData, view.onDuty);
+		if (ctx.current !== "overview" || overviewView !== view || !view.assistant.isConnected) return true;
+		view.assistant.replaceWith(nextAssistant);
+		const timeline = nextAssistant.querySelector(".ov-assistant-timeline");
+		if (timeline && oldScroll) timeline.scrollTop = oldScroll;
+		view.assistant = nextAssistant;
+		view.selfData = selfData;
+		view.momentData = momentData;
+		view.signature = signature;
+		view.pending = pending;
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function pollReplyWatch(ctx) {
 	if (!replyWatch) return;
 	const watch = replyWatch;
@@ -372,7 +420,9 @@ function pollReplyWatch(ctx) {
 			if (!done) return;
 			replyWatch = null;
 			momentFeed = null;
-			void ctx.navigate("overview");
+			void refreshOverviewAssistant(ctx, { force: true }).then((ok) => {
+				if (!ok) void ctx.navigate("overview");
+			});
 		})
 		.catch(() => {});
 }
@@ -513,19 +563,27 @@ async function renderOverview(ctx) {
 					el("pre", { text: status.settings_errors.join("\n") }),
 				)
 			: null;
-	return [
-		el(
-			"div.overview",
-			{},
-			assistant,
-			usageSection(ctx),
-			statusGroup,
-			infraGroup,
-			runningGroup,
-			healthGroup,
-			errors,
-		),
-	];
+	const root = el(
+		"div.overview",
+		{},
+		assistant,
+		usageSection(ctx),
+		statusGroup,
+		infraGroup,
+		runningGroup,
+		healthGroup,
+		errors,
+	);
+	overviewView = {
+		root,
+		assistant,
+		selfData,
+		momentData,
+		onDuty: assistantOnDuty,
+		signature: momentDataSignature(momentData),
+		pending: Boolean(momentData?.pending),
+	};
+	return [root];
 }
 
 export const overviewTab = {
@@ -537,18 +595,20 @@ export const overviewTab = {
 	pollEvery: 5000,
 	leave() {
 		disconnectMomentObserver();
+		overviewView = null;
+	},
+	refresh(ctx) {
+		return refreshOverviewAssistant(ctx);
 	},
 	poll(ctx) {
-		if (momentPending) void ctx.navigate("overview");
 		if (replyWatch) {
 			pollReplyWatch(ctx);
 			return;
 		}
 		// Reopening the panel during a pending reply loses the in-memory watch; follow the server
 		// pending flag so the typing indicator clears and the reply appears on its own.
-		if (momentFeed?.items.some((item) => item.pending)) {
-			momentFeed = null;
-			void ctx.navigate("overview");
+		if (momentPending || momentFeed?.items.some((item) => item.pending)) {
+			void refreshOverviewAssistant(ctx);
 		}
 	},
 };

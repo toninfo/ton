@@ -16,13 +16,12 @@ import {
 
 /** Keep the ignored group expanded across re-renders (delete, polling, focus). */
 let ignoredOpen = false;
+/** Current inbox DOM handles for in-place data refresh (search box stays untouched). */
+let inboxView = null;
 
-async function renderInbox(ctx) {
-	const query = ctx.search.inbox;
-	const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
-	const search = ctx.searchField("inbox", "搜索待办，回车");
+function inboxNodes(ctx, inbox, query) {
 	if (inbox.items.length === 0) {
-		return [search, emptyState("inbox", query ? "没有匹配的待办" : "没有待办")];
+		return [emptyState("inbox", query ? "没有匹配的待办" : "没有待办")];
 	}
 	const bulk = { text: "已处理所选", confirm: "处理", run: (ids) => ackMany(ctx, ids) };
 	const list = selectableList(ctx, "item", bulk);
@@ -116,7 +115,37 @@ async function renderInbox(ctx) {
 		nodes.push(group);
 	}
 	list.refresh();
-	return [search, list.toolbar, ...nodes];
+	return [list.toolbar, ...nodes];
+}
+
+async function renderInbox(ctx) {
+	const query = ctx.search.inbox;
+	const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
+	const search = ctx.searchField("inbox", "搜索待办，回车");
+	const nodes = inboxNodes(ctx, inbox, query);
+	const anchor = document.createComment("inbox-end");
+	inboxView = { search, anchor, nodes };
+	return [search, ...nodes, anchor];
+}
+
+async function refreshInbox(ctx) {
+	if (ctx.current !== "inbox" || !inboxView || ctx.selectMode) return true;
+	if (ctx.content.querySelector(".answer-box")) return true;
+	const active = document.activeElement;
+	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return true;
+	const query = ctx.search.inbox;
+	try {
+		const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
+		if (ctx.current !== "inbox" || !inboxView || !inboxView.anchor.isConnected) return true;
+		const nodes = inboxNodes(ctx, inbox, query);
+		const anchor = inboxView.anchor;
+		for (const node of nodes) anchor.before(node);
+		for (const node of inboxView.nodes) node.remove();
+		inboxView.nodes = nodes;
+	} catch {
+		// Keep current content; the next refresh retries.
+	}
+	return true;
 }
 
 export const inboxTab = {
@@ -124,4 +153,10 @@ export const inboxTab = {
 	icon: "inbox",
 	render: renderInbox,
 	live: true,
+	refresh(ctx) {
+		return refreshInbox(ctx);
+	},
+	leave() {
+		inboxView = null;
+	},
 };

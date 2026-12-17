@@ -4538,6 +4538,9 @@ button.load-more:hover {
 .schedule-field.wide {
   grid-column: 1 / -1;
 }
+.schedule-field[hidden] {
+  display: none;
+}
 .schedule-key {
   color: var(--text-faint);
   font-size: 10.5px;

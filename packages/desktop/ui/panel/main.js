@@ -5,7 +5,7 @@ import { bindLanguageButton, initI18n } from "../i18n.js";
 import { icon } from "../icons.js";
 import { emptyState } from "../ui-kit.js";
 import { createPanelContext } from "./context.js";
-import { activityDeep, activityTab, refreshActivityStatus } from "./tabs/activity.js";
+import { activityTab } from "./tabs/activity.js";
 import { collectorTab } from "./tabs/collector.js";
 import { historyTab } from "./tabs/history.js";
 import { inboxTab } from "./tabs/inbox.js";
@@ -155,11 +155,16 @@ async function refreshLive(force = false) {
 	if (force && Date.now() - lastRenderAt < 5_000) return;
 	liveRefreshInFlight = true;
 	try {
-		if (ctx.current === "activity" && activityDeep(ctx)) {
-			await refreshActivityStatus(ctx);
+		if (ctx.selectMode) return;
+		const meta = TABS[ctx.current];
+		if (meta?.refresh) {
+			await meta.refresh(ctx);
 			return;
 		}
-		if (ctx.selectMode) return;
+		// Never steal focus or wipe a draft while the user is typing.
+		const active = document.activeElement;
+		if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+		if (ctx.content.querySelector(".answer-box")) return;
 		await show(ctx.current);
 	} finally {
 		liveRefreshInFlight = false;

@@ -448,10 +448,13 @@ async function renderActivity(ctx) {
 
 /** Status-only activity refresh, so loaded pages and the selection survive the 25 s poll. */
 async function refreshActivityStatus(ctx) {
-	if (ctx.current !== "activity") return;
+	if (ctx.current !== "activity" || !activityView) return;
 	try {
 		const activity = await ton("activity", "--limit", "1");
-		ctx.content.querySelector(".act-status")?.replaceWith(activityStatus(ctx, activity));
+		const next = activityStatus(ctx, activity);
+		const current = ctx.content.querySelector(".act-status");
+		if (current) current.replaceWith(next);
+		if (activityView.top === current) activityView.top = next;
 	} catch {
 		// Keep the stale status; the next poll retries.
 	}
@@ -462,7 +465,27 @@ function activityDeep(ctx) {
 	return Boolean(ctx.selectMode) || activityPages > 1 || ACTIVITY_OPEN.size > 0;
 }
 
-export { activityDeep, refreshActivityStatus };
+/** Refresh the activity data in place: status, filters and list change, the page shell does not. */
+async function refreshActivityInPlace(ctx) {
+	if (ctx.current !== "activity" || !activityView) return;
+	if (activityDeep(ctx)) return refreshActivityStatus(ctx);
+	const view = activityView;
+	try {
+		const activity = await fetchActivity(ctx);
+		if (ctx.current !== "activity" || activityView !== view) return;
+		const nextTop = activityStatus(ctx, activity);
+		if (view.top?.isConnected) view.top.replaceWith(nextTop);
+		view.top = nextTop;
+		view.activity = activity;
+		const bar = activityFilterBar(ctx);
+		view.filterSlot.replaceChildren(...(bar ? [bar] : []));
+		renderActivityList(ctx, activity, view.listHost);
+	} catch {
+		// Keep the current view; the next poll retries.
+	}
+}
+
+export { activityDeep, refreshActivityInPlace, refreshActivityStatus };
 
 export const activityTab = {
 	label: "汇报",
@@ -471,8 +494,10 @@ export const activityTab = {
 	live: true,
 	pollEvery: 25000,
 	poll(ctx) {
-		if (activityDeep(ctx)) return refreshActivityStatus(ctx);
-		return ctx.navigate("activity");
+		return refreshActivityInPlace(ctx);
+	},
+	refresh(ctx) {
+		return refreshActivityInPlace(ctx);
 	},
 	leave() {
 		ACTIVITY_OPEN.clear();

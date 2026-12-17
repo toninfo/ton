@@ -8,6 +8,18 @@ import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../.
 let scheduleDirty = false;
 /** Jobs whose run output the reader has expanded; polling must not collapse them. */
 const openRunDetails = new Set();
+/** Current schedule DOM handles, so polling updates data in place instead of rebuilding the page. */
+let scheduleView = null;
+
+function scheduleStatusText(info) {
+	return info
+		? `共 ${info.jobs} 个任务，启用 ${info.enabled}，运行中 ${info.running} · 本小时模型调用 ${info.callsLastHour ?? 0}/${info.callCap ?? 20}`
+		: "定时任务";
+}
+
+function executorLabel(executor) {
+	return { auto: "自动", ton: "Ton Agent", work: "Work Agent" }[executor] ?? "自动";
+}
 
 function scheduleModeOf(cron) {
 	const daily = /^(\d+) (\d+) \* \* \*$/.exec(cron);
@@ -193,12 +205,40 @@ async function renderSchedule(ctx) {
 		form.scrollIntoView({ behavior: "smooth", block: "start" });
 	};
 
+	const view = { cards: new Map(), statusLineText: null };
+	scheduleView = view;
 	const cards = jobs.map((job) => {
 		const runState = job.last_status ? `${job.last_status} · ${shortTime(job.last_run_at)}` : "从未运行";
 		const checked = job.last_checked_at
 			? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 			: "";
 		const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
+		const frequencyVal = el("span.schedule-val", { text: job.summary ?? job.cron });
+		const executorVal = el("span.schedule-val", { text: executorLabel(job.executor) });
+		const nextVal = el("span.schedule-val", { text: shortTime(job.next_run_at) || "—" });
+		const lastVal = el("span.schedule-val", { text: runState });
+		const checkedVal = el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") });
+		const enabledBadge = el(
+			`span.badge.${job.enabled ? "ok" : "muted"}`,
+			{},
+			el("span.badge-dot"),
+			job.enabled ? "启用" : "停用",
+		);
+		const checkedRow = el(
+			"div.schedule-field.wide",
+			{ hidden: !checked },
+			el("span.schedule-key", { text: "上次检查" }),
+			checkedVal,
+		);
+		view.cards.set(job.id, {
+			frequencyVal,
+			executorVal,
+			nextVal,
+			lastVal,
+			checkedVal,
+			checkedRow,
+			enabledBadge,
+		});
 		const output = el("pre.schedule-output", { hidden: !openRunDetails.has(job.id) });
 		const detail = iconButton("list", "运行记录", async (event) => {
 				event.currentTarget.disabled = true;
@@ -251,52 +291,16 @@ async function renderSchedule(ctx) {
 		head.append(
 			el("span.spacer"),
 			el("span.schedule-kind", { text: job.kind === "gated" ? "脚本前置" : "直发" }),
-			el(
-				`span.badge.${job.enabled ? "ok" : "muted"}`,
-				{},
-				el("span.badge-dot"),
-				job.enabled ? "启用" : "停用",
-			),
+			enabledBadge,
 		);
 		const fields = el(
 			"div.schedule-fields",
 			{},
-			el(
-				"div.schedule-field",
-				{},
-				el("span.schedule-key", { text: "频率" }),
-				el("span.schedule-val", { text: job.summary ?? job.cron }),
-			),
-			el(
-				"div.schedule-field",
-				{},
-				el("span.schedule-key", { text: "执行者" }),
-				el("span.schedule-val", {
-					text:
-						{ auto: "自动", ton: "Ton Agent", work: "Work Agent" }[job.executor] ??
-						(job.work_agent ? "Work Agent" : "自动"),
-				}),
-			),
-			el(
-				"div.schedule-field",
-				{},
-				el("span.schedule-key", { text: "下次运行" }),
-				el("span.schedule-val", { text: shortTime(job.next_run_at) || "—" }),
-			),
-			el(
-				"div.schedule-field",
-				{},
-				el("span.schedule-key", { text: "上次运行" }),
-				el("span.schedule-val", { text: runState }),
-			),
-			checked
-				? el(
-						"div.schedule-field.wide",
-						{},
-						el("span.schedule-key", { text: "上次检查" }),
-						el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") }),
-					)
-				: null,
+			el("div.schedule-field", {}, el("span.schedule-key", { text: "频率" }), frequencyVal),
+			el("div.schedule-field", {}, el("span.schedule-key", { text: "执行者" }), executorVal),
+			el("div.schedule-field", {}, el("span.schedule-key", { text: "下次运行" }), nextVal),
+			el("div.schedule-field", {}, el("span.schedule-key", { text: "上次运行" }), lastVal),
+			checkedRow,
 		);
 		return el(
 			"section.card.schedule-card",
@@ -308,9 +312,8 @@ async function renderSchedule(ctx) {
 		);
 	});
 
-	const statusLine = info
-		? `共 ${info.jobs} 个任务，启用 ${info.enabled}，运行中 ${info.running} · 本小时模型调用 ${info.callsLastHour ?? 0}/${info.callCap ?? 20}`
-		: "定时任务";
+	const statusLineText = el("span", { text: scheduleStatusText(info) });
+	view.statusLineText = statusLineText;
 	const openForm = () => {
 		form.hidden = false;
 		scheduleDirty = true;
@@ -322,10 +325,47 @@ async function renderSchedule(ctx) {
 		icon("plus", 14),
 	);
 	return [
-		el("div.act-section.schedule-toolbar", {}, el("span", { text: statusLine }), newButton),
+		el("div.act-section.schedule-toolbar", {}, statusLineText, newButton),
 		...(cards.length > 0 ? cards : [emptyState("clock", "还没有定时任务", "点 + 新建，或让 agent 用 ton schedule 创建。")]),
 		form,
 	];
+}
+
+async function refreshScheduleData(ctx) {
+	if (ctx.current !== "schedule" || !scheduleView) return;
+	const view = scheduleView;
+	try {
+		const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
+		if (ctx.current !== "schedule" || scheduleView !== view) return;
+		const jobs = data.jobs ?? [];
+		if (jobs.length !== view.cards.size || jobs.some((job) => !view.cards.has(job.id))) {
+			if (scheduleDirty || openRunDetails.size > 0) return;
+			await ctx.navigate("schedule");
+			return;
+		}
+		if (view.statusLineText) view.statusLineText.textContent = scheduleStatusText(info);
+		for (const job of jobs) {
+			const refs = view.cards.get(job.id);
+			if (!refs) continue;
+			refs.frequencyVal.textContent = job.summary ?? job.cron;
+			refs.executorVal.textContent = executorLabel(job.executor);
+			refs.nextVal.textContent = shortTime(job.next_run_at) || "—";
+			refs.lastVal.textContent = job.last_status
+				? `${job.last_status} · ${shortTime(job.last_run_at)}`
+				: "从未运行";
+			const checked = job.last_checked_at
+				? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
+				: "";
+			const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
+			refs.checkedRow.hidden = !checked;
+			refs.checkedVal.textContent = checked.replace(/^上次检查\s*/, "");
+			refs.checkedVal.className = `schedule-val${checkedTone}`;
+			refs.enabledBadge.className = `badge${job.enabled ? " ok" : " muted"}`;
+			refs.enabledBadge.replaceChildren(el("span.badge-dot"), job.enabled ? "启用" : "停用");
+		}
+	} catch {
+		// Keep the current view; the next poll retries.
+	}
 }
 
 export const scheduleTab = {
@@ -335,7 +375,6 @@ export const scheduleTab = {
 	render: renderSchedule,
 	pollEvery: 15000,
 	poll(ctx) {
-		if (scheduleDirty || openRunDetails.size > 0) return;
-		void ctx.navigate("schedule");
+		void refreshScheduleData(ctx);
 	},
 };
