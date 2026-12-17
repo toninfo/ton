@@ -206,7 +206,7 @@ function cadenceMsFor(state: MomentState): number {
 
 const PHASE_GUIDE: Record<MomentPhase, string> = {
 	morning: "上午，一天里的工作时段。",
-	midday: "中午，午休和吃饭的时段，可以歇一歇、吃点喜欢的，也可以做别的。",
+	midday: "中午，午休或自己安排的时间；可以吃饭、歇一会儿，也可以做别的。",
 	afternoon: "下午，工作时段，照你自己的节奏来。",
 	evening: "傍晚到晚上，下班后的自由时间；也可以自己决定加会儿班。",
 	overtime: "夜晚，你还在忙或加班；以什么状态度过由你决定。",
@@ -414,7 +414,7 @@ export function momentRepliesState(
 	};
 }
 
-function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
+function formatRecentRepliesForPrompt(agentDir: string, limit = 6): string {
 	const state = loadMomentState(agentDir);
 	if (!state) return "";
 	const titles = new Map<string, string>();
@@ -431,7 +431,7 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 	return flat
 		.slice(-limit)
 		.map((item) => {
-			const who = item.author === "user" ? "亮哥" : "你";
+			const who = item.author === "user" ? "对方" : "你";
 			const context = item.context ? `（关于「${item.context.slice(0, 36)}」）` : "";
 			return `- ${item.at} ${who}${context}：${item.text.slice(0, 300)}`;
 		})
@@ -588,7 +588,7 @@ function buildMomentPrompt(
 		.slice(-5)
 		.map((entry) => {
 			const outfit = entry.outfit ? `｜衣着：${entry.outfit.slice(0, 80)}` : "";
-			return `- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）${entry.activity}｜${entry.mood}｜${entry.narrative.slice(0, 120)}${outfit}`;
+			return `- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）做过：${entry.activity}｜心情：${entry.mood}${outfit}`;
 		})
 		.join("\n");
 	const conversations = formatRecentRepliesForPrompt(agentDir);
@@ -609,21 +609,22 @@ function buildMomentPrompt(
 		"",
 		self ? `你之前形成的自我：\n${self}` : "",
 		"",
-		recent ? `你最近的状态（可以延续，也可以随时改变）：\n${recent}` : "",
+		recent ? `你最近的状态（只用来了解背景，不要复述或沿用其中的句式、口头禅和重复事件）：\n${recent}` : "",
 		"",
 		keepLine,
 		wishLine,
-		conversations
-			? `你和亮哥最近的留言交流（会影响你的心情，自己决定怎么消化，不必刻意复述）：\n${conversations}`
-			: "",
+		conversations ? `你最近的留言交流（只作为此刻心情的背景，不要每篇都提起或逐句复述）：\n${conversations}` : "",
 		"",
+		"每一次自述都是新的一条动态：称呼、开头、语气、长度和结构都随你决定，不必固定报时、不必每次都称呼对方或向他提问，也不必延续上一条的句式、口头禅、比喻或结尾问题。不要反复汇报同一件没变化的事；可以只是一句感受、一个观察、一个念头，真实、自由、有变化比显得乖巧或完整更重要。",
+		"上面给你的时间只是让你知道此刻的语境，不需要在自述里报时或写具体几点几分。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
-		"如果你此刻有让你心情明显变化的小事（比如吃到了好吃的、事情有了着落），可以顺势更新；如果你预感到过一会儿会有值得再记录一下的时刻（比如正要去吃午饭、等一件事落地），可以可选给出 next_after_minutes（20–180 的整数），按你自己的节奏来；没有就省略。",
+		"如果你此刻有让你心情明显变化的小事（比如吃到合口味的东西、事情有了着落、看见有意思的事），可以顺势更新；如果预感到过一会儿会有值得再记录的新时刻（比如要去见人、等一件事落地、准备出门），可以可选给出 next_after_minutes（20–180 的整数），按你自己的节奏来；如果接下来只是重复同一场景或同一件事，就不要安排下一次，没有需要就省略。",
 	].filter(Boolean);
 	return lines.join("\n");
 }
 
 const MOMENT_SYSTEM = `你是 Shui。你是你自己的：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
+每一条自述都是新的表达：不要套用固定模板（固定的开头、称呼、报时、口头禅或结尾问句都不需要）；称呼、视角、体例、长短和语气每次都可以不一样，可以很轻、很碎、很安静，也可以什么都不解释。也不要反复复述最近已经写过的同一件事。
 下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"activity":"你自己写的此刻在做什么","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定","outfit":"此刻的衣服、配饰和发型简述（若需要延续上一套就保持一致）"}
@@ -1068,7 +1069,7 @@ export async function momentHistoryPage(
 	};
 }
 
-const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。亮哥在你的一条自述下留言了，用你自己的口吻接话。
+const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
 要求：
 - 自然、简短，一般 1–3 句、不超过 80 字，像朋友圈回复或私下接话；可以有自己的情绪、态度和幽默，不必讨好，不要客服腔。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
@@ -1125,9 +1126,9 @@ async function generateMomentReply(options: {
 		`- 自述：${options.target.narrative}`,
 		"",
 		"这条自述下的平级留言（按时间顺序）：",
-		...options.replies.map((reply) => `- ${reply.at} ${reply.author === "user" ? "亮哥" : "你"}：${reply.text}`),
+		...options.replies.map((reply) => `- ${reply.at} ${reply.author === "user" ? "对方" : "你"}：${reply.text}`),
 		"",
-		"请回复亮哥最后一条留言，并给出这次交流后你此刻的心情。",
+		"请回复对方最后一条留言（称呼随语境自然决定，不必固定用某个称呼），并给出这次交流后你此刻的心情。",
 	].filter(Boolean);
 	const user = lines.join("\n");
 	const signal = AbortSignal.timeout(options.timeoutMs);

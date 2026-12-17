@@ -325,8 +325,10 @@ describe("assistant moment", () => {
 			complete,
 			imageBytes: async () => TINY_PNG,
 		});
-		expect(promptSeen).toContain("你和亮哥最近的留言交流");
+		expect(promptSeen).toContain("你最近的留言交流");
 		expect(promptSeen).toContain("今天辛苦啦，晚上早点休息。");
+		expect(promptSeen).toContain("不必固定报时");
+		expect(promptSeen).not.toContain("亮哥");
 	});
 
 	it("moves through a natural day rhythm without a midnight reset", async () => {
