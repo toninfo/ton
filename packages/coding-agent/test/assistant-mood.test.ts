@@ -77,4 +77,16 @@ describe("mood check", () => {
 		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静" });
 		expect(loadSelf(agentDir)?.revision).toBe(3);
 	});
+
+	it("reports when a mood shift is worth a fresh moment", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: ["- user/ack: 收到一封很暖的反馈"],
+			context: "这一轮提醒：\n- 一封反馈",
+			complete: async () => '{"mood":"心里亮了一下","reason":"收到很暖的反馈","moment_refresh":true}',
+		});
+		expect(result).toMatchObject({ ok: true, mood: "心里亮了一下", momentRefresh: true });
+	});
 });

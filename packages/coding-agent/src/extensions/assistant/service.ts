@@ -20,6 +20,7 @@ import { ghRunList } from "./github-runs.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
 import { runMaintenance } from "./maintenance.ts";
 import type { McpCaller } from "./mcp.ts";
+import { requestMomentRefresh } from "./moment.ts";
 import { runMoodCheck } from "./mood.ts";
 import { autoKindOf } from "./policy/auto.ts";
 import { refreshPortrait } from "./portrait.ts";
@@ -440,6 +441,9 @@ export class AssistantService {
 			runId: output.run_id,
 			detail: { from: result.previousMood ?? "", to: result.mood, reason: result.reason ?? "" },
 		});
+		if (result.momentRefresh) {
+			requestMomentRefresh(this.agentDir, { now, reason: "mood" });
+		}
 		if (!models.portrait.auto) return result.calls;
 		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
 		this.store.event({

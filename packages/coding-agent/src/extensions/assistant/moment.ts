@@ -6,7 +6,7 @@
  */
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resizeImageInProcess } from "../../utils/image-resize-core.ts";
 import { formatLocalIso } from "../time.ts";
@@ -22,8 +22,18 @@ import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 const RETRY_BACKOFF_MS = 5 * 60_000;
 const LOCK_MAX_AGE_MS = 10 * 60_000;
+const EVENT_MIN_GAP_MS = 2 * 60_000;
+const PHASE_MIN_GAP_MS = 25 * 60_000;
+const FOLLOWUP_MIN_GAP_MS = 20 * 60_000;
+const WISH_MAX_AGE_MS = 6 * 60 * 60_000;
+const CADENCE_MIN_MS = 3.25 * 60 * 60_000;
+const CADENCE_SPREAD_MS = 1.25 * 60 * 60_000;
+const MIN_FOLLOWUP_MINUTES = 20;
+const MAX_FOLLOWUP_MINUTES = 180;
 
 export type MomentDuty = "on" | "off";
+export type MomentPhase = "night" | "morning" | "midday" | "afternoon" | "evening" | "overtime";
+const MOMENT_PHASES: readonly MomentPhase[] = ["night", "morning", "midday", "afternoon", "evening", "overtime"];
 
 export interface MomentHistoryEntry {
 	id: string;
@@ -33,6 +43,8 @@ export interface MomentHistoryEntry {
 	mood: string;
 	narrative: string;
 	scene: string;
+	outfit?: string;
+	phase?: MomentPhase;
 }
 
 export interface MomentState {
@@ -44,10 +56,18 @@ export interface MomentState {
 	mood: string;
 	narrative: string;
 	scene: string;
+	outfit?: string;
+	phase?: MomentPhase;
+	next_at?: string;
 	history?: MomentHistoryEntry[];
 	image_at?: string;
 	attempted_at?: string;
 	error?: string;
+}
+
+export interface MomentWish {
+	at: string;
+	reason: "mood" | "delight";
 }
 
 export interface MomentDue {
@@ -55,6 +75,8 @@ export interface MomentDue {
 	textDue: boolean;
 	imageDue: boolean;
 	reason: string;
+	phase: MomentPhase;
+	keepOutfit: boolean;
 }
 
 export interface MomentReply {
@@ -70,6 +92,131 @@ export function momentStatePath(agentDir: string): string {
 
 export function momentImagePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "portrait-moment.png");
+}
+
+export function momentOutfitRefPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "portrait-moment-ref.png");
+}
+
+export function momentWishPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "moment-wish.json");
+}
+
+export function loadMomentWish(agentDir: string): MomentWish | undefined {
+	const path = momentWishPath(agentDir);
+	if (!existsSync(path)) return undefined;
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<MomentWish>;
+		if (!raw || typeof raw.at !== "string" || !raw.at) return undefined;
+		return {
+			at: raw.at,
+			reason: raw.reason === "delight" ? "delight" : "mood",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+/** Queue a self-motivated moment refresh (a notable mood shift, reply exchange or small delight). */
+export function requestMomentRefresh(
+	agentDir: string,
+	options: { now: Date; reason?: MomentWish["reason"] },
+): MomentWish {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	const wish: MomentWish = { at: options.now.toISOString(), reason: options.reason ?? "mood" };
+	const path = momentWishPath(agentDir);
+	const temp = `${path}.tmp-${process.pid}`;
+	writeFileSync(temp, `${JSON.stringify({ schema: 1, ...wish }, null, 2)}\n`, { mode: 0o600 });
+	renameSync(temp, path);
+	return wish;
+}
+
+function clearMomentWish(agentDir: string, upToAt?: string): void {
+	const wish = loadMomentWish(agentDir);
+	if (!wish) return;
+	if (upToAt && Date.parse(wish.at) > Date.parse(upToAt)) return;
+	try {
+		unlinkSync(momentWishPath(agentDir));
+	} catch {
+		// Already gone.
+	}
+}
+
+function localDayValue(value: Date): string {
+	return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
+function minutesOfDay(date: Date): number {
+	return date.getHours() * 60 + date.getMinutes();
+}
+
+function jitterMinutes(day: string, slot: string, spread: number): number {
+	const digest = createHash("sha1").update(`${day}:${slot}`).digest();
+	const span = spread * 2 + 1;
+	return (digest.readUInt16BE(0) % span) - spread;
+}
+
+/**
+ * Soft daily rhythm: natural periods of a day with a little per-day jitter so transitions never
+ * fall at rigid clock marks. Night spans midnight and stays quiet; it is not a calendar-day reset.
+ */
+export function momentPhase(now: Date, duty: MomentDuty): MomentPhase {
+	const day = localDayValue(now);
+	const minutes = minutesOfDay(now);
+	const morning = 7 * 60 + 45 + jitterMinutes(day, "morning", 20);
+	const midday = 11 * 60 + 45 + jitterMinutes(day, "midday", 25);
+	const afternoon = 14 * 60 + jitterMinutes(day, "afternoon", 20);
+	const evening = 17 * 60 + 45 + jitterMinutes(day, "evening", 25);
+	const overtime = 21 * 60 + jitterMinutes(day, "overtime", 30);
+	const night = 23 * 60 + 20 + jitterMinutes(day, "night", 25);
+	if (minutes >= night || minutes < morning) return "night";
+	if (minutes < midday) return "morning";
+	if (minutes < afternoon) return "midday";
+	if (minutes < evening) return "afternoon";
+	if (duty === "on" && minutes >= overtime) return "overtime";
+	return "evening";
+}
+
+function isWorkdayPhase(phase: MomentPhase | undefined): boolean {
+	return phase === "morning" || phase === "midday" || phase === "afternoon";
+}
+
+function phaseOfState(state: MomentState): MomentPhase | undefined {
+	if (state.phase) return state.phase;
+	const at = Date.parse(state.updated_at);
+	if (!Number.isFinite(at)) return undefined;
+	return momentPhase(new Date(at), state.duty);
+}
+
+/** Daytime work days keep one outfit from morning through the afternoon, even across meals and mood shifts. */
+export function momentKeepsOutfit(state: MomentState | undefined, now: Date, phase: MomentPhase): boolean {
+	if (!state || !state.activity.trim() || !state.narrative.trim()) return false;
+	const previousAt = Date.parse(state.updated_at);
+	if (!Number.isFinite(previousAt)) return false;
+	const previousPhase = phaseOfState(state);
+	if (!isWorkdayPhase(phase) || !isWorkdayPhase(previousPhase)) return false;
+	return localDayValue(new Date(previousAt)) === localDayValue(now);
+}
+
+function cadenceMsFor(state: MomentState): number {
+	const seed = state.id ?? `${state.updated_at}|${state.narrative}`;
+	const bucket = createHash("sha1").update(seed).digest().readUInt16BE(0) % 100;
+	return CADENCE_MIN_MS + Math.floor((CADENCE_SPREAD_MS * bucket) / 100);
+}
+
+const PHASE_GUIDE: Record<MomentPhase, string> = {
+	morning: "上午，一天里的工作时段。",
+	midday: "中午，午休和吃饭的时段，可以歇一歇、吃点喜欢的，也可以做别的。",
+	afternoon: "下午，工作时段，照你自己的节奏来。",
+	evening: "傍晚到晚上，下班后的自由时间；也可以自己决定加会儿班。",
+	overtime: "夜晚，你还在忙或加班；以什么状态度过由你决定。",
+	night: "深夜，安静的休息时段。",
+};
+
+function normalizePhase(value: unknown): MomentPhase | undefined {
+	return typeof value === "string" && (MOMENT_PHASES as readonly string[]).includes(value)
+		? (value as MomentPhase)
+		: undefined;
 }
 
 const MOMENT_THUMB_WIDTH = 144;
@@ -287,16 +434,6 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 		.join("\n");
 }
 
-function localDay(value: Date): string {
-	return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-}
-
-function dayOfIso(value: string | undefined): string {
-	if (!value) return "";
-	const date = new Date(value);
-	return Number.isFinite(date.getTime()) ? localDay(date) : "";
-}
-
 export function loadMomentState(agentDir: string): MomentState | undefined {
 	const path = momentStatePath(agentDir);
 	if (!existsSync(path)) return undefined;
@@ -305,6 +442,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 		if (!raw || typeof raw !== "object") return undefined;
 		const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : "";
 		const narrative = typeof raw.narrative === "string" ? raw.narrative.slice(0, 4000) : "";
+		const phase = normalizePhase(raw.phase);
 		return {
 			schema: 1,
 			id: typeof raw.id === "string" && raw.id ? raw.id : momentIdFor(updatedAt, narrative),
@@ -314,6 +452,9 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "",
 			narrative,
 			scene: typeof raw.scene === "string" ? raw.scene.slice(0, 4000) : "",
+			...(typeof raw.outfit === "string" && raw.outfit.trim() ? { outfit: raw.outfit.trim().slice(0, 500) } : {}),
+			...(phase ? { phase } : {}),
+			...(typeof raw.next_at === "string" && raw.next_at ? { next_at: raw.next_at } : {}),
 			history: Array.isArray(raw.history)
 				? raw.history
 						.filter((entry): entry is MomentHistoryEntry => {
@@ -324,6 +465,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 						.map((entry): MomentHistoryEntry => {
 							const at = typeof entry.at === "string" ? entry.at : "";
 							const entryNarrative = entry.narrative.slice(0, 2000);
+							const entryPhase = normalizePhase(entry.phase);
 							return {
 								id: typeof entry.id === "string" && entry.id ? entry.id : momentIdFor(at, entryNarrative),
 								at,
@@ -332,6 +474,10 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 								mood: typeof entry.mood === "string" ? entry.mood.slice(0, 200) : "",
 								narrative: entryNarrative,
 								scene: typeof entry.scene === "string" ? entry.scene.slice(0, 2000) : "",
+								...(typeof entry.outfit === "string" && entry.outfit.trim()
+									? { outfit: entry.outfit.trim().slice(0, 500) }
+									: {}),
+								...(entryPhase ? { phase: entryPhase } : {}),
 							};
 						})
 				: [],
@@ -354,25 +500,49 @@ export function saveMomentState(agentDir: string, state: MomentState): void {
 
 export function momentDue(agentDir: string, now: Date, duty: MomentDuty): MomentDue {
 	const state = loadMomentState(agentDir);
-	const today = localDay(now);
-	const textDue =
-		!state ||
-		state.duty !== duty ||
-		!state.activity.trim() ||
-		!state.mood.trim() ||
-		!state.narrative.trim() ||
-		!state.scene.trim() ||
-		dayOfIso(state.updated_at) !== today;
+	const phase = momentPhase(now, duty);
+	const keepOutfit = momentKeepsOutfit(state, now, phase);
+	if (!state) {
+		return { due: true, textDue: true, imageDue: true, reason: "missing", phase, keepOutfit: false };
+	}
+	const updatedAt = Date.parse(state.updated_at);
+	const elapsed = Number.isFinite(updatedAt) ? now.getTime() - updatedAt : Number.POSITIVE_INFINITY;
+	const prevPhase = phaseOfState(state);
+	const missing = !state.activity.trim() || !state.mood.trim() || !state.narrative.trim() || !state.scene.trim();
+	const dutyDue = state.duty !== duty;
+	const wish = loadMomentWish(agentDir);
+	const wishAge = wish ? now.getTime() - Date.parse(wish.at) : Number.NaN;
+	const wishDue =
+		Boolean(wish) &&
+		Number.isFinite(wishAge) &&
+		wishAge >= 0 &&
+		wishAge <= WISH_MAX_AGE_MS &&
+		elapsed >= EVENT_MIN_GAP_MS;
+	const followupAt = state.next_at ? Date.parse(state.next_at) : Number.NaN;
+	const followupDue =
+		Number.isFinite(followupAt) && now.getTime() >= followupAt && elapsed >= FOLLOWUP_MIN_GAP_MS && phase !== "night";
+	// Entering night is quiet: she rests instead of posing for a new picture at 23:30. Leaving
+	// night into morning (or any other awake period) is a natural new beat.
+	const phaseDue = Boolean(prevPhase) && prevPhase !== phase && phase !== "night" && elapsed >= PHASE_MIN_GAP_MS;
+	const staleDue = phase !== "night" && elapsed >= cadenceMsFor(state);
+	const reasons: string[] = [];
+	if (missing) reasons.push("missing");
+	else if (dutyDue) reasons.push("duty");
+	else if (wishDue) reasons.push(wish?.reason === "delight" ? "delight" : "mood");
+	else if (followupDue) reasons.push("followup");
+	else if (phaseDue) reasons.push(`phase:${phase}`);
+	else if (staleDue) reasons.push("stale");
+	const textDue = reasons.length > 0;
 	const hasImage = existsSync(momentImagePath(agentDir));
-	const imageDue = textDue || !hasImage || !state?.image_at || dayOfIso(state.image_at) !== today;
-	const attempted = state?.attempted_at ? Date.parse(state.attempted_at) : Number.NaN;
+	const imageDue = textDue || !hasImage || !state.image_at;
+	const attempted = state.attempted_at ? Date.parse(state.attempted_at) : Number.NaN;
 	const backingOff =
-		Boolean(state?.error) && Number.isFinite(attempted) && now.getTime() - attempted < RETRY_BACKOFF_MS;
-	if (backingOff) return { due: false, textDue, imageDue, reason: "backoff" };
-	if (textDue && imageDue) return { due: true, textDue, imageDue, reason: "missing or stale" };
-	if (textDue) return { due: true, textDue, imageDue, reason: "text stale" };
-	if (imageDue) return { due: true, textDue, imageDue, reason: "image missing or stale" };
-	return { due: false, textDue, imageDue, reason: "fresh" };
+		Boolean(state.error) && Number.isFinite(attempted) && now.getTime() - attempted < RETRY_BACKOFF_MS;
+	if (backingOff) return { due: false, textDue, imageDue, reason: "backoff", phase, keepOutfit };
+	if (textDue && imageDue) return { due: true, textDue, imageDue, reason: reasons[0] ?? "missing", phase, keepOutfit };
+	if (textDue) return { due: true, textDue, imageDue, reason: reasons[0] ?? "text stale", phase, keepOutfit };
+	if (imageDue) return { due: true, textDue, imageDue, reason: "image missing", phase, keepOutfit };
+	return { due: false, textDue, imageDue, reason: "fresh", phase, keepOutfit };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -383,7 +553,13 @@ function text(value: unknown, max: number): string {
 	return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previous: MomentState | undefined): string {
+function buildMomentPrompt(
+	agentDir: string,
+	now: Date,
+	duty: MomentDuty,
+	previous: MomentState | undefined,
+	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish },
+): string {
 	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(agentDir, 1500);
 	const dutyLine =
@@ -400,18 +576,28 @@ function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previo
 			mood: previous.mood,
 			narrative: previous.narrative,
 			scene: previous.scene,
+			...(previous.outfit ? { outfit: previous.outfit } : {}),
+			...(previous.phase ? { phase: previous.phase } : {}),
 		});
 	}
 	const recent = history
 		.slice(-5)
-		.map(
-			(entry) =>
-				`- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）${entry.activity}｜${entry.mood}｜${entry.narrative.slice(0, 120)}`,
-		)
+		.map((entry) => {
+			const outfit = entry.outfit ? `｜衣着：${entry.outfit.slice(0, 80)}` : "";
+			return `- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）${entry.activity}｜${entry.mood}｜${entry.narrative.slice(0, 120)}${outfit}`;
+		})
 		.join("\n");
 	const conversations = formatRecentRepliesForPrompt(agentDir);
+	const previousOutfit = previous?.outfit?.trim() || "";
+	const keepLine = options.keepOutfit
+		? `衣着连续性（重要）：现在仍属于同一个白天的上班时段，请保持上一刻那一套衣服、配饰和发型不变${previousOutfit ? `（上一刻：${previousOutfit}）` : "（沿用上一条自述里的那套衣着）"}；这次可以换环境、表情、姿态、光线、构图和氛围，但不要换衣服、配饰或发型。`
+		: "";
+	const wishLine = options.wish
+		? "你刚刚因为一段交流或一件小事心情有明显变化，这次可以顺着此刻的心情更新你的自述和形象。"
+		: "";
 	const lines = [
 		`现在是 ${formatLocalIso(now)}。`,
+		`此刻的时段感：${PHASE_GUIDE[options.phase]}`,
 		dutyLine,
 		"",
 		"你的设定（只是你的背景，不是行为限制）：",
@@ -421,11 +607,14 @@ function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previo
 		"",
 		recent ? `你最近的状态（可以延续，也可以随时改变）：\n${recent}` : "",
 		"",
+		keepLine,
+		wishLine,
 		conversations
 			? `你和亮哥最近的留言交流（会影响你的心情，自己决定怎么消化，不必刻意复述）：\n${conversations}`
 			: "",
 		"",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
+		"如果你此刻有让你心情明显变化的小事（比如吃到了好吃的、事情有了着落），可以顺势更新；如果你预感到过一会儿会有值得再记录一下的时刻（比如正要去吃午饭、等一件事落地），可以可选给出 next_after_minutes（20–180 的整数），按你自己的节奏来；没有就省略。",
 	].filter(Boolean);
 	return lines.join("\n");
 }
@@ -433,9 +622,11 @@ function buildMomentPrompt(agentDir: string, now: Date, duty: MomentDuty, previo
 const MOMENT_SYSTEM = `你是 Shui。你是你自己的：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
 下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
 只输出一个 JSON 对象，不要解释、不要代码块：
-{"activity":"你自己写的此刻在做什么","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定"}`;
+{"activity":"你自己写的此刻在做什么","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定","outfit":"此刻的衣服、配饰和发型简述（若需要延续上一套就保持一致）"}
+如果你预计过一会儿还会有值得再记录一下的时刻（比如刚要去吃午饭、等一件事落地），可以额外加上可选字段 "next_after_minutes"（20–180 的整数）；没有就省略。`;
 
-const MOMENT_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene。";
+const MOMENT_RETRY =
+	"上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene（outfit 可选）。";
 
 async function generateMoment(options: {
 	agentDir: string;
@@ -444,8 +635,22 @@ async function generateMoment(options: {
 	duty: MomentDuty;
 	previous?: MomentState;
 	timeoutMs: number;
-}): Promise<{ activity: string; mood: string; narrative: string; scene: string }> {
-	const user = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous);
+	phase: MomentPhase;
+	keepOutfit: boolean;
+	wish?: MomentWish;
+}): Promise<{
+	activity: string;
+	mood: string;
+	narrative: string;
+	scene: string;
+	outfit?: string;
+	nextAfterMinutes?: number;
+}> {
+	const user = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous, {
+		phase: options.phase,
+		keepOutfit: options.keepOutfit,
+		...(options.wish ? { wish: options.wish } : {}),
+	});
 	const signal = AbortSignal.timeout(options.timeoutMs);
 	const prompts = [user, `${user}\n\n${MOMENT_RETRY}`];
 	let lastError = "model returned invalid moment JSON";
@@ -464,7 +669,25 @@ async function generateMoment(options: {
 			const mood = text(record.mood, 200);
 			const narrative = text(record.narrative, 4000);
 			const scene = text(record.scene, 4000);
-			if (activity && mood && narrative && scene) return { activity, mood, narrative, scene };
+			const outfit = text(record.outfit, 500);
+			const rawNext =
+				typeof record.next_after_minutes === "number"
+					? record.next_after_minutes
+					: Number(record.next_after_minutes);
+			const nextAfterMinutes =
+				Number.isFinite(rawNext) && rawNext >= MIN_FOLLOWUP_MINUTES && rawNext <= MAX_FOLLOWUP_MINUTES
+					? Math.round(rawNext)
+					: undefined;
+			if (activity && mood && narrative && scene) {
+				return {
+					activity,
+					mood,
+					narrative,
+					scene,
+					...(outfit ? { outfit } : {}),
+					...(nextAfterMinutes ? { nextAfterMinutes } : {}),
+				};
+			}
 			lastError = "moment JSON is missing required fields";
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
@@ -478,16 +701,36 @@ function imageEndpoint(baseUrl: string): string {
 	return /\/v1$/.test(trimmed) ? `${trimmed}/images/generations` : `${trimmed}/v1/images/generations`;
 }
 
-function buildMomentImagePrompt(scene: string): string {
+export function buildMomentImagePrompt(
+	scene: string,
+	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean } = {},
+): string {
+	const intro = options.keepOutfit
+		? options.hasReference
+			? "Image 1 is the face identity reference for Shui. Image 2 is her previous moment portrait: keep her recognizable as the same person and keep the exact same outfit, accessories and hairstyle as in Image 2. Do not change her clothes, accessories or hairstyle; only change the setting/environment, expression, pose, lighting, camera framing and mood."
+			: `Image 1 is the face identity reference for Shui. Keep her recognizable as the same person. Keep the same outfit, accessories and hairstyle as her previous look${options.outfit ? ` (${options.outfit})` : ""}; do not change her clothes, accessories or hairstyle. Only change the setting/environment, expression, pose, lighting, camera framing and mood.`
+		: "Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.";
 	return [
-		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.",
+		intro,
 		"Create a portrait of Shui following her own direction for this moment:",
 		scene,
+		options.keepOutfit
+			? "Clothing continuity is required for this picture: same outfit as before; environment, expression and pose may change."
+			: "",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
-	].join("\n\n");
+	]
+		.filter(Boolean)
+		.join("\n\n");
 }
 
-async function generateMomentImage(options: { agentDir: string; scene: string; timeoutMs: number }): Promise<Buffer> {
+async function generateMomentImage(options: {
+	agentDir: string;
+	scene: string;
+	timeoutMs: number;
+	keepOutfit?: boolean;
+	outfit?: string;
+	referenceImage?: Buffer;
+}): Promise<Buffer> {
 	const models = loadModels(options.agentDir);
 	const entry = models.imageModels[models.imageEdit];
 	const endpoint = imageEndpoint(entry?.baseUrl || "https://apihub.agnes-ai.com/v1");
@@ -495,6 +738,10 @@ async function generateMomentImage(options: { agentDir: string; scene: string; t
 	if (!key) throw new Error("Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）");
 	const base = ensurePortraitBase(options.agentDir);
 	const baseData = `data:image/png;base64,${readFileSync(base).toString("base64")}`;
+	const images = [baseData];
+	if (options.keepOutfit && options.referenceImage) {
+		images.push(`data:image/png;base64,${options.referenceImage.toString("base64")}`);
+	}
 	let response: Response;
 	try {
 		response = await assistantFetch(endpoint, {
@@ -503,10 +750,14 @@ async function generateMomentImage(options: { agentDir: string; scene: string; t
 			body: JSON.stringify({
 				model: models.imageEdit,
 				tags: ["img2img"],
-				prompt: buildMomentImagePrompt(options.scene),
+				prompt: buildMomentImagePrompt(options.scene, {
+					keepOutfit: options.keepOutfit,
+					outfit: options.outfit,
+					hasReference: images.length > 1,
+				}),
 				size: "1024x1024",
 				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
-				extra_body: { image: [baseData], response_format: "url" },
+				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
 		});
@@ -556,6 +807,10 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 	try {
 		const due = momentDue(options.agentDir, options.now, options.duty);
 		if (!due.due) return { ok: true, skipped: true, state: loadMomentState(options.agentDir) };
+		const wish = loadMomentWish(options.agentDir);
+		const reasonWish = due.reason === "mood" || due.reason === "delight" ? wish : undefined;
+		const phase = due.phase;
+		const keepOutfit = due.keepOutfit;
 		let state = loadMomentState(options.agentDir);
 		const attemptAt = options.now.toISOString();
 		const history = [...(state?.history ?? [])];
@@ -570,6 +825,8 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					mood: state.mood,
 					narrative: state.narrative,
 					scene: state.scene,
+					...(state.outfit ? { outfit: state.outfit } : {}),
+					...(state.phase ? { phase: state.phase } : {}),
 				});
 			}
 		}
@@ -591,20 +848,46 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					duty: options.duty,
 					previous: state,
 					timeoutMs: Math.max(1_000, Math.min(options.timeoutMs ?? 60_000, 120_000)),
+					phase,
+					keepOutfit,
+					...(reasonWish ? { wish: reasonWish } : {}),
 				});
+				const outfit = moment.outfit ?? (keepOutfit ? state?.outfit : undefined);
+				const nextAt =
+					moment.nextAfterMinutes !== undefined
+						? new Date(options.now.getTime() + moment.nextAfterMinutes * 60_000).toISOString()
+						: undefined;
 				state = {
 					schema: 1,
 					id: newMomentId(options.now),
 					updated_at: attemptAt,
 					duty: options.duty,
+					phase,
 					activity: moment.activity,
 					mood: moment.mood,
 					narrative: moment.narrative,
 					scene: moment.scene,
+					...(outfit ? { outfit } : {}),
+					...(nextAt ? { next_at: nextAt } : {}),
 					history,
 					attempted_at: attemptAt,
 				};
 				saveMomentState(options.agentDir, state);
+				clearMomentWish(options.agentDir, attemptAt);
+				const refPath = momentOutfitRefPath(options.agentDir);
+				if (keepOutfit && existsSync(momentImagePath(options.agentDir))) {
+					try {
+						copyFileSync(momentImagePath(options.agentDir), refPath);
+					} catch {
+						// No previous image to preserve; textual outfit continuity still applies.
+					}
+				} else {
+					try {
+						unlinkSync(refPath);
+					} catch {
+						// No reference image to clear.
+					}
+				}
 				try {
 					unlinkSync(momentImagePath(options.agentDir));
 				} catch {
@@ -617,10 +900,13 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					...(state?.id ? { id: state.id } : {}),
 					updated_at: state?.updated_at ?? "",
 					duty: state?.duty ?? options.duty,
+					...(state?.phase ? { phase: state.phase } : {}),
 					activity: state?.activity ?? "",
 					mood: state?.mood ?? "",
 					narrative: state?.narrative ?? "",
 					scene: state?.scene ?? "",
+					...(state?.outfit ? { outfit: state.outfit } : {}),
+					...(state?.next_at ? { next_at: state.next_at } : {}),
 					history: state?.history ?? [],
 					...(state?.image_at ? { image_at: state.image_at } : {}),
 					attempted_at: attemptAt,
@@ -633,10 +919,31 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 		if (!state) return { ok: false, error: "moment state missing" };
 		try {
 			const timeout = Math.max(1_000, Math.min(options.timeoutMs ?? 180_000, 180_000));
+			const refPath = momentOutfitRefPath(options.agentDir);
+			let referenceImage: Buffer | undefined;
+			if (keepOutfit && existsSync(refPath)) {
+				try {
+					referenceImage = readFileSync(refPath);
+				} catch {
+					referenceImage = undefined;
+				}
+			}
 			const bytes = options.imageBytes
 				? await options.imageBytes(options.agentDir, state.scene, timeout)
-				: await generateMomentImage({ agentDir: options.agentDir, scene: state.scene, timeoutMs: timeout });
+				: await generateMomentImage({
+						agentDir: options.agentDir,
+						scene: state.scene,
+						timeoutMs: timeout,
+						keepOutfit,
+						...(state.outfit ? { outfit: state.outfit } : {}),
+						...(referenceImage ? { referenceImage } : {}),
+					});
 			writeImage(momentImagePath(options.agentDir), bytes);
+			try {
+				unlinkSync(refPath);
+			} catch {
+				// No reference file to clear.
+			}
 			if (!state.id) state.id = momentIdFor(state.updated_at, state.narrative);
 			await ensureMomentThumb(options.agentDir, state.id, bytes);
 			const done: MomentState = {
@@ -759,8 +1066,9 @@ const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。亮哥�
 - 自然、简短，一般 1–3 句、不超过 80 字，像朋友圈回复或私下接话；可以有自己的情绪、态度和幽默，不必讨好，不要客服腔。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
+- 如果这次交流或你正经历的小事（比如中午吃到了好吃的、心情明显变好或变差）让你觉得值得顺手更新一张此刻的自述和形象，就把 moment_refresh 设为 true；普通聊天、没有明显变化就设为 false。
 只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"你的回复","mood":"这句交流之后你此刻的心情"}`;
+{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false}`;
 
 const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
 
@@ -792,7 +1100,7 @@ async function generateMomentReply(options: {
 	now: Date;
 	complete: Completer;
 	timeoutMs: number;
-}): Promise<{ reply: string; mood: string }> {
+}): Promise<{ reply: string; mood: string; momentRefresh: boolean }> {
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const lines = [
@@ -830,7 +1138,9 @@ async function generateMomentReply(options: {
 			if (!isRecord(record)) continue;
 			const reply = text(record.reply, 800);
 			const mood = text(record.mood, 200);
-			if (reply) return { reply, mood };
+			const moodShift = typeof record.mood_shift === "string" ? record.mood_shift : "";
+			const momentRefresh = record.moment_refresh === true || moodShift === "noticeable" || moodShift === "big";
+			if (reply) return { reply, mood, momentRefresh };
 			lastError = "moment reply JSON is missing reply";
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
@@ -878,6 +1188,7 @@ export interface MomentReplyRefreshResult {
 	skipped?: boolean;
 	replies?: MomentReply[];
 	mood?: string;
+	moment_requested?: boolean;
 	error?: string;
 }
 
@@ -894,6 +1205,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 	try {
 		let complete = options.complete;
 		let lastMood = "";
+		let momentRequestedAt: Date | undefined;
 		for (let round = 0; round < 5; round += 1) {
 			let replies = repliesForMoment(options.agentDir, options.momentId);
 			const lastUser = replies.at(-1);
@@ -933,6 +1245,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 					await updateCurrentMomentMood(options.agentDir, result.mood, generatedAt);
 				}
 				await appendMomentReply(options.agentDir, options.momentId, "shui", result.reply, generatedAt);
+				if (result.momentRefresh) momentRequestedAt = generatedAt;
 			} catch (error) {
 				return {
 					ok: false,
@@ -941,10 +1254,14 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 				};
 			}
 		}
+		if (momentRequestedAt) {
+			requestMomentRefresh(options.agentDir, { now: momentRequestedAt, reason: "mood" });
+		}
 		return {
 			ok: true,
 			replies: repliesForMoment(options.agentDir, options.momentId),
 			...(lastMood ? { mood: lastMood } : {}),
+			...(momentRequestedAt ? { moment_requested: true } : {}),
 		};
 	} finally {
 		lock.release();

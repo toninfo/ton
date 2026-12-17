@@ -4,13 +4,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	appendMomentReply,
+	buildMomentImagePrompt,
 	loadMomentState,
+	loadMomentWish,
 	momentDue,
 	momentHistoryPage,
 	momentImagePath,
 	momentRepliesState,
 	refreshMoment,
 	refreshMomentReplies,
+	requestMomentRefresh,
 } from "../src/extensions/assistant/moment.ts";
 import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
 
@@ -293,5 +296,259 @@ describe("assistant moment", () => {
 		});
 		expect(promptSeen).toContain("你和亮哥最近的留言交流");
 		expect(promptSeen).toContain("今天辛苦啦，晚上早点休息。");
+	});
+
+	it("moves through a natural day rhythm without a midnight reset", async () => {
+		const agentDir = setup();
+		let calls = 0;
+		const complete = async () => {
+			calls += 1;
+			return JSON.stringify({
+				activity: `活动 ${calls}`,
+				mood: `心情 ${calls}`,
+				narrative: `自述 ${calls}`,
+				scene: `场景 ${calls}`,
+				outfit: `衣服 ${calls}`,
+			});
+		};
+		const refreshAt = (now: Date) =>
+			refreshMoment({
+				agentDir,
+				cwd: agentDir,
+				now,
+				duty: "on",
+				triageModel: "deepseek-flash",
+				complete,
+				imageBytes: async () => TINY_PNG,
+			});
+		const morning = new Date(2026, 11, 17, 9, 0);
+		const first = await refreshAt(morning);
+		expect(first.ok).toBe(true);
+		expect(first.state?.phase).toBe("morning");
+		expect(momentDue(agentDir, new Date(2026, 11, 17, 9, 30), "on").due).toBe(false);
+
+		const midday = new Date(2026, 11, 17, 12, 30);
+		expect(momentDue(agentDir, midday, "on")).toMatchObject({
+			due: true,
+			reason: "phase:midday",
+			keepOutfit: true,
+		});
+		const second = await refreshAt(midday);
+		expect(second.state?.phase).toBe("midday");
+
+		const afternoon = new Date(2026, 11, 17, 15, 0);
+		expect(momentDue(agentDir, afternoon, "on")).toMatchObject({
+			due: true,
+			reason: "phase:afternoon",
+			keepOutfit: true,
+		});
+		await refreshAt(afternoon);
+
+		const evening = new Date(2026, 11, 17, 18, 30);
+		expect(momentDue(agentDir, evening, "on")).toMatchObject({
+			due: true,
+			reason: "phase:evening",
+			keepOutfit: false,
+		});
+		await refreshAt(evening);
+
+		const overtime = new Date(2026, 11, 17, 22, 0);
+		expect(momentDue(agentDir, overtime, "on")).toMatchObject({
+			due: true,
+			reason: "phase:overtime",
+			keepOutfit: false,
+		});
+		await refreshAt(overtime);
+
+		// Quiet night starts before midnight; crossing 00:00 is not a reset of its own.
+		expect(momentDue(agentDir, new Date(2026, 11, 17, 23, 55), "on")).toMatchObject({
+			due: false,
+			phase: "night",
+		});
+		expect(momentDue(agentDir, new Date(2026, 11, 18, 0, 10), "on")).toMatchObject({
+			due: false,
+			phase: "night",
+		});
+	});
+
+	it("keeps the same outfit through the day and frees it after work", async () => {
+		const agentDir = setup();
+		const prompts: string[] = [];
+		let calls = 0;
+		const complete = async (_system: string, user: string) => {
+			prompts.push(user);
+			calls += 1;
+			return JSON.stringify({
+				activity: `活动 ${calls}`,
+				mood: "自在",
+				narrative: `自述 ${calls}`,
+				scene: `场景 ${calls}`,
+				...(calls === 1 ? { outfit: "藏青色针织开衫，白色内搭" } : {}),
+				...(calls === 3 ? { outfit: "浅色家居卫衣" } : {}),
+			});
+		};
+		const refreshAt = (now: Date) =>
+			refreshMoment({
+				agentDir,
+				cwd: agentDir,
+				now,
+				duty: "on",
+				triageModel: "deepseek-flash",
+				complete,
+				imageBytes: async () => TINY_PNG,
+			});
+		await refreshAt(new Date(2026, 11, 17, 9, 0));
+		const midday = await refreshAt(new Date(2026, 11, 17, 12, 30));
+		expect(prompts[1]).toContain("衣着连续性");
+		expect(prompts[1]).toContain("藏青色针织开衫");
+		expect(prompts[1]).toContain("不要换衣服");
+		expect(midday.state?.outfit).toBe("藏青色针织开衫，白色内搭");
+		const evening = await refreshAt(new Date(2026, 11, 17, 18, 30));
+		expect(prompts[2]).not.toContain("衣着连续性");
+		expect(evening.state?.outfit).toBe("浅色家居卫衣");
+		const state = loadMomentState(agentDir);
+		expect(state?.history?.map((entry) => entry.outfit)).toContain("藏青色针织开衫，白色内搭");
+		expect(state?.history?.map((entry) => entry.phase)).toContain("midday");
+
+		const kept = buildMomentImagePrompt("same desk, new pose", {
+			keepOutfit: true,
+			outfit: "藏青色针织开衫",
+			hasReference: true,
+		});
+		expect(kept).toContain("Image 2");
+		expect(kept).toContain("exact same outfit");
+		const free = buildMomentImagePrompt("evening at home", {});
+		expect(free).not.toContain("same outfit");
+	});
+
+	it("lets a midday delight schedule a follow-up look without changing clothes", async () => {
+		const agentDir = setup();
+		let calls = 0;
+		let secondPrompt = "";
+		const complete = async (_system: string, user: string) => {
+			calls += 1;
+			if (calls === 1) {
+				return JSON.stringify({
+					activity: "准备去吃午饭",
+					mood: "期待",
+					narrative: "中午了，去吃顿好的。",
+					scene: "standing by the office window before lunch",
+					outfit: "米色毛衣，深色长裤",
+					next_after_minutes: 45,
+				});
+			}
+			secondPrompt = user;
+			return JSON.stringify({
+				activity: "吃到了很好吃的牛肉面",
+				mood: "超满足",
+				narrative: "吃到一碗很好吃的牛肉面，整个人都暖起来了。",
+				scene: "happy after a delicious bowl of beef noodles at a small restaurant",
+				outfit: "米色毛衣，深色长裤",
+			});
+		};
+		const lunch = new Date(2026, 11, 17, 12, 0);
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: lunch,
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(first.state?.next_at).toBe(new Date(lunch.getTime() + 45 * 60_000).toISOString());
+		expect(momentDue(agentDir, new Date(lunch.getTime() + 10 * 60_000), "on").due).toBe(false);
+		const later = new Date(lunch.getTime() + 46 * 60_000);
+		expect(momentDue(agentDir, later, "on")).toMatchObject({
+			due: true,
+			textDue: true,
+			reason: "followup",
+			keepOutfit: true,
+		});
+		const second = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: later,
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete,
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(second.ok).toBe(true);
+		expect(second.state?.activity).toContain("牛肉面");
+		expect(second.state?.outfit).toBe("米色毛衣，深色长裤");
+		expect(second.state?.next_at).toBeUndefined();
+		expect(secondPrompt).toContain("衣着连续性");
+	});
+
+	it("requests a fresh moment when a reply noticeably shifts her mood", async () => {
+		const agentDir = setup();
+		const at = new Date(2026, 11, 17, 12, 0);
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: at,
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async () =>
+				JSON.stringify({
+					activity: "在窗边喝茶",
+					mood: "平静",
+					narrative: "中午在窗边喝茶。",
+					scene: "window seat, tea",
+					outfit: "白色衬衫",
+				}),
+			imageBytes: async () => TINY_PNG,
+		});
+		const momentId = first.state!.id!;
+		await appendMomentReply(agentDir, momentId, "user", "中午吃啥好吃的啦？", at);
+		const replied = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId,
+			now: new Date(at.getTime() + 60_000),
+			triageModel: "deepseek-flash",
+			delayMs: 0,
+			complete: async () =>
+				JSON.stringify({
+					reply: "吃到超好吃的小笼包，心情一下亮了。",
+					mood: "像被小笼包点亮了",
+					mood_shift: "noticeable",
+					moment_refresh: true,
+				}),
+		});
+		expect(replied.moment_requested).toBe(true);
+		expect(loadMomentWish(agentDir)).toBeDefined();
+		const due = momentDue(agentDir, new Date(at.getTime() + 3 * 60_000), "on");
+		expect(due).toMatchObject({ due: true, reason: "mood", keepOutfit: true });
+		let promptSeen = "";
+		const refreshed = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(at.getTime() + 3 * 60_000),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async (_system: string, user: string) => {
+				promptSeen = user;
+				return JSON.stringify({
+					activity: "吃到小笼包后心情很好",
+					mood: "被点亮",
+					narrative: "吃到超好吃的小笼包，开心。",
+					scene: "happy at a small restaurant",
+				});
+			},
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(refreshed.ok).toBe(true);
+		expect(refreshed.state?.mood).toBe("被点亮");
+		expect(refreshed.state?.outfit).toBe("白色衬衫");
+		expect(promptSeen).toContain("衣着连续性");
+		expect(loadMomentWish(agentDir)).toBeUndefined();
+	});
+
+	it("accepts an explicit refresh request for a small delight", () => {
+		const agentDir = setup();
+		requestMomentRefresh(agentDir, { now: new Date(2026, 11, 17, 12, 0), reason: "delight" });
+		expect(loadMomentWish(agentDir)).toMatchObject({ reason: "delight" });
 	});
 });

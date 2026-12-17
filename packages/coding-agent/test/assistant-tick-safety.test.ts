@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadMomentWish } from "../src/extensions/assistant/moment.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings } from "../src/extensions/assistant/settings.ts";
@@ -124,6 +125,7 @@ describe("mood updates", () => {
 					mood: "有点开心",
 					narrative: "今天把最后一件收尾了，心里轻了一点。",
 					reason: "收尾顺利",
+					moment_refresh: true,
 				}),
 		});
 		try {
@@ -137,6 +139,7 @@ describe("mood updates", () => {
 			expect(self?.mood).toBe("有点开心");
 			expect(self?.narrative).toContain("心里轻了一点");
 			expect(self?.revision).toBe(2);
+			expect(loadMomentWish(dir)).toMatchObject({ reason: "mood" });
 		} finally {
 			await service.close();
 		}
