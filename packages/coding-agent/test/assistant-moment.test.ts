@@ -327,7 +327,7 @@ describe("assistant moment", () => {
 		});
 		expect(promptSeen).toContain("你最近的留言交流");
 		expect(promptSeen).toContain("今天辛苦啦，晚上早点休息。");
-		expect(promptSeen).toContain("不必固定报时");
+		expect(promptSeen).toContain("要不要在自述里写时间");
 		expect(promptSeen).not.toContain("亮哥");
 	});
 
