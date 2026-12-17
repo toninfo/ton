@@ -6,6 +6,8 @@ import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../.
 
 /** Schedule form has unsaved text; background refresh must leave it alone. */
 let scheduleDirty = false;
+/** Jobs whose run output the reader has expanded; polling must not collapse them. */
+const openRunDetails = new Set();
 
 function scheduleModeOf(cron) {
 	const daily = /^(\d+) (\d+) \* \* \*$/.exec(cron);
@@ -197,16 +199,19 @@ async function renderSchedule(ctx) {
 			? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 			: "";
 		const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
-		const output = el("pre.schedule-output", { hidden: true });
+		const output = el("pre.schedule-output", { hidden: !openRunDetails.has(job.id) });
 		const detail = iconButton("list", "运行记录", async (event) => {
 				event.currentTarget.disabled = true;
+				const willOpen = output.hidden;
 				try {
 					const result = await schedule(["show", job.id, "--runs", "5"]);
 					const runs = result.runs ?? [];
 					output.textContent =
 						runs.map((run) => `#${run.id} ${run.status} ${shortTime(run.started_at ?? run.claimed_at)}\n${run.output_tail ?? run.error ?? ""}`).join("\n\n") ||
 						"没有运行记录";
-					output.hidden = !output.hidden;
+					output.hidden = !willOpen;
+					if (willOpen) openRunDetails.add(job.id);
+					else openRunDetails.delete(job.id);
 				} catch (error) {
 					ctx.toast(`读取失败：${errorText(error)}`);
 				} finally {
@@ -330,7 +335,7 @@ export const scheduleTab = {
 	render: renderSchedule,
 	pollEvery: 15000,
 	poll(ctx) {
-		if (scheduleDirty) return;
+		if (scheduleDirty || openRunDetails.size > 0) return;
 		void ctx.navigate("schedule");
 	},
 };
