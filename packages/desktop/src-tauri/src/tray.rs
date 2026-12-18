@@ -310,11 +310,13 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     let _ = tray.icon.set_tooltip(Some(tooltip));
 }
 
-/// Blink the whole tray icon (visible frame with blue dot / fully transparent frame) while there
-/// are unread Shui messages, like a chat app's tray reminder. The tooltip and the panel's 对话
-/// tab carry the count too.
+/// Blink the whole tray icon (visible frame with dot / fully transparent frame) while there are
+/// unread Shui messages or pending items, like a chat app's tray reminder. Both use the same
+/// rhythm; unread messages get a blue dot, pending items a white dot. The tooltip and the panel's
+/// 对话 tab carry the counts too.
 pub async fn blink_loop(app: AppHandle) {
     let mut on = true;
+    let mut was_blinking = false;
     loop {
         tokio::time::sleep(Duration::from_millis(650)).await;
         let shared = app.state::<Shared>();
@@ -322,10 +324,20 @@ pub async fn blink_loop(app: AppHandle) {
             Ok(status) => status.clone(),
             Err(_) => continue,
         };
-        if status.unread == 0 {
-            on = true;
+        let should_blink = status.pending > 0 || status.unread > 0;
+        if !should_blink {
+            if was_blinking || !on {
+                was_blinking = false;
+                on = true;
+                if let Ok(tray) = shared.tray.lock() {
+                    if let Some(tray) = tray.as_ref() {
+                        let _ = tray.icon.set_icon(Some(draw(dot_for(&status, true))));
+                    }
+                };
+            }
             continue;
         }
+        was_blinking = true;
         on = !on;
         status.blink_on = on;
         let image = if on { draw(dot_for(&status, true)) } else { blank() };
