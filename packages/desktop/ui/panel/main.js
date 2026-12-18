@@ -30,6 +30,9 @@ let renderSeq = 0;
 let lastRenderAt = 0;
 let liveRefreshInFlight = false;
 let pollTimer;
+/** Visited tabs keep their DOM (forms, scroll, expansion) while switching away. */
+const tabCache = new Map();
+let contentReady = false;
 
 function positionTooltip(target) {
 	const text = target.getAttribute("data-tip");
@@ -105,11 +108,13 @@ async function show(tab) {
 	const seq = ++renderSeq;
 	const next = Object.hasOwn(TABS, tab) ? tab : "inbox";
 	const switching = next !== ctx.current;
+	const previousTab = ctx.current;
 	const previousScroll = switching ? 0 : content.scrollTop;
-	if (switching) TABS[ctx.current]?.leave?.(ctx);
+	if (switching && contentReady && !content.querySelector(".loading") && content.childNodes.length > 0) {
+		tabCache.set(previousTab, { nodes: [...content.childNodes], scrollTop: content.scrollTop });
+	}
 	ctx.current = next;
 	ctx.resetSelection();
-	TABS[ctx.current]?.enter?.(ctx);
 	for (const button of document.querySelectorAll("#tabs button")) {
 		button.classList.toggle("active", button.dataset.tab === ctx.current);
 	}
@@ -121,7 +126,28 @@ async function show(tab) {
 			meta.poll?.(ctx);
 		}, meta.pollEvery);
 	}
+	const cached = switching ? tabCache.get(next) : undefined;
+	if (cached) {
+		content.replaceChildren(...cached.nodes);
+		content.scrollTop = cached.scrollTop;
+		contentReady = true;
+		lastRenderAt = Date.now();
+		if (ctx.focusSearch) {
+			content.querySelector(".search")?.focus();
+			ctx.focusSearch = false;
+		}
+		void refreshHeader();
+		try {
+			if (meta.resume) await meta.resume(ctx);
+			else if (meta.refresh) await meta.refresh(ctx);
+		} catch {
+			// Keep the cached view; the next poll/focus retries.
+		}
+		return;
+	}
+	meta.enter?.(ctx);
 	if (switching) {
+		contentReady = false;
 		content.replaceChildren(
 			el("div.loading", {}, el("span.spinner"), el("span", { text: "加载中…" })),
 		);
@@ -135,6 +161,7 @@ async function show(tab) {
 			);
 		}
 		content.replaceChildren(...nodes);
+		contentReady = true;
 		// A save/re-render inside the same tab must not jump back to the top (settings is long).
 		if (!switching) content.scrollTop = previousScroll;
 		if (ctx.focusSearch) {
@@ -144,6 +171,7 @@ async function show(tab) {
 	} catch (error) {
 		if (seq !== renderSeq) return;
 		content.replaceChildren(emptyState("warn", "读取失败", errorText(error)));
+		contentReady = false;
 	}
 	lastRenderAt = Date.now();
 	void refreshHeader();
@@ -259,7 +287,26 @@ window.addEventListener("focus", () => {
 	void refreshUnreadDots();
 });
 window.addEventListener("keydown", (event) => {
-	if (event.key !== "Escape" || event.defaultPrevented) return;
+	if (event.defaultPrevented) return;
+	if (
+		event.ctrlKey &&
+		!event.altKey &&
+		!event.metaKey &&
+		(event.key === "PageDown" || event.key === "PageUp")
+	) {
+		const visible = Object.entries(TABS)
+			.filter(([, meta]) => !meta.hidden)
+			.map(([key]) => key);
+		const index = visible.indexOf(ctx.current);
+		if (index === -1) return;
+		event.preventDefault();
+		const delta = event.key === "PageDown" ? 1 : -1;
+		const next = visible[(index + delta + visible.length) % visible.length];
+		location.hash = next;
+		void show(next);
+		return;
+	}
+	if (event.key !== "Escape") return;
 	if (!pauseMenu.hidden) {
 		pauseMenu.hidden = true;
 		event.preventDefault();

@@ -333,6 +333,9 @@ async function runTab(tab) {
 		assert(markdown?.querySelector("code"), "chat: markdown inline code missing");
 		assert(markdown?.querySelector("table th") && markdown?.querySelector("table td"), "chat: markdown table missing");
 		assert(markdown?.querySelectorAll("ul li").length === 2, "chat: markdown list missing");
+		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
+		const nextTab = await waitForRender(window, "inbox");
+		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");
 	}
 
 	if (tab === "inbox") {

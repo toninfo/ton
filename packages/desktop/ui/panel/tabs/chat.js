@@ -334,4 +334,15 @@ export const chatTab = {
 	refresh(ctx) {
 		return refreshChatData(ctx);
 	},
+	resume(ctx) {
+		const view = chatView;
+		if (!view) return refreshChatData(ctx);
+		try {
+			view.input.focus({ preventScroll: true });
+		} catch {
+			view.input.focus();
+		}
+		void markChatReadIfOpen(ctx);
+		return refreshChatData(ctx);
+	},
 };
