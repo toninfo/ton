@@ -387,6 +387,29 @@ window.addEventListener("keydown", (event) => {
 		void show(next);
 		return;
 	}
+	if (
+		!event.ctrlKey &&
+		!event.altKey &&
+		!event.metaKey &&
+		!event.shiftKey &&
+		(event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+		WORKBENCH_TABS.includes(ctx.current)
+	) {
+		const active = document.activeElement;
+		const editing =
+			active instanceof HTMLInputElement ||
+			active instanceof HTMLTextAreaElement ||
+			active instanceof HTMLSelectElement ||
+			Boolean(active?.isContentEditable);
+		if (editing) return;
+		event.preventDefault();
+		const index = WORKBENCH_TABS.indexOf(ctx.current);
+		const delta = event.key === "ArrowRight" ? 1 : -1;
+		const next = WORKBENCH_TABS[(index + delta + WORKBENCH_TABS.length) % WORKBENCH_TABS.length];
+		location.hash = next;
+		void show(next);
+		return;
+	}
 	if (event.key !== "Escape") return;
 	if (!pauseMenu.hidden) {
 		pauseMenu.hidden = true;

@@ -377,6 +377,13 @@ async function runTab(tab) {
 			assert(switched.children > 0, `${next}: empty page after workbench switch`);
 			assert(!switched.error, `${next}: 读取失败 after workbench switch`);
 		}
+		// Arrow keys cycle workbench secondary tabs.
+		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+		const arrowRight = await waitForRender(window, "activity");
+		assert(arrowRight.children > 0, "workbench: ArrowRight should switch to the next secondary tab");
+		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+		const arrowLeft = await waitForRender(window, "inbox");
+		assert(arrowLeft.children > 0, "workbench: ArrowLeft should switch to the previous secondary tab");
 		// Primary nav buttons and the settings icon.
 		for (const top of TOP_TABS) {
 			const target = top === "workbench" ? "inbox" : top;
