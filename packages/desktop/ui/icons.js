@@ -79,6 +79,12 @@ const ICONS = {
 		["rect", { x: 4.6, y: 4.6, width: 14.8, height: 14.8, rx: 2.4 }],
 		["path", { d: "M4.9 12.7h3.5l1.6 2.2h4l1.6-2.2h3.5" }],
 	],
+	grid: [
+		["rect", { x: 4.5, y: 4.5, width: 6, height: 6, rx: 1.6 }],
+		["rect", { x: 13.5, y: 4.5, width: 6, height: 6, rx: 1.6 }],
+		["rect", { x: 4.5, y: 13.5, width: 6, height: 6, rx: 1.6 }],
+		["rect", { x: 13.5, y: 13.5, width: 6, height: 6, rx: 1.6 }],
+	],
 	list: [
 		["path", { d: "M8.6 6.4h10.8M8.6 12h10.8M8.6 17.6h10.8" }],
 		["path", { d: "M4.6 6.4h.1M4.6 12h.1M4.6 17.6h.1" }],

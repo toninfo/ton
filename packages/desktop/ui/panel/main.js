@@ -104,9 +104,68 @@ export const TABS = {
 	settings: settingsTab,
 };
 
+/** First-level tabs; the low-frequency pages live as secondary tabs under 工作台. */
+const WORKBENCH_TABS = ["inbox", "activity", "schedule", "collector", "knowledge"];
+const PRIMARY_TABS = ["overview", "chat", "workbench", "settings"];
+let lastWorkbenchTab = "inbox";
+
+function primaryTabFor(tab) {
+	if (tab === "overview" || tab === "chat" || tab === "settings") return tab;
+	if (WORKBENCH_TABS.includes(tab)) return "workbench";
+	if (tab === "history" || tab === "runs") return "overview";
+	return tab;
+}
+
+function unreadDot(label, extraClass = "") {
+	return el(`span.nav-unread-dot${extraClass ? `.${extraClass}` : ""}`, {
+		hidden: true,
+		"aria-label": label,
+	});
+}
+
+function workbenchNav() {
+	const bar = el("div.wb-nav", { role: "tablist", "aria-label": "工作台" });
+	for (const tab of WORKBENCH_TABS) {
+		const meta = TABS[tab];
+		const button = el(
+			"button.wb-tab",
+			{
+				type: "button",
+				role: "tab",
+				dataset: { tab },
+				"aria-selected": ctx.current === tab ? "true" : "false",
+			},
+			icon(meta.icon, 14),
+			document.createTextNode(meta.label),
+		);
+		if (ctx.current === tab) button.classList.add("active");
+		if (tab === "inbox") button.append(unreadDot("有未读待办", "wb-unread-dot"));
+		button.addEventListener("click", () => {
+			if (ctx.current === tab) return;
+			location.hash = tab;
+			void show(tab);
+		});
+		bar.append(button);
+	}
+	return bar;
+}
+
+function syncTopNav(tab = ctx.current) {
+	const top = primaryTabFor(tab);
+	for (const button of document.querySelectorAll("#tabs button")) {
+		button.classList.toggle("active", button.dataset.tab === top);
+	}
+	const settingsButton = document.getElementById("settings");
+	if (settingsButton) {
+		settingsButton.classList.toggle("active", tab === "settings");
+		settingsButton.setAttribute("aria-pressed", tab === "settings" ? "true" : "false");
+	}
+}
+
 async function show(tab) {
 	const seq = ++renderSeq;
-	const next = Object.hasOwn(TABS, tab) ? tab : "inbox";
+	const requested = tab === "workbench" ? lastWorkbenchTab || "inbox" : tab;
+	const next = Object.hasOwn(TABS, requested) ? requested : "inbox";
 	const switching = next !== ctx.current;
 	const previousTab = ctx.current;
 	const previousScroll = switching ? 0 : content.scrollTop;
@@ -114,10 +173,9 @@ async function show(tab) {
 		tabCache.set(previousTab, { nodes: [...content.childNodes], scrollTop: content.scrollTop });
 	}
 	ctx.current = next;
+	if (WORKBENCH_TABS.includes(next)) lastWorkbenchTab = next;
 	ctx.resetSelection();
-	for (const button of document.querySelectorAll("#tabs button")) {
-		button.classList.toggle("active", button.dataset.tab === ctx.current);
-	}
+	syncTopNav(next);
 	clearInterval(pollTimer);
 	const meta = TABS[ctx.current];
 	if (meta.pollEvery) {
@@ -137,6 +195,7 @@ async function show(tab) {
 			ctx.focusSearch = false;
 		}
 		void refreshHeader();
+		void refreshUnreadDots();
 		try {
 			if (meta.resume) await meta.resume(ctx);
 			else if (meta.refresh) await meta.refresh(ctx);
@@ -159,9 +218,12 @@ async function show(tab) {
 			nodes.unshift(
 				el("div.subnav", {}, el("button.link", { type: "button", text: "← 概况", onclick: () => void show("overview") })),
 			);
+		} else if (WORKBENCH_TABS.includes(next)) {
+			nodes.unshift(workbenchNav());
 		}
 		content.replaceChildren(...nodes);
 		contentReady = true;
+		void refreshUnreadDots();
 		// A save/re-render inside the same tab must not jump back to the top (settings is long).
 		if (!switching) content.scrollTop = previousScroll;
 		if (ctx.focusSearch) {
@@ -209,29 +271,49 @@ initI18n();
 bindLanguageButton();
 
 document.getElementById("lang")?.replaceChildren(icon("language", 14));
+const settingsButton = document.getElementById("settings");
+settingsButton?.replaceChildren(icon("sliders", 16));
+settingsButton?.addEventListener("click", () => {
+	if (ctx.current === "settings") return;
+	location.hash = "settings";
+	void show("settings");
+});
 let chatUnreadDot = null;
-let inboxUnreadDot = null;
-for (const [tab, meta] of Object.entries(TABS)) {
-	if (meta.hidden) continue;
+const topNav = [
+	{ tab: "overview", meta: overviewTab },
+	{ tab: "chat", meta: chatTab },
+	{ tab: "workbench", meta: { label: "工作台", title: "工作台", icon: "grid" } },
+];
+for (const item of topNav) {
+	const meta = item.meta;
 	const button = el(
 		"button",
-		{ type: "button", "data-tab": tab, title: meta.title ?? meta.label },
+		{ type: "button", "data-tab": item.tab, title: meta.title ?? meta.label },
 		icon(meta.icon, 14),
 		document.createTextNode(meta.label),
 	);
-	if (tab === "chat") {
-		chatUnreadDot = el("span.nav-unread-dot", { hidden: true, "aria-label": "有未读对话消息" });
+	if (item.tab === "chat") {
+		chatUnreadDot = unreadDot("有未读对话消息");
 		button.append(chatUnreadDot);
 	}
-	if (tab === "inbox") {
-		inboxUnreadDot = el("span.nav-unread-dot", { hidden: true, "aria-label": "有未读待办" });
-		button.append(inboxUnreadDot);
-	}
+	if (item.tab === "workbench") button.append(unreadDot("有未读待办", "wb-unread-dot"));
 	button.addEventListener("click", () => {
-		location.hash = tab;
-		void show(tab);
+		if (item.tab === "workbench") {
+			if (WORKBENCH_TABS.includes(ctx.current)) return;
+			const target = lastWorkbenchTab || "inbox";
+			location.hash = target;
+			void show(target);
+			return;
+		}
+		if (ctx.current === item.tab) return;
+		location.hash = item.tab;
+		void show(item.tab);
 	});
 	nav.append(button);
+}
+
+function setInboxUnreadDots(unread) {
+	for (const dot of document.querySelectorAll(".wb-unread-dot")) dot.hidden = !unread;
 }
 
 async function refreshUnreadDots() {
@@ -240,12 +322,12 @@ async function refreshUnreadDots() {
 		invoke("inbox_unread").catch(() => null),
 	]);
 	if (chatUnreadDot && chat) chatUnreadDot.hidden = !(Number(chat.count ?? 0) > 0);
-	if (inboxUnreadDot && inbox) inboxUnreadDot.hidden = !(Number(inbox.count ?? 0) > 0);
+	if (inbox) setInboxUnreadDots(Number(inbox.count ?? 0) > 0);
 }
 if (typeof window !== "undefined") {
 	window.addEventListener("ton-chat-read", () => void refreshUnreadDots());
 	window.addEventListener("ton-inbox-read", (event) => {
-		if (inboxUnreadDot) inboxUnreadDot.hidden = !(Number(event.detail?.unread ?? 0) > 0);
+		setInboxUnreadDots(Number(event.detail?.unread ?? 0) > 0);
 		setTimeout(() => void refreshUnreadDots(), 1500);
 	});
 }
@@ -294,14 +376,13 @@ window.addEventListener("keydown", (event) => {
 		!event.metaKey &&
 		(event.key === "PageDown" || event.key === "PageUp")
 	) {
-		const visible = Object.entries(TABS)
-			.filter(([, meta]) => !meta.hidden)
-			.map(([key]) => key);
-		const index = visible.indexOf(ctx.current);
+		const currentPrimary = primaryTabFor(ctx.current);
+		const index = PRIMARY_TABS.indexOf(currentPrimary);
 		if (index === -1) return;
 		event.preventDefault();
 		const delta = event.key === "PageDown" ? 1 : -1;
-		const next = visible[(index + delta + visible.length) % visible.length];
+		const nextPrimary = PRIMARY_TABS[(index + delta + PRIMARY_TABS.length) % PRIMARY_TABS.length];
+		const next = nextPrimary === "workbench" ? lastWorkbenchTab || "inbox" : nextPrimary;
 		location.hash = next;
 		void show(next);
 		return;

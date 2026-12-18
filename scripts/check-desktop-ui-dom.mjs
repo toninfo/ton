@@ -21,6 +21,8 @@ const TABS = [
 	"runs",
 	"settings",
 ];
+const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
+const TOP_TABS = ["overview", "chat", "workbench"];
 
 function fixture(command, payload) {
 	if (command === "ton") {
@@ -255,12 +257,26 @@ function contentState(window) {
 	};
 }
 
+function tabIsActive(window, tab) {
+	if (tab === "settings") return window.document.getElementById("settings")?.classList.contains("active") === true;
+	const active = window.document.querySelector('#tabs button.active')?.getAttribute("data-tab");
+	if (WORKBENCH.has(tab)) {
+		return (
+			active === "workbench" &&
+			Boolean(window.document.querySelector(`.wb-tab.active[data-tab="${tab}"]`))
+		);
+	}
+	if (tab === "history" || tab === "runs") {
+		return active === "overview" && Boolean(window.document.querySelector(".subnav"));
+	}
+	return active === tab;
+}
+
 async function waitForRender(window, tab) {
 	const deadline = Date.now() + 3000;
 	for (;;) {
 		const state = contentState(window);
-		const active = window.document.querySelector('#tabs button.active')?.getAttribute("data-tab");
-		if (!state.loading && state.children > 0 && active === tab) return state;
+		if (!state.loading && state.children > 0 && tabIsActive(window, tab)) return state;
 		if (Date.now() > deadline) return state;
 		await sleep(10);
 	}
@@ -271,19 +287,34 @@ async function runTab(tab) {
 	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
 	const navButtons = [...window.document.querySelectorAll("#tabs button")];
 	assert(
-		navButtons.length === visible.length,
-		`${tab}: expected ${visible.length} tab buttons, found ${navButtons.length}`,
+		navButtons.length === TOP_TABS.length,
+		`${tab}: expected ${TOP_TABS.length} top tab buttons, found ${navButtons.length}`,
+	);
+	assert(
+		navButtons.map((button) => button.dataset.tab).join(",") === TOP_TABS.join(","),
+		`${tab}: top tabs should be ${TOP_TABS.join(",")}`,
 	);
 	for (const button of navButtons) {
 		assert(button.querySelector("svg"), `${tab}: tab "${button.dataset.tab}" has no icon`);
 	}
-	for (const id of ["tick", "pause", "lang"]) {
+	for (const id of ["tick", "pause", "lang", "settings"]) {
 		assert(window.document.getElementById(id)?.querySelector("svg"), `${tab}: #${id} has no icon`);
 	}
 
 	const state = await waitForRender(window, tab);
 	assert(state.children > 0, `${tab}: rendered an empty page`);
 	assert(!state.error, `${tab}: renderer fell back to 读取失败`);
+	if (WORKBENCH.has(tab)) {
+		assert(window.document.querySelectorAll(".wb-tab").length === 5, "workbench: expected five secondary tabs");
+		assert(
+			window.document.querySelector(`.wb-tab.active[data-tab="${tab}"]`),
+			`workbench: secondary tab ${tab} should be active`,
+		);
+		assert(window.document.querySelector(".wb-tab .wb-unread-dot"), "workbench: inbox unread dot missing");
+	}
+	if (tab === "settings") {
+		assert(window.document.getElementById("settings")?.classList.contains("active"), "settings: icon should be active");
+	}
 
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
@@ -339,14 +370,27 @@ async function runTab(tab) {
 	}
 
 	if (tab === "inbox") {
-		// One interactive pass: the nav buttons must actually switch tabs, not just exist.
-		for (const [next] of visible) {
-			if (next === tab) continue;
-			navButtons.find((button) => button.dataset.tab === next)?.click();
+		// Secondary workbench tabs switch inside 工作台.
+		for (const next of ["activity", "schedule", "collector", "knowledge", "inbox"]) {
+			window.document.querySelector(`.wb-tab[data-tab="${next}"]`)?.click();
 			const switched = await waitForRender(window, next);
-			assert(switched.children > 0, `${next}: empty page after switching`);
-			assert(!switched.error, `${next}: 读取失败 after switching`);
+			assert(switched.children > 0, `${next}: empty page after workbench switch`);
+			assert(!switched.error, `${next}: 读取失败 after workbench switch`);
 		}
+		// Primary nav buttons and the settings icon.
+		for (const top of TOP_TABS) {
+			const target = top === "workbench" ? "inbox" : top;
+			window.document.querySelector(`#tabs button[data-tab="${top}"]`)?.click();
+			const switched = await waitForRender(window, target);
+			assert(switched.children > 0, `${target}: empty page after top tab switch`);
+			assert(!switched.error, `${target}: 读取失败 after top tab switch`);
+		}
+		window.document.getElementById("settings")?.click();
+		const settingsState = await waitForRender(window, "settings");
+		assert(settingsState.children > 0 && !settingsState.error, "settings: page failed to render");
+		assert(window.document.getElementById("settings")?.classList.contains("active"), "settings: icon highlight missing");
+		// Keep references used for diagnostics.
+		assert(visible.length >= TOP_TABS.length, "tab registry is incomplete");
 	}
 
 	for (const id of intervals) clearInterval(id);
