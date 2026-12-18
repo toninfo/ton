@@ -3527,7 +3527,6 @@ button.primary.icon-button.failed {
 }
 
 .top #lang {
-	color: var(--text);
 	font-size: 11px;
 	letter-spacing: 0.03em;
 }

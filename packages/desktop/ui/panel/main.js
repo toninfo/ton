@@ -208,7 +208,7 @@ initTooltip();
 initI18n();
 bindLanguageButton();
 
-document.getElementById("lang")?.replaceChildren(icon("language", 16));
+document.getElementById("lang")?.replaceChildren(icon("language", 14));
 let chatUnreadDot = null;
 let inboxUnreadDot = null;
 for (const [tab, meta] of Object.entries(TABS)) {
