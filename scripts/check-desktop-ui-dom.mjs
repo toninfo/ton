@@ -153,6 +153,8 @@ function fixture(command, payload) {
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
 		case "chat_unread":
 			return { count: 0, unread: false };
+		case "inbox_unread":
+			return { count: 0, unread: false };
 		case "assistant_state":
 			return { running: false };
 		case "daemon_state":

@@ -91,6 +91,18 @@ pub fn chat_unread() -> Value {
     json!({"count": count, "unread": count > 0})
 }
 
+/// Unread pending-inbox count for the panel's 待办 tab dot.
+#[tauri::command]
+pub fn inbox_unread(app: AppHandle) -> Value {
+    let count = app
+        .state::<Shared>()
+        .tray_status
+        .lock()
+        .map(|status| status.pending_unread)
+        .unwrap_or(0);
+    json!({"count": count, "unread": count > 0})
+}
+
 #[tauri::command]
 pub fn autostart_state(app: AppHandle) -> bool {
     app.autolaunch().is_enabled().unwrap_or(false)
@@ -675,6 +687,26 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
         args.extend(["--actor".to_string(), "desktop".to_string()]);
     }
     let json = run_ton(&app, "assistant", ALLOWED, args, None, limit).await?;
+    if command == "inbox" {
+        if let Some(counts) = json.get("counts") {
+            let pending = counts.get("pending").and_then(Value::as_u64);
+            let pending_unread = counts.get("pending_unread").and_then(Value::as_u64);
+            if pending.is_some() || pending_unread.is_some() {
+                crate::tray::update(&app, |tray| {
+                    if let Some(pending) = pending {
+                        tray.pending = pending;
+                    }
+                    if let Some(pending_unread) = pending_unread {
+                        tray.pending_unread = pending_unread;
+                    }
+                });
+            }
+        }
+    }
+    if command == "chat" {
+        let count = crate::bubbles::chat_unread_count();
+        crate::tray::update(&app, |tray| tray.unread = count);
+    }
     if matches!(
         command.as_str(),
         "ack"

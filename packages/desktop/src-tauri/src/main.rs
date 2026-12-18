@@ -85,6 +85,7 @@ fn main() {
             ipc::tick_now,
             ipc::assistant_state,
             ipc::chat_unread,
+            ipc::inbox_unread,
             ipc::ton,
             ipc::portrait_set_base,
             ipc::portrait_reset_base,

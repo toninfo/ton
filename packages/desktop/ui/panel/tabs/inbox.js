@@ -133,6 +133,13 @@ async function renderInbox(ctx) {
 	const nodes = inboxNodes(ctx, inbox, query);
 	const anchor = document.createComment("inbox-end");
 	inboxView = { search, anchor, nodes, ctx };
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(
+			new CustomEvent("ton-inbox-read", {
+				detail: { unread: Number(inbox?.counts?.pending_unread ?? 0) },
+			}),
+		);
+	}
 	if (!inboxFocusBound) {
 		inboxFocusBound = true;
 		window.addEventListener("focus", () => {
@@ -158,6 +165,13 @@ async function refreshInbox(ctx) {
 	try {
 		const inbox = await ton("inbox", ...(read ? ["--read"] : []), ...(query ? ["--query", query] : []), "--json");
 		if (ctx.current !== "inbox" || !inboxView || !inboxView.anchor.isConnected) return true;
+		if (read && typeof window !== "undefined") {
+			window.dispatchEvent(
+				new CustomEvent("ton-inbox-read", {
+					detail: { unread: Number(inbox?.counts?.pending_unread ?? 0) },
+				}),
+			);
+		}
 		const nodes = inboxNodes(ctx, inbox, query);
 		const anchor = inboxView.anchor;
 		for (const node of nodes) anchor.before(node);

@@ -182,6 +182,7 @@ bindLanguageButton();
 
 document.getElementById("lang")?.replaceChildren(icon("language", 16));
 let chatUnreadDot = null;
+let inboxUnreadDot = null;
 for (const [tab, meta] of Object.entries(TABS)) {
 	if (meta.hidden) continue;
 	const button = el(
@@ -194,6 +195,10 @@ for (const [tab, meta] of Object.entries(TABS)) {
 		chatUnreadDot = el("span.nav-unread-dot", { hidden: true, "aria-label": "有未读对话消息" });
 		button.append(chatUnreadDot);
 	}
+	if (tab === "inbox") {
+		inboxUnreadDot = el("span.nav-unread-dot", { hidden: true, "aria-label": "有未读待办" });
+		button.append(inboxUnreadDot);
+	}
 	button.addEventListener("click", () => {
 		location.hash = tab;
 		void show(tab);
@@ -201,22 +206,25 @@ for (const [tab, meta] of Object.entries(TABS)) {
 	nav.append(button);
 }
 
-async function refreshChatUnread() {
-	if (!chatUnreadDot) return;
-	try {
-		const info = await invoke("chat_unread");
-		chatUnreadDot.hidden = !(Number(info?.count ?? 0) > 0);
-	} catch {
-		// Older shells may not have chat_unread; leave the dot as-is.
-	}
+async function refreshUnreadDots() {
+	const [chat, inbox] = await Promise.all([
+		invoke("chat_unread").catch(() => null),
+		invoke("inbox_unread").catch(() => null),
+	]);
+	if (chatUnreadDot && chat) chatUnreadDot.hidden = !(Number(chat.count ?? 0) > 0);
+	if (inboxUnreadDot && inbox) inboxUnreadDot.hidden = !(Number(inbox.count ?? 0) > 0);
 }
 if (typeof window !== "undefined") {
-	window.addEventListener("ton-chat-read", () => void refreshChatUnread());
+	window.addEventListener("ton-chat-read", () => void refreshUnreadDots());
+	window.addEventListener("ton-inbox-read", (event) => {
+		if (inboxUnreadDot) inboxUnreadDot.hidden = !(Number(event.detail?.unread ?? 0) > 0);
+		setTimeout(() => void refreshUnreadDots(), 1500);
+	});
 }
 setInterval(() => {
-	if (document.visibilityState !== "hidden") void refreshChatUnread();
+	if (document.visibilityState !== "hidden") void refreshUnreadDots();
 }, 5000);
-void refreshChatUnread();
+void refreshUnreadDots();
 pauseButton.replaceChildren(icon("moon", 16));
 pauseButton.title = "暂停";
 for (let hours = 1; hours <= 8; hours += 1) {
@@ -248,7 +256,7 @@ tickButton.addEventListener("click", async () => {
 
 window.addEventListener("focus", () => {
 	void refreshLive();
-	void refreshChatUnread();
+	void refreshUnreadDots();
 });
 window.addEventListener("keydown", (event) => {
 	if (event.key !== "Escape" || event.defaultPrevented) return;
