@@ -291,6 +291,7 @@ ton assistant identity [show] | identity set --text <text>|--file <path> | ident
 ton assistant profile [show] | status | analyze [--full] [--detach] [--json]
 ton assistant profile history | rollback <id> | pause | resume
 ton assistant settings [--json]
+ton assistant chat [history] [--limit <n>] | send --text <text> | clear | run-task --id <id> [--json]
 ton assistant settings set key=value ...
 ton assistant doctor [--json]
 ```

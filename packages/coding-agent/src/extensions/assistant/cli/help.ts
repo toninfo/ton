@@ -45,6 +45,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
   ${APP_NAME} assistant portrait [show] | prompt | refresh [--mood <text>] [--fresh] | data [--json]
   ${APP_NAME} assistant moment [show] | history [--limit 20] [--offset 0] | reply --id <id> --text <text> | replies [--id <id>] | refresh [--detach] [--json]   (此刻状态、自述时间轴与留言回复)
+  ${APP_NAME} assistant chat [history] [--limit <n>] | send --text <text> | clear | run-task --id <id> [--json]   (和 Shui 直接对话；需要执行时交给 Ton/Work Agent)
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)

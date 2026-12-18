@@ -14,6 +14,7 @@ import {
 	runRetryCommand,
 	runVerifyCommand,
 } from "./automation.ts";
+import { runChatCommand } from "./chat.ts";
 import {
 	runAgentsCommand,
 	runIdentityCommand,
@@ -68,6 +69,8 @@ export async function dispatch(
 			return runMaintenanceCommand(rest, service, out);
 		case "mail":
 			return runMailCommand(rest, service, out);
+		case "chat":
+			return runChatCommand(rest, service, out);
 		case "inbox":
 			return runInboxCommand(rest, service, out);
 		case "flow":

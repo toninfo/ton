@@ -1,0 +1,263 @@
+// Chat tab: direct conversation with Shui. Shui answers in her own voice; when something
+// needs real work she hands it to Ton Agent / Work Agent in the background and the result
+// lands back in the same conversation.
+
+import { assistantAvatarSrc, assistantName, el, errorText, shortTime, ton } from "../../common.js";
+import { icon } from "../../icons.js";
+
+const MAX_MESSAGE_CHARS = 2000;
+/** Current chat DOM; polling and focus refresh update it in place without wiping the draft. */
+let chatView = null;
+
+function executorLabel(executor) {
+	return executor === "work" ? "Work Agent" : "Ton Agent";
+}
+
+function messageSignature(messages, tasks) {
+	const messagePart = messages.map((message) => `${message.id}:${message.author}`).join(",");
+	const taskPart = tasks.map((task) => `${task.id}:${task.status}`).join(",");
+	return `${messagePart}|${taskPart}`;
+}
+
+function scrollToBottom(view) {
+	view.scroll.scrollTop = view.scroll.scrollHeight;
+}
+
+function autosize(input) {
+	input.style.height = "auto";
+	input.style.height = `${Math.min(132, Math.max(40, input.scrollHeight || 0))}px`;
+}
+
+function updateComposer(view) {
+	view.send.disabled = view.sending || view.input.value.trim().length === 0;
+}
+
+function shuiAvatar(name, extraClass = "") {
+	return el(`img.chat-avatar.assistant-avatar${extraClass}`, {
+		src: assistantAvatarSrc("assistant-avatar.png"),
+		alt: name,
+	});
+}
+
+function typingRow(name) {
+	return el(
+		"div.chat-row.shui.chat-typing-row",
+		{ role: "status", "aria-label": `${name} 正在输入…` },
+		shuiAvatar(name),
+		el(
+			"div.chat-body",
+			{},
+			el(
+				"div.chat-bubble.chat-typing-bubble",
+				{},
+				el("span.chat-typing-dots", { "aria-hidden": "true" }, el("i"), el("i"), el("i")),
+			),
+		),
+	);
+}
+
+function messageRow(message, tasksById, name) {
+	const isUser = message.author === "user";
+	const activeTask = message.task_id ? tasksById.get(message.task_id) : null;
+	const meta = [];
+	if (activeTask) {
+		meta.push(
+			el(
+				"span.chat-task-chip",
+				{},
+				el("span.chat-task-dot"),
+				`${executorLabel(activeTask.executor)} 处理中`,
+			),
+		);
+	} else if (message.kind === "task_result") {
+		meta.push(
+			el(
+				"span.chat-task-tag",
+				{},
+				icon("bolt", 11),
+				message.task_agent || executorLabel(message.task_executor),
+			),
+		);
+	}
+	const bubble = el("div.chat-bubble", { text: message.text });
+	const body = el(
+		"div.chat-body",
+		{},
+		bubble,
+		meta.length > 0 ? el("div.chat-meta", {}, ...meta) : null,
+	);
+	return el(
+		`div.chat-row.${isUser ? "user" : "shui"}`,
+		{ title: shortTime(message.at) },
+		isUser ? null : shuiAvatar(name),
+		body,
+	);
+}
+
+function renderChatMessages(view) {
+	const name = assistantName();
+	const tasksById = new Map(view.tasks.map((task) => [task.id, task]));
+	const nodes = [];
+	if (view.messages.length === 0 && !view.pending) {
+		nodes.push(
+			el(
+				"div.chat-empty",
+				{},
+				el("img.chat-empty-avatar.assistant-avatar", {
+					src: assistantAvatarSrc("assistant-avatar.png"),
+					alt: name,
+				}),
+				el("div.chat-empty-name", { text: name }),
+				el("div.chat-empty-text", { text: "直接跟我说，或者让我去查、去处理一件事。" }),
+			),
+		);
+	}
+	for (const message of view.messages) nodes.push(messageRow(message, tasksById, name));
+	if (view.pending) {
+		nodes.push(
+			el(
+				"div.chat-row.user",
+				{},
+				el("div.chat-body", {}, el("div.chat-bubble", { text: view.pending.text })),
+			),
+		);
+		nodes.push(typingRow(name));
+	}
+	view.list.replaceChildren(...nodes);
+}
+
+function setChatData(view, messages, tasks) {
+	view.messages = messages;
+	view.tasks = tasks;
+	view.signature = messageSignature(messages, tasks);
+	renderChatMessages(view);
+}
+
+async function refreshChatData(ctx, options = {}) {
+	if (ctx.current !== "chat" || !chatView) return false;
+	const view = chatView;
+	try {
+		const data = await ton("chat", "history", "--limit", "200", "--json");
+		if (ctx.current !== "chat" || chatView !== view) return false;
+		const messages = Array.isArray(data?.messages) ? data.messages : [];
+		const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+		const signature = messageSignature(messages, tasks);
+		if (!options.force && signature === view.signature) return true;
+		const nearBottom = view.scroll.scrollHeight - view.scroll.scrollTop - view.scroll.clientHeight < 96;
+		setChatData(view, messages, tasks);
+		if (options.scroll || nearBottom) scrollToBottom(view);
+		updateComposer(view);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function submitChatMessage(view, ctx) {
+	if (view.sending) return;
+	const text = view.input.value.trim();
+	if (!text) return;
+	view.sending = true;
+	view.pending = { text };
+	view.input.value = "";
+	autosize(view.input);
+	updateComposer(view);
+	renderChatMessages(view);
+	scrollToBottom(view);
+	let result = null;
+	try {
+		result = await ton("chat", "send", "--text", text, "--json");
+	} catch (error) {
+		view.pending = null;
+		view.sending = false;
+		if (!view.input.value) view.input.value = text;
+		autosize(view.input);
+		updateComposer(view);
+		if (chatView === view) {
+			renderChatMessages(view);
+			scrollToBottom(view);
+			view.input.focus();
+		}
+		ctx.toast(`发送失败：${errorText(error)}`);
+		return;
+	}
+	view.pending = null;
+	view.sending = false;
+	const refreshed = await refreshChatData(ctx, { force: true, scroll: true });
+	if (!refreshed && chatView === view) {
+		const extras = [result?.user, result?.reply].filter(Boolean);
+		if (extras.length > 0) {
+			setChatData(view, [...view.messages, ...extras], view.tasks);
+			scrollToBottom(view);
+		}
+		updateComposer(view);
+	}
+	if (chatView === view) view.input.focus();
+}
+
+async function renderChat(ctx) {
+	const data = await ton("chat", "history", "--limit", "200", "--json");
+	const messages = Array.isArray(data?.messages) ? data.messages : [];
+	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+	const name = assistantName();
+	const list = el("div.chat-list", { role: "log", "aria-live": "polite" });
+	const scroll = el("div.chat-scroll", {}, list);
+	const input = el("textarea.chat-input", {
+		rows: "1",
+		maxlength: String(MAX_MESSAGE_CHARS),
+		placeholder: `和 ${name} 说点什么…`,
+		"aria-label": `和 ${name} 对话`,
+	});
+	const send = el(
+		"button.chat-send",
+		{ type: "submit", title: "发送", "aria-label": "发送" },
+		icon("arrow-up", 16),
+	);
+	const form = el("form.chat-composer", {}, input, send);
+	const view = {
+		messages,
+		tasks,
+		list,
+		scroll,
+		input,
+		send,
+		form,
+		signature: messageSignature(messages, tasks),
+		sending: false,
+		pending: null,
+	};
+	chatView = view;
+	input.addEventListener("input", () => {
+		autosize(input);
+		updateComposer(view);
+	});
+	input.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+		event.preventDefault();
+		void submitChatMessage(view, ctx);
+	});
+	form.addEventListener("submit", (event) => {
+		event.preventDefault();
+		void submitChatMessage(view, ctx);
+	});
+	renderChatMessages(view);
+	updateComposer(view);
+	scrollToBottom(view);
+	return [el("div.chat-shell", {}, scroll, form)];
+}
+
+export const chatTab = {
+	label: "对话",
+	title: "和 Shui 直接对话",
+	icon: "message",
+	live: true,
+	render: renderChat,
+	pollEvery: 5000,
+	poll(ctx) {
+		if (!chatView || chatView.sending || chatView.tasks.length === 0) return;
+		void refreshChatData(ctx);
+	},
+	refresh(ctx) {
+		return refreshChatData(ctx);
+	},
+};

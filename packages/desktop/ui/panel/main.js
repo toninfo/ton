@@ -6,6 +6,7 @@ import { icon } from "../icons.js";
 import { emptyState } from "../ui-kit.js";
 import { createPanelContext } from "./context.js";
 import { activityTab } from "./tabs/activity.js";
+import { chatTab } from "./tabs/chat.js";
 import { collectorTab } from "./tabs/collector.js";
 import { historyTab } from "./tabs/history.js";
 import { inboxTab } from "./tabs/inbox.js";
@@ -89,6 +90,7 @@ async function refreshHeader() {
  */
 export const TABS = {
 	overview: overviewTab,
+	chat: chatTab,
 	inbox: inboxTab,
 	history: historyTab,
 	activity: activityTab,

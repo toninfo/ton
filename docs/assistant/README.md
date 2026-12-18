@@ -52,7 +52,7 @@
 
 ## 非目标（首版）
 
-- 独立聊天窗口（TUI 就是）
+- 独立聊天 app（Ton Desk 的「对话」页已支持和 Shui 直接聊天；TUI 仍是主入口）
 - 系统原生小通知（libnotify）
 - 自动回复微信 / 自动关闭禅道 Bug（解决后不关单）
 - 手机端、云同步
@@ -65,5 +65,5 @@ packages/coding-agent/src/extensions/assistant/  核心：sources / triage / sto
 packages/coding-agent/src/extensions/assistant/sources/  契约、自动发现、禅道与 ton-kb 适配器
 packages/coding-agent/src/main.ts                 `ton assistant` 子命令早期分发（cli.lazy.ts）
 packages/desktop/                                 Ton Desk（Tauri；src-tauri/ + ui/，前端无构建步骤）
-~/.ton/agent/assistant/                           运行时：settings.json / identity.md / profile/ / state.db / sources.json（发现缓存）
+~/.ton/agent/assistant/                           运行时：settings.json / identity.md / profile/ / state.db / sources.json（发现缓存） / chat.json / chat-tasks/
 ```

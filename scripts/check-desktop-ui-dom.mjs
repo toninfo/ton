@@ -11,6 +11,7 @@ import { Window } from "happy-dom";
 const UI = join(process.cwd(), "packages", "desktop", "ui");
 const TABS = [
 	"overview",
+	"chat",
 	"inbox",
 	"history",
 	"activity",
@@ -42,6 +43,24 @@ function fixture(command, payload) {
 				return { runs: [], empty: null };
 			case "activity":
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
+			case "chat":
+				if (args[1] === "send") {
+					return {
+						schema: 1,
+						ok: true,
+						user: { id: "c3", at: "2026-12-18T02:01:00.000Z", author: "user", text: "帮我看看" },
+						reply: { id: "c4", at: "2026-12-18T02:01:01.000Z", author: "shui", text: "好，我去看看。" },
+					};
+				}
+				return {
+					schema: 1,
+					messages: [
+						{ id: "c1", at: "2026-12-18T02:00:00.000Z", author: "user", text: "在吗" },
+						{ id: "c2", at: "2026-12-18T02:00:01.000Z", author: "shui", text: "在呢，怎么了？" },
+					],
+					tasks: [],
+					pending: false,
+				};
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
 			case "moment":
@@ -279,6 +298,12 @@ async function runTab(tab) {
 			);
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
+	}
+
+	if (tab === "chat") {
+		assert(window.document.querySelector(".chat-input"), "chat: composer input missing");
+		assert(window.document.querySelectorAll(".chat-row").length === 2, "chat: expected two rendered messages");
+		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
 	}
 
 	if (tab === "inbox") {
