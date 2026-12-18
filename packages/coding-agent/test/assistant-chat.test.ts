@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	activeChatTasks,
+	answerChatQuestion,
 	CHAT_SYSTEM,
 	chatArchiveDir,
 	chatHistory,
@@ -11,6 +12,8 @@ import {
 	chatUnreadPath,
 	clearChat,
 	markChatRead,
+	pendingChatQuestion,
+	postChatQuestion,
 	readArchivedChatMessages,
 	runChatTask,
 	sendChatMessage,
@@ -286,6 +289,53 @@ describe("assistant chat", () => {
 		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
 	});
 
+	it("keeps older pending questions answerable after a newer one is answered", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 16, 0);
+		const first = await postChatQuestion(agentDir, {
+			text: "第一件事要改哪个分支？",
+			itemId: "itm_first",
+			itemTitle: "第一件事",
+			now,
+		});
+		const second = await postChatQuestion(agentDir, {
+			text: "第二件事要不要重启？",
+			itemId: "itm_second",
+			itemTitle: "第二件事",
+			now,
+		});
+		const open = new Set(["itm_first", "itm_second"]);
+		const isPending = (itemId: string) => open.has(itemId);
+		expect(pendingChatQuestion(agentDir, isPending)?.id).toBe(second.id);
+
+		await answerChatQuestion({
+			agentDir,
+			questionMessageId: second.id,
+			itemId: "itm_second",
+			itemTitle: "第二件事",
+			text: "先不重启",
+			now,
+		});
+		open.delete("itm_second");
+		expect(pendingChatQuestion(agentDir, isPending)?.id).toBe(first.id);
+
+		await answerChatQuestion({
+			agentDir,
+			questionMessageId: first.id,
+			itemId: "itm_first",
+			itemTitle: "第一件事",
+			text: "改 main",
+			now,
+		});
+		open.delete("itm_first");
+		expect(pendingChatQuestion(agentDir, isPending)).toBeUndefined();
+		const history = chatHistory(agentDir);
+		expect(
+			history.messages.filter((message) => message.kind === "question").every((message) => message.answered_at),
+		).toBe(true);
+		expect(history.messages.filter((message) => message.kind === "question_ack")).toHaveLength(2);
+	});
+
 	it("auto-archives older messages once the active conversation is full", async () => {
 		const agentDir = setup();
 		const base = Date.parse("2026-12-18T01:00:00.000Z");
@@ -328,7 +378,7 @@ describe("assistant chat", () => {
 		});
 		expect(result.task).toMatchObject({ kind: "look", executor: "ton", status: "queued" });
 		expect(spawned).toEqual([result.task?.id]);
-		let history = chatHistory(agentDir);
+		let history = chatHistory(agentDir, { now: new Date(2026, 11, 18, 15, 31) });
 		expect(history.tasks[0]).toMatchObject({ kind: "look", status: "queued" });
 		let portraitOptions: { direction?: string; fresh?: boolean } | undefined;
 		let momentOptions: { look?: string; force?: boolean } | undefined;
@@ -351,7 +401,7 @@ describe("assistant chat", () => {
 		expect(momentOptions?.force).toBe(true);
 		expect(done.ok).toBe(true);
 		expect(done.text).toContain("浅色卫衣");
-		history = chatHistory(agentDir);
+		history = chatHistory(agentDir, { now: new Date(2026, 11, 18, 15, 36) });
 		expect(history.tasks).toEqual([]);
 		expect(history.messages.at(-1)).toMatchObject({
 			author: "shui",

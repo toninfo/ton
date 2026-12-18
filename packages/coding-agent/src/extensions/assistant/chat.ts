@@ -424,19 +424,14 @@ export async function postChatQuestion(
 	return message;
 }
 
-/** The question a user's next chat message should answer (the latest unanswered one). */
+/**
+ * The question a user's next chat message should answer (the latest unanswered one still waiting).
+ * Answered questions are skipped so older pending questions stay reachable after a newer reply.
+ */
 export function pendingChatQuestion(agentDir: string, isPending: (itemId: string) => boolean): ChatMessage | undefined {
 	const messages = loadChatMessages(agentDir);
-	let lastUser = -1;
 	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i]?.author === "user") {
-			lastUser = i;
-			break;
-		}
-	}
-	const recent = messages.slice(lastUser + 1);
-	for (let i = recent.length - 1; i >= 0; i--) {
-		const message = recent[i];
+		const message = messages[i];
 		if (!message || message.kind !== "question" || !message.ref_item_id || message.answered_at) continue;
 		if (isPending(message.ref_item_id)) return message;
 	}

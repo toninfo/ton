@@ -65,8 +65,13 @@ function chatIsOpen(ctx) {
 }
 
 let markingChatRead = false;
+let markChatReadAgain = false;
 async function markChatReadIfOpen(ctx) {
-	if (!chatIsOpen(ctx) || markingChatRead) return;
+	if (!chatIsOpen(ctx)) return;
+	if (markingChatRead) {
+		markChatReadAgain = true;
+		return;
+	}
 	markingChatRead = true;
 	try {
 		await ton("chat", "read", "--json");
@@ -75,6 +80,10 @@ async function markChatReadIfOpen(ctx) {
 		// Marking read is best-effort; the unread summary keeps its old value.
 	} finally {
 		markingChatRead = false;
+	}
+	if (markChatReadAgain) {
+		markChatReadAgain = false;
+		if (chatIsOpen(ctx)) void markChatReadIfOpen(ctx);
 	}
 }
 
@@ -349,6 +358,14 @@ async function renderChat(ctx) {
 			void refreshChatData(active.ctx).then(() => {
 				if (chatView === active && chatIsOpen(active.ctx)) void markChatReadIfOpen(active.ctx);
 			});
+		});
+		// New Shui messages (agent questions, task results) arrive as unread while the chat tab is
+		// open and idle; refresh in place instead of waiting for a tab switch or window focus.
+		window.addEventListener("ton-chat-unread", (event) => {
+			if (Number(event.detail?.count ?? 0) <= 0) return;
+			const active = chatView;
+			if (!active?.ctx || active.ctx.current !== "chat") return;
+			void refreshChatData(active.ctx);
 		});
 	}
 	return [el("div.chat-shell", {}, scroll, form)];

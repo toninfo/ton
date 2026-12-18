@@ -279,6 +279,7 @@ settingsButton?.addEventListener("click", () => {
 	void show("settings");
 });
 let chatUnreadDot = null;
+let lastChatUnread = null;
 const topNav = [
 	{ tab: "overview", meta: overviewTab },
 	{ tab: "chat", meta: chatTab },
@@ -323,6 +324,13 @@ async function refreshUnreadDots() {
 	]);
 	if (chatUnreadDot && chat) chatUnreadDot.hidden = !(Number(chat.count ?? 0) > 0);
 	if (inbox) setInboxUnreadDots(Number(inbox.count ?? 0) > 0);
+	if (chat) {
+		const count = Number(chat.count ?? 0);
+		if (count !== lastChatUnread) {
+			lastChatUnread = count;
+			window.dispatchEvent(new CustomEvent("ton-chat-unread", { detail: { count } }));
+		}
+	}
 }
 if (typeof window !== "undefined") {
 	window.addEventListener("ton-chat-read", () => void refreshUnreadDots());

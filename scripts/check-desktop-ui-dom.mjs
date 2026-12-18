@@ -23,6 +23,8 @@ const TABS = [
 ];
 const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
 const TOP_TABS = ["overview", "chat", "workbench"];
+/** Per-process mutable state so the chat tab test can simulate a background message arriving. */
+const fixtureState = { chatQuestion: false, chatUnread: false, chatReadCalls: 0 };
 
 function fixture(command, payload) {
 	if (command === "ton") {
@@ -46,7 +48,11 @@ function fixture(command, payload) {
 			case "activity":
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
 			case "chat":
-				if (args[1] === "read") return { schema: 1, ok: true, count: 0, read_id: "c2" };
+				if (args[1] === "read") {
+					fixtureState.chatReadCalls += 1;
+					fixtureState.chatUnread = false;
+					return { schema: 1, ok: true, count: 0, read_id: fixtureState.chatQuestion ? "c4" : "c2" };
+				}
 				if (args[1] === "unread") return { schema: 1, count: 0, unread: false };
 				if (args[1] === "send") {
 					return {
@@ -66,9 +72,23 @@ function fixture(command, payload) {
 							author: "shui",
 							text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
 						},
+						...(fixtureState.chatQuestion
+							? [
+									{
+										id: "c4",
+										at: "2026-12-18T02:02:00.000Z",
+										author: "shui",
+										text: "要改哪个分支？",
+										kind: "question",
+										ref_item_id: "itm_q1",
+										ref_title: "修复构建",
+									},
+								]
+							: []),
 					],
 					tasks: [],
 					pending: false,
+					unread_count: fixtureState.chatUnread ? 1 : 0,
 				};
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
@@ -154,7 +174,7 @@ function fixture(command, payload) {
 		case "collector":
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
 		case "chat_unread":
-			return { count: 0, unread: false };
+			return { count: fixtureState.chatUnread ? 1 : 0, unread: fixtureState.chatUnread };
 		case "inbox_unread":
 			return { count: 0, unread: false };
 		case "assistant_state":
@@ -364,6 +384,26 @@ async function runTab(tab) {
 		assert(markdown?.querySelector("code"), "chat: markdown inline code missing");
 		assert(markdown?.querySelector("table th") && markdown?.querySelector("table td"), "chat: markdown table missing");
 		assert(markdown?.querySelectorAll("ul li").length === 2, "chat: markdown list missing");
+		// A background agent posts a question while the chat tab is open and idle: the unread
+		// poll dispatches ton-chat-unread, which must refresh the conversation and mark it read.
+		const readsBeforeQuestion = fixtureState.chatReadCalls;
+		fixtureState.chatQuestion = true;
+		fixtureState.chatUnread = true;
+		window.dispatchEvent(new window.CustomEvent("ton-chat-read"));
+		const questionDeadline = Date.now() + 3000;
+		while (Date.now() < questionDeadline && !window.document.querySelector(".chat-question-tag")) await sleep(10);
+		assert(window.document.querySelector(".chat-question-tag"), "chat: new question should appear in the open chat");
+		assert(
+			window.document.querySelector(".chat-question-tag")?.textContent?.includes("修复构建"),
+			"chat: question tag should name the related item",
+		);
+		const readDeadline = Date.now() + 3000;
+		while (Date.now() < readDeadline && fixtureState.chatReadCalls <= readsBeforeQuestion) await sleep(10);
+		assert(
+			fixtureState.chatReadCalls > readsBeforeQuestion,
+			"chat: an open chat should mark incoming messages read",
+		);
+		assert(window.document.querySelectorAll(".chat-row").length === 3, "chat: expected three rendered messages");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

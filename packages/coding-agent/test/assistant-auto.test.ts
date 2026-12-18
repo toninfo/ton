@@ -229,6 +229,39 @@ describe("auto dispatch", () => {
 		});
 	});
 
+	it("answers stacked chat questions one by one from newest to oldest", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const first = reportedItem(store, "abcdef1");
+		const second = reportedItem(store, "abcdef2");
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		expect((await run(["chat", "ask", first.id, "--text", "第一个问题？", "--json"])).code).toBe(0);
+		expect((await run(["chat", "ask", second.id, "--text", "第二个问题？", "--json"])).code).toBe(0);
+
+		expect((await run(["chat", "send", "--text", "先回答第二个", "--json"])).code).toBe(0);
+		expect(launched).toEqual([second.id]);
+		expect(store.getItem(second.id)!.needs_answer).toBe(0);
+		expect(store.getItem(first.id)!.needs_answer).toBe(1);
+
+		expect((await run(["chat", "send", "--text", "再回答第一个", "--json"])).code).toBe(0);
+		expect(launched).toEqual([second.id, first.id]);
+		expect(store.getItem(first.id)!.needs_answer).toBe(0);
+	});
+
 	it("starts a fresh occurrence when a closed item reopens", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);

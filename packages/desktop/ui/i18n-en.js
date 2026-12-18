@@ -666,6 +666,18 @@ export const TEMPLATES = [
     "replacement": "Save failed: $1"
   },
   {
+    "pattern": "^发送失败：(.+?)$",
+    "replacement": "Send failed: $1"
+  },
+  {
+    "pattern": "^回复失败：(.+?)$",
+    "replacement": "Reply failed: $1"
+  },
+  {
+    "pattern": "^(.+?) 处理中$",
+    "replacement": "$1 processing"
+  },
+  {
     "pattern": "^MCP 握手失败：(.+?)$",
     "replacement": "MCP handshake failed: $1"
   },
