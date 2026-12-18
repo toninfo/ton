@@ -25,8 +25,6 @@ pub struct TrayStatus {
     /// Error or degradation summary for the tooltip.
     pub message: String,
     pub paused_until: Option<String>,
-    /// Alternating phase for the unread-chat dot pulse.
-    pub blink_on: bool,
 }
 
 impl Default for TrayStatus {
@@ -37,7 +35,6 @@ impl Default for TrayStatus {
             health: Health::Ok,
             message: String::new(),
             paused_until: None,
-            blink_on: true,
         }
     }
 }
@@ -49,48 +46,11 @@ pub struct Tray {
 /// The Ton red T logo, shared with the panel header and the web assets.
 const LOGO_PNG: &[u8] = include_bytes!("../../ui/logo-64.png");
 
-fn draw(dot: Option<[u8; 3]>) -> Image<'static> {
-    let base = Image::from_bytes(LOGO_PNG).expect("embedded logo png");
-    let width = base.width();
-    let height = base.height();
-    let mut rgba = base.rgba().to_vec();
-    if let Some(color) = dot {
-        let (cx, cy) = (width as f64 * 0.76, height as f64 * 0.24);
-        let radius = width as f64 * 0.2;
-        for y in 0..height {
-            for x in 0..width {
-                let distance =
-                    ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
-                let pixel = if distance <= radius {
-                    [color[0], color[1], color[2], 255]
-                } else if distance <= radius + 1.5 {
-                    [72, 10, 12, 255]
-                } else {
-                    continue;
-                };
-                let offset = ((y * width + x) * 4) as usize;
-                rgba[offset..offset + 4].copy_from_slice(&pixel);
-            }
-        }
-    }
-    Image::new_owned(rgba, width, height)
+fn draw() -> Image<'static> {
+    Image::from_bytes(LOGO_PNG).expect("embedded logo png")
 }
 
-const WHITE: [u8; 3] = [255, 255, 255];
-const YELLOW: [u8; 3] = [234, 179, 8];
-const BLUE: [u8; 3] = [96, 165, 250];
-
-fn dot_for(status: &TrayStatus, blink_on: bool) -> Option<[u8; 3]> {
-    match status.health {
-        Health::Error => Some(WHITE),
-        Health::Degraded => Some(YELLOW),
-        Health::Ok if status.unread > 0 && blink_on => Some(BLUE),
-        Health::Ok if status.pending > 0 => Some(WHITE),
-        Health::Ok => None,
-    }
-}
-
-/// Fully transparent frame of the tray icon size (used for the off phase of the unread blink).
+/// Fully transparent frame of the tray icon size (off phase of the blink).
 fn blank() -> Image<'static> {
     let base = Image::from_bytes(LOGO_PNG).expect("embedded logo png");
     let (width, height) = (base.width(), base.height());
@@ -227,7 +187,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
         &[&open, &pause, &tick, &main_sep, &settings, &quit],
     )?;
     let mut builder = TrayIconBuilder::with_id("ton")
-        .icon(draw(None))
+        .icon(draw())
         .tooltip("Silen's Assistant")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"))
@@ -292,7 +252,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     };
     let Ok(tray) = shared.tray.lock() else { return };
     let Some(tray) = tray.as_ref() else { return };
-    let _ = tray.icon.set_icon(Some(draw(dot_for(&status, status.blink_on))));
+    let _ = tray.icon.set_icon(Some(draw()));
     // 第一行（SNI Title）由创建时的 tooltip 固定为「Silen's Assistant」；这里只给第二行状态。
     let mut tooltip = format!("待处理 {}", status.pending);
     if status.unread > 0 {
@@ -310,17 +270,15 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     let _ = tray.icon.set_tooltip(Some(tooltip));
 }
 
-/// Blink the whole tray icon (visible frame with dot / fully transparent frame) while there are
-/// unread Shui messages or pending items, like a chat app's tray reminder. Both use the same
-/// rhythm; unread messages get a blue dot, pending items a white dot. The tooltip and the panel's
-/// 对话 tab carry the counts too.
+/// Blink the whole tray icon (visible logo / fully transparent frame) while there are unread
+/// Shui messages or pending items, with one shared rhythm and no corner dots.
 pub async fn blink_loop(app: AppHandle) {
     let mut on = true;
     let mut was_blinking = false;
     loop {
         tokio::time::sleep(Duration::from_millis(650)).await;
         let shared = app.state::<Shared>();
-        let mut status = match shared.tray_status.lock() {
+        let status = match shared.tray_status.lock() {
             Ok(status) => status.clone(),
             Err(_) => continue,
         };
@@ -331,7 +289,7 @@ pub async fn blink_loop(app: AppHandle) {
                 on = true;
                 if let Ok(tray) = shared.tray.lock() {
                     if let Some(tray) = tray.as_ref() {
-                        let _ = tray.icon.set_icon(Some(draw(dot_for(&status, true))));
+                        let _ = tray.icon.set_icon(Some(draw()));
                     }
                 };
             }
@@ -339,8 +297,7 @@ pub async fn blink_loop(app: AppHandle) {
         }
         was_blinking = true;
         on = !on;
-        status.blink_on = on;
-        let image = if on { draw(dot_for(&status, true)) } else { blank() };
+        let image = if on { draw() } else { blank() };
         if let Ok(tray) = shared.tray.lock() {
             if let Some(tray) = tray.as_ref() {
                 let _ = tray.icon.set_icon(Some(image));

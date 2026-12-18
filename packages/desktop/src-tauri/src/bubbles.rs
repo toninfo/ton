@@ -75,7 +75,6 @@ fn sync_chat_unread(app: &AppHandle) {
     if changed {
         crate::tray::update(app, |tray| {
             tray.unread = count;
-            tray.blink_on = true;
         });
     }
 }
