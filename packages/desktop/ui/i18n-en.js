@@ -599,7 +599,33 @@ export const STATIC_EN = {
   "形象已更新": "Look updated",
   "未命名": "Unnamed",
   "未设置分模型日上限": "No per-model daily limits set",
-  "这段时间没有用量记录。": "No usage records for this period."
+  "这段时间没有用量记录。": "No usage records for this period.",
+  "助理模型": "Assistant model",
+  "微信判官": "WeChat judge",
+  "生图模型": "Image generation model",
+  "编图模型": "Image editing model",
+  "Qwen（本地）": "Qwen (local)",
+  "Agnes 生图": "Agnes Image",
+  "Agnes 编图": "Agnes Edit",
+  "OpenAI 兼容": "OpenAI-compatible",
+  "0 = 不限": "0 = unlimited",
+  "模型列表": "Model list",
+  "文本模型": "Text models",
+  "图片模型": "Image models",
+  "新文本模型": "New text model",
+  "新图片模型": "New image model",
+  "添加文本模型": "Add text model",
+  "添加图片模型": "Add image model",
+  "保存模型列表": "Save model list",
+  "模型列表已保存": "Model list saved",
+  "模型设置已保存": "Model settings saved",
+  "模型 ID": "Model ID",
+  "接口": "Endpoint",
+  "接入": "Runtime",
+  "读取图片失败": "Failed to read image",
+  "无法读取图片": "Unable to read image",
+  "每日成本上限（美元，0 = 不限）": "Daily cost limit (USD, 0 = unlimited)",
+  "例如：openclaw message send ... --message \"$TON_TEXT\"": "e.g. openclaw message send ... --message \"$TON_TEXT\""
 };
 
 export const TEMPLATES = [
@@ -634,6 +660,30 @@ export const TEMPLATES = [
   {
     "pattern": "^更新形象失败：(.+?)$",
     "replacement": "Failed to update look: $1"
+  },
+  {
+    "pattern": "^保存失败：(.+?)$",
+    "replacement": "Save failed: $1"
+  },
+  {
+    "pattern": "^MCP 握手失败：(.+?)$",
+    "replacement": "MCP handshake failed: $1"
+  },
+  {
+    "pattern": "^保存模型列表失败：(.+?)$",
+    "replacement": "Failed to save model list: $1"
+  },
+  {
+    "pattern": "^特助 (.+?)$",
+    "replacement": "Assistant $1"
+  },
+  {
+    "pattern": "^(.+?)（未安装）$",
+    "replacement": "$1 (not installed)"
+  },
+  {
+    "pattern": "^(.+?)（不可用）$",
+    "replacement": "$1 (unavailable)"
   },
   {
     "pattern": "^更换头像失败：(.+?)$",
