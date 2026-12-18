@@ -165,5 +165,29 @@ CREATE INDEX IF NOT EXISTS idx_outbound_mail_item ON outbound_mail(item_id, ts);
 			version: 10,
 			up: "ALTER TABLE outbound_mail ADD COLUMN body_preview TEXT;",
 		},
+		{
+			// v8 derived flags from the newest agent note; add a cleanup for rows that closed or
+			// reopened after that note, which used to leave a stale "待回复/待确认" badge and make
+			// autoHandle skip the new occurrence.
+			version: 11,
+			up: `
+UPDATE items
+   SET needs_answer = 0, needs_approval = 0
+ WHERE (needs_answer = 1 OR needs_approval = 1)
+   AND (
+     state IN ('done', 'dropped', 'expired', 'deleted', 'new', 'working')
+     OR EXISTS (
+       SELECT 1 FROM events e
+        WHERE e.item_id = items.id
+          AND e.action = 'reopen'
+          AND e.id > COALESCE((
+            SELECT MAX(x.id) FROM events x
+             WHERE x.item_id = items.id
+               AND x.action = 'agent_note'
+               AND json_extract(x.detail, '$.status') = 'waiting_user'
+          ), 0)
+     )
+   );`,
+		},
 	]);
 }

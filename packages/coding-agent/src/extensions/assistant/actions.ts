@@ -20,6 +20,7 @@ import {
 } from "./draft.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { MEMORY_SERVER } from "./sources/memory.ts";
+import { latestLaunchedEvent } from "./store/launch.ts";
 import type { AssistantStore } from "./store.ts";
 import type { Completer } from "./triage.ts";
 import type { ActionKind, AssistantSettings, ItemRow } from "./types.ts";
@@ -228,14 +229,7 @@ export function runningAgent(
 	itemId: string,
 	now: Date,
 ): { startedAt: number; minutes: number } | undefined {
-	const launch = store.db
-		.prepare(
-			`SELECT id, ts FROM events WHERE item_id = ?
-			   AND action IN ('auto_handle', 'act_open_zentao')
-			   AND json_extract(detail, '$.result') = 'launched'
-			 ORDER BY id DESC LIMIT 1`,
-		)
-		.get(itemId) as { id: number; ts: string } | undefined;
+	const launch = latestLaunchedEvent(store.db, itemId);
 	if (!launch) return undefined;
 	const note = store.notesForItem(itemId, launch.id).at(-1);
 	if (note && noteStatus(note.detail) !== "progress") return undefined;

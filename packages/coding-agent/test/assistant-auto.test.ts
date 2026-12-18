@@ -229,6 +229,81 @@ describe("auto dispatch", () => {
 		});
 	});
 
+	it("starts a fresh occurrence when a closed item reopens", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		service.note(item.id, { status: "waiting_user", message: "上一轮的问题" }, NOW);
+		expect(store.getItem(item.id)!.needs_answer).toBe(1);
+
+		// Closing the old occurrence clears the pending question.
+		store.setState(item.id, { to: "done", now: NOW, actor: "system", reason: "resolved" });
+		expect(store.getItem(item.id)!.needs_answer).toBe(0);
+		expect(store.getItem(item.id)!.needs_approval).toBe(0);
+
+		// The next occurrence ignores the previous waiting note and dispatches again.
+		store.setState(item.id, { to: "new", now: NOW, actor: "system", reason: "reopened", action: "reopen" });
+		store.setState(item.id, { to: "reported", now: NOW, actor: "system", reason: "test" });
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toEqual([item.id, item.id]);
+		expect(store.getItem(item.id)!.state).toBe("working");
+		expect(store.getItem(item.id)!.needs_answer).toBe(0);
+
+		// Attempt limits are per occurrence: exhaust this one, then reopen and run once more.
+		service.note(item.id, { status: "failed", message: "第一次失败" }, NOW);
+		await service.autoHandle(tickOutput(store), NOW);
+		service.note(item.id, { status: "failed", message: "第二次失败" }, NOW);
+		await service.autoHandle(tickOutput(store), NOW);
+		service.note(item.id, { status: "failed", message: "第三次失败" }, NOW);
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(4);
+
+		service.note(item.id, { status: "waiting_user", message: "请确认删除", approval: true }, NOW);
+		expect(store.getItem(item.id)!.needs_approval).toBe(1);
+		store.setState(item.id, { to: "done", now: NOW, actor: "system", reason: "resolved" });
+		expect(store.getItem(item.id)!.needs_approval).toBe(0);
+		store.setState(item.id, { to: "new", now: NOW, actor: "system", reason: "reopened", action: "reopen" });
+		store.setState(item.id, { to: "reported", now: NOW, actor: "system", reason: "test" });
+		await service.autoHandle(tickOutput(store), NOW);
+		expect(launched).toHaveLength(5);
+		expect(store.getItem(item.id)!.needs_approval).toBe(0);
+	});
+
+	it("does not let a previous occurrence's live agent block a reopened retry", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+
+		await service.autoHandle(tickOutput(store), NOW);
+		service.beat(item.id, NOW);
+		store.setState(item.id, { to: "done", now: NOW, actor: "system", reason: "resolved" });
+		store.setState(item.id, { to: "new", now: NOW, actor: "system", reason: "reopened", action: "reopen" });
+		store.setState(item.id, { to: "reported", now: NOW, actor: "system", reason: "test" });
+		const result = (await service.retry(item.id, new Date(NOW.getTime() + 60_000))) as { ok: boolean };
+		expect(result.ok).toBe(true);
+		expect(launched).toEqual([item.id, item.id]);
+	});
+
+	it("does not mark a closed item as waiting for an answer or approval", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const service = serviceWith(agentDir, []);
+		store.setState(item.id, { to: "done", now: NOW, actor: "system", reason: "user" });
+		service.note(item.id, { status: "waiting_user", message: "迟到的提问", approval: true }, NOW);
+		expect(store.getItem(item.id)!.needs_answer).toBe(0);
+		expect(store.getItem(item.id)!.needs_approval).toBe(0);
+	});
+
 	it("requires evidence before an auto run may claim done", () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);

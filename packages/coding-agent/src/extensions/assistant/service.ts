@@ -65,6 +65,7 @@ import {
 	AGENT_NOTE_STATUSES,
 	type AgentNoteStatus,
 	type AssistantSettings,
+	CLOSED_STATES,
 	type ItemRow,
 	type ItemState,
 	type ItemView,
@@ -485,7 +486,17 @@ export class AssistantService {
 			if (kind === "none") continue;
 			const payload = parsePayload(item);
 			const observed = str(payload.observedAt) || item.first_seen_at;
-			const events = this.store.eventsForItem(item.id);
+			// Reopened rows keep their identity, but the previous occurrence's attempts, notes and
+			// dedupe records must not hold this occurrence back.
+			const allEvents = this.store.eventsForItem(item.id);
+			let occurrenceStart = 0;
+			for (let index = allEvents.length - 1; index >= 0; index -= 1) {
+				if (allEvents[index]?.action === "reopen") {
+					occurrenceStart = index + 1;
+					break;
+				}
+			}
+			const events = allEvents.slice(occurrenceStart);
 			const launches = events.filter(isLaunchedAutoEvent);
 			const queued = events.filter(isQueuedNote).length;
 			const lastLaunch = launches.at(-1);
@@ -1294,6 +1305,9 @@ export class AssistantService {
 		const launched = latestAutoHandleEvent(this.store.db, item.id);
 		const waitingApproval = input.status === "waiting_user" && input.approval === true;
 		const waitingAnswer = input.status === "waiting_user" && !waitingApproval;
+		// A late writeback for a task the user already closed must not put a pending question or
+		// approval badge on a closed card (or leak into its next occurrence).
+		const active = !CLOSED_STATES.includes(item.state) && item.state !== "deleted";
 		let eventId = 0;
 		this.store.transaction(() => {
 			eventId = this.store.event({
@@ -1310,8 +1324,8 @@ export class AssistantService {
 				},
 			});
 			this.store.updateItem(item.id, {
-				needs_approval: waitingApproval ? 1 : 0,
-				needs_answer: waitingAnswer ? 1 : 0,
+				needs_approval: active && waitingApproval ? 1 : 0,
+				needs_answer: active && waitingAnswer ? 1 : 0,
 				...(waitingApproval ? { why: evidence ? `${message} · ${evidence}` : message } : {}),
 			});
 			// `done` closes the card. Everything else hands the item back to the inbox: `progress`

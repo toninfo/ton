@@ -380,11 +380,26 @@ export class AssistantStore {
 			closed_at: CLOSED.includes(change.to) ? at : null,
 			close_reason: CLOSED.includes(change.to) ? (change.reason ?? null) : null,
 		};
+		// Interaction flags belong to one occurrence: a new/reopened item starts without a pending
+		// question or approval, working owns the item, and a closed item has nothing left to answer.
+		const clearInteraction = change.to === "new" || change.to === "working" || CLOSED.includes(change.to);
 		this.db
 			.prepare(
-				"UPDATE items SET state = ?, snooze_until = ?, muted_until = ?, closed_at = ?, close_reason = ? WHERE id = ?",
+				`UPDATE items SET state = ?, snooze_until = ?, muted_until = ?, closed_at = ?, close_reason = ?,
+				   needs_approval = CASE WHEN ? THEN 0 ELSE needs_approval END,
+				   needs_answer = CASE WHEN ? THEN 0 ELSE needs_answer END
+				 WHERE id = ?`,
 			)
-			.run(next.state, next.snooze_until, next.muted_until, next.closed_at, next.close_reason, id);
+			.run(
+				next.state,
+				next.snooze_until,
+				next.muted_until,
+				next.closed_at,
+				next.close_reason,
+				clearInteraction ? 1 : 0,
+				clearInteraction ? 1 : 0,
+				id,
+			);
 		this.event({
 			now: change.now,
 			actor: change.actor,
@@ -405,7 +420,7 @@ export class AssistantStore {
 		if (!item) throw new Error(`unknown item ${id}`);
 		this.db
 			.prepare(
-				"UPDATE items SET state = 'deleted', snooze_until = NULL, muted_until = NULL, closed_at = ?, close_reason = 'deleted' WHERE id = ?",
+				"UPDATE items SET state = 'deleted', snooze_until = NULL, muted_until = NULL, closed_at = ?, close_reason = 'deleted', needs_approval = 0, needs_answer = 0 WHERE id = ?",
 			)
 			.run(toStored(now), id);
 		this.event({ now, actor, action: "delete", itemId: id, detail: { from: item.state } });
