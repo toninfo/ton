@@ -21,22 +21,39 @@ function messageSignature(messages, tasks) {
 	return `${messagePart}|${taskPart}`;
 }
 
+function isNearBottom(view) {
+	return view.scroll.scrollHeight - view.scroll.scrollTop - view.scroll.clientHeight < 96;
+}
+
 function scrollToBottom(view) {
 	view.scroll.scrollTop = view.scroll.scrollHeight;
+	view.stickToBottom = true;
 }
 
 function afterLayout(fn) {
+	let ran = false;
 	const run = () => {
+		if (ran) return;
+		ran = true;
 		try {
 			fn();
 		} catch {
 			// The tab may have been replaced while the frame was pending.
 		}
 	};
+	setTimeout(run, 0);
 	if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
 		window.requestAnimationFrame(run);
-	} else {
-		setTimeout(run, 0);
+	}
+}
+
+/** Layout/fonts/markdown can settle a few frames after attach; keep a sticky reader at bottom. */
+function scheduleScrollSettle(ctx, view, delays = [60, 180, 420]) {
+	for (const delay of delays) {
+		setTimeout(() => {
+			if (ctx.current !== "chat" || chatView !== view || !view.stickToBottom) return;
+			scrollToBottom(view);
+		}, delay);
 	}
 }
 
@@ -197,9 +214,12 @@ async function refreshChatData(ctx, options = {}) {
 		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
 		const signature = messageSignature(messages, tasks);
 		if (!options.force && signature === view.signature) return true;
-		const nearBottom = view.scroll.scrollHeight - view.scroll.scrollTop - view.scroll.clientHeight < 96;
+		const stick = view.stickToBottom || isNearBottom(view);
 		setChatData(view, messages, tasks);
-		if (options.scroll || nearBottom) scrollToBottom(view);
+		if (options.scroll || stick) {
+			scrollToBottom(view);
+			scheduleScrollSettle(ctx, view);
+		}
 		updateComposer(view);
 		return true;
 	} catch {
@@ -218,6 +238,7 @@ async function submitChatMessage(view, ctx) {
 	updateComposer(view);
 	renderChatMessages(view);
 	scrollToBottom(view);
+	scheduleScrollSettle(ctx, view);
 	let result = null;
 	try {
 		result = await ton("chat", "send", "--text", text, "--json");
@@ -230,6 +251,7 @@ async function submitChatMessage(view, ctx) {
 		if (chatView === view) {
 			renderChatMessages(view);
 			scrollToBottom(view);
+			scheduleScrollSettle(ctx, view);
 			view.input.focus();
 		}
 		ctx.toast(`发送失败：${errorText(error)}`);
@@ -280,8 +302,19 @@ async function renderChat(ctx) {
 		signature: messageSignature(messages, tasks),
 		sending: false,
 		pending: null,
+		stickToBottom: true,
+		savedScrollTop: 0,
 	};
 	chatView = view;
+	scroll.addEventListener(
+		"scroll",
+		() => {
+			if (!scroll.isConnected) return;
+			view.stickToBottom = isNearBottom(view);
+			view.savedScrollTop = scroll.scrollTop;
+		},
+		{ passive: true },
+	);
 	input.addEventListener("input", () => {
 		autosize(input);
 		updateComposer(view);
@@ -300,6 +333,7 @@ async function renderChat(ctx) {
 	afterLayout(() => {
 		if (ctx.current !== "chat" || chatView !== view) return;
 		scrollToBottom(view);
+		scheduleScrollSettle(ctx, view, [80, 220, 500]);
 		try {
 			view.input.focus({ preventScroll: true });
 		} catch {
@@ -337,6 +371,12 @@ export const chatTab = {
 	resume(ctx) {
 		const view = chatView;
 		if (!view) return refreshChatData(ctx);
+		if (view.stickToBottom) {
+			scrollToBottom(view);
+			scheduleScrollSettle(ctx, view, [0, 80, 220]);
+		} else if (view.savedScrollTop > 0) {
+			view.scroll.scrollTop = view.savedScrollTop;
+		}
 		try {
 			view.input.focus({ preventScroll: true });
 		} catch {
