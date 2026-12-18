@@ -186,7 +186,12 @@ async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
     // windows by itself) and only fall back to the CLI tick when its heartbeat is stale.
     if !force && daemon_alive() {
         if let Some((code, json)) = daemon_tick() {
-            return apply_tick(app, code, &json).await;
+            let outcome = apply_tick(app, code, &json).await;
+            // A daemon tick can be minutes old by the time the desktop presents it; refresh the
+            // live counts so a stale pending count never keeps the tray blinking after the user
+            // has already cleared the items.
+            refresh_status(app).await;
+            return outcome;
         }
         refresh_status(app).await;
         return RoundOutcome::default();
@@ -246,7 +251,9 @@ async fn tick_round(app: &AppHandle, force: bool) -> RoundOutcome {
             ..RoundOutcome::default()
         };
     };
-    apply_tick(app, output.code, &json).await
+    let outcome = apply_tick(app, output.code, &json).await;
+    refresh_status(app).await;
+    outcome
 }
 
 async fn apply_tick(app: &AppHandle, code: i32, json: &Value) -> RoundOutcome {

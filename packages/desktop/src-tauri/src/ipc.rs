@@ -677,7 +677,17 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
     let json = run_ton(&app, "assistant", ALLOWED, args, None, limit).await?;
     if matches!(
         command.as_str(),
-        "ack" | "act" | "delete" | "pause" | "resume"
+        "ack"
+            | "act"
+            | "delete"
+            | "dismiss"
+            | "skip"
+            | "answer"
+            | "approve"
+            | "reject"
+            | "retry"
+            | "pause"
+            | "resume"
     ) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { scheduler::refresh_status(&app).await });
