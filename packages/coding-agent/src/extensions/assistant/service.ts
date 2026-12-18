@@ -223,6 +223,11 @@ export class AssistantService {
 		return item;
 	}
 
+	/** Mark the pending inbox as seen (called when the user opens the inbox page). */
+	markInboxRead(now: Date): void {
+		this.store.markInboxRead(now);
+	}
+
 	inbox(query?: string): { schema: 1; items: ItemView[]; counts: Record<string, number> } {
 		const resolvable = new Set([...cachedResolvableServers(this.agentDir), MEMORY_SERVER]);
 		const q = query?.trim().toLowerCase();

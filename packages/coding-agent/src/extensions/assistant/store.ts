@@ -121,6 +121,25 @@ export class AssistantStore {
 		this.db.prepare("DELETE FROM cursors WHERE key = ?").run(key);
 	}
 
+	/** Mark all currently pending inbox items as seen. Newer pending items stay unread. */
+	markInboxRead(now: Date): void {
+		this.setCursor("inbox_read_at", toStored(now), now);
+	}
+
+	/** Pending items newer than the last inbox view; drives the tray blink. */
+	pendingUnread(): number {
+		const readAt = this.getCursor("inbox_read_at") ?? "";
+		const row = this.db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM items
+				 WHERE state IN ('reported', 'working')
+				   AND NOT (server = 'ton' AND stream = 'notify' AND json_extract(payload, '$.ref') IS NOT NULL)
+				   AND COALESCE(reported_at, first_seen_at) > ?`,
+			)
+			.get(readAt) as { n: number } | undefined;
+		return row?.n ?? 0;
+	}
+
 	// events ------------------------------------------------------------------
 
 	event(entry: {
@@ -498,6 +517,7 @@ export class AssistantStore {
 			}
 			counts.open = Math.max(0, (counts.open ?? 0) - row.n);
 		}
+		counts.pending_unread = this.pendingUnread();
 		return counts;
 	}
 

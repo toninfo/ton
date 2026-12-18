@@ -20,6 +20,7 @@ pub enum Health {
 #[derive(Clone, Debug)]
 pub struct TrayStatus {
     pub pending: u64,
+    pub pending_unread: u64,
     pub unread: u64,
     pub health: Health,
     /// Error or degradation summary for the tooltip.
@@ -31,6 +32,7 @@ impl Default for TrayStatus {
     fn default() -> Self {
         Self {
             pending: 0,
+            pending_unread: 0,
             unread: 0,
             health: Health::Ok,
             message: String::new(),
@@ -255,6 +257,9 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     let _ = tray.icon.set_icon(Some(draw()));
     // 第一行（SNI Title）由创建时的 tooltip 固定为「Silen's Assistant」；这里只给第二行状态。
     let mut tooltip = format!("待处理 {}", status.pending);
+    if status.pending_unread > 0 {
+        tooltip.push_str(&format!(" · 新待办 {}", status.pending_unread));
+    }
     if status.unread > 0 {
         tooltip.push_str(&format!(" · 对话新消息 {}", status.unread));
     }
@@ -282,7 +287,7 @@ pub async fn blink_loop(app: AppHandle) {
             Ok(status) => status.clone(),
             Err(_) => continue,
         };
-        let should_blink = status.pending > 0 || status.unread > 0;
+        let should_blink = status.pending_unread > 0 || status.unread > 0;
         if !should_blink {
             if was_blinking || !on {
                 was_blinking = false;

@@ -127,9 +127,11 @@ pub async fn refresh_status(app: &AppHandle) {
                 *config = DesktopConfig::from_status(&status);
             }
             let pending = status["counts"]["pending"].as_u64().unwrap_or(0);
+            let pending_unread = status["counts"]["pending_unread"].as_u64().unwrap_or(0);
             let paused = status["paused_until"].as_str().map(str::to_string);
             tray::update(app, |tray| {
                 tray.pending = pending;
+                tray.pending_unread = pending_unread;
                 tray.paused_until = paused;
             });
         }

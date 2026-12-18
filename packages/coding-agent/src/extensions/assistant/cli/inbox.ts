@@ -8,7 +8,14 @@ import type { CommandOutput } from "./types.ts";
 import { formatActivity, formatItem, STATE_LABEL, skippedSuffix } from "./view.ts";
 
 export async function runInboxCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
-	const parsed = parse(rest, { json: "flag", history: "flag", limit: "value", offset: "value", query: "value" });
+	const parsed = parse(rest, {
+		json: "flag",
+		history: "flag",
+		read: "flag",
+		limit: "value",
+		offset: "value",
+		query: "value",
+	});
 	const now = new Date();
 	if (parsed.values.has("history")) {
 		const items = service.history(parsePositiveInt(parsed, "limit", 50), parseOffset(parsed), text(parsed, "query"));
@@ -17,6 +24,7 @@ export async function runInboxCommand(rest: string[], service: AssistantService,
 		);
 		return 0;
 	}
+	if (parsed.flag("read")) service.markInboxRead(now);
 	const inbox = service.inbox(text(parsed, "query"));
 	out(inbox, () => {
 		const { counts } = inbox;

@@ -688,6 +688,7 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
             | "retry"
             | "pause"
             | "resume"
+            | "inbox"
     ) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { scheduler::refresh_status(&app).await });

@@ -18,6 +18,14 @@ import {
 let ignoredOpen = false;
 /** Current inbox DOM handles for in-place data refresh (search box stays untouched). */
 let inboxView = null;
+let inboxFocusBound = false;
+
+function inboxViewing(ctx) {
+	if (!ctx || ctx.current !== "inbox") return false;
+	if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+	if (typeof document !== "undefined" && typeof document.hasFocus === "function" && !document.hasFocus()) return false;
+	return true;
+}
 
 function inboxNodes(ctx, inbox, query) {
 	if (inbox.items.length === 0) {
@@ -120,22 +128,35 @@ function inboxNodes(ctx, inbox, query) {
 
 async function renderInbox(ctx) {
 	const query = ctx.search.inbox;
-	const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
+	const inbox = await ton("inbox", "--read", ...(query ? ["--query", query] : []), "--json");
 	const search = ctx.searchField("inbox", "搜索待办，回车");
 	const nodes = inboxNodes(ctx, inbox, query);
 	const anchor = document.createComment("inbox-end");
-	inboxView = { search, anchor, nodes };
+	inboxView = { search, anchor, nodes, ctx };
+	if (!inboxFocusBound) {
+		inboxFocusBound = true;
+		window.addEventListener("focus", () => {
+			if (inboxView?.ctx && inboxView.ctx.current === "inbox") void refreshInbox(inboxView.ctx);
+		});
+	}
 	return [search, ...nodes, anchor];
 }
 
 async function refreshInbox(ctx) {
-	if (ctx.current !== "inbox" || !inboxView || ctx.selectMode) return true;
-	if (ctx.content.querySelector(".answer-box")) return true;
-	const active = document.activeElement;
-	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return true;
+	if (ctx.current !== "inbox" || !inboxView) return true;
 	const query = ctx.search.inbox;
+	const read = inboxViewing(ctx);
+	const busy =
+		ctx.selectMode ||
+		ctx.content.querySelector(".answer-box") ||
+		document.activeElement instanceof HTMLInputElement ||
+		document.activeElement instanceof HTMLTextAreaElement;
+	if (busy) {
+		if (read) void ton("inbox", "--read", ...(query ? ["--query", query] : []), "--json").catch(() => {});
+		return true;
+	}
 	try {
-		const inbox = await ton("inbox", ...(query ? ["--query", query] : []));
+		const inbox = await ton("inbox", ...(read ? ["--read"] : []), ...(query ? ["--query", query] : []), "--json");
 		if (ctx.current !== "inbox" || !inboxView || !inboxView.anchor.isConnected) return true;
 		const nodes = inboxNodes(ctx, inbox, query);
 		const anchor = inboxView.anchor;

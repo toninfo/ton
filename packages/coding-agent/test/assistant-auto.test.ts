@@ -304,6 +304,39 @@ describe("auto dispatch", () => {
 		expect(store.getItem(item.id)!.needs_approval).toBe(0);
 	});
 
+	it("tracks unread pending items and clears them when the inbox is read", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const first = reportedItem(store, "unread-a");
+		expect(store.visibleCounts()).toMatchObject({ pending: 1, pending_unread: 1 });
+		store.markInboxRead(NOW);
+		expect(store.visibleCounts()).toMatchObject({ pending: 1, pending_unread: 0 });
+		const newer = reportedItem(store, "unread-b");
+		store.updateItem(newer.id, { reported_at: new Date(NOW.getTime() + 60_000).toISOString() });
+		expect(store.visibleCounts()).toMatchObject({ pending: 2, pending_unread: 1 });
+
+		const service = serviceWith(agentDir, []);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: () => {},
+			});
+			return { code, json: JSON.parse(lines.at(-1) ?? "{}") as { counts?: Record<string, number> } };
+		};
+		const before = await run(["inbox", "--json"]);
+		expect(before.code).toBe(0);
+		expect(before.json.counts?.pending_unread).toBe(1);
+		const after = await run(["inbox", "--read", "--json"]);
+		expect(after.code).toBe(0);
+		expect(after.json.counts).toMatchObject({ pending: 2, pending_unread: 0 });
+		expect(first.id).toBeTruthy();
+	});
+
 	it("requires evidence before an auto run may claim done", () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);
