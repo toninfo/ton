@@ -624,6 +624,54 @@ describe("assistant moment", () => {
 		expect(loadMomentWish(agentDir)).toBeUndefined();
 	});
 
+	it("forces a fresh moment for an explicit chat look request", async () => {
+		const agentDir = setup();
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(2026, 11, 18, 15, 0),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async () =>
+				JSON.stringify({
+					activity: "在工位上改稿",
+					mood: "平静",
+					narrative: "下午在工位上改稿。",
+					scene: "desk, grey cardigan, glasses",
+					outfit: "灰色开衫，细框眼镜",
+				}),
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(first.ok).toBe(true);
+		expect(momentDue(agentDir, new Date(2026, 11, 18, 15, 5), "on").due).toBe(false);
+		let promptSeen = "";
+		const changed = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(2026, 11, 18, 15, 5),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			look: "青春一些的衣服，不戴眼镜",
+			complete: async (_system: string, user: string) => {
+				promptSeen = user;
+				return JSON.stringify({
+					activity: "换了新衣服在工位",
+					mood: "轻快",
+					narrative: "换了身青春点的衣服，眼镜也摘了。",
+					scene: "bright casual hoodie, no glasses, office desk",
+					outfit: "浅色卫衣，不戴眼镜",
+				});
+			},
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(changed.ok).toBe(true);
+		expect(changed.state?.outfit).toBe("浅色卫衣，不戴眼镜");
+		expect(promptSeen).toContain("青春一些的衣服，不戴眼镜");
+		expect(promptSeen).toContain("不要沿用上一刻");
+		expect(promptSeen).not.toContain("衣着连续性（重要）");
+		expect(buildMomentImagePrompt("scene", { look: "青春一些的衣服，不戴眼镜" })).toContain("不戴眼镜");
+	});
+
 	it("stores an explicit wish with the model-chosen delay instead of firing immediately", () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 17, 12, 0);

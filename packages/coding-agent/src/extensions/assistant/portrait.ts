@@ -177,7 +177,7 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait:\n${direction}`
+			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
 			: "She decides her own look freely for this portrait; follow her own aesthetic without imposing any fixed style.",
 		"Create a new portrait of Shui following her own choices.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
@@ -192,7 +192,7 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, background and visual style are hers to choose freely.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait:\n${direction}`
+			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
 			: "She decides her own look and setting freely for this portrait.",
 		"Create a separate portrait of Shui following her own direction; composition, background, pose, expression and visual style are all hers to choose.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",

@@ -104,9 +104,11 @@ function messageRow(message, tasksById, name) {
 				"span.chat-task-chip",
 				{},
 				el("span.chat-task-dot"),
-				`${executorLabel(activeTask.executor)} 处理中`,
+				activeTask.kind === "look" ? "形象更新中" : `${executorLabel(activeTask.executor)} 处理中`,
 			),
 		);
+	} else if (message.kind === "look_result") {
+		meta.push(el("span.chat-task-tag.chat-look-tag", {}, icon("sparkles", 11), "形象更新"));
 	} else if (message.kind === "task_result") {
 		meta.push(
 			el(

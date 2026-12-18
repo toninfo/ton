@@ -589,7 +589,7 @@ function buildMomentPrompt(
 	now: Date,
 	duty: MomentDuty,
 	previous: MomentState | undefined,
-	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish },
+	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish; look?: string },
 ): string {
 	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(agentDir, 1500);
@@ -626,6 +626,10 @@ function buildMomentPrompt(
 	const wishLine = options.wish
 		? "你刚刚因为一段交流或一件小事心情有明显变化，这次可以顺着此刻的心情更新你的自述和形象。"
 		: "";
+	const look = options.look?.trim() ?? "";
+	const lookLine = look
+		? `对方明确希望换造型/换形象：${look}\n这是本次必须执行的明确要求：请按这个方向重新选择衣着、配饰、发型、眼镜和整体造型（例如明确说了不戴眼镜就绝对不要戴眼镜），并让 activity、narrative、scene、outfit 都与这个新形象一致；不要沿用上一刻的衣着、眼镜或造型。`
+		: "";
 	const lines = [
 		`现在是 ${formatLocalIso(now)}。`,
 		`此刻的时段感：${PHASE_GUIDE[options.phase]}`,
@@ -639,6 +643,7 @@ function buildMomentPrompt(
 		recent ? `你最近的状态（供参考；延续什么、改变什么都可以）：\n${recent}` : "",
 		"",
 		keepLine,
+		lookLine,
 		wishLine,
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
 		"",
@@ -670,6 +675,7 @@ async function generateMoment(options: {
 	phase: MomentPhase;
 	keepOutfit: boolean;
 	wish?: MomentWish;
+	look?: string;
 }): Promise<{
 	activity: string;
 	mood: string;
@@ -682,6 +688,7 @@ async function generateMoment(options: {
 		phase: options.phase,
 		keepOutfit: options.keepOutfit,
 		...(options.wish ? { wish: options.wish } : {}),
+		...(options.look ? { look: options.look } : {}),
 	});
 	const signal = AbortSignal.timeout(options.timeoutMs);
 	const prompts = [user, `${user}\n\n${MOMENT_RETRY}`];
@@ -735,7 +742,7 @@ function imageEndpoint(baseUrl: string): string {
 
 export function buildMomentImagePrompt(
 	scene: string,
-	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean } = {},
+	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean; look?: string } = {},
 ): string {
 	const intro = options.keepOutfit
 		? options.hasReference
@@ -746,6 +753,9 @@ export function buildMomentImagePrompt(
 		intro,
 		"Create a portrait of Shui following her own direction for this moment:",
 		scene,
+		options.look?.trim()
+			? `Explicit look requirement from the user (follow strictly, including outfit, glasses, hairstyle and accessories): ${options.look.trim()}`
+			: "",
 		options.keepOutfit
 			? "Clothing continuity is required for this picture: same outfit as before; environment, expression and pose may change."
 			: "",
@@ -762,6 +772,7 @@ async function generateMomentImage(options: {
 	keepOutfit?: boolean;
 	outfit?: string;
 	referenceImage?: Buffer;
+	look?: string;
 }): Promise<Buffer> {
 	const models = loadModels(options.agentDir);
 	const entry = models.imageModels[models.imageEdit];
@@ -786,6 +797,7 @@ async function generateMomentImage(options: {
 					keepOutfit: options.keepOutfit,
 					outfit: options.outfit,
 					hasReference: images.length > 1,
+					...(options.look ? { look: options.look } : {}),
 				}),
 				size: "1024x1024",
 				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
@@ -821,6 +833,10 @@ export interface MomentRefreshOptions {
 	now: Date;
 	duty: MomentDuty;
 	triageModel: string;
+	/** Explicit chat request to change outfit / look; bypasses the normal cadence and outfit continuity. */
+	look?: string;
+	/** Force a fresh moment even when momentDue() says it is not due. */
+	force?: boolean;
 	timeoutMs?: number;
 	complete?: Completer;
 	imageBytes?: (agentDir: string, scene: string, timeoutMs: number) => Promise<Buffer>;
@@ -837,12 +853,14 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 	const lock = await acquireNamedLock(options.agentDir, "moment", { kind: "assistant" }, 0, LOCK_MAX_AGE_MS);
 	if (!lock) return { ok: false, skipped: true, error: "another moment refresh is running" };
 	try {
+		const look = options.look?.trim() ?? "";
+		const forced = options.force === true || Boolean(look);
 		const due = momentDue(options.agentDir, options.now, options.duty);
-		if (!due.due) return { ok: true, skipped: true, state: loadMomentState(options.agentDir) };
+		if (!due.due && !forced) return { ok: true, skipped: true, state: loadMomentState(options.agentDir) };
 		const wish = loadMomentWish(options.agentDir);
-		const reasonWish = due.reason === "mood" || due.reason === "delight" ? wish : undefined;
+		const reasonWish = !forced && (due.reason === "mood" || due.reason === "delight") ? wish : undefined;
 		const phase = due.phase;
-		const keepOutfit = due.keepOutfit;
+		const keepOutfit = forced ? false : due.keepOutfit;
 		let state = loadMomentState(options.agentDir);
 		const attemptAt = options.now.toISOString();
 		const history = [...(state?.history ?? [])];
@@ -862,7 +880,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 				});
 			}
 		}
-		if (due.textDue) {
+		if (forced || due.textDue) {
 			try {
 				const complete =
 					options.complete ??
@@ -883,6 +901,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					phase,
 					keepOutfit,
 					...(reasonWish ? { wish: reasonWish } : {}),
+					...(look ? { look } : {}),
 				});
 				const outfit = moment.outfit ?? (keepOutfit ? state?.outfit : undefined);
 				const nextAt =
@@ -969,6 +988,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 						keepOutfit,
 						...(state.outfit ? { outfit: state.outfit } : {}),
 						...(referenceImage ? { referenceImage } : {}),
+						...(look ? { look } : {}),
 					});
 			writeImage(momentImagePath(options.agentDir), bytes);
 			try {

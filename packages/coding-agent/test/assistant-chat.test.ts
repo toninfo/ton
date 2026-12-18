@@ -308,6 +308,59 @@ describe("assistant chat", () => {
 		expect(existsSync(chatArchiveDir(agentDir))).toBe(true);
 	});
 
+	it("lets Shui change outfit/image through a look request and reports completion", async () => {
+		const agentDir = setup();
+		const spawned: string[] = [];
+		const result = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "你去换一身衣服吧，青春一些的，尽量别戴眼镜",
+			now: new Date(2026, 11, 18, 15, 30),
+			triageModel: "deepseek-flash",
+			complete: async () =>
+				JSON.stringify({
+					reply: "好，我去换一身青春点的，眼镜也摘掉。",
+					task: "",
+					executor: "ton",
+					look: "青春一些的衣服，不戴眼镜，发型清爽",
+				}),
+			spawnTask: (id) => spawned.push(id),
+		});
+		expect(result.task).toMatchObject({ kind: "look", executor: "ton", status: "queued" });
+		expect(spawned).toEqual([result.task?.id]);
+		let history = chatHistory(agentDir);
+		expect(history.tasks[0]).toMatchObject({ kind: "look", status: "queued" });
+		let portraitOptions: { direction?: string; fresh?: boolean } | undefined;
+		let momentOptions: { look?: string; force?: boolean } | undefined;
+		const done = await runChatTask({
+			agentDir,
+			id: result.task?.id ?? "",
+			now: new Date(2026, 11, 18, 15, 35),
+			portraitRefresh: async (_agentDir, options) => {
+				portraitOptions = options;
+				return { ok: true };
+			},
+			momentRefresh: async (options) => {
+				momentOptions = options;
+				return { ok: true, state: { outfit: "浅色卫衣，不戴眼镜" } };
+			},
+		});
+		expect(portraitOptions?.direction).toContain("不戴眼镜");
+		expect(portraitOptions?.fresh).toBe(true);
+		expect(momentOptions?.look).toContain("不戴眼镜");
+		expect(momentOptions?.force).toBe(true);
+		expect(done.ok).toBe(true);
+		expect(done.text).toContain("浅色卫衣");
+		history = chatHistory(agentDir);
+		expect(history.tasks).toEqual([]);
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "shui",
+			kind: "look_result",
+			task_id: result.task?.id,
+		});
+		expect(history.messages.at(-1)?.text).toContain("换好了");
+	});
+
 	it("keeps both exchanges when two messages are sent concurrently", async () => {
 		const agentDir = setup();
 		let replyCount = 0;

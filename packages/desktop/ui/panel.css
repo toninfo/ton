@@ -5013,6 +5013,10 @@ button.load-more:hover {
   color: var(--accent-soft);
 }
 
+.chat-look-tag {
+  color: var(--accent-soft);
+}
+
 .chat-typing-bubble {
   padding: 10px 13px;
 }

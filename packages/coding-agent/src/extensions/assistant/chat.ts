@@ -19,8 +19,9 @@ import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCod
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { createAssistantCompleter } from "./model.ts";
-import { loadMomentState } from "./moment.ts";
+import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
+import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
@@ -44,7 +45,7 @@ const CHAT_TASK_STALE_MS = 30 * 60_000;
 const CHAT_TASK_TIMEOUT_SECONDS = 1200;
 
 export type ChatAuthor = "user" | "shui";
-export type ChatMessageKind = "reply" | "task_ack" | "task_result" | "question" | "question_ack";
+export type ChatMessageKind = "reply" | "task_ack" | "task_result" | "question" | "question_ack" | "look_result";
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
@@ -67,6 +68,7 @@ export interface ChatTask {
 	schema: 1;
 	id: string;
 	at: string;
+	kind: "task" | "look";
 	status: ChatTaskStatus;
 	executor: ChatTaskExecutor;
 	cwd: string;
@@ -79,6 +81,7 @@ export interface ChatTask {
 export interface ChatTaskSummary {
 	id: string;
 	at: string;
+	kind: "task" | "look";
 	status: ChatTaskStatus;
 	executor: ChatTaskExecutor;
 	started_at?: string;
@@ -114,7 +117,7 @@ export interface ChatSendResult {
 	ok: true;
 	user: ChatMessage;
 	reply: ChatMessage;
-	task?: { id: string; executor: ChatTaskExecutor; status: ChatTaskStatus };
+	task?: { id: string; kind: "task" | "look"; executor: ChatTaskExecutor; status: ChatTaskStatus };
 }
 
 export interface ChatTaskRunOptions {
@@ -124,6 +127,14 @@ export interface ChatTaskRunOptions {
 	timeoutSeconds?: number;
 	run?: typeof runAutoTask;
 	resolveAgent?: (choice: CodingAgentChoice) => ResolvedAgent;
+	/** Tests can inject the look-refresh implementations. */
+	portraitRefresh?: (
+		agentDir: string,
+		options?: Parameters<typeof defaultRefreshPortrait>[1],
+	) => Promise<{ ok: boolean; error?: string }>;
+	momentRefresh?: (
+		options: Parameters<typeof defaultRefreshMoment>[0],
+	) => Promise<{ ok: boolean; error?: string; state?: { outfit?: string } }>;
 }
 
 export interface ChatTaskRunResult {
@@ -189,7 +200,11 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const text = typeof raw.text === "string" ? raw.text.slice(0, 8000) : "";
 	if (!id || !author || !text) return undefined;
 	const kind: ChatMessageKind =
-		raw.kind === "task_ack" || raw.kind === "task_result" || raw.kind === "question" || raw.kind === "question_ack"
+		raw.kind === "task_ack" ||
+		raw.kind === "task_result" ||
+		raw.kind === "question" ||
+		raw.kind === "question_ack" ||
+		raw.kind === "look_result"
 			? raw.kind
 			: "reply";
 	const executor: ChatTaskExecutor | undefined =
@@ -492,6 +507,7 @@ function parseChatTask(raw: unknown): ChatTask | undefined {
 	const at = typeof raw.at === "string" ? raw.at : "";
 	const executor: ChatTaskExecutor = raw.executor === "work" ? "work" : "ton";
 	const status: ChatTaskStatus = raw.status === "running" ? "running" : "queued";
+	const kind: "task" | "look" = raw.kind === "look" ? "look" : "task";
 	const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : homedir();
 	const userText = typeof raw.user_text === "string" ? raw.user_text.slice(0, CHAT_MAX_INPUT) : "";
 	const prompt = typeof raw.prompt === "string" ? raw.prompt.slice(0, CHAT_MAX_TASK) : "";
@@ -506,6 +522,7 @@ function parseChatTask(raw: unknown): ChatTask | undefined {
 		schema: 1,
 		id,
 		at,
+		kind,
 		status,
 		executor,
 		cwd,
@@ -578,6 +595,7 @@ export function chatHistory(agentDir: string, options: { limit?: number; now?: D
 		(task): ChatTaskSummary => ({
 			id: task.id,
 			at: task.at,
+			kind: task.kind,
 			status: task.status,
 			executor: task.executor,
 			...(task.started_at ? { started_at: task.started_at } : {}),
@@ -592,17 +610,19 @@ export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自�
 用你自己的性格和说话方式自然回应；称呼、语气、长短和结构都随语境和你自己，没有固定格式，也不必固定开头。
 你能看到下面的设定、你对对方的了解、你此刻的状态和最近的对话。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造。
 
+你也有自己的形象和身体：桌面概况页的大照片、时间轴和「对话」头像都是你此刻的样子，你有自己的衣着、发型、配饰和神态。对方让你换一身衣服、换发型、摘戴眼镜、换造型或更新照片时，不要回答自己只有文字、没有身体、做不到；用 reply 自然回应，并把要求写进 look，后台会按 look 更新你的形象照、此刻照片和此刻状态。
 你可以自己直接回答，也可以把需要实际动手的事交给后台执行代理。只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"直接对对方说的话","task":"需要后台执行时填完整任务说明，否则空字符串","executor":"ton"或"work"}
+{"reply":"直接对对方说的话","task":"需要后台执行时填完整任务说明，否则空字符串","executor":"ton"或"work","look":"可选：对方明确让你换衣服/发型/眼镜/造型/照片时，写完整的造型和场景要求；否则空字符串"}
 
 什么时候交给后台：
 - 闲聊、问答、观点、建议、你从上下文就能回答的，task 留空，直接 reply；不要什么都丢给后台。
 - 对方让你去查或办具体的事（例如某台机器/服务怎么了、有没有报警、查文件/日志/仓库/资料、跑命令、改代码、处理部署等），或者你判断要实际动手才能给出可靠结果：reply 先自然回应一句（不要假装已经查过或做完），task 写清楚目标、范围、对象（机器名/IP/仓库/时间/告警等线索）、要核实什么、最后要回报什么。后台代理看不到聊天记录（下面附了少量上下文），task 要尽量自包含。
 - executor：轻量只读检查、一两条命令、查状态/日志/资料选 "ton"（Ton Agent）；需要完整编码工具链、改代码/多文件、跑测试构建、复杂多步排查或修复选 "work"（Work Agent）。对方明确指定了用哪个就按对方说的。
 - 高风险动作（重启/停止生产服务、改生产配置、删除数据、force push、对外发送消息、权限或凭证变更等）不要擅自执行：在 task 里告诉后台代理先停下核实，并把需要对方确认的内容带回来；只有对方在本对话里明确确认后才继续。
+- look：只用于对方明确要求改变你的衣着、发型、眼镜、整体造型或形象照片时。写清楚对方的要求（风格、颜色、单品、配饰、发型、是否戴眼镜、场景等）；reply 先自然回应一句，不要假装已经换好，后台更新完成后会有结果回到对话。如果只是普通聊天，look 留空；只是换装时 task 也留空。
 - 不要编造后台结果；任务结果会由后台代理回到这个对话里。`;
 
-const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor。";
+const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor、look。";
 
 export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text: string, now: Date): string {
 	let identity = "";
@@ -637,7 +657,7 @@ export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text:
 			lines.push(
 				"",
 				"你此刻的状态（供参考，不必主动提起）：",
-				`${moment.activity || "—"} · ${moment.mood || "—"}`,
+				`${moment.activity || "—"} · ${moment.mood || "—"}${moment.outfit ? ` · 衣着：${moment.outfit}` : ""}`,
 				moment.narrative ? `自述：${oneLine(moment.narrative).slice(0, 600)}` : "",
 			);
 		}
@@ -683,7 +703,7 @@ async function generateChatTurn(options: {
 	now: Date;
 	complete: Completer;
 	timeoutMs: number;
-}): Promise<{ reply: string; task: string; executor: ChatTaskExecutor }> {
+}): Promise<{ reply: string; task: string; executor: ChatTaskExecutor; look: string }> {
 	const userPrompt = buildChatPrompt(options.agentDir, options.history, options.text, options.now);
 	const signal = AbortSignal.timeout(Math.max(1_000, Math.min(options.timeoutMs, 120_000)));
 	let lastError = "model returned invalid chat JSON";
@@ -703,14 +723,16 @@ async function generateChatTurn(options: {
 			}
 			const reply = textOf(record.reply, CHAT_MAX_REPLY);
 			const task = textOf(record.task, CHAT_MAX_TASK);
+			const look = textOf(record.look, 1200);
 			const executor: ChatTaskExecutor = record.executor === "work" ? "work" : "ton";
-			if (reply) return { reply, task, executor };
-			if (task) return { reply: "好，我去处理一下，回来告诉你。", task, executor };
-			lastError = "chat JSON has neither reply nor task";
+			if (reply) return { reply, task, executor, look };
+			if (look) return { reply: "好，我去换个造型，等我看一眼效果。", task, executor, look };
+			if (task) return { reply: "好，我去处理一下，回来告诉你。", task, executor, look };
+			lastError = "chat JSON has neither reply, task nor look";
 		} catch (error) {
 			const plain = raw.trim();
 			if (plain && !plain.startsWith("{")) {
-				return { reply: clipText(plain, CHAT_MAX_REPLY), task: "", executor: "ton" };
+				return { reply: clipText(plain, CHAT_MAX_REPLY), task: "", executor: "ton", look: "" };
 			}
 			lastError = error instanceof Error ? error.message : String(error);
 		}
@@ -757,17 +779,20 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	};
 	let taskRecord: ChatTask | undefined;
 	let replyMessage: ChatMessage;
-	if (turn.task) {
+	if (turn.look || turn.task) {
 		const taskId = newChatId("ct", now);
+		const kind: "task" | "look" = turn.look ? "look" : "task";
+		const executor: ChatTaskExecutor = kind === "look" ? "ton" : turn.executor;
 		taskRecord = {
 			schema: 1,
 			id: taskId,
 			at: stamp,
+			kind,
 			status: "queued",
-			executor: turn.executor,
+			executor,
 			cwd: options.cwd?.trim() || homedir(),
 			user_text: text,
-			prompt: turn.task,
+			prompt: kind === "look" ? turn.look : turn.task,
 			context: taskContext(history),
 		};
 		saveChatTask(options.agentDir, taskRecord);
@@ -778,7 +803,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 			text: turn.reply,
 			kind: "task_ack",
 			task_id: taskId,
-			task_executor: turn.executor,
+			task_executor: executor,
 		};
 	} else {
 		replyMessage = {
@@ -821,7 +846,12 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		ok: true,
 		user: userMessage,
 		reply: replyMessage,
-		task: { id: taskRecord.id, executor: taskRecord.executor, status: taskRecord.status },
+		task: {
+			id: taskRecord.id,
+			kind: taskRecord.kind,
+			executor: taskRecord.executor,
+			status: taskRecord.status,
+		},
 	};
 }
 
@@ -891,6 +921,94 @@ function formatTaskResult(result: AutoTaskResult, output: string): string {
 	return clean ? `${clean}\n\n（后台任务未顺利完成：${reason}）` : `后台任务没有顺利完成：${reason}`;
 }
 
+async function runChatLookTask(
+	options: ChatTaskRunOptions,
+	task: ChatTask,
+	finishedAt: Date,
+): Promise<ChatTaskRunResult> {
+	const look = task.prompt.trim();
+	const cwd = task.cwd.trim() || homedir();
+	let triageModel = "deepseek-flash";
+	try {
+		triageModel = loadSettings(options.agentDir).settings.triageModel || triageModel;
+	} catch {
+		// Default model falls back to the runtime's configured default.
+	}
+	const duty = loadMomentState(options.agentDir)?.duty ?? "on";
+	const portraitRefresh = options.portraitRefresh ?? defaultRefreshPortrait;
+	const momentRefresh = options.momentRefresh ?? defaultRefreshMoment;
+	const safePortrait = async (): Promise<{ ok: boolean; error?: string }> => {
+		try {
+			return await portraitRefresh(options.agentDir, {
+				now: finishedAt,
+				reason: "chat-look",
+				direction: look,
+				fresh: true,
+				timeoutMs: 180_000,
+			});
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	};
+	const safeMoment = async (): Promise<{ ok: boolean; error?: string; state?: { outfit?: string } }> => {
+		try {
+			return await momentRefresh({
+				agentDir: options.agentDir,
+				cwd,
+				now: finishedAt,
+				duty,
+				triageModel,
+				look,
+				force: true,
+				timeoutMs: 180_000,
+			});
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	};
+	const [portrait, moment] = await Promise.all([safePortrait(), safeMoment()]);
+	let text: string;
+	if (portrait.ok && moment.ok) {
+		const outfit = moment.state?.outfit?.trim();
+		text = outfit
+			? `换好了，已经换成「${outfit}」这一身，头像和此刻的照片都更新了。`
+			: "换好了，已经按你的要求更新了形象照和此刻的照片。";
+	} else if (portrait.ok) {
+		text = `形象照换好了，不过此刻的照片没更新成功：${moment.error ?? "未知错误"}`;
+	} else if (moment.ok) {
+		text = `此刻的照片换好了，不过形象照没更新成功：${portrait.error ?? "未知错误"}`;
+	} else {
+		const reasons = [portrait.error, moment.error].filter(Boolean).join("；");
+		text = `这次换装没成功：${reasons || "未知错误"}`;
+	}
+	const resultMessage: ChatMessage = {
+		id: newChatId("cm", finishedAt),
+		at: finishedAt.toISOString(),
+		author: "shui",
+		text,
+		kind: "look_result",
+		task_id: task.id,
+		task_executor: task.executor,
+	};
+	let saveError: string | undefined;
+	try {
+		await appendMessages(options.agentDir, [resultMessage]);
+	} catch (error) {
+		saveError = error instanceof Error ? error.message : String(error);
+	} finally {
+		deleteChatTask(options.agentDir, task.id);
+	}
+	const ok = portrait.ok && moment.ok && !saveError;
+	return {
+		ok,
+		id: task.id,
+		status: saveError ? "save-failed" : ok ? "ok" : "look-failed",
+		text,
+		executor: task.executor,
+		...(saveError ? { error: saveError } : !ok ? { error: text } : {}),
+	};
+}
+
 /** Run a delegated chat task and append its result back into the conversation. */
 export async function runChatTask(options: ChatTaskRunOptions): Promise<ChatTaskRunResult> {
 	const task = loadChatTask(options.agentDir, options.id);
@@ -901,6 +1019,7 @@ export async function runChatTask(options: ChatTaskRunOptions): Promise<ChatTask
 	task.status = "running";
 	task.started_at = startedAt.toISOString();
 	saveChatTask(options.agentDir, task);
+	if (task.kind === "look") return runChatLookTask(options, task, startedAt);
 	const logPath = chatTaskLogPath(options.agentDir, task.id);
 	const cwd = task.cwd.trim() || homedir();
 	const prompt = chatTaskPrompt(options.agentDir, task, startedAt, cwd);
