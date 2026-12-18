@@ -105,7 +105,7 @@ export const STATIC_EN = {
   "凭证": "Voucher",
   "无法读取凭证状态": "Unable to read credential status",
   "日期": "Date",
-  "调用": "Call",
+  "调用": "Calls",
   "输入": "Input",
   "输出": "Output",
   "缓存读": "Cache Read",
@@ -573,13 +573,67 @@ export const STATIC_EN = {
   "轮询间隔": "Poll interval",
   "保存轮询间隔": "Save polling interval",
   "轮询间隔已保存，下一轮生效": "Polling interval saved; applies next round",
-  "秒": "s"
+  "秒": "s",
+  "对话": "Chat",
+  "和 Shui 直接对话": "Chat with Shui",
+  "工作台": "Workbench",
+  "助理调用": "Assistant calls",
+  "直接跟我说，或者让我去查、去处理一件事。": "Talk to me directly, or let me check or handle something for you.",
+  "形象更新中": "Updating look…",
+  "形象更新": "Look updated",
+  "已转给 Agent": "Sent to agent",
+  "待办询问": "Task question",
+  "已回复": "Replied",
+  "已发送，等 Shui 回你…": "Sent; waiting for Shui…",
+  "有未读对话消息": "Unread chat messages",
+  "有未读待办": "Unread to-dos",
+  "执行者": "Executor",
+  "上次运行": "Last run",
+  "下次运行": "Next run",
+  "上次检查": "Last check",
+  "自动": "Auto",
+  "下班中": "Off duty",
+  "平静": "Calm",
+  "正在更新形象…": "Updating look…",
+  "更新形象": "Update look",
+  "形象已更新": "Look updated",
+  "未命名": "Unnamed",
+  "未设置分模型日上限": "No per-model daily limits set",
+  "这段时间没有用量记录。": "No usage records for this period."
 };
 
 export const TEMPLATES = [
   {
     "pattern": "^向量 (.+?)（(.+?) 块）$",
     "replacement": "Vector $1 ($2 chunks)"
+  },
+  {
+    "pattern": "^和 (.+?) 说点什么…$",
+    "replacement": "Message $1…"
+  },
+  {
+    "pattern": "^和 (.+?) 对话$",
+    "replacement": "Chat with $1"
+  },
+  {
+    "pattern": "^回复 (.+?)…$",
+    "replacement": "Reply to $1…"
+  },
+  {
+    "pattern": "^回复 (.+?)$",
+    "replacement": "Reply to $1"
+  },
+  {
+    "pattern": "^(.+?) 正在输入…$",
+    "replacement": "$1 is typing…"
+  },
+  {
+    "pattern": "^关于「(.+?)」$",
+    "replacement": "About \"$1\""
+  },
+  {
+    "pattern": "^更新形象失败：(.+?)$",
+    "replacement": "Failed to update look: $1"
   },
   {
     "pattern": "^更换头像失败：(.+?)$",

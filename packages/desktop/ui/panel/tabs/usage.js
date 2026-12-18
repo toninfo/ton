@@ -162,11 +162,11 @@ function usageBodyNodes(report, ctx) {
 		el(
 			"div.usage-summary",
 			{},
-			usageStat("调用", `${formatCount(report.totals.calls)} 次`),
+			usageStat("调用", formatCount(report.totals.calls)),
 			usageStat("Tokens", formatCount(report.totals.totalTokens)),
 			usageStat("成本", formatCost(report.totals.cost)),
 			report.assistant?.model_calls > 0
-				? usageStat("助理调用", `${formatCount(report.assistant.model_calls)} 次`)
+				? usageStat("助理调用", formatCount(report.assistant.model_calls))
 				: null,
 		),
 	];
