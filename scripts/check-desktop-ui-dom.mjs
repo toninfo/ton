@@ -56,7 +56,12 @@ function fixture(command, payload) {
 					schema: 1,
 					messages: [
 						{ id: "c1", at: "2026-12-18T02:00:00.000Z", author: "user", text: "在吗" },
-						{ id: "c2", at: "2026-12-18T02:00:01.000Z", author: "shui", text: "在呢，怎么了？" },
+						{
+							id: "c2",
+							at: "2026-12-18T02:00:01.000Z",
+							author: "shui",
+							text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
+						},
 					],
 					tasks: [],
 					pending: false,
@@ -304,6 +309,12 @@ async function runTab(tab) {
 		assert(window.document.querySelector(".chat-input"), "chat: composer input missing");
 		assert(window.document.querySelectorAll(".chat-row").length === 2, "chat: expected two rendered messages");
 		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
+		const markdown = window.document.querySelector(".chat-row.shui .chat-bubble.md");
+		assert(markdown?.querySelector("h2"), "chat: markdown heading missing");
+		assert(markdown?.querySelector("strong"), "chat: markdown bold missing");
+		assert(markdown?.querySelector("code"), "chat: markdown inline code missing");
+		assert(markdown?.querySelector("table th") && markdown?.querySelector("table td"), "chat: markdown table missing");
+		assert(markdown?.querySelectorAll("ul li").length === 2, "chat: markdown list missing");
 	}
 
 	if (tab === "inbox") {

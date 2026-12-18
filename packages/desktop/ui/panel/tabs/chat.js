@@ -4,6 +4,7 @@
 
 import { assistantAvatarSrc, assistantName, el, errorText, shortTime, ton } from "../../common.js";
 import { icon } from "../../icons.js";
+import { renderMarkdown } from "../../markdown.js";
 
 const MAX_MESSAGE_CHARS = 2000;
 /** Current chat DOM; polling and focus refresh update it in place without wiping the draft. */
@@ -79,7 +80,8 @@ function messageRow(message, tasksById, name) {
 			),
 		);
 	}
-	const bubble = el("div.chat-bubble", { text: message.text });
+	const bubble = isUser ? el("div.chat-bubble", { text: message.text }) : el("div.chat-bubble.md");
+	if (!isUser) bubble.append(renderMarkdown(message.text));
 	const body = el(
 		"div.chat-body",
 		{},
