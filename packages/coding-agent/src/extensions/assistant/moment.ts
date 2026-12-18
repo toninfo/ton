@@ -23,12 +23,10 @@ import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 const RETRY_BACKOFF_MS = 5 * 60_000;
 const LOCK_MAX_AGE_MS = 10 * 60_000;
-const EVENT_MIN_GAP_MS = 2 * 60_000;
-const PHASE_MIN_GAP_MS = 25 * 60_000;
 const FOLLOWUP_MIN_GAP_MS = 20 * 60_000;
 const WISH_MAX_AGE_MS = 6 * 60 * 60_000;
-const CADENCE_MIN_MS = 3.25 * 60 * 60_000;
-const CADENCE_SPREAD_MS = 1.25 * 60 * 60_000;
+const CADENCE_MIN_MS = 4 * 60 * 60_000;
+const CADENCE_SPREAD_MS = 2 * 60 * 60_000;
 const MIN_FOLLOWUP_MINUTES = 20;
 const MAX_FOLLOWUP_MINUTES = 180;
 
@@ -69,6 +67,10 @@ export interface MomentState {
 export interface MomentWish {
 	at: string;
 	reason: "mood" | "delight";
+	/** Model-chosen delay before this wish may fire, in minutes (20–180). */
+	after_minutes?: number;
+	/** Earliest time the wish may fire; no independent trigger when missing. */
+	not_before?: string;
 }
 
 export interface MomentDue {
@@ -103,28 +105,52 @@ export function momentWishPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "moment-wish.json");
 }
 
+function followupMinutes(value: unknown): number | undefined {
+	const raw = typeof value === "number" ? value : Number(value);
+	if (!Number.isFinite(raw) || raw < MIN_FOLLOWUP_MINUTES || raw > MAX_FOLLOWUP_MINUTES) return undefined;
+	return Math.round(raw);
+}
+
 export function loadMomentWish(agentDir: string): MomentWish | undefined {
 	const path = momentWishPath(agentDir);
 	if (!existsSync(path)) return undefined;
 	try {
 		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<MomentWish>;
 		if (!raw || typeof raw.at !== "string" || !raw.at) return undefined;
+		const afterMinutes = followupMinutes(raw.after_minutes);
+		const rawNotBefore = typeof raw.not_before === "string" ? Date.parse(raw.not_before) : Number.NaN;
+		const notBefore = Number.isFinite(rawNotBefore)
+			? raw.not_before
+			: afterMinutes !== undefined && Number.isFinite(Date.parse(raw.at))
+				? new Date(Date.parse(raw.at) + afterMinutes * 60_000).toISOString()
+				: undefined;
 		return {
 			at: raw.at,
 			reason: raw.reason === "delight" ? "delight" : "mood",
+			...(afterMinutes !== undefined ? { after_minutes: afterMinutes } : {}),
+			...(notBefore ? { not_before: notBefore } : {}),
 		};
 	} catch {
 		return undefined;
 	}
 }
 
-/** Queue a self-motivated moment refresh (a notable mood shift, reply exchange or small delight). */
+/**
+ * Queue a self-motivated moment refresh with the model's chosen timing. It never fires immediately:
+ * the wish becomes due at `not_before` and, like a follow-up, waits at least the natural gap.
+ */
 export function requestMomentRefresh(
 	agentDir: string,
-	options: { now: Date; reason?: MomentWish["reason"] },
+	options: { now: Date; reason?: MomentWish["reason"]; afterMinutes?: number },
 ): MomentWish {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	const wish: MomentWish = { at: options.now.toISOString(), reason: options.reason ?? "mood" };
+	const afterMinutes = followupMinutes(options.afterMinutes) ?? MIN_FOLLOWUP_MINUTES;
+	const wish: MomentWish = {
+		at: options.now.toISOString(),
+		reason: options.reason ?? "mood",
+		after_minutes: afterMinutes,
+		not_before: new Date(options.now.getTime() + afterMinutes * 60_000).toISOString(),
+	};
 	const path = momentWishPath(agentDir);
 	const temp = `${path}.tmp-${process.pid}`;
 	writeFileSync(temp, `${JSON.stringify({ schema: 1, ...wish }, null, 2)}\n`, { mode: 0o600 });
@@ -512,30 +538,30 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 	}
 	const updatedAt = Date.parse(state.updated_at);
 	const elapsed = Number.isFinite(updatedAt) ? now.getTime() - updatedAt : Number.POSITIVE_INFINITY;
-	const prevPhase = phaseOfState(state);
 	const missing = !state.activity.trim() || !state.mood.trim() || !state.narrative.trim() || !state.scene.trim();
 	const dutyDue = state.duty !== duty;
 	const wish = loadMomentWish(agentDir);
+	const wishAt = wish?.not_before ? Date.parse(wish.not_before) : Number.NaN;
 	const wishAge = wish ? now.getTime() - Date.parse(wish.at) : Number.NaN;
 	const wishDue =
 		Boolean(wish) &&
+		Number.isFinite(wishAt) &&
+		now.getTime() >= wishAt &&
 		Number.isFinite(wishAge) &&
 		wishAge >= 0 &&
 		wishAge <= WISH_MAX_AGE_MS &&
-		elapsed >= EVENT_MIN_GAP_MS;
+		elapsed >= FOLLOWUP_MIN_GAP_MS;
 	const followupAt = state.next_at ? Date.parse(state.next_at) : Number.NaN;
 	const followupDue =
 		Number.isFinite(followupAt) && now.getTime() >= followupAt && elapsed >= FOLLOWUP_MIN_GAP_MS && phase !== "night";
-	// Entering night is quiet: she rests instead of posing for a new picture at 23:30. Leaving
-	// night into morning (or any other awake period) is a natural new beat.
-	const phaseDue = Boolean(prevPhase) && prevPhase !== phase && phase !== "night" && elapsed >= PHASE_MIN_GAP_MS;
+	// Day phases stay as context for the prompt and outfit continuity, but a phase change alone
+	// no longer forces a new moment; the model chooses its own next beat via next_after_minutes.
 	const staleDue = phase !== "night" && elapsed >= cadenceMsFor(state);
 	const reasons: string[] = [];
 	if (missing) reasons.push("missing");
 	else if (dutyDue) reasons.push("duty");
 	else if (wishDue) reasons.push(wish?.reason === "delight" ? "delight" : "mood");
 	else if (followupDue) reasons.push("followup");
-	else if (phaseDue) reasons.push(`phase:${phase}`);
 	else if (staleDue) reasons.push("stale");
 	const textDue = reasons.length > 0;
 	const hasImage = existsSync(momentImagePath(agentDir));
@@ -1076,9 +1102,9 @@ const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。对方�
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
 - 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
-- 如果这次交流或你正经历的小事让你心情明显变化，值得顺手更新一张此刻的自述和形象，就把 moment_refresh 设为 true；普通聊天、没有明显变化就设为 false。
+- 如果这次交流让你有明显的心情变化、真的值得过一会儿再记录一条新的自述或换一张形象，才把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你觉得合适的时机来）；普通聊天、小幅波动或没有明显变化就设为 false，moment_after_minutes 填 0。不要默认设为 true。
 只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false,"remember":"可选：对方交代的以后要记住的事"}`;
+{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false,"moment_after_minutes":0,"remember":"可选：对方交代的以后要记住的事"}`;
 
 const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
 
@@ -1110,7 +1136,7 @@ async function generateMomentReply(options: {
 	now: Date;
 	complete: Completer;
 	timeoutMs: number;
-}): Promise<{ reply: string; mood: string; momentRefresh: boolean; remember?: string }> {
+}): Promise<{ reply: string; mood: string; momentRefresh: boolean; momentAfterMinutes?: number; remember?: string }> {
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const lines = [
@@ -1149,9 +1175,20 @@ async function generateMomentReply(options: {
 			const reply = text(record.reply, 800);
 			const mood = text(record.mood, 200);
 			const moodShift = typeof record.mood_shift === "string" ? record.mood_shift : "";
-			const momentRefresh = record.moment_refresh === true || moodShift === "noticeable" || moodShift === "big";
+			const momentAfterMinutes = followupMinutes(record.moment_after_minutes);
+			const momentRefresh =
+				momentAfterMinutes !== undefined &&
+				(record.moment_refresh === true || moodShift === "noticeable" || moodShift === "big");
 			const remember = text(record.remember, 300);
-			if (reply) return { reply, mood, momentRefresh, ...(remember ? { remember } : {}) };
+			if (reply) {
+				return {
+					reply,
+					mood,
+					momentRefresh,
+					...(momentRefresh && momentAfterMinutes !== undefined ? { momentAfterMinutes } : {}),
+					...(remember ? { remember } : {}),
+				};
+			}
 			lastError = "moment reply JSON is missing reply";
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
@@ -1218,6 +1255,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 		let complete = options.complete;
 		let lastMood = "";
 		let momentRequestedAt: Date | undefined;
+		let momentRequestedAfter: number | undefined;
 		const remembered: string[] = [];
 		for (let round = 0; round < 5; round += 1) {
 			let replies = repliesForMoment(options.agentDir, options.momentId);
@@ -1266,7 +1304,10 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 						// Saving the memo must not drop the reply itself.
 					}
 				}
-				if (result.momentRefresh) momentRequestedAt = generatedAt;
+				if (result.momentRefresh) {
+					momentRequestedAt = generatedAt;
+					momentRequestedAfter = result.momentAfterMinutes;
+				}
 			} catch (error) {
 				return {
 					ok: false,
@@ -1276,7 +1317,11 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 			}
 		}
 		if (momentRequestedAt) {
-			requestMomentRefresh(options.agentDir, { now: momentRequestedAt, reason: "mood" });
+			requestMomentRefresh(options.agentDir, {
+				now: momentRequestedAt,
+				reason: "mood",
+				...(momentRequestedAfter !== undefined ? { afterMinutes: momentRequestedAfter } : {}),
+			});
 		}
 		return {
 			ok: true,

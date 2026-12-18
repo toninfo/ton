@@ -126,6 +126,7 @@ describe("mood updates", () => {
 					narrative: "今天把最后一件收尾了，心里轻了一点。",
 					reason: "收尾顺利",
 					moment_refresh: true,
+					moment_after_minutes: 30,
 				}),
 		});
 		try {
@@ -139,7 +140,7 @@ describe("mood updates", () => {
 			expect(self?.mood).toBe("有点开心");
 			expect(self?.narrative).toContain("心里轻了一点");
 			expect(self?.revision).toBe(2);
-			expect(loadMomentWish(dir)).toMatchObject({ reason: "mood" });
+			expect(loadMomentWish(dir)).toMatchObject({ reason: "mood", after_minutes: 30 });
 		} finally {
 			await service.close();
 		}

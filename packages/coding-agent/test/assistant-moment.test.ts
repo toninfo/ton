@@ -12,6 +12,7 @@ import {
 	momentDue,
 	momentHistoryPage,
 	momentImagePath,
+	momentPhase,
 	momentRepliesState,
 	momentReplyPending,
 	refreshMoment,
@@ -400,7 +401,7 @@ describe("assistant moment", () => {
 		expect(readFileSync(lessonsPath(agentDir), "utf8").match(/用户叮嘱：/g)).toHaveLength(1);
 	});
 
-	it("moves through a natural day rhythm without a midnight reset", async () => {
+	it("keeps natural day phases as context without forcing a refresh at every phase change", async () => {
 		const agentDir = setup();
 		let calls = 0;
 		const complete = async () => {
@@ -427,50 +428,19 @@ describe("assistant moment", () => {
 		const first = await refreshAt(morning);
 		expect(first.ok).toBe(true);
 		expect(first.state?.phase).toBe("morning");
-		expect(momentDue(agentDir, new Date(2026, 11, 17, 9, 30), "on").due).toBe(false);
-
-		const midday = new Date(2026, 11, 17, 12, 30);
-		expect(momentDue(agentDir, midday, "on")).toMatchObject({
-			due: true,
-			reason: "phase:midday",
-			keepOutfit: true,
-		});
-		const second = await refreshAt(midday);
-		expect(second.state?.phase).toBe("midday");
-
-		const afternoon = new Date(2026, 11, 17, 15, 0);
-		expect(momentDue(agentDir, afternoon, "on")).toMatchObject({
-			due: true,
-			reason: "phase:afternoon",
-			keepOutfit: true,
-		});
-		await refreshAt(afternoon);
-
-		const evening = new Date(2026, 11, 17, 18, 30);
-		expect(momentDue(agentDir, evening, "on")).toMatchObject({
-			due: true,
-			reason: "phase:evening",
-			keepOutfit: false,
-		});
-		await refreshAt(evening);
-
-		const overtime = new Date(2026, 11, 17, 22, 0);
-		expect(momentDue(agentDir, overtime, "on")).toMatchObject({
-			due: true,
-			reason: "phase:overtime",
-			keepOutfit: false,
-		});
-		await refreshAt(overtime);
-
+		expect(momentDue(agentDir, new Date(2026, 11, 17, 12, 30), "on").due).toBe(false);
+		expect(momentPhase(new Date(2026, 11, 17, 13, 0), "on")).toBe("midday");
+		expect(momentPhase(new Date(2026, 11, 17, 16, 0), "on")).toBe("afternoon");
+		expect(momentPhase(new Date(2026, 11, 17, 20, 0), "on")).toBe("evening");
+		expect(momentPhase(new Date(2026, 11, 17, 22, 30), "on")).toBe("overtime");
+		// Stale fallback still wakes her after the longer 4–6h baseline; phase alone is not a trigger.
+		const afternoon = new Date(2026, 11, 17, 16, 30);
+		expect(momentDue(agentDir, afternoon, "on")).toMatchObject({ due: true, reason: "stale" });
+		const second = await refreshAt(afternoon);
+		expect(second.state?.phase).toBe("afternoon");
 		// Quiet night starts before midnight; crossing 00:00 is not a reset of its own.
-		expect(momentDue(agentDir, new Date(2026, 11, 17, 23, 55), "on")).toMatchObject({
-			due: false,
-			phase: "night",
-		});
-		expect(momentDue(agentDir, new Date(2026, 11, 18, 0, 10), "on")).toMatchObject({
-			due: false,
-			phase: "night",
-		});
+		expect(momentDue(agentDir, new Date(2026, 11, 17, 23, 55), "on")).toMatchObject({ due: false, phase: "night" });
+		expect(momentDue(agentDir, new Date(2026, 11, 18, 0, 10), "on")).toMatchObject({ due: false, phase: "night" });
 	});
 
 	it("keeps the same outfit through the day and frees it after work", async () => {
@@ -485,7 +455,7 @@ describe("assistant moment", () => {
 				mood: "自在",
 				narrative: `自述 ${calls}`,
 				scene: `场景 ${calls}`,
-				...(calls === 1 ? { outfit: "藏青色针织开衫，白色内搭" } : {}),
+				...(calls === 1 ? { outfit: "藏青色针织开衫，白色内搭", next_after_minutes: 180 } : {}),
 				...(calls === 3 ? { outfit: "浅色家居卫衣" } : {}),
 			});
 		};
@@ -500,7 +470,7 @@ describe("assistant moment", () => {
 				imageBytes: async () => TINY_PNG,
 			});
 		await refreshAt(new Date(2026, 11, 17, 9, 0));
-		const midday = await refreshAt(new Date(2026, 11, 17, 12, 30));
+		const midday = await refreshAt(new Date(2026, 11, 17, 12, 0));
 		expect(prompts[1]).toContain("衣着连续性");
 		expect(prompts[1]).toContain("藏青色针织开衫");
 		expect(prompts[1]).toContain("不要换衣服");
@@ -617,17 +587,23 @@ describe("assistant moment", () => {
 					mood: "像被小笼包点亮了",
 					mood_shift: "noticeable",
 					moment_refresh: true,
+					moment_after_minutes: 30,
 				}),
 		});
 		expect(replied.moment_requested).toBe(true);
-		expect(loadMomentWish(agentDir)).toBeDefined();
-		const due = momentDue(agentDir, new Date(at.getTime() + 3 * 60_000), "on");
+		expect(loadMomentWish(agentDir)).toMatchObject({
+			reason: "mood",
+			after_minutes: 30,
+			not_before: new Date(at.getTime() + 31 * 60_000).toISOString(),
+		});
+		expect(momentDue(agentDir, new Date(at.getTime() + 3 * 60_000), "on").due).toBe(false);
+		const due = momentDue(agentDir, new Date(at.getTime() + 32 * 60_000), "on");
 		expect(due).toMatchObject({ due: true, reason: "mood", keepOutfit: true });
 		let promptSeen = "";
 		const refreshed = await refreshMoment({
 			agentDir,
 			cwd: agentDir,
-			now: new Date(at.getTime() + 3 * 60_000),
+			now: new Date(at.getTime() + 32 * 60_000),
 			duty: "on",
 			triageModel: "deepseek-flash",
 			complete: async (_system: string, user: string) => {
@@ -648,9 +624,14 @@ describe("assistant moment", () => {
 		expect(loadMomentWish(agentDir)).toBeUndefined();
 	});
 
-	it("accepts an explicit refresh request for a small delight", () => {
+	it("stores an explicit wish with the model-chosen delay instead of firing immediately", () => {
 		const agentDir = setup();
-		requestMomentRefresh(agentDir, { now: new Date(2026, 11, 17, 12, 0), reason: "delight" });
-		expect(loadMomentWish(agentDir)).toMatchObject({ reason: "delight" });
+		const now = new Date(2026, 11, 17, 12, 0);
+		requestMomentRefresh(agentDir, { now, reason: "delight", afterMinutes: 45 });
+		expect(loadMomentWish(agentDir)).toMatchObject({
+			reason: "delight",
+			after_minutes: 45,
+			not_before: new Date(now.getTime() + 45 * 60_000).toISOString(),
+		});
 	});
 });

@@ -85,8 +85,27 @@ describe("mood check", () => {
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: ["- user/ack: 收到一封很暖的反馈"],
 			context: "这一轮提醒：\n- 一封反馈",
-			complete: async () => '{"mood":"心里亮了一下","reason":"收到很暖的反馈","moment_refresh":true}',
+			complete: async () =>
+				'{"mood":"心里亮了一下","reason":"收到很暖的反馈","moment_refresh":true,"moment_after_minutes":45}',
 		});
-		expect(result).toMatchObject({ ok: true, mood: "心里亮了一下", momentRefresh: true });
+		expect(result).toMatchObject({
+			ok: true,
+			mood: "心里亮了一下",
+			momentRefresh: true,
+			momentAfterMinutes: 45,
+		});
+	});
+
+	it("does not request a moment when moment_refresh has no chosen delay", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: ["- user/ack: 一件小事"],
+			context: "",
+			complete: async () => '{"mood":"有点开心","reason":"小事","moment_refresh":true}',
+		});
+		expect(result).toMatchObject({ ok: true, mood: "有点开心", momentRefresh: false });
+		expect(result.momentAfterMinutes).toBeUndefined();
 	});
 });

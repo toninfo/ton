@@ -433,6 +433,15 @@ export class AssistantService {
 				detail: { mood: result.mood ?? "", reason: result.reason ?? "" },
 			});
 		}
+		// Mood updates stay responsive; a new moment is only queued when the model explicitly
+		// marks this as a rare notable beat and chooses when it should happen.
+		if ((moodChanged || result.narrativeChanged) && result.momentRefresh) {
+			requestMomentRefresh(this.agentDir, {
+				now,
+				reason: "mood",
+				...(result.momentAfterMinutes !== undefined ? { afterMinutes: result.momentAfterMinutes } : {}),
+			});
+		}
 		if (!moodChanged || !result.mood) return result.calls;
 		this.store.event({
 			now,
@@ -441,9 +450,6 @@ export class AssistantService {
 			runId: output.run_id,
 			detail: { from: result.previousMood ?? "", to: result.mood, reason: result.reason ?? "" },
 		});
-		if (result.momentRefresh) {
-			requestMomentRefresh(this.agentDir, { now, reason: "mood" });
-		}
 		if (!models.portrait.auto) return result.calls;
 		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
 		this.store.event({
