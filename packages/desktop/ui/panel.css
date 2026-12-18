@@ -5009,6 +5009,10 @@ button.load-more:hover {
   font-size: 10.5px;
 }
 
+.chat-question-tag {
+  color: var(--accent-soft);
+}
+
 .chat-typing-bubble {
   padding: 10px 13px;
 }
@@ -5328,4 +5332,19 @@ button.load-more:hover {
 
 .chat-bubble.md .md-image-alt {
   color: var(--muted);
+}
+
+/* Unread conversation indicator on the 对话 tab */
+.nav-unread-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 1px;
+  flex: none;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.16);
+}
+
+.nav-unread-dot[hidden] {
+  display: none;
 }

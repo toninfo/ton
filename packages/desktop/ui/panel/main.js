@@ -181,6 +181,7 @@ initI18n();
 bindLanguageButton();
 
 document.getElementById("lang")?.replaceChildren(icon("language", 16));
+let chatUnreadDot = null;
 for (const [tab, meta] of Object.entries(TABS)) {
 	if (meta.hidden) continue;
 	const button = el(
@@ -189,12 +190,33 @@ for (const [tab, meta] of Object.entries(TABS)) {
 		icon(meta.icon, 14),
 		document.createTextNode(meta.label),
 	);
+	if (tab === "chat") {
+		chatUnreadDot = el("span.nav-unread-dot", { hidden: true, "aria-label": "有未读对话消息" });
+		button.append(chatUnreadDot);
+	}
 	button.addEventListener("click", () => {
 		location.hash = tab;
 		void show(tab);
 	});
 	nav.append(button);
 }
+
+async function refreshChatUnread() {
+	if (!chatUnreadDot) return;
+	try {
+		const info = await invoke("chat_unread");
+		chatUnreadDot.hidden = !(Number(info?.count ?? 0) > 0);
+	} catch {
+		// Older shells may not have chat_unread; leave the dot as-is.
+	}
+}
+if (typeof window !== "undefined") {
+	window.addEventListener("ton-chat-read", () => void refreshChatUnread());
+}
+setInterval(() => {
+	if (document.visibilityState !== "hidden") void refreshChatUnread();
+}, 5000);
+void refreshChatUnread();
 pauseButton.replaceChildren(icon("moon", 16));
 pauseButton.title = "暂停";
 for (let hours = 1; hours <= 8; hours += 1) {
@@ -224,7 +246,10 @@ tickButton.addEventListener("click", async () => {
 	ctx.toast("已开始刷新");
 });
 
-window.addEventListener("focus", () => void refreshLive());
+window.addEventListener("focus", () => {
+	void refreshLive();
+	void refreshChatUnread();
+});
 window.addEventListener("keydown", (event) => {
 	if (event.key !== "Escape" || event.defaultPrevented) return;
 	if (!pauseMenu.hidden) {
@@ -261,10 +286,18 @@ if (initialTab) {
 } else {
 	let tab = "inbox";
 	try {
-		const status = await ton("status");
-		if ((status.counts?.pending ?? 0) === 0) tab = "overview";
+		const unread = await invoke("chat_unread");
+		if (Number(unread?.count ?? 0) > 0) tab = "chat";
 	} catch {
-		// Status unavailable; keep the inbox.
+		// Older shells may not expose chat_unread.
+	}
+	if (tab !== "chat") {
+		try {
+			const status = await ton("status");
+			if ((status.counts?.pending ?? 0) === 0) tab = "overview";
+		} catch {
+			// Status unavailable; keep the inbox.
+		}
 	}
 	await show(tab);
 }

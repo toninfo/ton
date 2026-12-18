@@ -84,6 +84,13 @@ pub fn assistant_state(app: AppHandle) -> AssistantState {
     app.state::<Shared>().assistant_state()
 }
 
+/// Unread direct-chat message count for the panel's tab dot.
+#[tauri::command]
+pub fn chat_unread() -> Value {
+    let count = crate::bubbles::chat_unread_count();
+    json!({"count": count, "unread": count > 0})
+}
+
 #[tauri::command]
 pub fn autostart_state(app: AppHandle) -> bool {
     app.autolaunch().is_enabled().unwrap_or(false)

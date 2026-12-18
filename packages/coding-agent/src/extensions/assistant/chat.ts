@@ -9,7 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
@@ -32,6 +32,7 @@ const CHAT_LOCK = "chat";
 const CHAT_LOCK_WAIT_MS = 5_000;
 const CHAT_LOCK_MAX_AGE_MS = 10 * 60_000;
 const CHAT_STATE_LIMIT = 500;
+const CHAT_ACTIVE_LIMIT = 80;
 const CHAT_HISTORY_DEFAULT = 100;
 const CHAT_HISTORY_MAX = 200;
 const CHAT_RECENT_TURNS = 16;
@@ -43,7 +44,7 @@ const CHAT_TASK_STALE_MS = 30 * 60_000;
 const CHAT_TASK_TIMEOUT_SECONDS = 1200;
 
 export type ChatAuthor = "user" | "shui";
-export type ChatMessageKind = "reply" | "task_ack" | "task_result";
+export type ChatMessageKind = "reply" | "task_ack" | "task_result" | "question" | "question_ack";
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
@@ -56,6 +57,10 @@ export interface ChatMessage {
 	task_id?: string;
 	task_executor?: ChatTaskExecutor;
 	task_agent?: string;
+	/** For `question` messages: the inbox item that is waiting for this answer. */
+	ref_item_id?: string;
+	ref_title?: string;
+	answered_at?: string;
 }
 
 export interface ChatTask {
@@ -85,6 +90,13 @@ export interface ChatHistory {
 	messages: ChatMessage[];
 	tasks: ChatTaskSummary[];
 	pending: boolean;
+	unread_count: number;
+}
+
+export interface ChatReadState {
+	schema: 1;
+	read_id: string;
+	updated_at: string;
 }
 
 export interface ChatSendOptions {
@@ -140,6 +152,18 @@ export function chatStatePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "chat.json");
 }
 
+export function chatReadPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "chat-read.json");
+}
+
+export function chatUnreadPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "chat-unread.json");
+}
+
+export function chatArchiveDir(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "chat-archive");
+}
+
 export function chatTasksDir(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "chat-tasks");
 }
@@ -165,11 +189,16 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const text = typeof raw.text === "string" ? raw.text.slice(0, 8000) : "";
 	if (!id || !author || !text) return undefined;
 	const kind: ChatMessageKind =
-		raw.kind === "task_ack" || raw.kind === "task_result" ? raw.kind : raw.kind === "reply" ? "reply" : "reply";
+		raw.kind === "task_ack" || raw.kind === "task_result" || raw.kind === "question" || raw.kind === "question_ack"
+			? raw.kind
+			: "reply";
 	const executor: ChatTaskExecutor | undefined =
 		raw.task_executor === "work" ? "work" : raw.task_executor === "ton" ? "ton" : undefined;
 	const taskId = typeof raw.task_id === "string" ? raw.task_id : undefined;
 	const taskAgent = typeof raw.task_agent === "string" ? raw.task_agent.slice(0, 80) : undefined;
+	const refItemId = typeof raw.ref_item_id === "string" ? raw.ref_item_id : undefined;
+	const refTitle = typeof raw.ref_title === "string" ? raw.ref_title.slice(0, 120) : undefined;
+	const answeredAt = typeof raw.answered_at === "string" ? raw.answered_at : undefined;
 	return {
 		id,
 		at,
@@ -179,6 +208,9 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(taskId ? { task_id: taskId } : {}),
 		...(executor ? { task_executor: executor } : {}),
 		...(taskAgent ? { task_agent: taskAgent } : {}),
+		...(refItemId ? { ref_item_id: refItemId } : {}),
+		...(refTitle ? { ref_title: refTitle } : {}),
+		...(answeredAt ? { answered_at: answeredAt } : {}),
 	};
 }
 
@@ -197,12 +229,129 @@ export function loadChatMessages(agentDir: string): ChatMessage[] {
 	}
 }
 
+function archiveMessages(agentDir: string, messages: ChatMessage[]): void {
+	if (messages.length === 0) return;
+	const dir = chatArchiveDir(agentDir);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const byMonth = new Map<string, ChatMessage[]>();
+	for (const message of messages) {
+		const month = /^\d{4}-\d{2}/.exec(message.at ?? "")?.[0] ?? new Date().toISOString().slice(0, 7);
+		const list = byMonth.get(month) ?? [];
+		list.push(message);
+		byMonth.set(month, list);
+	}
+	for (const [month, list] of byMonth) {
+		const path = join(dir, `${month}.jsonl`);
+		const text = list.map((message) => `${JSON.stringify(message)}\n`).join("");
+		appendFileSync(path, text, { mode: 0o600 });
+	}
+}
+
 function saveChatMessages(agentDir: string, messages: ChatMessage[]): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
-	atomicWriteFile(
-		chatStatePath(agentDir),
-		`${JSON.stringify({ schema: 1, messages: messages.slice(-CHAT_STATE_LIMIT) }, null, 2)}\n`,
+	let active = messages.slice(-CHAT_STATE_LIMIT);
+	if (messages.length > CHAT_ACTIVE_LIMIT) {
+		const overflow = messages.slice(0, messages.length - CHAT_ACTIVE_LIMIT);
+		archiveMessages(agentDir, overflow);
+		active = messages.slice(-CHAT_ACTIVE_LIMIT);
+	}
+	atomicWriteFile(chatStatePath(agentDir), `${JSON.stringify({ schema: 1, messages: active }, null, 2)}\n`);
+}
+
+function loadChatRead(agentDir: string): ChatReadState | undefined {
+	const path = chatReadPath(agentDir);
+	if (!existsSync(path)) return undefined;
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw) || typeof raw.read_id !== "string") return undefined;
+		return {
+			schema: 1,
+			read_id: raw.read_id,
+			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+function saveChatRead(agentDir: string, readId: string): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	const state: ChatReadState = { schema: 1, read_id: readId, updated_at: new Date().toISOString() };
+	atomicWriteFile(chatReadPath(agentDir), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+function unreadMessages(messages: ChatMessage[], readState: ChatReadState | undefined): ChatMessage[] {
+	if (!readState) return [];
+	const index = readState.read_id ? messages.findIndex((message) => message.id === readState.read_id) : -1;
+	const after = readState.read_id && index >= 0 ? messages.slice(index + 1) : messages;
+	return after.filter((message) => message.author === "shui");
+}
+
+function syncChatUnread(agentDir: string, messages: ChatMessage[]): number {
+	const count = unreadMessages(messages, loadChatRead(agentDir)).length;
+	try {
+		mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+		atomicWriteFile(
+			chatUnreadPath(agentDir),
+			`${JSON.stringify({ schema: 1, count, unread: count > 0, updated_at: new Date().toISOString() }, null, 2)}\n`,
+		);
+	} catch {
+		// Unread summary is best-effort; chat.json remains the source of truth.
+	}
+	return count;
+}
+
+export function chatUnread(agentDir: string): { schema: 1; count: number; unread: boolean } {
+	const count = unreadMessages(loadChatMessages(agentDir), loadChatRead(agentDir)).length;
+	return { schema: 1, count, unread: count > 0 };
+}
+
+export async function markChatRead(agentDir: string): Promise<{ schema: 1; ok: true; count: 0; read_id: string }> {
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
 	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const readId = messages.at(-1)?.id ?? "";
+		saveChatRead(agentDir, readId);
+		syncChatUnread(agentDir, messages);
+		return { schema: 1, ok: true, count: 0, read_id: readId };
+	} finally {
+		lock.release();
+	}
+}
+
+export function readArchivedChatMessages(agentDir: string, limit = 100): ChatMessage[] {
+	const dir = chatArchiveDir(agentDir);
+	if (!existsSync(dir)) return [];
+	let names: string[] = [];
+	try {
+		names = readdirSync(dir)
+			.filter((name) => name.endsWith(".jsonl"))
+			.sort();
+	} catch {
+		return [];
+	}
+	const messages: ChatMessage[] = [];
+	for (const name of names) {
+		try {
+			const lines = readFileSync(join(dir, name), "utf8").split("\n");
+			for (const line of lines) {
+				if (!line.trim()) continue;
+				const message = parseChatMessage(JSON.parse(line));
+				if (message) messages.push(message);
+			}
+		} catch {
+			// Skip a malformed archive line/file; newer files remain readable.
+		}
+	}
+	const max = Math.max(1, Math.min(500, Math.floor(limit)));
+	return messages.slice(-max);
 }
 
 async function appendMessages(agentDir: string, entries: ChatMessage[]): Promise<void> {
@@ -216,8 +365,10 @@ async function appendMessages(agentDir: string, entries: ChatMessage[]): Promise
 	if (!lock) throw new Error("对话正在保存，请稍后再试");
 	try {
 		const messages = loadChatMessages(agentDir);
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
 		messages.push(...entries);
 		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
 	} finally {
 		lock.release();
 	}
@@ -229,7 +380,110 @@ export function clearChat(agentDir: string): { ok: true } {
 	} catch {
 		// Nothing to clear.
 	}
+	try {
+		saveChatRead(agentDir, "");
+		syncChatUnread(agentDir, []);
+	} catch {
+		// Clearing the conversation itself already succeeded.
+	}
 	return { ok: true };
+}
+
+/** Post a yes/no or open question from an inbox auto-task into Shui's direct chat. */
+export async function postChatQuestion(
+	agentDir: string,
+	options: { text: string; itemId: string; itemTitle: string; now: Date },
+): Promise<ChatMessage> {
+	const text = clipText(options.text.trim(), CHAT_MAX_REPLY);
+	if (!text) throw new Error("问题不能为空");
+	const message: ChatMessage = {
+		id: newChatId("cm", options.now),
+		at: options.now.toISOString(),
+		author: "shui",
+		text,
+		kind: "question",
+		ref_item_id: options.itemId,
+		ref_title: clipText(options.itemTitle.trim(), 120),
+	};
+	await appendMessages(agentDir, [message]);
+	return message;
+}
+
+/** The question a user's next chat message should answer (the latest unanswered one). */
+export function pendingChatQuestion(agentDir: string, isPending: (itemId: string) => boolean): ChatMessage | undefined {
+	const messages = loadChatMessages(agentDir);
+	let lastUser = -1;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		if (messages[i]?.author === "user") {
+			lastUser = i;
+			break;
+		}
+	}
+	const recent = messages.slice(lastUser + 1);
+	for (let i = recent.length - 1; i >= 0; i--) {
+		const message = recent[i];
+		if (!message || message.kind !== "question" || !message.ref_item_id || message.answered_at) continue;
+		if (isPending(message.ref_item_id)) return message;
+	}
+	return undefined;
+}
+
+/**
+ * Route a chat reply into a waiting inbox item and record both the user's answer and Shui's
+ * acknowledgement in the conversation (no extra coding-agent session is started here).
+ */
+export async function answerChatQuestion(options: {
+	agentDir: string;
+	questionMessageId: string;
+	itemId: string;
+	itemTitle?: string;
+	text: string;
+	now: Date;
+}): Promise<{ question: ChatMessage; user: ChatMessage; ack: ChatMessage }> {
+	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
+	if (!text) throw new Error("消息不能为空");
+	const lock = await acquireNamedLock(
+		options.agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(options.agentDir);
+		const question = messages.find(
+			(message) => message.id === options.questionMessageId && message.kind === "question",
+		);
+		if (!question) throw new Error("找不到要回答的问题");
+		if (!loadChatRead(options.agentDir)) saveChatRead(options.agentDir, messages.at(-1)?.id ?? "");
+		const stamp = options.now.toISOString();
+		question.answered_at = stamp;
+		const user: ChatMessage = {
+			id: newChatId("cm", options.now),
+			at: stamp,
+			author: "user",
+			text,
+		};
+		const title = options.itemTitle?.trim().slice(0, 120) || question.ref_title || "";
+		const ack: ChatMessage = {
+			id: newChatId("cm", options.now),
+			at: stamp,
+			author: "shui",
+			text: title
+				? `收到，已经把回答转给处理「${title}」的 Agent 了，它会接着往下做。`
+				: "收到，已经把回答转给处理这件事的 Agent 了，它会接着往下做。",
+			kind: "question_ack",
+			ref_item_id: options.itemId,
+			...(title ? { ref_title: title } : {}),
+		};
+		messages.push(user, ack);
+		saveChatMessages(options.agentDir, messages);
+		syncChatUnread(options.agentDir, loadChatMessages(options.agentDir));
+		return { question, user, ack };
+	} finally {
+		lock.release();
+	}
 }
 
 function parseChatTask(raw: unknown): ChatTask | undefined {
@@ -330,7 +584,8 @@ export function chatHistory(agentDir: string, options: { limit?: number; now?: D
 			user_text: task.user_text.slice(0, 200),
 		}),
 	);
-	return { schema: 1, messages, tasks, pending: tasks.length > 0 };
+	const unreadCount = unreadMessages(loadChatMessages(agentDir), loadChatRead(agentDir)).length;
+	return { schema: 1, messages, tasks, pending: tasks.length > 0, unread_count: unreadCount };
 }
 
 export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。

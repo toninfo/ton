@@ -9,6 +9,7 @@ import { renderMarkdown } from "../../markdown.js";
 const MAX_MESSAGE_CHARS = 2000;
 /** Current chat DOM; polling and focus refresh update it in place without wiping the draft. */
 let chatView = null;
+let focusBound = false;
 
 function executorLabel(executor) {
 	return executor === "work" ? "Work Agent" : "Ton Agent";
@@ -22,6 +23,42 @@ function messageSignature(messages, tasks) {
 
 function scrollToBottom(view) {
 	view.scroll.scrollTop = view.scroll.scrollHeight;
+}
+
+function afterLayout(fn) {
+	const run = () => {
+		try {
+			fn();
+		} catch {
+			// The tab may have been replaced while the frame was pending.
+		}
+	};
+	if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+		window.requestAnimationFrame(run);
+	} else {
+		setTimeout(run, 0);
+	}
+}
+
+function chatIsOpen(ctx) {
+	if (!ctx || ctx.current !== "chat" || !chatView) return false;
+	if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+	if (typeof document !== "undefined" && typeof document.hasFocus === "function" && !document.hasFocus()) return false;
+	return true;
+}
+
+let markingChatRead = false;
+async function markChatReadIfOpen(ctx) {
+	if (!chatIsOpen(ctx) || markingChatRead) return;
+	markingChatRead = true;
+	try {
+		await ton("chat", "read", "--json");
+		if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ton-chat-read"));
+	} catch {
+		// Marking read is best-effort; the unread summary keeps its old value.
+	} finally {
+		markingChatRead = false;
+	}
 }
 
 function autosize(input) {
@@ -79,6 +116,18 @@ function messageRow(message, tasksById, name) {
 				message.task_agent || executorLabel(message.task_executor),
 			),
 		);
+	} else if (message.kind === "question") {
+		const title = message.ref_title ? `关于「${message.ref_title}」` : "待办询问";
+		meta.push(
+			el(
+				"span.chat-task-tag.chat-question-tag",
+				{},
+				icon("note", 11),
+				`${title}${message.answered_at ? " · 已回复" : ""}`,
+			),
+		);
+	} else if (message.kind === "question_ack") {
+		meta.push(el("span.chat-task-tag", {}, icon("check", 11), "已转给 Agent"));
 	}
 	const bubble = isUser ? el("div.chat-bubble", { text: message.text }) : el("div.chat-bubble.md");
 	if (!isUser) bubble.append(renderMarkdown(message.text));
@@ -143,6 +192,7 @@ async function refreshChatData(ctx, options = {}) {
 		if (ctx.current !== "chat" || chatView !== view) return false;
 		const messages = Array.isArray(data?.messages) ? data.messages : [];
 		const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
 		const signature = messageSignature(messages, tasks);
 		if (!options.force && signature === view.signature) return true;
 		const nearBottom = view.scroll.scrollHeight - view.scroll.scrollTop - view.scroll.clientHeight < 96;
@@ -224,6 +274,7 @@ async function renderChat(ctx) {
 		input,
 		send,
 		form,
+		ctx,
 		signature: messageSignature(messages, tasks),
 		sending: false,
 		pending: null,
@@ -244,7 +295,26 @@ async function renderChat(ctx) {
 	});
 	renderChatMessages(view);
 	updateComposer(view);
-	scrollToBottom(view);
+	afterLayout(() => {
+		if (ctx.current !== "chat" || chatView !== view) return;
+		scrollToBottom(view);
+		try {
+			view.input.focus({ preventScroll: true });
+		} catch {
+			view.input.focus();
+		}
+		void markChatReadIfOpen(ctx);
+	});
+	if (!focusBound) {
+		focusBound = true;
+		window.addEventListener("focus", () => {
+			const active = chatView;
+			if (!active?.ctx || active.ctx.current !== "chat") return;
+			void refreshChatData(active.ctx).then(() => {
+				if (chatView === active && chatIsOpen(active.ctx)) void markChatReadIfOpen(active.ctx);
+			});
+		});
+	}
 	return [el("div.chat-shell", {}, scroll, form)];
 }
 

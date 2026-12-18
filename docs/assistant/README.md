@@ -65,5 +65,5 @@ packages/coding-agent/src/extensions/assistant/  核心：sources / triage / sto
 packages/coding-agent/src/extensions/assistant/sources/  契约、自动发现、禅道与 ton-kb 适配器
 packages/coding-agent/src/main.ts                 `ton assistant` 子命令早期分发（cli.lazy.ts）
 packages/desktop/                                 Ton Desk（Tauri；src-tauri/ + ui/，前端无构建步骤）
-~/.ton/agent/assistant/                           运行时：settings.json / identity.md / profile/ / state.db / sources.json（发现缓存） / chat.json / chat-tasks/
+~/.ton/agent/assistant/                           运行时：settings.json / identity.md / profile/ / state.db / sources.json（发现缓存） / chat.json / chat-tasks/ / chat-read.json / chat-unread.json / chat-archive/
 ```

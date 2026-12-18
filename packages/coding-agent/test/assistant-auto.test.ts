@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { enqueueBubble, getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
+import { chatHistory } from "../src/extensions/assistant/chat.ts";
+import { runAssistantCommand } from "../src/extensions/assistant/cli.ts";
 import { acquireWorkspaceLock, inspectWorkspaceLock } from "../src/extensions/assistant/locks.ts";
 import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
 import { findRepoRoot, normalizeGitHubRepo, resolveWorkspace } from "../src/extensions/assistant/repo-match.ts";
@@ -178,6 +180,53 @@ describe("auto dispatch", () => {
 		service.answer(item.id, "main", new Date());
 		expect(launched).toEqual([item.id, item.id]);
 		expect(store.getItem(item.id)!.state).toBe("working");
+	});
+
+	it("routes ordinary agent questions to chat and resumes the item when answered there", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const ask = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		const asked = await ask(["chat", "ask", item.id, "--text", "要改哪个分支？", "--json"]);
+		expect(asked.code).toBe(0);
+		expect(store.getItem(item.id)!.needs_answer).toBe(1);
+		expect(store.getItem(item.id)!.state).toBe("reported");
+		let history = chatHistory(agentDir);
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "shui",
+			kind: "question",
+			ref_item_id: item.id,
+			ref_title: item.title,
+			text: "要改哪个分支？",
+		});
+		expect(history.unread_count).toBe(1);
+
+		const replied = await ask(["chat", "send", "--text", "main", "--json"]);
+		expect(replied.code).toBe(0);
+		expect(launched).toEqual([item.id]);
+		expect(store.getItem(item.id)!.needs_answer).toBe(0);
+		expect(store.getItem(item.id)!.state).toBe("working");
+		history = chatHistory(agentDir);
+		expect(history.messages.at(-2)).toMatchObject({ author: "user", text: "main" });
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "shui",
+			kind: "question_ack",
+			ref_item_id: item.id,
+		});
 	});
 
 	it("requires evidence before an auto run may claim done", () => {

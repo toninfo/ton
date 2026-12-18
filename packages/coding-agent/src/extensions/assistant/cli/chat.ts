@@ -1,7 +1,18 @@
 /** `ton assistant chat`: direct conversation with Shui and background task execution. */
 
 import { homedir } from "node:os";
-import { chatHistory, clearChat, runChatTask, sendChatMessage } from "../chat.ts";
+import {
+	answerChatQuestion,
+	chatHistory,
+	chatUnread,
+	clearChat,
+	markChatRead,
+	pendingChatQuestion,
+	postChatQuestion,
+	readArchivedChatMessages,
+	runChatTask,
+	sendChatMessage,
+} from "../chat.ts";
 import type { AssistantService } from "../service.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -11,6 +22,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		json: "flag",
 		limit: "value",
 		id: "value",
+		item: "value",
 		text: "value",
 		now: "value",
 	});
@@ -29,14 +41,55 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		);
 		return 0;
 	}
+	if (action === "ask") {
+		const ref = parsed.positionals[1] ?? text(parsed, "item")?.trim();
+		const question = text(parsed, "text")?.trim();
+		if (!ref) throw new Error("Usage: ton assistant chat ask <item-id> --text '<question>'");
+		if (!question) throw new Error("--text 不能为空");
+		const now = parseNow(parsed);
+		const result = service.note(ref, { status: "waiting_user", message: question }, now);
+		const message = await postChatQuestion(service.agentDir, {
+			text: result.message,
+			itemId: result.item.id,
+			itemTitle: result.item.title,
+			now,
+		});
+		out({ schema: 1, ok: true, item_id: result.item.id, message }, () => `已把问题发到对话（${result.item.title}）`);
+		return 0;
+	}
 	if (action === "send") {
 		const message = text(parsed, "text")?.trim();
 		if (!message) throw new Error("--text 不能为空");
+		const now = parseNow(parsed);
+		const question = pendingChatQuestion(service.agentDir, (itemId) => {
+			try {
+				const item = service.requireItem(itemId);
+				return item.needs_answer === 1 && item.state !== "done" && item.state !== "deleted";
+			} catch {
+				return false;
+			}
+		});
+		if (question?.ref_item_id) {
+			service.answer(question.ref_item_id, message, now);
+			const answered = await answerChatQuestion({
+				agentDir: service.agentDir,
+				questionMessageId: question.id,
+				itemId: question.ref_item_id,
+				itemTitle: question.ref_title ?? "",
+				text: message,
+				now,
+			});
+			out(
+				{ schema: 1, ok: true, routed: "item_answer", item_id: question.ref_item_id, ...answered },
+				() => `${name}：${answered.ack.text}`,
+			);
+			return 0;
+		}
 		const result = await sendChatMessage({
 			agentDir: service.agentDir,
 			cwd: homedir(),
 			text: message,
-			now: parseNow(parsed),
+			now,
 			triageModel: service.settings.triageModel,
 		});
 		out(
@@ -48,6 +101,26 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	if (action === "clear") {
 		const result = clearChat(service.agentDir);
 		out({ schema: 1, ...result }, () => "已清空对话");
+		return 0;
+	}
+	if (action === "read") {
+		const result = await markChatRead(service.agentDir);
+		out(result, () => "已标记为已读");
+		return 0;
+	}
+	if (action === "unread") {
+		const result = chatUnread(service.agentDir);
+		out(result, () => (result.unread ? `${result.count} 条未读消息` : "没有未读消息"));
+		return 0;
+	}
+	if (action === "archived") {
+		const limit = Math.min(500, parsePositiveInt(parsed, "limit", 100));
+		const messages = readArchivedChatMessages(service.agentDir, limit);
+		out({ schema: 1, messages }, () =>
+			messages.length === 0
+				? "还没有归档消息"
+				: messages.map((message) => `${message.at} ${message.author}：${message.text}`).join("\n"),
+		);
 		return 0;
 	}
 	if (action === "run-task") {

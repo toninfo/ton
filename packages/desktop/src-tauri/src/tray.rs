@@ -6,6 +6,7 @@ use crate::{panel, scheduler};
 use tauri::image::Image;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Wry};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,13 +17,29 @@ pub enum Health {
     Error,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct TrayStatus {
     pub pending: u64,
+    pub unread: u64,
     pub health: Health,
     /// Error or degradation summary for the tooltip.
     pub message: String,
     pub paused_until: Option<String>,
+    /// Alternating phase for the unread-chat dot pulse.
+    pub blink_on: bool,
+}
+
+impl Default for TrayStatus {
+    fn default() -> Self {
+        Self {
+            pending: 0,
+            unread: 0,
+            health: Health::Ok,
+            message: String::new(),
+            paused_until: None,
+            blink_on: true,
+        }
+    }
 }
 
 pub struct Tray {
@@ -61,6 +78,17 @@ fn draw(dot: Option<[u8; 3]>) -> Image<'static> {
 
 const WHITE: [u8; 3] = [255, 255, 255];
 const YELLOW: [u8; 3] = [234, 179, 8];
+const BLUE: [u8; 3] = [96, 165, 250];
+
+fn dot_for(status: &TrayStatus, blink_on: bool) -> Option<[u8; 3]> {
+    match status.health {
+        Health::Error => Some(WHITE),
+        Health::Degraded => Some(YELLOW),
+        Health::Ok if status.pending > 0 => Some(WHITE),
+        Health::Ok if status.unread > 0 && blink_on => Some(BLUE),
+        Health::Ok => None,
+    }
+}
 
 /// Open the panel on the live default tab. The cached tray count can lag a tick, so ask the CLI;
 /// on failure fall back to the cached value.
@@ -90,9 +118,12 @@ fn open_default(app: &AppHandle) {
                 }),
             None => None,
         };
+        let unread = crate::bubbles::chat_unread_count() > 0;
         panel::open(
             &app,
-            Some(if live.unwrap_or(cached) {
+            Some(if unread {
+                "chat"
+            } else if live.unwrap_or(cached) {
                 "inbox"
             } else {
                 "overview"
@@ -254,15 +285,12 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     };
     let Ok(tray) = shared.tray.lock() else { return };
     let Some(tray) = tray.as_ref() else { return };
-    let dot = match status.health {
-        Health::Error => Some(WHITE),
-        Health::Degraded => Some(YELLOW),
-        Health::Ok if status.pending > 0 => Some(WHITE),
-        Health::Ok => None,
-    };
-    let _ = tray.icon.set_icon(Some(draw(dot)));
+    let _ = tray.icon.set_icon(Some(draw(dot_for(&status, status.blink_on))));
     // 第一行（SNI Title）由创建时的 tooltip 固定为「Silen's Assistant」；这里只给第二行状态。
     let mut tooltip = format!("待处理 {}", status.pending);
+    if status.unread > 0 {
+        tooltip.push_str(&format!(" · 对话新消息 {}", status.unread));
+    }
     if let Some(until) = &status.paused_until {
         tooltip.push_str(&format!(
             " · 暂停至 {}",
@@ -273,4 +301,36 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
         tooltip.push_str(&format!(" · {}", status.message));
     }
     let _ = tray.icon.set_tooltip(Some(tooltip));
+}
+
+/// Pulse the tray dot while there are unread Shui messages (and no higher-priority error/pending
+/// dot is showing). The tooltip and the panel's 对话 tab carry the count too.
+pub async fn blink_loop(app: AppHandle) {
+    let mut on = false;
+    loop {
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        let shared = app.state::<Shared>();
+        let should_blink = shared
+            .tray_status
+            .lock()
+            .map(|status| status.unread > 0 && status.health == Health::Ok && status.pending == 0)
+            .unwrap_or(false);
+        if !should_blink {
+            on = false;
+            continue;
+        }
+        on = !on;
+        let status = match shared.tray_status.lock() {
+            Ok(mut status) => {
+                status.blink_on = on;
+                status.clone()
+            }
+            Err(_) => continue,
+        };
+        if let Ok(tray) = shared.tray.lock() {
+            if let Some(tray) = tray.as_ref() {
+                let _ = tray.icon.set_icon(Some(draw(dot_for(&status, on))));
+            }
+        };
+    }
 }

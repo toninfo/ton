@@ -1,12 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	activeChatTasks,
 	CHAT_SYSTEM,
+	chatArchiveDir,
 	chatHistory,
+	chatUnread,
+	chatUnreadPath,
 	clearChat,
+	markChatRead,
+	readArchivedChatMessages,
 	runChatTask,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
@@ -236,6 +241,71 @@ describe("assistant chat", () => {
 		).rejects.toThrow("消息不能为空");
 		clearChat(agentDir);
 		expect(chatHistory(agentDir).messages).toEqual([]);
+	});
+
+	it("tracks unread Shui messages and clears them when marked read", async () => {
+		const agentDir = setup();
+		let reply = 0;
+		const complete = async () => {
+			reply += 1;
+			return JSON.stringify({ reply: `回复 ${reply}`, task: "", executor: "ton" });
+		};
+		const send = (text: string, now: Date) =>
+			sendChatMessage({ agentDir, cwd: agentDir, text, now, triageModel: "deepseek-flash", complete });
+		await send("第一条", new Date(2026, 11, 18, 15, 0));
+		expect(chatHistory(agentDir).unread_count).toBe(1);
+		expect(chatUnread(agentDir)).toMatchObject({ count: 1, unread: true });
+		await markChatRead(agentDir);
+		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
+		expect(JSON.parse(readFileSync(chatUnreadPath(agentDir), "utf8")).count).toBe(0);
+
+		const withTask = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "查一下状态",
+			now: new Date(2026, 11, 18, 15, 1),
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ reply: "我去查。", task: "只读检查状态", executor: "ton" }),
+			spawnTask: () => {},
+		});
+		await markChatRead(agentDir);
+		expect(chatUnread(agentDir).unread).toBe(false);
+		await runChatTask({
+			agentDir,
+			id: withTask.task?.id ?? "",
+			now: new Date(2026, 11, 18, 15, 2),
+			run: async (task) => {
+				mkdirSync(dirname(task.logPath), { recursive: true });
+				writeFileSync(task.logPath, "状态正常。\n");
+				return { ok: true, status: "ok" };
+			},
+		});
+		expect(chatUnread(agentDir)).toMatchObject({ count: 1, unread: true });
+		expect(JSON.parse(readFileSync(chatUnreadPath(agentDir), "utf8")).count).toBe(1);
+		await markChatRead(agentDir);
+		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
+	});
+
+	it("auto-archives older messages once the active conversation is full", async () => {
+		const agentDir = setup();
+		const base = Date.parse("2026-12-18T01:00:00.000Z");
+		for (let index = 0; index < 41; index++) {
+			await sendChatMessage({
+				agentDir,
+				cwd: agentDir,
+				text: `message ${index}`,
+				now: new Date(base + index * 1000),
+				triageModel: "deepseek-flash",
+				complete: async () => JSON.stringify({ reply: `reply ${index}`, task: "", executor: "ton" }),
+			});
+		}
+		const history = chatHistory(agentDir, { limit: 200 });
+		expect(history.messages).toHaveLength(80);
+		expect(history.messages[0]?.text).toBe("message 1");
+		expect(history.messages.at(-1)?.text).toBe("reply 40");
+		const archived = readArchivedChatMessages(agentDir, 100);
+		expect(archived.map((message) => message.text)).toEqual(["message 0", "reply 0"]);
+		expect(existsSync(chatArchiveDir(agentDir))).toBe(true);
 	});
 
 	it("keeps both exchanges when two messages are sent concurrently", async () => {

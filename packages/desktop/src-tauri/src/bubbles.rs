@@ -28,21 +28,55 @@ fn expand_home(raw: std::ffi::OsString) -> PathBuf {
     path
 }
 
-fn bubble_dir() -> Option<PathBuf> {
-    let agent = match std::env::var_os("TON_CODING_AGENT_DIR") {
-        Some(dir) => expand_home(dir),
+fn agent_dir() -> Option<PathBuf> {
+    match std::env::var_os("TON_CODING_AGENT_DIR") {
+        Some(dir) => Some(expand_home(dir)),
         None => {
             let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-            PathBuf::from(home).join(".ton").join("agent")
+            Some(PathBuf::from(home).join(".ton").join("agent"))
         }
+    }
+}
+
+fn bubble_dir() -> Option<PathBuf> {
+    Some(agent_dir()?.join("assistant").join("bubbles"))
+}
+
+/// Unread chat-message count written by `ton assistant chat` (cheap JSON file, no CLI spawn).
+pub fn chat_unread_count() -> u64 {
+    let Some(path) = agent_dir().map(|dir| dir.join("assistant").join("chat-unread.json")) else {
+        return 0;
     };
-    Some(agent.join("assistant").join("bubbles"))
+    let Ok(text) = fs::read_to_string(path) else {
+        return 0;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return 0;
+    };
+    value.get("count").and_then(Value::as_u64).unwrap_or(0)
 }
 
 pub async fn run(app: AppHandle) {
     loop {
         drain(&app).await;
+        sync_chat_unread(&app);
         tokio::time::sleep(POLL).await;
+    }
+}
+
+fn sync_chat_unread(app: &AppHandle) {
+    let count = chat_unread_count();
+    let shared = app.state::<Shared>();
+    let changed = shared
+        .tray_status
+        .lock()
+        .map(|status| status.unread != count)
+        .unwrap_or(false);
+    if changed {
+        crate::tray::update(app, |tray| {
+            tray.unread = count;
+            tray.blink_on = true;
+        });
     }
 }
 

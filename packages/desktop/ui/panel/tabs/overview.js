@@ -365,7 +365,6 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	const photoNode = el("img.ov-assistant-photo", {
 		src: photo,
 		alt: name,
-		title: `双击和 ${name} 对话`,
 		role: "button",
 		tabindex: "0",
 		"aria-label": `和 ${name} 对话`,

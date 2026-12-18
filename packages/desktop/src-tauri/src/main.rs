@@ -84,6 +84,7 @@ fn main() {
             ipc::open_panel,
             ipc::tick_now,
             ipc::assistant_state,
+            ipc::chat_unread,
             ipc::ton,
             ipc::portrait_set_base,
             ipc::portrait_reset_base,
@@ -137,6 +138,7 @@ fn main() {
                 Err(error) => log(format!("tray unavailable: {error}")),
             }
             tauri::async_runtime::spawn(scheduler::run(handle.clone()));
+            tauri::async_runtime::spawn(tray::blink_loop(handle.clone()));
             tauri::async_runtime::spawn(schedule::run(handle.clone()));
             tauri::async_runtime::spawn(watch::run(handle.clone()));
             tauri::async_runtime::spawn(bubbles::run(handle.clone()));

@@ -44,6 +44,8 @@ function fixture(command, payload) {
 			case "activity":
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
 			case "chat":
+				if (args[1] === "read") return { schema: 1, ok: true, count: 0, read_id: "c2" };
+				if (args[1] === "unread") return { schema: 1, count: 0, unread: false };
 				if (args[1] === "send") {
 					return {
 						schema: 1,
@@ -149,6 +151,8 @@ function fixture(command, payload) {
 			return { mode: "git", root: "/tmp/archive" };
 		case "collector":
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
+		case "chat_unread":
+			return { count: 0, unread: false };
 		case "assistant_state":
 			return { running: false };
 		case "daemon_state":
@@ -303,6 +307,7 @@ async function runTab(tab) {
 			);
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
+		assert(!photo.getAttribute("title"), "overview: portrait should not show a tooltip");
 		photo.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
 		const chatState = await waitForRender(window, "chat");
 		assert(
@@ -312,7 +317,12 @@ async function runTab(tab) {
 	}
 
 	if (tab === "chat") {
+		await sleep(40);
 		assert(window.document.querySelector(".chat-input"), "chat: composer input missing");
+		assert(
+			window.document.activeElement === window.document.querySelector(".chat-input"),
+			"chat: composer input should be focused by default",
+		);
 		assert(window.document.querySelectorAll(".chat-row").length === 2, "chat: expected two rendered messages");
 		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
 		const markdown = window.document.querySelector(".chat-row.shui .chat-bubble.md");
