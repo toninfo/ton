@@ -303,6 +303,12 @@ async function runTab(tab) {
 			);
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
+		photo.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+		const chatState = await waitForRender(window, "chat");
+		assert(
+			chatState.children > 0 && window.document.querySelector(".chat-input"),
+			"overview: double-clicking the portrait should open chat",
+		);
 	}
 
 	if (tab === "chat") {

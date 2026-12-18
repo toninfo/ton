@@ -362,10 +362,25 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	};
 	updateSentinel();
 	attachMomentPagination(scroll, sentinel, loadMore);
+	const photoNode = el("img.ov-assistant-photo", {
+		src: photo,
+		alt: name,
+		title: `双击和 ${name} 对话`,
+		role: "button",
+		tabindex: "0",
+		"aria-label": `和 ${name} 对话`,
+	});
+	const openChat = () => void ctx.navigate("chat");
+	photoNode.addEventListener("dblclick", openChat);
+	photoNode.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		openChat();
+	});
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
-		el("img.ov-assistant-photo", { src: photo, alt: name }),
+		photoNode,
 		el("div.ov-assistant-content", {}, scroll, status),
 	);
 }

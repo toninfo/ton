@@ -2203,6 +2203,17 @@ details.origin .origin-path {
   border-radius: 10px;
   background: #232a33;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.ov-assistant-photo:hover {
+  border-color: var(--border-strong);
+}
+
+.ov-assistant-photo:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .ov-assistant-content {
