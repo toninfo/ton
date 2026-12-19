@@ -14,6 +14,7 @@ import {
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { spawnDetachedAuto } from "./auto.ts";
+import { postItemResult } from "./chat.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
@@ -339,8 +340,8 @@ export class AssistantService {
 					});
 				}
 			};
-			await runStage("verify", () => {
-				this.verifyPending(now);
+			await runStage("verify", async () => {
+				await this.verifyPending(now);
 			});
 			await runStage("auto", async () => {
 				output.model_calls += await this.autoHandle(output, now);
@@ -348,8 +349,8 @@ export class AssistantService {
 			await runStage("mood", async () => {
 				output.model_calls += await this.updateMood(output, now);
 			});
-			await runStage("reconcile", () => {
-				this.reconcileLaunches(now);
+			await runStage("reconcile", async () => {
+				await this.reconcileLaunches(now);
 			});
 			await runStage("maintenance", () => {
 				runMaintenance(this.store, now);
@@ -864,7 +865,7 @@ export class AssistantService {
 	 * inbox so the dispatch rules can retry it (or the user can take over). A `progress` note is
 	 * not liveness by itself: a hung process can have written one and then stopped.
 	 */
-	reconcileLaunches(now: Date): number {
+	async reconcileLaunches(now: Date): Promise<number> {
 		const minutes =
 			this.settings.agentBeatTimeoutMinutes > 0
 				? this.settings.agentBeatTimeoutMinutes
@@ -896,6 +897,7 @@ export class AssistantService {
 			);
 			if (!Number.isFinite(lastAlive) || now.getTime() - lastAlive <= timeoutMs) continue;
 			const age = Math.max(1, Math.round((now.getTime() - lastAlive) / 60_000));
+			const timeoutMessage = `已 ${age} 分钟没有心跳或结果：编码代理可能已被关闭、卡住。已放回待办，可自动重试或由你接手。`;
 			this.store.transaction(() => {
 				this.store.event({
 					now,
@@ -903,15 +905,12 @@ export class AssistantService {
 					action: "agent_note",
 					itemId: item.id,
 					runId: launch.run_id ?? undefined,
-					detail: {
-						status: "blocked",
-						timeout: true,
-						message: `已 ${age} 分钟没有心跳或结果：编码代理可能已被关闭、卡住。已放回待办，可自动重试或由你接手。`,
-					},
+					detail: { status: "blocked", timeout: true, message: timeoutMessage },
 				});
 				this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "agent_timeout" });
 			});
 			flagged += 1;
+			await this.postChatItemResult(item, "blocked", timeoutMessage, undefined, now);
 		}
 		return flagged;
 	}
@@ -922,7 +921,7 @@ export class AssistantService {
 	 * closes the item; a failure makes it retryable; a run still in progress waits. Cancelled runs
 	 * are ignored — CI commonly cancels a superseded run when a newer commit lands.
 	 */
-	verifyPending(now: Date): number {
+	async verifyPending(now: Date): Promise<number> {
 		let changed = 0;
 		for (const item of this.store.listByStates(["reported"])) {
 			const payload = parsePayload(item);
@@ -955,68 +954,88 @@ export class AssistantService {
 			});
 			if (!latest) {
 				if (Number.isFinite(noteAt) && now.getTime() - noteAt > 2 * HOUR) {
+					const message = "等待 CI 超过 2 小时，仍没有新提交的运行。";
 					this.store.event({
 						now,
 						actor: "system",
 						action: "agent_note",
 						itemId: item.id,
 						runId: launch.run_id ?? undefined,
-						detail: { status: "blocked", message: "等待 CI 超过 2 小时，仍没有新提交的运行。" },
+						detail: { status: "blocked", message },
 					});
 					changed += 1;
+					await this.postChatItemResult(item, "blocked", message, undefined, now);
 				}
 				continue;
 			}
 			if (latest.status !== "completed") {
 				if (Number.isFinite(noteAt) && now.getTime() - noteAt > 2 * HOUR) {
+					const message = `等待 CI 超过 2 小时仍未结束：${latest.url ?? ""}`;
 					this.store.event({
 						now,
 						actor: "system",
 						action: "agent_note",
 						itemId: item.id,
 						runId: launch.run_id ?? undefined,
-						detail: {
-							status: "blocked",
-							message: `等待 CI 超过 2 小时仍未结束：${latest.url ?? ""}`,
-						},
+						detail: { status: "blocked", message },
 					});
 					changed += 1;
+					await this.postChatItemResult(item, "blocked", message, undefined, now);
 				}
 				continue;
 			}
 			if (latest.conclusion === "success") {
+				const message = `CI 已通过：${workflow} @ ${branch}`;
 				this.store.event({
 					now,
 					actor: "system",
 					action: "agent_note",
 					itemId: item.id,
 					runId: launch.run_id ?? undefined,
-					detail: {
-						status: "done",
-						message: `CI 已通过：${workflow} @ ${branch}`,
-						evidence: latest.url ?? "",
-					},
+					detail: { status: "done", message, evidence: latest.url ?? "" },
 				});
 				this.store.setState(item.id, { to: "done", now, actor: "system", reason: "ci_green" });
 				changed += 1;
+				await this.postChatItemResult(item, "done", message, latest.url || undefined, now);
 				continue;
 			}
 			// `cancelled` is usually a superseded push, not a verdict; wait for the next run.
 			if (latest.conclusion === "cancelled") continue;
+			const failedMessage = `CI 仍未通过（${latest.conclusion ?? "unknown"}）：${latest.url ?? ""}`;
 			this.store.event({
 				now,
 				actor: "system",
 				action: "agent_note",
 				itemId: item.id,
 				runId: launch.run_id ?? undefined,
-				detail: {
-					status: "failed",
-					message: `CI 仍未通过（${latest.conclusion ?? "unknown"}）：${latest.url ?? ""}`,
-				},
+				detail: { status: "failed", message: failedMessage },
 			});
 			changed += 1;
+			await this.postChatItemResult(item, "failed", failedMessage, undefined, now);
 		}
 		return changed;
+	}
+
+	/** Mirror a system-side terminal item result into chat; best-effort. */
+	private async postChatItemResult(
+		item: { id: string; title: string },
+		status: "done" | "failed" | "blocked",
+		message: string,
+		evidence: string | undefined,
+		now: Date,
+	): Promise<void> {
+		try {
+			await postItemResult(this.agentDir, {
+				itemId: item.id,
+				itemTitle: item.title,
+				status,
+				message,
+				...(evidence ? { evidence } : {}),
+				now,
+			});
+		} catch {
+			// Chat sync is best-effort; the inbox state is already recorded.
+		}
 	}
 
 	/**

@@ -156,6 +156,19 @@ function messageRow(message, tasksById, name) {
 		);
 	} else if (message.kind === "question_ack") {
 		meta.push(el("span.chat-task-tag", {}, icon("check", 11), "已转给 Agent"));
+	} else if (message.kind === "item_result") {
+		const label = message.ref_title ? `关于「${message.ref_title}」` : "待办事项";
+		const statusLabel =
+			message.result_status === "done" ? "已完成" : message.result_status === "failed" ? "失败" : "未完成";
+		const tone = message.result_status === "done" ? "" : message.result_status === "failed" ? ".bad" : ".warn";
+		meta.push(
+			el(
+				`span.chat-task-tag.chat-result-tag${tone}`,
+				{},
+				icon(message.result_status === "done" ? "check" : "warn", 11),
+				`${label} · ${statusLabel}`,
+			),
+		);
 	}
 	const bubble = isUser ? el("div.chat-bubble", { text: message.text }) : el("div.chat-bubble.md");
 	if (!isUser) bubble.append(renderMarkdown(message.text));

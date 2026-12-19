@@ -5025,6 +5025,18 @@ button.load-more:hover {
   color: var(--accent-soft);
 }
 
+.chat-result-tag {
+  color: var(--accent-soft);
+}
+
+.chat-result-tag.warn {
+  color: var(--warn-text);
+}
+
+.chat-result-tag.bad {
+  color: var(--bad-text);
+}
+
 .chat-typing-bubble {
   padding: 11px 14px;
 }

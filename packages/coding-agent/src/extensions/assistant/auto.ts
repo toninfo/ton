@@ -10,6 +10,7 @@ import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
 import { parseAgentUsage } from "./agent-usage.ts";
 import { agentInvocation, resolveCodingAgent } from "./agents.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
+import { postItemResult } from "./chat.ts";
 import { type GhRun, ghRunList } from "./github-runs.ts";
 import { acquireWorkspaceLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -231,21 +232,57 @@ function bubbleNotify(
 	});
 }
 
+/** The full terminal note for chat; `terminalNote` below clips it for the bubble summary. */
+function chatResultFromNote(
+	note: EventRow | undefined,
+): { status: "done" | "failed"; message: string; evidence?: string } | undefined {
+	if (!note?.detail) return undefined;
+	try {
+		const detail = JSON.parse(note.detail) as { status?: unknown; message?: unknown; evidence?: unknown };
+		if (detail.status !== "done" && detail.status !== "failed") return undefined;
+		const message = typeof detail.message === "string" ? detail.message.trim() : "";
+		if (!message) return undefined;
+		const evidence = typeof detail.evidence === "string" ? detail.evidence.trim() : "";
+		return { status: detail.status, message, ...(evidence ? { evidence } : {}) };
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * The agent's own terminal note is the result. Use it as the bubble summary instead of the generic
  * "see the activity page" line; details stay in 汇报. Only done/failed notes qualify — waiting and
  * progress notes must not be presented as a finished result.
  */
 export function terminalNote(note: EventRow | undefined): { status: "done" | "failed"; message: string } | undefined {
-	if (!note?.detail) return undefined;
+	const result = chatResultFromNote(note);
+	if (!result) return undefined;
+	return {
+		status: result.status,
+		message: result.message.length > 600 ? `${result.message.slice(0, 600)}…` : result.message,
+	};
+}
+
+/** Mirror a terminal item result into the chat where Shui asked about it; best-effort. */
+async function syncChatResult(
+	agentDir: string,
+	item: ItemRow,
+	status: "done" | "failed" | "blocked",
+	message: string,
+	evidence: string | undefined,
+	now: Date,
+): Promise<void> {
 	try {
-		const detail = JSON.parse(note.detail) as { status?: unknown; message?: unknown };
-		if (detail.status !== "done" && detail.status !== "failed") return undefined;
-		const message = typeof detail.message === "string" ? detail.message.trim() : "";
-		if (!message) return undefined;
-		return { status: detail.status, message: message.length > 600 ? `${message.slice(0, 600)}…` : message };
+		await postItemResult(agentDir, {
+			itemId: item.id,
+			itemTitle: item.title,
+			status,
+			message,
+			...(evidence ? { evidence } : {}),
+			now,
+		});
 	} catch {
-		return undefined;
+		// Chat sync is best-effort; the item state is already recorded.
 	}
 }
 
@@ -294,12 +331,13 @@ export async function executeAutoItem(
 			const assessment = assessFailure(payload);
 			if (assessment.state === "recovered") {
 				const evidence = assessment.run?.url ?? "";
+				const recoveredMessage = "失败之后已有成功的运行，无需修复。";
 				store.event({
 					now,
 					actor: "system",
 					action: "agent_note",
 					itemId: item.id,
-					detail: { status: "done", message: "失败之后已有成功的运行，无需修复。", evidence },
+					detail: { status: "done", message: recoveredMessage, evidence },
 				});
 				store.setState(item.id, { to: "done", now, actor: "system", reason: "already_recovered" });
 				bubbleNotify(
@@ -311,6 +349,7 @@ export async function executeAutoItem(
 					"这破失败已经被后面的提交盖过去了，白紧张。",
 					"P3",
 				);
+				await syncChatResult(agentDir, item, "done", recoveredMessage, evidence || undefined, now);
 				appendLesson(agentDir, `跳过 ${item.title}：更新的运行已成功 ${evidence}`);
 				return { ok: true, status: "already-recovered" };
 			}
@@ -380,13 +419,10 @@ export async function executeAutoItem(
 			}, 60_000);
 			const agent = resolveCodingAgent(settings.codingAgent);
 			if (!agent.info.available) {
-				wrapperNote(
-					store,
-					item,
-					"blocked",
-					`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件），请在设置里重新选择或改回自动。`,
-					new Date(),
-				);
+				const unavailable = `配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件），请在设置里重新选择或改回自动。`;
+				const unavailableAt = new Date();
+				wrapperNote(store, item, "blocked", unavailable, unavailableAt);
+				await syncChatResult(agentDir, item, "blocked", unavailable, undefined, unavailableAt);
 				return { ok: false, status: "agent-unavailable" };
 			}
 			const persona = readShuiContext(agentDir);
@@ -497,18 +533,22 @@ export async function executeAutoItem(
 			}
 			if (result.ok) {
 				const final = terminalNote(lastNote);
+				const finalChat = chatResultFromNote(lastNote);
 				if (final?.status === "done") {
 					bubbleNotify(agentDir, settings, item, "finished", `收工：${item.title}`, final.message, "P3");
+					if (finalChat) {
+						await syncChatResult(agentDir, item, "done", finalChat.message, finalChat.evidence, new Date());
+					}
 				} else if (final?.status === "failed") {
 					bubbleNotify(agentDir, settings, item, "failed", `翻车了，自己看：${item.title}`, final.message, "P2");
+					if (finalChat) {
+						await syncChatResult(agentDir, item, "failed", finalChat.message, finalChat.evidence, new Date());
+					}
 				} else {
-					wrapperNote(
-						store,
-						item,
-						"blocked",
-						"编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。",
-						new Date(),
-					);
+					const noResult = "编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。";
+					const noResultAt = new Date();
+					wrapperNote(store, item, "blocked", noResult, noResultAt);
+					await syncChatResult(agentDir, item, "blocked", noResult, undefined, noResultAt);
 					bubbleNotify(
 						agentDir,
 						settings,
@@ -521,13 +561,10 @@ export async function executeAutoItem(
 				}
 				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
 			} else {
-				wrapperNote(
-					store,
-					item,
-					"failed",
-					`自动处理失败：${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`,
-					new Date(),
-				);
+				const failed = `自动处理失败：${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`;
+				const failedAt = new Date();
+				wrapperNote(store, item, "failed", failed, failedAt);
+				await syncChatResult(agentDir, item, "failed", failed, undefined, failedAt);
 				bubbleNotify(
 					agentDir,
 					settings,

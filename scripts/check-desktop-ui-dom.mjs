@@ -72,6 +72,16 @@ function fixture(command, payload) {
 							author: "shui",
 							text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
 						},
+						{
+							id: "c2b",
+							at: "2026-12-18T02:00:30.000Z",
+							author: "shui",
+							text: "修复构建已经处理完了。",
+							kind: "item_result",
+							ref_item_id: "itm_q0",
+							ref_title: "修复构建",
+							result_status: "done",
+						},
 						...(fixtureState.chatQuestion
 							? [
 									{
@@ -376,8 +386,13 @@ async function runTab(tab) {
 			window.document.activeElement === window.document.querySelector(".chat-input"),
 			"chat: composer input should be focused by default",
 		);
-		assert(window.document.querySelectorAll(".chat-row").length === 2, "chat: expected two rendered messages");
+		assert(window.document.querySelectorAll(".chat-row").length === 3, "chat: expected three rendered messages");
 		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
+		assert(
+			window.document.querySelector(".chat-result-tag")?.textContent?.includes("修复构建") &&
+				window.document.querySelector(".chat-result-tag")?.textContent?.includes("已完成"),
+			"chat: item result tag missing",
+		);
 		const markdown = window.document.querySelector(".chat-row.shui .chat-bubble.md");
 		assert(markdown?.querySelector("h2"), "chat: markdown heading missing");
 		assert(markdown?.querySelector("strong"), "chat: markdown bold missing");
@@ -403,7 +418,7 @@ async function runTab(tab) {
 			fixtureState.chatReadCalls > readsBeforeQuestion,
 			"chat: an open chat should mark incoming messages read",
 		);
-		assert(window.document.querySelectorAll(".chat-row").length === 3, "chat: expected three rendered messages");
+		assert(window.document.querySelectorAll(".chat-row").length === 4, "chat: expected four rendered messages");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

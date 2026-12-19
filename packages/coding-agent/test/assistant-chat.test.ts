@@ -12,8 +12,10 @@ import {
 	chatUnreadPath,
 	clearChat,
 	markChatRead,
+	markItemQuestionAnswered,
 	pendingChatQuestion,
 	postChatQuestion,
+	postItemResult,
 	readArchivedChatMessages,
 	runChatTask,
 	sendChatMessage,
@@ -441,5 +443,95 @@ describe("assistant chat", () => {
 		expect(history.messages).toHaveLength(4);
 		expect(history.messages.filter((message) => message.author === "user")).toHaveLength(2);
 		expect(history.messages.filter((message) => message.author === "shui")).toHaveLength(2);
+	});
+
+	it("syncs answers made outside chat and posts the item result once", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 19, 10, 0);
+		await postChatQuestion(agentDir, { text: "要改哪个分支？", itemId: "itm_q", itemTitle: "修复构建", now });
+		expect(chatUnread(agentDir)).toMatchObject({ count: 1, unread: true });
+
+		const marked = await markItemQuestionAnswered(agentDir, {
+			itemId: "itm_q",
+			text: "用 main",
+			now: new Date(now.getTime() + 60_000),
+		});
+		expect(marked.updated).toBe(true);
+		let history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.kind === "question")?.answered_at).toBeTruthy();
+		expect(history.messages.at(-1)).toMatchObject({ author: "user", text: "用 main" });
+		expect(history.unread_count).toBe(0);
+		expect((await markItemQuestionAnswered(agentDir, { itemId: "itm_q", text: "重复", now })).updated).toBe(false);
+		expect(chatHistory(agentDir).messages).toHaveLength(2);
+
+		const posted = await postItemResult(agentDir, {
+			itemId: "itm_q",
+			status: "done",
+			message: "已在 main 修复并推送，测试通过。",
+			evidence: "npm run check; abc1234",
+			now: new Date(now.getTime() + 120_000),
+		});
+		expect(posted.posted).toBe(true);
+		history = chatHistory(agentDir);
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "shui",
+			kind: "item_result",
+			ref_item_id: "itm_q",
+			ref_title: "修复构建",
+			result_status: "done",
+		});
+		expect(history.messages.at(-1)?.text).toContain("测试通过");
+		expect(history.messages.at(-1)?.text).toContain("abc1234");
+		expect(history.unread_count).toBe(1);
+
+		const duplicate = await postItemResult(agentDir, {
+			itemId: "itm_q",
+			status: "done",
+			message: "已在 main 修复并推送，测试通过。",
+			evidence: "npm run check; abc1234",
+			now: new Date(now.getTime() + 150_000),
+		});
+		expect(duplicate.posted).toBe(false);
+		expect(chatHistory(agentDir).messages).toHaveLength(3);
+
+		const retried = await postItemResult(agentDir, {
+			itemId: "itm_q",
+			status: "failed",
+			message: "又挂了",
+			now: new Date(now.getTime() + 180_000),
+		});
+		expect(retried.posted).toBe(true);
+		await markChatRead(agentDir);
+		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
+	});
+
+	it("does not post an item result unless a chat question was answered", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 19, 11, 0);
+		const noQuestion = await postItemResult(agentDir, { itemId: "itm_none", status: "done", message: "做完了", now });
+		expect(noQuestion.posted).toBe(false);
+		expect(chatHistory(agentDir).messages).toEqual([]);
+
+		await postChatQuestion(agentDir, { text: "要重启吗？", itemId: "itm_wait", itemTitle: "重启服务", now });
+		const unanswered = await postItemResult(agentDir, { itemId: "itm_wait", status: "done", message: "做完了", now });
+		expect(unanswered.posted).toBe(false);
+
+		const question = chatHistory(agentDir).messages.find((message) => message.kind === "question");
+		await answerChatQuestion({
+			agentDir,
+			questionMessageId: question?.id ?? "",
+			itemId: "itm_wait",
+			itemTitle: "重启服务",
+			text: "先别重启",
+			now,
+		});
+		const posted = await postItemResult(agentDir, {
+			itemId: "itm_wait",
+			status: "blocked",
+			message: "需要你确认窗口时间",
+			now,
+		});
+		expect(posted.posted).toBe(true);
+		expect(chatHistory(agentDir).messages.at(-1)?.result_status).toBe("blocked");
 	});
 });

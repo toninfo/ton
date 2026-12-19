@@ -4,6 +4,7 @@ import { APP_NAME } from "../../../config.ts";
 import { toStored, ulid } from "../../time.ts";
 import { executeAutoItem, spawnDetachedAuto } from "../auto.ts";
 import { enqueueBubble } from "../bubble-queue.ts";
+import { markItemQuestionAnswered, postItemResult } from "../chat.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import type { Actor } from "../store.ts";
 import {
@@ -208,17 +209,33 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 	}
 	const message = text(parsed, "message");
 	if (!message?.trim()) throw new AssistantError("--message is required");
+	const wrapper = parsed.values.get("wrapper") === true;
+	const now = new Date();
 	const result = service.note(
 		ref,
 		{
 			status: status as AgentNoteStatus,
 			message,
 			evidence: text(parsed, "evidence"),
-			wrapper: parsed.values.get("wrapper") === true,
+			wrapper,
 			approval: parsed.values.get("approval") === true,
 		},
-		new Date(),
+		now,
 	);
+	if (!wrapper && (result.status === "done" || result.status === "failed" || result.status === "blocked")) {
+		try {
+			await postItemResult(service.agentDir, {
+				itemId: result.item.id,
+				itemTitle: result.item.title,
+				status: result.status,
+				message: result.message,
+				...(result.evidence ? { evidence: result.evidence } : {}),
+				now,
+			});
+		} catch {
+			// Chat sync is best-effort; the note itself is already recorded.
+		}
+	}
 	out(result, () =>
 		[`已回写（${NOTE_LABEL[result.status] ?? result.status}）：${result.item.title}`, result.message].join("\n"),
 	);
@@ -260,7 +277,13 @@ export async function runAnswerCommand(rest: string[], service: AssistantService
 	const [ref] = parsed.positionals;
 	const answer = text(parsed, "text");
 	if (!ref || !answer?.trim()) throw new AssistantError(`Usage: ${APP_NAME} assistant answer <id> --text <回答>`);
-	const result = service.answer(ref, answer, new Date());
+	const now = new Date();
+	const result = service.answer(ref, answer, now);
+	try {
+		await markItemQuestionAnswered(service.agentDir, { itemId: result.item.id, text: result.answer, now });
+	} catch {
+		// Chat sync is best-effort; the answer itself is already recorded.
+	}
 	out({ schema: 1, ok: true, ...result }, () => `已记录回答，继续处理：${result.item.title}`);
 	return 0;
 }

@@ -182,6 +182,59 @@ describe("auto dispatch", () => {
 		expect(store.getItem(item.id)!.state).toBe("working");
 	});
 
+	it("returns the item result to chat after an answer and syncs inbox answers", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store, "abcdef1");
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		expect((await run(["chat", "ask", item.id, "--text", "要改哪个分支？", "--json"])).code).toBe(0);
+		// Answering from the inbox marks the chat question answered and records the reply.
+		expect((await run(["answer", item.id, "--text", "用 main", "--json"])).code).toBe(0);
+		let history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.kind === "question")?.answered_at).toBeTruthy();
+		expect(history.messages.at(-1)).toMatchObject({ author: "user", text: "用 main" });
+		expect(history.unread_count).toBe(0);
+
+		expect(
+			(
+				await run([
+					"note",
+					item.id,
+					"--status",
+					"done",
+					"--message",
+					"已在 main 修复并推送。",
+					"--evidence",
+					"commit abc1234",
+					"--json",
+				])
+			).code,
+		).toBe(0);
+		history = chatHistory(agentDir);
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "shui",
+			kind: "item_result",
+			ref_item_id: item.id,
+			result_status: "done",
+		});
+		expect(history.messages.at(-1)?.text).toContain("commit abc1234");
+		expect(history.unread_count).toBe(1);
+	});
+
 	it("routes ordinary agent questions to chat and resumes the item when answered there", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);

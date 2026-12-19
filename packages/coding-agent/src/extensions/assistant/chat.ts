@@ -45,7 +45,15 @@ const CHAT_TASK_STALE_MS = 30 * 60_000;
 const CHAT_TASK_TIMEOUT_SECONDS = 1200;
 
 export type ChatAuthor = "user" | "shui";
-export type ChatMessageKind = "reply" | "task_ack" | "task_result" | "question" | "question_ack" | "look_result";
+export type ChatMessageKind =
+	| "reply"
+	| "task_ack"
+	| "task_result"
+	| "question"
+	| "question_ack"
+	| "look_result"
+	| "item_result";
+export type ChatItemResultStatus = "done" | "failed" | "blocked";
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
@@ -58,10 +66,12 @@ export interface ChatMessage {
 	task_id?: string;
 	task_executor?: ChatTaskExecutor;
 	task_agent?: string;
-	/** For `question` messages: the inbox item that is waiting for this answer. */
+	/** For `question` / `item_result` messages: the inbox item this message belongs to. */
 	ref_item_id?: string;
 	ref_title?: string;
 	answered_at?: string;
+	/** For `item_result` messages: how the background work on `ref_item_id` ended. */
+	result_status?: ChatItemResultStatus;
 }
 
 export interface ChatTask {
@@ -204,7 +214,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		raw.kind === "task_result" ||
 		raw.kind === "question" ||
 		raw.kind === "question_ack" ||
-		raw.kind === "look_result"
+		raw.kind === "look_result" ||
+		raw.kind === "item_result"
 			? raw.kind
 			: "reply";
 	const executor: ChatTaskExecutor | undefined =
@@ -214,6 +225,10 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const refItemId = typeof raw.ref_item_id === "string" ? raw.ref_item_id : undefined;
 	const refTitle = typeof raw.ref_title === "string" ? raw.ref_title.slice(0, 120) : undefined;
 	const answeredAt = typeof raw.answered_at === "string" ? raw.answered_at : undefined;
+	const resultStatus: ChatItemResultStatus | undefined =
+		raw.result_status === "done" || raw.result_status === "failed" || raw.result_status === "blocked"
+			? raw.result_status
+			: undefined;
 	return {
 		id,
 		at,
@@ -226,6 +241,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(refItemId ? { ref_item_id: refItemId } : {}),
 		...(refTitle ? { ref_title: refTitle } : {}),
 		...(answeredAt ? { answered_at: answeredAt } : {}),
+		...(resultStatus ? { result_status: resultStatus } : {}),
 	};
 }
 
@@ -299,7 +315,9 @@ function unreadMessages(messages: ChatMessage[], readState: ChatReadState | unde
 	if (!readState) return [];
 	const index = readState.read_id ? messages.findIndex((message) => message.id === readState.read_id) : -1;
 	const after = readState.read_id && index >= 0 ? messages.slice(index + 1) : messages;
-	return after.filter((message) => message.author === "shui");
+	// A question answered from another surface (inbox/TUI) is handled even if the chat page was
+	// never opened, so it must not keep the conversation dot and tray blinking.
+	return after.filter((message) => message.author === "shui" && !(message.kind === "question" && message.answered_at));
 }
 
 function syncChatUnread(agentDir: string, messages: ChatMessage[]): number {
@@ -469,6 +487,11 @@ export async function answerChatQuestion(options: {
 		if (!loadChatRead(options.agentDir)) saveChatRead(options.agentDir, messages.at(-1)?.id ?? "");
 		const stamp = options.now.toISOString();
 		question.answered_at = stamp;
+		for (const message of messages) {
+			if (message.kind === "question" && message.ref_item_id === options.itemId && !message.answered_at) {
+				message.answered_at = stamp;
+			}
+		}
 		const user: ChatMessage = {
 			id: newChatId("cm", options.now),
 			at: stamp,
@@ -491,6 +514,120 @@ export async function answerChatQuestion(options: {
 		saveChatMessages(options.agentDir, messages);
 		syncChatUnread(options.agentDir, loadChatMessages(options.agentDir));
 		return { question, user, ack };
+	} finally {
+		lock.release();
+	}
+}
+
+/**
+ * Mark an inbox item's open chat question answered from another surface (inbox, TUI, bubble) and
+ * record the user's answer in the conversation so the transcript stays complete.
+ */
+export async function markItemQuestionAnswered(
+	agentDir: string,
+	options: { itemId: string; text: string; now: Date },
+): Promise<{ updated: boolean }> {
+	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
+	if (!text) return { updated: false };
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const stamp = options.now.toISOString();
+		let updated = false;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const message = messages[i];
+			if (message?.kind !== "question" || message.ref_item_id !== options.itemId || message.answered_at) continue;
+			message.answered_at = stamp;
+			updated = true;
+		}
+		if (!updated) return { updated: false };
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		messages.push({
+			id: newChatId("cm", options.now),
+			at: stamp,
+			author: "user",
+			text,
+		});
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { updated: true };
+	} finally {
+		lock.release();
+	}
+}
+
+/**
+ * Append an inbox item's terminal result to the conversation where Shui asked about it. Only an
+ * item with an answered chat question gets a result message; repeated calls for the same result are
+ * ignored so the CLI note and the wrapper cannot post it twice.
+ */
+export async function postItemResult(
+	agentDir: string,
+	options: {
+		itemId: string;
+		itemTitle?: string;
+		status: ChatItemResultStatus;
+		message: string;
+		evidence?: string;
+		now: Date;
+	},
+): Promise<{ posted: boolean }> {
+	const message = clipText(options.message.trim(), 3000);
+	if (!message) return { posted: false };
+	const evidence = options.evidence ? clipText(options.evidence.trim(), 900) : "";
+	const text = clipText(evidence ? `${message}\n\n证据：${evidence}` : message, CHAT_MAX_REPLY);
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		let answeredIndex = -1;
+		let title = options.itemTitle?.trim().slice(0, 120) ?? "";
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const entry = messages[i];
+			if (entry?.kind !== "question" || entry.ref_item_id !== options.itemId || !entry.answered_at) continue;
+			answeredIndex = i;
+			if (!title) title = entry.ref_title ?? "";
+			break;
+		}
+		if (answeredIndex === -1) return { posted: false };
+		let resultIndex = -1;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const entry = messages[i];
+			if (entry?.kind !== "item_result" || entry.ref_item_id !== options.itemId) continue;
+			resultIndex = i;
+			break;
+		}
+		if (resultIndex > answeredIndex) {
+			const previous = messages[resultIndex];
+			if (previous?.result_status === options.status && previous.text === text) return { posted: false };
+		}
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		messages.push({
+			id: newChatId("cm", options.now),
+			at: options.now.toISOString(),
+			author: "shui",
+			text,
+			kind: "item_result",
+			ref_item_id: options.itemId,
+			...(title ? { ref_title: title } : {}),
+			result_status: options.status,
+		});
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { posted: true };
 	} finally {
 		lock.release();
 	}
