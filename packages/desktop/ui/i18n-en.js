@@ -159,6 +159,7 @@ export const STATIC_EN = {
   "已授权自动执行": "Authorized auto-run",
   "需确认": "Needs approval",
   "待回复": "Awaiting reply",
+  "已批准": "Approved",
   "回复": "Reply",
   "输入回复，回车发送": "Type a reply, Enter to send",
   "发送": "Send",

@@ -14,7 +14,7 @@ import {
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { spawnDetachedAuto } from "./auto.ts";
-import { postItemResult } from "./chat.ts";
+import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, resolveItemQuestions } from "./chat.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
@@ -352,6 +352,9 @@ export class AssistantService {
 			await runStage("reconcile", async () => {
 				await this.reconcileLaunches(now);
 			});
+			await runStage("chat", async () => {
+				await this.reconcileChatQuestions(now);
+			});
 			await runStage("maintenance", () => {
 				runMaintenance(this.store, now);
 			});
@@ -688,6 +691,7 @@ export class AssistantService {
 			const action = options.reason === "not_mine" ? "cancel" : "done";
 			note = (await this.resolveItem(item, action, options.now, options.actor)).note;
 		}
+		await this.reconcileChatQuestions(options.now);
 		return { item: toView(applied.item), changed: true, note };
 	}
 
@@ -743,6 +747,7 @@ export class AssistantService {
 			);
 			for (const { note } of results) if (note) notes.add(note);
 		}
+		if (acked.length > 0) await this.reconcileChatQuestions(options.now);
 		return { acked, skipped, notes: [...notes] };
 	}
 
@@ -1038,6 +1043,59 @@ export class AssistantService {
 		}
 	}
 
+	/** Settle an item's open chat questions with an explicit outcome; best-effort. */
+	private async settleItemQuestions(itemId: string, resolution: ChatQuestionResolution, now: Date): Promise<void> {
+		try {
+			await resolveItemQuestions(this.agentDir, { itemId, resolution, now });
+		} catch {
+			// Chat bookkeeping is best-effort; the item state is already committed.
+		}
+	}
+
+	/**
+	 * How an open chat question for this item should be settled now, if the item stopped waiting
+	 * for a reply: approved/rejected (the user acted on an approval), deleted, or closed.
+	 */
+	chatQuestionResolution(ref: string, askedAt?: string): ChatQuestionResolution | undefined {
+		const item = this.store.getItem(ref);
+		if (!item) return "closed";
+		if (item.state === "deleted") return "deleted";
+		const closed = CLOSED_STATES.includes(item.state);
+		const askedMs = askedAt ? Date.parse(askedAt) : Number.NaN;
+		const events = this.store.eventsForItem(item.id);
+		let reopenedAt = Number.NaN;
+		for (const event of events) {
+			if (event.action === "reopen") reopenedAt = Date.parse(event.ts);
+		}
+		let outcome: ChatQuestionResolution | undefined;
+		for (let i = events.length - 1; i >= 0; i--) {
+			const event = events[i];
+			if (!event || (event.action !== "approval" && event.action !== "approval_rejected")) continue;
+			const at = Date.parse(event.ts);
+			if (Number.isFinite(askedMs) && Number.isFinite(at) && at < askedMs) break;
+			outcome = event.action === "approval" ? "approved" : "rejected";
+			break;
+		}
+		// A reopen starts a new occurrence; a question from the previous one is stale.
+		const staleOccurrence = Number.isFinite(askedMs) && Number.isFinite(reopenedAt) && reopenedAt >= askedMs;
+		if (!closed && !staleOccurrence && (item.needs_answer === 1 || item.needs_approval === 1)) return undefined;
+		return outcome ?? "closed";
+	}
+
+	/** Settle chat questions whose inbox item no longer waits for a reply; best-effort. */
+	async reconcileChatQuestions(now: Date): Promise<number> {
+		try {
+			const result = await reconcileOpenQuestions(
+				this.agentDir,
+				(itemId, question) => this.chatQuestionResolution(itemId, question.at),
+				now,
+			);
+			return result.updated;
+		} catch {
+			return 0;
+		}
+	}
+
 	/**
 	 * The user answered the agent's question. Record it and start a fresh attempt; the prompt
 	 * builder includes the answer, so the agent continues instead of asking again.
@@ -1092,11 +1150,12 @@ export class AssistantService {
 			this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: "已确认，继续执行" });
 			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approved" });
 		});
+		await this.settleItemQuestions(item.id, "approved", now);
 		return this.dispatchApproved(item.id, now, actor, "用户已确认高风险操作，继续执行");
 	}
 
 	/** Refuse the pending action; the item stays visible without re-dispatching. */
-	reject(ref: string, reason: string, now: Date, actor: Actor = "user"): Record<string, unknown> {
+	async reject(ref: string, reason: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);
 		if (item.needs_approval !== 1) {
 			return { schema: 1, ok: true, already: true, message: "这条审批已经处理过了" };
@@ -1122,6 +1181,7 @@ export class AssistantService {
 				this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approval_rejected" });
 			}
 		});
+		await this.settleItemQuestions(item.id, "rejected", now);
 		return { schema: 1, ok: true, item: toView(this.store.getItem(item.id) ?? item), message };
 	}
 

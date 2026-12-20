@@ -7,6 +7,12 @@ import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 
 const MAX_MESSAGE_CHARS = 2000;
+const QUESTION_RESOLUTION_LABELS = {
+	approved: "已批准",
+	rejected: "已拒绝",
+	closed: "已关闭",
+	deleted: "已删除",
+};
 /** Current chat DOM; polling and focus refresh update it in place without wiping the draft. */
 let chatView = null;
 let focusBound = false;
@@ -146,12 +152,18 @@ function messageRow(message, tasksById, name) {
 		);
 	} else if (message.kind === "question") {
 		const title = message.ref_title ? `关于「${message.ref_title}」` : "待办询问";
+		const status = message.answered_at
+			? "已回复"
+			: message.resolved_at
+				? QUESTION_RESOLUTION_LABELS[message.resolution] || "已关闭"
+				: "待回复";
+		const settled = Boolean(message.answered_at || message.resolved_at);
 		meta.push(
 			el(
-				"span.chat-task-tag.chat-question-tag",
+				`span.chat-task-tag.chat-question-tag${settled ? ".settled" : ""}`,
 				{},
 				icon("note", 11),
-				`${title}${message.answered_at ? " · 已回复" : ""}`,
+				`${title} · ${status}`,
 			),
 		);
 	} else if (message.kind === "question_ack") {

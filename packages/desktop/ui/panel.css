@@ -5021,6 +5021,10 @@ button.load-more:hover {
   color: var(--accent-soft);
 }
 
+.chat-question-tag.settled {
+  color: var(--text-faint);
+}
+
 .chat-look-tag {
   color: var(--accent-soft);
 }

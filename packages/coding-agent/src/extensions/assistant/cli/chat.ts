@@ -30,7 +30,9 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	const name = service.settings.assistantName || "Shui";
 	if (action === "history") {
 		const limit = parsePositiveInt(parsed, "limit", 100);
-		const history = chatHistory(service.agentDir, { limit, now: parseNow(parsed) });
+		const now = parseNow(parsed);
+		await service.reconcileChatQuestions(now);
+		const history = chatHistory(service.agentDir, { limit, now });
 		out(history, () =>
 			history.messages.length === 0
 				? "还没有对话"
@@ -61,6 +63,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		const message = text(parsed, "text")?.trim();
 		if (!message) throw new Error("--text 不能为空");
 		const now = parseNow(parsed);
+		await service.reconcileChatQuestions(now);
 		const question = pendingChatQuestion(service.agentDir, (itemId) => {
 			try {
 				const item = service.requireItem(itemId);
@@ -104,11 +107,13 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		return 0;
 	}
 	if (action === "read") {
+		await service.reconcileChatQuestions(new Date());
 		const result = await markChatRead(service.agentDir);
 		out(result, () => "已标记为已读");
 		return 0;
 	}
 	if (action === "unread") {
+		await service.reconcileChatQuestions(new Date());
 		const result = chatUnread(service.agentDir);
 		out(result, () => (result.unread ? `${result.count} 条未读消息` : "没有未读消息"));
 		return 0;

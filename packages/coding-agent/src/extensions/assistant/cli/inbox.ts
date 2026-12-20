@@ -166,6 +166,7 @@ export async function runDeleteCommand(rest: string[], service: AssistantService
 	let result: { deleted: (string | number)[]; skipped: { id: string | number; reason: string }[] };
 	if (kind === "item") {
 		result = service.deleteItems(ids, now, actorText as Actor);
+		if (result.deleted.length > 0) await service.reconcileChatQuestions(now);
 	} else {
 		const numeric = ids.map((id) => {
 			if (!/^\d+$/.test(id)) throw new AssistantError(`${kind} id must be a positive integer, got "${id}"`);

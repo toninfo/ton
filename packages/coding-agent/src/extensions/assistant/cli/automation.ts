@@ -74,7 +74,7 @@ export async function runRejectCommand(rest: string[], service: AssistantService
 	if (!["user", "desktop", "tui"].includes(actorText)) {
 		throw new AssistantError("--actor must be user, desktop or tui");
 	}
-	const result = service.reject(ref, text(parsed, "reason") ?? "", new Date(), actorText as Actor);
+	const result = await service.reject(ref, text(parsed, "reason") ?? "", new Date(), actorText as Actor);
 	out(result, () => `已拒绝：${String(result.message ?? "")}`);
 	return 0;
 }
@@ -235,6 +235,7 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 		} catch {
 			// Chat sync is best-effort; the note itself is already recorded.
 		}
+		if (result.status === "done") await service.reconcileChatQuestions(now);
 	}
 	out(result, () =>
 		[`已回写（${NOTE_LABEL[result.status] ?? result.status}）：${result.item.title}`, result.message].join("\n"),

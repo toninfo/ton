@@ -54,6 +54,8 @@ export type ChatMessageKind =
 	| "look_result"
 	| "item_result";
 export type ChatItemResultStatus = "done" | "failed" | "blocked";
+/** How an open question settled without a typed reply in the chat. */
+export type ChatQuestionResolution = "approved" | "rejected" | "closed" | "deleted";
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
@@ -70,6 +72,9 @@ export interface ChatMessage {
 	ref_item_id?: string;
 	ref_title?: string;
 	answered_at?: string;
+	/** For `question` messages settled elsewhere (approval, close, delete). */
+	resolved_at?: string;
+	resolution?: ChatQuestionResolution;
 	/** For `item_result` messages: how the background work on `ref_item_id` ended. */
 	result_status?: ChatItemResultStatus;
 }
@@ -225,6 +230,14 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const refItemId = typeof raw.ref_item_id === "string" ? raw.ref_item_id : undefined;
 	const refTitle = typeof raw.ref_title === "string" ? raw.ref_title.slice(0, 120) : undefined;
 	const answeredAt = typeof raw.answered_at === "string" ? raw.answered_at : undefined;
+	const resolvedAt = typeof raw.resolved_at === "string" ? raw.resolved_at : undefined;
+	const resolution: ChatQuestionResolution | undefined =
+		raw.resolution === "approved" ||
+		raw.resolution === "rejected" ||
+		raw.resolution === "closed" ||
+		raw.resolution === "deleted"
+			? raw.resolution
+			: undefined;
 	const resultStatus: ChatItemResultStatus | undefined =
 		raw.result_status === "done" || raw.result_status === "failed" || raw.result_status === "blocked"
 			? raw.result_status
@@ -241,6 +254,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(refItemId ? { ref_item_id: refItemId } : {}),
 		...(refTitle ? { ref_title: refTitle } : {}),
 		...(answeredAt ? { answered_at: answeredAt } : {}),
+		...(resolvedAt && resolution ? { resolved_at: resolvedAt, resolution } : {}),
 		...(resultStatus ? { result_status: resultStatus } : {}),
 	};
 }
@@ -315,9 +329,15 @@ function unreadMessages(messages: ChatMessage[], readState: ChatReadState | unde
 	if (!readState) return [];
 	const index = readState.read_id ? messages.findIndex((message) => message.id === readState.read_id) : -1;
 	const after = readState.read_id && index >= 0 ? messages.slice(index + 1) : messages;
-	// A question answered from another surface (inbox/TUI) is handled even if the chat page was
-	// never opened, so it must not keep the conversation dot and tray blinking.
-	return after.filter((message) => message.author === "shui" && !(message.kind === "question" && message.answered_at));
+	// A question answered or settled from another surface (inbox/TUI, approval card, item closed)
+	// is handled even if the chat page was never opened, so it must not keep the dot/tray blinking.
+	return after.filter(
+		(message) => message.author === "shui" && !(message.kind === "question" && questionSettled(message)),
+	);
+}
+
+function questionSettled(message: ChatMessage): boolean {
+	return Boolean(message.answered_at || message.resolved_at);
 }
 
 function syncChatUnread(agentDir: string, messages: ChatMessage[]): number {
@@ -450,7 +470,7 @@ export function pendingChatQuestion(agentDir: string, isPending: (itemId: string
 	const messages = loadChatMessages(agentDir);
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
-		if (!message || message.kind !== "question" || !message.ref_item_id || message.answered_at) continue;
+		if (!message || message.kind !== "question" || !message.ref_item_id || questionSettled(message)) continue;
 		if (isPending(message.ref_item_id)) return message;
 	}
 	return undefined;
@@ -564,9 +584,96 @@ export async function markItemQuestionAnswered(
 }
 
 /**
+ * Settle an item's open chat questions without adding a reply message: the user acted on the item
+ * elsewhere (approved/rejected a request, closed or deleted it), so the question is no longer
+ * awaiting an answer and must not keep the unread dot and tray blinking.
+ */
+export async function resolveItemQuestions(
+	agentDir: string,
+	options: { itemId: string; resolution: ChatQuestionResolution; now: Date },
+): Promise<{ updated: number }> {
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const stamp = options.now.toISOString();
+		let updated = 0;
+		for (const message of messages) {
+			if (message.kind !== "question" || message.ref_item_id !== options.itemId) continue;
+			if (questionSettled(message)) continue;
+			message.resolved_at = stamp;
+			message.resolution = options.resolution;
+			updated += 1;
+		}
+		if (updated === 0) return { updated: 0 };
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { updated };
+	} finally {
+		lock.release();
+	}
+}
+
+/**
+ * Settle any open question whose item no longer waits for it, using a caller-provided resolver
+ * (it owns the inbox state). Returns how many questions were settled.
+ */
+export async function reconcileOpenQuestions(
+	agentDir: string,
+	resolve: (itemId: string, question: ChatMessage) => ChatQuestionResolution | undefined,
+	now: Date,
+): Promise<{ updated: number }> {
+	const open = loadChatMessages(agentDir).filter(
+		(message) => message.kind === "question" && message.ref_item_id && !questionSettled(message),
+	);
+	if (open.length === 0) return { updated: 0 };
+	const planned = new Map<string, ChatQuestionResolution>();
+	for (const question of open) {
+		const resolution = resolve(question.ref_item_id!, question);
+		if (resolution) planned.set(question.id, resolution);
+	}
+	if (planned.size === 0) return { updated: 0 };
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const stamp = now.toISOString();
+		let updated = 0;
+		for (const message of messages) {
+			if (message.kind !== "question" || !message.ref_item_id || questionSettled(message)) continue;
+			const resolution = planned.get(message.id);
+			if (!resolution) continue;
+			message.resolved_at = stamp;
+			message.resolution = resolution;
+			updated += 1;
+		}
+		if (updated === 0) return { updated: 0 };
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { updated };
+	} finally {
+		lock.release();
+	}
+}
+
+/**
  * Append an inbox item's terminal result to the conversation where Shui asked about it. Only an
- * item with an answered chat question gets a result message; repeated calls for the same result are
- * ignored so the CLI note and the wrapper cannot post it twice.
+ * item with an answered (or approved) chat question gets a result message; repeated calls for the
+ * same result are ignored so the CLI note and the wrapper cannot post it twice.
  */
 export async function postItemResult(
 	agentDir: string,
@@ -593,16 +700,17 @@ export async function postItemResult(
 	if (!lock) throw new Error("对话正在保存，请稍后再试");
 	try {
 		const messages = loadChatMessages(agentDir);
-		let answeredIndex = -1;
+		let questionIndex = -1;
 		let title = options.itemTitle?.trim().slice(0, 120) ?? "";
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const entry = messages[i];
-			if (entry?.kind !== "question" || entry.ref_item_id !== options.itemId || !entry.answered_at) continue;
-			answeredIndex = i;
+			if (entry?.kind !== "question" || entry.ref_item_id !== options.itemId) continue;
+			if (!entry.answered_at && entry.resolution !== "approved") continue;
+			questionIndex = i;
 			if (!title) title = entry.ref_title ?? "";
 			break;
 		}
-		if (answeredIndex === -1) return { posted: false };
+		if (questionIndex === -1) return { posted: false };
 		let resultIndex = -1;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const entry = messages[i];
@@ -610,7 +718,7 @@ export async function postItemResult(
 			resultIndex = i;
 			break;
 		}
-		if (resultIndex > answeredIndex) {
+		if (resultIndex > questionIndex) {
 			const previous = messages[resultIndex];
 			if (previous?.result_status === options.status && previous.text === text) return { posted: false };
 		}

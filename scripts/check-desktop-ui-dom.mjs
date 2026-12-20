@@ -82,6 +82,17 @@ function fixture(command, payload) {
 							ref_title: "修复构建",
 							result_status: "done",
 						},
+						{
+							id: "c2c",
+							at: "2026-12-18T02:00:40.000Z",
+							author: "shui",
+							text: "重启服务前要确认窗口时间吗？",
+							kind: "question",
+							ref_item_id: "itm_q2",
+							ref_title: "重启服务",
+							resolved_at: "2026-12-18T02:00:50.000Z",
+							resolution: "approved",
+						},
 						...(fixtureState.chatQuestion
 							? [
 									{
@@ -386,12 +397,17 @@ async function runTab(tab) {
 			window.document.activeElement === window.document.querySelector(".chat-input"),
 			"chat: composer input should be focused by default",
 		);
-		assert(window.document.querySelectorAll(".chat-row").length === 3, "chat: expected three rendered messages");
+		assert(window.document.querySelectorAll(".chat-row").length === 4, "chat: expected four rendered messages");
 		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
 		assert(
 			window.document.querySelector(".chat-result-tag")?.textContent?.includes("修复构建") &&
 				window.document.querySelector(".chat-result-tag")?.textContent?.includes("已完成"),
 			"chat: item result tag missing",
+		);
+		const settledQuestion = window.document.querySelector(".chat-question-tag.settled");
+		assert(
+			settledQuestion?.textContent?.includes("重启服务") && settledQuestion?.textContent?.includes("已批准"),
+			"chat: settled question tag should show its resolution",
 		);
 		const markdown = window.document.querySelector(".chat-row.shui .chat-bubble.md");
 		assert(markdown?.querySelector("h2"), "chat: markdown heading missing");
@@ -406,19 +422,22 @@ async function runTab(tab) {
 		fixtureState.chatUnread = true;
 		window.dispatchEvent(new window.CustomEvent("ton-chat-read"));
 		const questionDeadline = Date.now() + 3000;
-		while (Date.now() < questionDeadline && !window.document.querySelector(".chat-question-tag")) await sleep(10);
-		assert(window.document.querySelector(".chat-question-tag"), "chat: new question should appear in the open chat");
-		assert(
-			window.document.querySelector(".chat-question-tag")?.textContent?.includes("修复构建"),
-			"chat: question tag should name the related item",
-		);
+		while (Date.now() < questionDeadline && !window.document.querySelector(".chat-question-tag:not(.settled)")) {
+			await sleep(10);
+		}
+		const openQuestion = () =>
+			[...window.document.querySelectorAll(".chat-question-tag:not(.settled)")].find((node) =>
+				node.textContent?.includes("修复构建"),
+			);
+		assert(openQuestion(), "chat: new question should appear in the open chat");
+		assert(openQuestion()?.textContent?.includes("待回复"), "chat: open question should show awaiting reply");
 		const readDeadline = Date.now() + 3000;
 		while (Date.now() < readDeadline && fixtureState.chatReadCalls <= readsBeforeQuestion) await sleep(10);
 		assert(
 			fixtureState.chatReadCalls > readsBeforeQuestion,
 			"chat: an open chat should mark incoming messages read",
 		);
-		assert(window.document.querySelectorAll(".chat-row").length === 4, "chat: expected four rendered messages");
+		assert(window.document.querySelectorAll(".chat-row").length === 5, "chat: expected five rendered messages");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

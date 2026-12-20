@@ -17,6 +17,8 @@ import {
 	postChatQuestion,
 	postItemResult,
 	readArchivedChatMessages,
+	reconcileOpenQuestions,
+	resolveItemQuestions,
 	runChatTask,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
@@ -503,6 +505,78 @@ describe("assistant chat", () => {
 		expect(retried.posted).toBe(true);
 		await markChatRead(agentDir);
 		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
+	});
+
+	it("settles a question when the item is approved, rejected, closed or deleted elsewhere", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 20, 12, 0);
+		await postChatQuestion(agentDir, { text: "要批准重启吗？", itemId: "itm_a", itemTitle: "重启服务", now });
+		await postChatQuestion(agentDir, { text: "另一个问题？", itemId: "itm_b", itemTitle: "另一件事", now });
+		expect(chatUnread(agentDir)).toMatchObject({ count: 2, unread: true });
+
+		const approved = await resolveItemQuestions(agentDir, {
+			itemId: "itm_a",
+			resolution: "approved",
+			now: new Date(now.getTime() + 60_000),
+		});
+		expect(approved.updated).toBe(1);
+		let history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.ref_item_id === "itm_a")).toMatchObject({
+			resolution: "approved",
+		});
+		expect(history.messages.find((message) => message.ref_item_id === "itm_a")?.resolved_at).toBeTruthy();
+		expect(history.unread_count).toBe(1);
+		expect(pendingChatQuestion(agentDir, (itemId) => itemId === "itm_a" || itemId === "itm_b")?.ref_item_id).toBe(
+			"itm_b",
+		);
+		// Settling an already settled question changes nothing.
+		expect((await resolveItemQuestions(agentDir, { itemId: "itm_a", resolution: "closed", now })).updated).toBe(0);
+
+		// An approved question is treated like an answer: its terminal result still comes back.
+		const approvedResult = await postItemResult(agentDir, {
+			itemId: "itm_a",
+			status: "done",
+			message: "重启完成。",
+			now: new Date(now.getTime() + 120_000),
+		});
+		expect(approvedResult.posted).toBe(true);
+
+		expect((await resolveItemQuestions(agentDir, { itemId: "itm_b", resolution: "rejected", now })).updated).toBe(1);
+		expect(
+			(
+				await postItemResult(agentDir, {
+					itemId: "itm_b",
+					status: "blocked",
+					message: "没有执行",
+					now,
+				})
+			).posted,
+		).toBe(false);
+		history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.ref_item_id === "itm_b")).toMatchObject({
+			resolution: "rejected",
+		});
+	});
+
+	it("reconciles only the open questions its resolver reports as stale", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 20, 13, 0);
+		await postChatQuestion(agentDir, { text: "第一件事？", itemId: "itm_one", itemTitle: "第一件", now });
+		await postChatQuestion(agentDir, { text: "第二件事？", itemId: "itm_two", itemTitle: "第二件", now });
+		await postChatQuestion(agentDir, { text: "第三件事？", itemId: "itm_three", itemTitle: "第三件", now });
+
+		const result = await reconcileOpenQuestions(
+			agentDir,
+			(itemId) => (itemId === "itm_one" ? "approved" : itemId === "itm_two" ? "closed" : undefined),
+			new Date(now.getTime() + 60_000),
+		);
+		expect(result.updated).toBe(2);
+		const history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.ref_item_id === "itm_one")?.resolution).toBe("approved");
+		expect(history.messages.find((message) => message.ref_item_id === "itm_two")?.resolution).toBe("closed");
+		expect(history.messages.find((message) => message.ref_item_id === "itm_three")?.resolved_at).toBeUndefined();
+		expect(history.unread_count).toBe(1);
+		expect(pendingChatQuestion(agentDir, () => true)?.ref_item_id).toBe("itm_three");
 	});
 
 	it("does not post an item result unless a chat question was answered", async () => {

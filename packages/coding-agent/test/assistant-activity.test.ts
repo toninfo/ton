@@ -303,14 +303,14 @@ describe("trace work records", () => {
 		expect(service.store.getItem(id)?.needs_answer).toBe(0);
 	});
 
-	it("rejects a pending approval without re-dispatching", () => {
+	it("rejects a pending approval without re-dispatching", async () => {
 		const started: string[] = [];
 		const service = serviceFor((id) => started.push(id));
 		const id = item(service.store, "reject-approval", { origin: "github-actions" });
 		service.store.updateItem(id, { auto_kind: "agent" });
 		autoLaunch(service.store, id);
 		service.note(id, { status: "waiting_user", message: "需要发邮件", approval: true }, NOW);
-		service.reject(id, "先不要发", NOW);
+		await service.reject(id, "先不要发", NOW);
 		expect(service.store.getItem(id)?.needs_approval).toBe(0);
 		expect(started).toEqual([]);
 		expect(service.store.eventsForItem(id).some((event) => event.action === "approval_rejected")).toBe(true);

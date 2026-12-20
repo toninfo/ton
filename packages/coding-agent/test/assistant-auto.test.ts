@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { enqueueBubble, getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
-import { chatHistory } from "../src/extensions/assistant/chat.ts";
+import { chatHistory, chatUnread, postChatQuestion } from "../src/extensions/assistant/chat.ts";
 import { runAssistantCommand } from "../src/extensions/assistant/cli.ts";
 import { acquireWorkspaceLock, inspectWorkspaceLock } from "../src/extensions/assistant/locks.ts";
 import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
@@ -233,6 +233,170 @@ describe("auto dispatch", () => {
 		});
 		expect(history.messages.at(-1)?.text).toContain("commit abc1234");
 		expect(history.unread_count).toBe(1);
+	});
+
+	it("settles a chat question when the item is approved, rejected, closed or deleted elsewhere", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+
+		const approved = reportedItem(store, "approve-one");
+		expect((await run(["chat", "ask", approved.id, "--text", "要批准重启吗？", "--json"])).code).toBe(0);
+		expect(
+			(
+				await run([
+					"note",
+					approved.id,
+					"--status",
+					"waiting_user",
+					"--approval",
+					"--message",
+					"需要重启 116",
+					"--json",
+				])
+			).code,
+		).toBe(0);
+		expect((await run(["approve", approved.id, "--json"])).code).toBe(0);
+		let history = chatHistory(agentDir);
+		expect(
+			history.messages.find((message) => message.kind === "question" && message.ref_item_id === approved.id),
+		).toMatchObject({ resolution: "approved" });
+		expect(history.unread_count).toBe(0);
+		expect(
+			(
+				await run([
+					"note",
+					approved.id,
+					"--status",
+					"done",
+					"--message",
+					"已重启",
+					"--evidence",
+					"systemctl ok",
+					"--json",
+				])
+			).code,
+		).toBe(0);
+		history = chatHistory(agentDir);
+		expect(
+			history.messages.filter((message) => message.kind === "item_result" && message.ref_item_id === approved.id),
+		).toHaveLength(1);
+		expect(history.unread_count).toBe(1);
+		expect((await run(["chat", "read", "--json"])).code).toBe(0);
+		expect(chatUnread(agentDir).count).toBe(0);
+
+		const rejected = reportedItem(store, "reject-two");
+		await run(["chat", "ask", rejected.id, "--text", "要发邮件吗？", "--json"]);
+		await run(["note", rejected.id, "--status", "waiting_user", "--approval", "--message", "需要发邮件", "--json"]);
+		expect((await run(["reject", rejected.id, "--reason", "先不要发", "--json"])).code).toBe(0);
+		history = chatHistory(agentDir);
+		expect(
+			history.messages.find((message) => message.kind === "question" && message.ref_item_id === rejected.id),
+		).toMatchObject({ resolution: "rejected" });
+		expect(history.unread_count).toBe(0);
+
+		const closed = reportedItem(store, "closed-three");
+		await run(["chat", "ask", closed.id, "--text", "还在等吗？", "--json"]);
+		expect((await run(["ack", closed.id, "--state", "done", "--reason", "false_positive", "--json"])).code).toBe(0);
+		history = chatHistory(agentDir);
+		expect(
+			history.messages.find((message) => message.kind === "question" && message.ref_item_id === closed.id),
+		).toMatchObject({ resolution: "closed" });
+		expect(history.unread_count).toBe(0);
+
+		const removed = reportedItem(store, "deleted-four");
+		await run(["chat", "ask", removed.id, "--text", "这个还要看看吗？", "--json"]);
+		expect((await run(["delete", "item", removed.id, "--json"])).code).toBe(0);
+		history = chatHistory(agentDir);
+		expect(
+			history.messages.find((message) => message.kind === "question" && message.ref_item_id === removed.id),
+		).toMatchObject({ resolution: "deleted" });
+		expect(history.unread_count).toBe(0);
+	});
+
+	it("reconciles stale chat questions on history read and across reopens", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: () => {},
+			});
+			return { code, lines };
+		};
+
+		const closed = reportedItem(store, "stale-one");
+		await run(["chat", "ask", closed.id, "--text", "还在等吗？", "--json"]);
+		store.setState(closed.id, { to: "done", now: new Date(), actor: "system", reason: "resolved" });
+		expect(chatUnread(agentDir).count).toBe(1);
+		const read = await run(["chat", "history", "--json"]);
+		expect(read.code).toBe(0);
+		const history = JSON.parse(read.lines.at(-1) ?? "{}") as {
+			messages?: { kind?: string; ref_item_id?: string; resolution?: string }[];
+			unread_count?: number;
+		};
+		expect(history.messages?.find((message) => message.kind === "question")?.resolution).toBe("closed");
+		expect(history.unread_count).toBe(0);
+		expect(chatUnread(agentDir).count).toBe(0);
+
+		// A question from a previous occurrence must not stay open when the item reopens and asks again.
+		const now = new Date();
+		const reopened = reportedItem(store, "reopen-two");
+		await postChatQuestion(agentDir, {
+			text: "旧问题？",
+			itemId: reopened.id,
+			itemTitle: reopened.title,
+			now: new Date(now.getTime() - 60_000),
+		});
+		store.setState(reopened.id, { to: "done", now, actor: "system", reason: "resolved" });
+		store.setState(reopened.id, {
+			to: "new",
+			now: new Date(now.getTime() + 1_000),
+			actor: "system",
+			reason: "reopened",
+			action: "reopen",
+		});
+		store.setState(reopened.id, {
+			to: "reported",
+			now: new Date(now.getTime() + 1_000),
+			actor: "system",
+			reason: "test",
+		});
+		service.note(reopened.id, { status: "waiting_user", message: "新问题？" }, new Date(now.getTime() + 2_000));
+		await postChatQuestion(agentDir, {
+			text: "新问题？",
+			itemId: reopened.id,
+			itemTitle: reopened.title,
+			now: new Date(now.getTime() + 2_000),
+		});
+		expect(await service.reconcileChatQuestions(new Date(now.getTime() + 3_000))).toBe(1);
+		const questions = chatHistory(agentDir).messages.filter(
+			(message) => message.kind === "question" && message.ref_item_id === reopened.id,
+		);
+		expect(questions).toHaveLength(2);
+		expect(questions[0]).toMatchObject({ resolution: "closed" });
+		expect(questions[1]?.resolved_at).toBeUndefined();
 	});
 
 	it("routes ordinary agent questions to chat and resumes the item when answered there", async () => {
