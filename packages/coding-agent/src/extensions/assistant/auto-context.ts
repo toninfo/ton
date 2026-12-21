@@ -11,12 +11,6 @@ import { expandTildePath } from "../../config.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { KbService } from "../kb/service.ts";
 import { createMemoryService } from "../memory/service.ts";
-import {
-	type ConfirmedEntityHit,
-	findConfirmedEntitiesInText,
-	isOntologyAutoContextEnabled,
-} from "../ontology/resolve.ts";
-import { loadOntology } from "../ontology/store.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
 import type { WorkspaceConfig } from "./repo-match.ts";
 
@@ -33,8 +27,6 @@ export interface AutoContext {
 	lessons: string[];
 	/** 最近其它编程 Agent 的活动（只读线索） */
 	agentActivity?: string;
-	/** 仅当 TON_ONTOLOGY_AUTO_CONTEXT=1 且存在已确认别名时填充。 */
-	entities?: ConfirmedEntityHit[];
 }
 
 const STOP = new Set([
@@ -252,17 +244,6 @@ export async function gatherAutoContext(
 	} catch {
 		// Skill roots are optional.
 	}
-	if (isOntologyAutoContextEnabled()) {
-		try {
-			const loaded = loadOntology(agentDir);
-			if (loaded.ontology) {
-				const entities = findConfirmedEntitiesInText(loaded.ontology, text, 3);
-				if (entities.length > 0) context.entities = entities;
-			}
-		} catch {
-			// Ontology is optional; never block auto tasks.
-		}
-	}
 	return context;
 }
 
@@ -278,13 +259,6 @@ export function formatAutoContext(context: AutoContext): string {
 	}
 	if (context.agentActivity) {
 		lines.push(context.agentActivity);
-	}
-	if (context.entities && context.entities.length > 0) {
-		lines.push("可能相关的实体（已确认别名，仅作线索）：");
-		for (const entity of context.entities) {
-			const alias = entity.matchedAlias !== entity.canonical ? `；命中别名：${entity.matchedAlias}` : "";
-			lines.push(`- ${entity.canonical}（${entity.type}${alias}）`);
-		}
 	}
 	if (context.skills.length > 0) {
 		lines.push("可能适用的技能（先读 SKILL.md 再照做）：");

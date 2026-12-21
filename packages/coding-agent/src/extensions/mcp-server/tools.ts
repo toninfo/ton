@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { expandTildePath } from "../../config.ts";
 import { loadAgentsConfig } from "../kb/agents/config.ts";
 import { readRecentAgentSessions } from "../kb/agents/recent.ts";
 import { listAgentSources } from "../kb/agents/sources.ts";
@@ -16,9 +17,6 @@ import { createKbService } from "../kb/service.ts";
 import { resolveWechatArchiveRoot, WechatArchiveIndex } from "../kb/wechat/archive-index.ts";
 import { loadWechatSelfIds } from "../kb/wechat/self-ids.ts";
 import { createMemoryService, dueMs } from "../memory/service.ts";
-import { loadPeopleAliases, peopleAliasesPath } from "../ontology/people-aliases.ts";
-import { resolveOntologyQuery } from "../ontology/resolve.ts";
-import { loadOntology } from "../ontology/store.ts";
 
 export interface McpToolContext {
 	agentDir: string;
@@ -167,6 +165,53 @@ function recentMail(agentDir: string, since: number, limit: number): { items: Ma
 		.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
 		.slice(0, limit);
 	return { items, fresh: true };
+}
+
+function peopleAliasesPath(): string {
+	const env = process.env.TON_PEOPLE_ALIASES;
+	if (env?.trim()) return resolve(expandTildePath(env.trim()));
+	return join(process.env.HOME ?? "", ".ton", "agent", "people-aliases.yaml");
+}
+
+function loadPeopleAliases(): Array<{ canonical: string; aliases: string[] }> {
+	const path = peopleAliasesPath();
+	if (!existsSync(path)) return [];
+	try {
+		const parsed = parseYaml(readFileSync(path, "utf8")) as unknown;
+		const out: Array<{ canonical: string; aliases: string[] }> = [];
+		if (Array.isArray(parsed)) {
+			for (const entry of parsed) {
+				if (!entry || typeof entry !== "object") continue;
+				const record = entry as Record<string, unknown>;
+				const canonical =
+					typeof record.name === "string"
+						? record.name
+						: typeof record.canonical === "string"
+							? record.canonical
+							: "";
+				if (!canonical) continue;
+				const aliases = Array.isArray(record.aliases)
+					? record.aliases.filter((value): value is string => typeof value === "string")
+					: [];
+				const preferred = typeof record.preferred === "string" ? [record.preferred] : [];
+				out.push({ canonical, aliases: [...aliases, ...preferred] });
+			}
+			return out;
+		}
+		if (parsed && typeof parsed === "object") {
+			for (const [canonical, value] of Object.entries(parsed as Record<string, unknown>)) {
+				if (Array.isArray(value)) {
+					out.push({
+						canonical,
+						aliases: value.filter((item): item is string => typeof item === "string"),
+					});
+				}
+			}
+		}
+		return out;
+	} catch {
+		return [];
+	}
 }
 
 function wechatUnavailable(): ToolContent {
@@ -599,16 +644,14 @@ export function createMcpTools(): McpTool[] {
 	// ---- 同事别名 ----
 	tools.push({
 		name: "resolve_colleague",
-		description: "Resolve a colleague alias (exact match) from local aliases and confirmed ontology entities.",
+		description: "Resolve a colleague alias (exact match) from the local aliases file.",
 		inputSchema: objectSchema({ name: { type: "string" }, names: { type: "array", items: { type: "string" } } }),
-		async handler(args, ctx) {
+		async handler(args) {
 			const queries = [
 				...(str(args, "name") ? [str(args, "name") as string] : []),
 				...(strArray(args, "names") ?? []),
 			];
 			const table = loadPeopleAliases();
-			const loaded = loadOntology(ctx.agentDir);
-			const ontology = loaded.exists && !loaded.error ? loaded.ontology : undefined;
 			const matches = queries.map((query) => {
 				const needle = query.trim().toLowerCase();
 				const hits = table.filter(
@@ -616,27 +659,8 @@ export function createMcpTools(): McpTool[] {
 						entry.canonical.toLowerCase() === needle ||
 						entry.aliases.some((alias) => alias.toLowerCase() === needle),
 				);
-				const unique = new Set(hits.map((entry) => entry.canonical));
-				if (!ontology) {
-					const finalMatches = [...unique];
-					return { query, matches: finalMatches, ambiguous: finalMatches.length > 1 };
-				}
-				const resolved = resolveOntologyQuery(ontology, query);
-				for (const match of resolved.matches) unique.add(match.canonical);
-				const finalMatches = [...unique];
-				const base: Record<string, unknown> = {
-					query,
-					matches: finalMatches,
-					ambiguous: finalMatches.length > 1,
-				};
-				if (resolved.matches.length > 0 || resolved.suggestions.length > 0) {
-					base.ontology = {
-						matches: resolved.matches,
-						suggestions: resolved.suggestions,
-						ambiguous: resolved.ambiguous,
-					};
-				}
-				return base;
+				const unique = [...new Set(hits.map((entry) => entry.canonical))];
+				return { query, matches: unique, ambiguous: unique.length > 1 };
 			});
 			return json({ aliasPath: peopleAliasesPath(), matches });
 		},
