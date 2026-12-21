@@ -1,5 +1,6 @@
 // Bubble page: renders a batch of cards, runs the buttons through `ton assistant ack/act`, and
-// collapses itself after `collapseMinutes` without interaction (hover pauses; P0 waits longer).
+// closes itself after one minute without a response (hover/move/click/key/focus/input). Closing
+// clears the notification mark so the next poll can present the same items again.
 
 import {
 	assistantAvatarSrc,
@@ -143,6 +144,10 @@ function silhouette(edge, width, height, tail, body, inset) {
 
 /** Wrap state → the tail position on the screen-edge side, 0..1. */
 let placement = { mode: "edge", edge: "bottom", at: 0.5 };
+
+/** One-minute display lease; every user response resets it. */
+let deadlineAt = 0;
+let expiring = false;
 
 /**
  * What the page paints inside the sheet's rectangle: `idle` (nothing), `breath` (the mini bubble
@@ -327,6 +332,8 @@ window.__tonBubbleBreath = (next) => {
 		});
 	}
 	breathStarted = performance.now();
+	expiring = false;
+	resetDeadline();
 	setPhase("breath");
 	drawShape();
 };
@@ -414,28 +421,53 @@ function placeMenu() {
 const cards = new Map();
 /** Closed cards stay hidden until the shell drops them. */
 const closing = new Set();
-let settings = { collapseMinutes: 10, p0MaxMinutes: 30 };
-let remainingMs = 0;
-let hovering = false;
+/** How long the bubble stays after the last user response. */
+const IDLE_CLOSE_MS = 60_000;
+const ACTIVITY_EVENTS = [
+	"pointerenter",
+	"pointermove",
+	"pointerdown",
+	"pointerup",
+	"click",
+	"keydown",
+	"focusin",
+	"input",
+	"wheel",
+	"scroll",
+	"touchstart",
+];
 let toastTimer;
 
 function resetDeadline() {
-	const urgent = [...cards.values()].some((card) => card.item.urgency === "P0");
-	remainingMs = (urgent ? settings.p0MaxMinutes : settings.collapseMinutes) * 60_000;
+	deadlineAt = Date.now() + IDLE_CLOSE_MS;
+}
+
+function noteActivity() {
+	if (cards.size === 0 || expiring) return;
+	resetDeadline();
+}
+
+/** Hide after a minute without a response; clear the mark so the next poll shows it again. */
+async function expireBubble() {
+	if (expiring || cards.size === 0) return;
+	if ([...cards.values()].some((card) => card.node?.classList.contains("busy"))) {
+		resetDeadline();
+		return;
+	}
+	expiring = true;
+	const ids = [...new Set([...cards.values()].flatMap((card) => card.ids))].filter((id) => !closing.has(id));
+	if (ids.length > 0) void ton("skip", ...ids).catch(() => undefined);
+	await invoke("bubble_close").catch(() => undefined);
 }
 
 setInterval(() => {
-	if (hovering || cards.size === 0) return;
-	remainingMs -= 1000;
-	if (remainingMs <= 0) void invoke("bubble_close");
-}, 1000);
+	if (expiring || cards.size === 0) return;
+	if (Date.now() >= deadlineAt) void expireBubble();
+}, 250);
 
-bubbleEl.addEventListener("pointerenter", () => {
-	hovering = true;
-});
-bubbleEl.addEventListener("pointerleave", () => {
-	hovering = false;
-});
+for (const type of ACTIVITY_EVENTS) {
+	window.addEventListener(type, noteActivity, { capture: true, passive: true });
+}
 
 /** Natural content height, independent of the current window size (which it determines). */
 function reportHeight() {
@@ -1216,7 +1248,6 @@ async function refresh() {
 	// Pick up a portrait changed by a tick while this page stayed open.
 	await refreshGeneratedPortrait();
 	const state = await invoke("bubble_state");
-	settings = state;
 	const free = state.mode === "free" || !state.edge;
 	placement = free ? { mode: "free" } : { mode: "edge", edge: state.edge, at: state.tail ?? 0.5 };
 	placementKnown = true;
@@ -1226,6 +1257,7 @@ async function refresh() {
 		document.body.classList.toggle(`edge-${name}`, !free && name === placement.edge);
 	}
 	const wanted = new Set(state.items.map((item) => (item.ref ? flowKey(item) : item.id)));
+	const beforeIds = new Set([...cards.values()].flatMap((card) => card.ids));
 	// A fresh show (the shell cleared its list) replaces whatever the page still had.
 	for (const [key, card] of cards) {
 		if (!wanted.has(key)) {
@@ -1250,7 +1282,11 @@ async function refresh() {
 		}
 	}
 	toastEl.hidden = cards.size > 0 ? toastEl.hidden : true;
-	resetDeadline();
+	const fresh = state.items.some((item) => !beforeIds.has(item.id));
+	if (cards.size > 0 || state.items.length > 0) {
+		expiring = false;
+		if (fresh || deadlineAt === 0) resetDeadline();
+	}
 	// Cards exist before the body widens: the shell needs the real height while the mini bubble is
 	// still breathing, or the sheet would grow to a stale size and have to snap to the new one.
 	if (phase !== "grow") {
