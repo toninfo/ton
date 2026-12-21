@@ -37,6 +37,13 @@ export function pathSlug(path: string): string {
 	return `${readable || "path"}-${hash}`;
 }
 
+const SENSITIVE_MEMORY_NAME =
+	/(?:credential|credentials|password|passwd|secret|api[_-]?key|private[_-]?key|密码|凭证)/i;
+
+export function isSensitiveMemoryFile(rel: string): boolean {
+	return rel.split("/").some((segment) => SENSITIVE_MEMORY_NAME.test(segment));
+}
+
 export function memoryArchiveDir(archiveRoot: string, agent: AgentSourceId): string {
 	return join(archiveRoot, agent, "memory");
 }
@@ -77,7 +84,7 @@ export function copyMemorySnapshot(
 				.map((segment) => safeSegment(segment))
 				.filter(Boolean)
 				.join("/");
-			if (!rel || rel.includes("..")) continue;
+			if (!rel || rel.includes("..") || isSensitiveMemoryFile(rel)) continue;
 			const target = join(memoryDir, rel);
 			if (!isPathInside(memoryDir, resolve(target))) continue;
 			if (!current.includes(rel)) current.push(rel);

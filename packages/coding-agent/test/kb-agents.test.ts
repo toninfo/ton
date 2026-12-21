@@ -52,6 +52,7 @@ function makeClaudeFixture() {
 	mkdirSync(memoryDir, { recursive: true });
 	writeFileSync(join(home, "CLAUDE.md"), "# 全局规则\ntoken = sk-abcdefghijklmnopqrstuvwxyz123456\n", "utf8");
 	writeFileSync(join(memoryDir, "deploy.md"), "# 部署记忆\n记得备份 .env。\n", "utf8");
+	writeFileSync(join(memoryDir, "user_credentials.md"), "# 凭证\npassword=super-secret-value\n", "utf8");
 	const lines = [
 		{ type: "custom-title", customTitle: "修复部署", sessionId: "abc-123" },
 		{
@@ -296,6 +297,11 @@ describe("agent knowledge sources", () => {
 		expect(
 			existsSync(join(archiveRoot, "agents", "claude-code", "memory", "projects", "-home-work", "deploy.md")),
 		).toBe(true);
+		expect(
+			existsSync(
+				join(archiveRoot, "agents", "claude-code", "memory", "projects", "-home-work", "user_credentials.md"),
+			),
+		).toBe(false);
 		const projectMemory = readdirProjectFiles(archiveRoot, "claude-code");
 		// 项目 CLAUDE.md 以路径 slug 存放，内容应被复制
 		expect(projectMemory.some((path) => path.endsWith("/CLAUDE.md"))).toBe(true);
