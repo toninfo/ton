@@ -1,6 +1,7 @@
 // Bubble page: renders a batch of cards, runs the buttons through `ton assistant ack/act`, and
 // closes itself after one minute without a response (hover/move/click/key/focus/input). Closing
-// clears the notification mark so the next poll can present the same items again.
+// does not touch the notification mark: the item stays in the inbox and keeps its reminder cooldown,
+// instead of being re-notified on every poll.
 
 import {
 	assistantAvatarSrc,
@@ -447,7 +448,7 @@ function noteActivity() {
 	resetDeadline();
 }
 
-/** Hide after a minute without a response; clear the mark so the next poll shows it again. */
+/** Hide after a minute without a response; keep the notification mark so the item respects its cooldown. */
 async function expireBubble() {
 	if (expiring || cards.size === 0) return;
 	if ([...cards.values()].some((card) => card.node?.classList.contains("busy"))) {
@@ -455,8 +456,6 @@ async function expireBubble() {
 		return;
 	}
 	expiring = true;
-	const ids = [...new Set([...cards.values()].flatMap((card) => card.ids))].filter((id) => !closing.has(id));
-	if (ids.length > 0) void ton("skip", ...ids).catch(() => undefined);
 	await invoke("bubble_close").catch(() => undefined);
 }
 

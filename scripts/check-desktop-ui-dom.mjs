@@ -249,26 +249,26 @@ function fixture(command, payload) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function boot(tab) {
-	const html = readFileSync(join(UI, "panel.html"), "utf8");
+async function bootPage(htmlFile, url, invokeImpl) {
+	const html = readFileSync(join(UI, htmlFile), "utf8");
 	const entry = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)?.[1];
-	if (!entry) throw new Error("panel.html has no module entry");
+	if (!entry) throw new Error(`${htmlFile} has no module entry`);
 	const body = html.match(/<body>([\s\S]*)<\/body>/)?.[1];
-	if (!body) throw new Error("panel.html has no body");
+	if (!body) throw new Error(`${htmlFile} has no body`);
 
-	const window = new Window({ url: `http://localhost/panel.html#${tab}` });
+	const window = new Window({ url });
 	window.document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, "");
 	window.__TAURI__ = {
-		core: { invoke: async (command, payload) => fixture(command, payload) },
+		core: { invoke: async (command, payload) => invokeImpl(command, payload) },
 		event: { listen: async () => () => {} },
 	};
 
-	const intervals = new Set();
+	const intervals = new Map();
 	const nativeSetInterval = globalThis.setInterval;
 	const nativeClearInterval = globalThis.clearInterval;
 	globalThis.setInterval = (fn, ms) => {
 		const id = nativeSetInterval(fn, ms);
-		intervals.add(id);
+		intervals.set(id, fn);
 		return id;
 	};
 	globalThis.clearInterval = (id) => {
@@ -308,18 +308,26 @@ async function boot(tab) {
 		"MutationObserver",
 		"ResizeObserver",
 		"IntersectionObserver",
+		"requestAnimationFrame",
+		"cancelAnimationFrame",
 	]) {
 		const value = window[key];
 		if (value !== undefined) expose(key, value);
 	}
 
 	try {
-		const module = await import(`${pathToFileURL(join(UI, entry)).href}?dom-smoke=${tab}`);
+		const module = await import(
+			`${pathToFileURL(join(UI, entry)).href}?dom-smoke=${htmlFile}-${encodeURIComponent(url)}`
+		);
 		return { window, module, intervals };
 	} catch (error) {
-		for (const id of intervals) nativeClearInterval(id);
+		for (const id of intervals.keys()) nativeClearInterval(id);
 		throw error;
 	}
+}
+
+async function boot(tab) {
+	return bootPage("panel.html", `http://localhost/panel.html#${tab}`, fixture);
 }
 
 function assert(condition, message) {
@@ -525,9 +533,86 @@ async function runTab(tab) {
 		assert(window.document.body.textContent.includes("Codex"), "knowledge: Codex source missing");
 	}
 
-	for (const id of intervals) clearInterval(id);
+	for (const id of intervals.keys()) clearInterval(id);
 	window.close();
 	return visible.length;
+}
+
+async function runBubble() {
+	const calls = [];
+	const state = {
+		items: [
+			{
+				id: "itm_bubble_1",
+				server: "ton",
+				stream: "notify",
+				source_label: "通知",
+				notify_by: "notify",
+				urgency: "P2",
+				state: "reported",
+				title: "测试提醒",
+				why: "验证气泡自动关闭",
+				context: "测试",
+				simple: true,
+				primary: "done",
+				observed_at: "2026-12-21T18:00:00+08:00",
+			},
+		],
+		mode: "edge",
+		edge: "top",
+		tail: 0.5,
+		composited: true,
+		phase: "shown",
+		collapseMinutes: 10,
+		p0MaxMinutes: 30,
+	};
+	const bubbleFixture = (command, payload) => {
+		if (command === "ton") {
+			const args = payload?.args ?? [];
+			calls.push({ args });
+			return {};
+		}
+		if (command === "bubble_state") return state;
+		if (command === "bubble_close") calls.push({ command });
+		return {};
+	};
+	const { window, intervals } = await bootPage("bubble.html", "http://localhost/bubble.html", bubbleFixture);
+	assert(window.document.querySelectorAll("#cards .card").length === 1, "bubble: expected one card");
+	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
+	const timers = [...intervals.values()];
+	assert(timers.length > 0, "bubble: idle-close timer missing");
+	// Fast-forward past the 60s idle close. It must hide without `ton assistant skip`: skip clears
+	// notified_at, so the daemon would re-notify the same item on every tick instead of respecting
+	// the reminder cooldown.
+	const realNow = Date.now;
+	const base = realNow();
+	Date.now = () => base + 61_000;
+	try {
+		for (const tick of timers) tick();
+		await sleep(30);
+	} finally {
+		Date.now = realNow;
+	}
+	assert(
+		calls.some((call) => call.command === "bubble_close"),
+		"bubble: idle close should call bubble_close",
+	);
+	assert(
+		!calls.some((call) => call.args?.[0] === "skip"),
+		"bubble: idle close must not call skip (it would re-notify every tick)",
+	);
+	for (const id of intervals.keys()) clearInterval(id);
+	window.close();
+}
+
+if (process.argv[2] === "--bubble") {
+	try {
+		await runBubble();
+	} catch (error) {
+		console.error(`desktop-ui-dom: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
+	process.exit(0);
 }
 
 if (process.argv[2] === "--tab") {
@@ -547,4 +632,7 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "overview"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_MOMENT: "1" },
 });
-console.log(`desktop-ui-dom: all ${TABS.length} tabs boot and render (including autonomous moment overview)`);
+execFileSync(process.execPath, [import.meta.filename, "--bubble"], { stdio: "inherit" });
+console.log(
+	`desktop-ui-dom: all ${TABS.length} tabs boot and render (including autonomous moment overview and bubble idle close)`,
+);
