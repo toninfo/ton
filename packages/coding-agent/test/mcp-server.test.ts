@@ -42,8 +42,10 @@ describe("ton mcp server", () => {
 		expect(init.serverInfo.name).toBe("ton");
 		const list = responses[1]?.result as { tools: Array<{ name: string }> };
 		const names = list.tools.map((tool) => tool.name);
-		expect(names).toHaveLength(27);
+		expect(names).toHaveLength(29);
 		for (const expected of [
+			"agent_sessions_recent",
+			"agent_memory_status",
 			"write_memory",
 			"list_memories",
 			"task_add",
