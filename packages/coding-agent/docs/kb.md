@@ -19,8 +19,8 @@ In a session the agent has `kb_list`, `kb_search`, and `kb_read` (and `/skill:kb
 
 | Command | Description |
 |---|---|
-| `ton kb archive set <path>` | Set the archive root (wechat/email/notion/obsidian/tencent-docs/git) |
-| `ton kb archive sync [id\|all]` | Run collectors |
+| `ton kb archive set <path>` | Set the archive root (wechat/email/notion/obsidian/tencent-docs/git/agents) |
+| `ton kb archive sync [id\|all]` | Run collectors (including claude-code / codex / opencode / agents) |
 | `ton kb archive config <json>` | Write `kb/collectors.json` credentials |
 | `ton kb add <path> [--id name]` | Attach an extra folder at its original path |
 | `ton kb rm <id\|path>` | Unregister a root and drop its index rows |
@@ -32,6 +32,16 @@ In a session the agent has `kb_list`, `kb_search`, and `kb_read` (and `/skill:kb
 | `ton kb embedding clear` | Back to FTS-only |
 
 Config and index live under `~/.ton/agent/kb/`.
+
+### Agent memory and session summaries
+
+Settings → Knowledge → Agent memory enables **Claude Code / Codex / OpenCode** (Cursor is not read). Each machine collects its own local data into `<archive-root>/agents/<agent>/` and mounts it as the `archive-agents` KB root:
+
+- Long-term memory: copies of `CLAUDE.md`, `AGENTS.md`, project rules, Claude `memory/` files and OpenCode `role.md`
+- Session summaries: `sessions/<id>.md` with requests, assistant conclusions and touched files only (no raw transcripts; common secrets are redacted)
+- Recent activity: `kb/agents/recent-*.json`, used by Shui's chat/task context and the `agent_sessions_recent` MCP tool
+
+Config is `kb/agents.json`; incremental offsets live under `kb/agents/`. Run `ton kb archive sync claude-code|codex|opencode|agents` manually or let the collector daemon sync enabled sources.
 
 ## Project roots
 

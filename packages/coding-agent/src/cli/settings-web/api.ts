@@ -13,6 +13,9 @@ import { SettingsManager } from "../../core/settings-manager.ts";
 import { readCollectorStatus } from "../../extensions/collector/service.ts";
 import { claimSources, nodeId, readLeases, releaseSource, takeSource } from "../../extensions/fleet/leases.ts";
 import { pullFleet, pushFleet } from "../../extensions/fleet/sync.ts";
+import { loadAgentsConfig, patchAgentsConfig } from "../../extensions/kb/agents/config.ts";
+import { listAgentSources } from "../../extensions/kb/agents/sources.ts";
+import { AGENT_SOURCE_IDS, type AgentsConfig } from "../../extensions/kb/agents/types.ts";
 import {
 	hasDefaultEmailEnvPassword,
 	hasEmailAccountPassword,
@@ -276,6 +279,8 @@ export async function handleSettingsApi(
 			ready: status.roots.length > 0,
 			collectors,
 			collectorsConfig: collectorsCfg,
+			agentSources: listAgentSources(ctx.agentDir),
+			agentsConfig: loadAgentsConfig(ctx.agentDir),
 			collectorsMeta: {
 				...emailCollectorsMeta(ctx.agentDir, collectorsCfg),
 				...secretCollectorMeta(collectorsCfg),
@@ -354,6 +359,31 @@ export async function handleSettingsApi(
 		if (!existsSync(abs)) mkdirSync(abs, { recursive: true });
 		const layout = ensureArchiveLayout(ctx.agentDir, abs);
 		return ok({ root: layout.root, slots: layout.slots });
+	}
+
+	if (method === "GET" && pathname === "/api/archive/agents") {
+		return ok({ config: loadAgentsConfig(ctx.agentDir), agentSources: listAgentSources(ctx.agentDir) });
+	}
+
+	if (method === "POST" && pathname === "/api/archive/agents") {
+		if (typeof body !== "object" || body === null || Array.isArray(body)) {
+			return fail("请求体必须是 agents 配置对象");
+		}
+		const payload = body as AgentsConfig & { enabled?: Record<string, unknown> };
+		const enabledPatch: Partial<Record<(typeof AGENT_SOURCE_IDS)[number], boolean>> = {};
+		if (payload.enabled && typeof payload.enabled === "object" && !Array.isArray(payload.enabled)) {
+			for (const id of AGENT_SOURCE_IDS) {
+				const value = payload.enabled[id];
+				if (typeof value === "boolean") enabledPatch[id] = value;
+			}
+		}
+		const anyEnabled =
+			Object.values(enabledPatch).some(Boolean) ||
+			Object.values(loadAgentsConfig(ctx.agentDir).enabled ?? {}).some(Boolean);
+		if (anyEnabled && !loadArchiveRoot(ctx.agentDir)) ensureArchiveLayout(ctx.agentDir);
+		const config = patchAgentsConfig(ctx.agentDir, { enabled: enabledPatch, sources: payload.sources });
+		reconcileArchiveKbRoots(ctx.agentDir);
+		return ok({ config, agentSources: listAgentSources(ctx.agentDir) });
 	}
 
 	if (method === "GET" && pathname === "/api/archive/collectors") {
@@ -458,7 +488,20 @@ export async function handleSettingsApi(
 			typeof body === "object" && body !== null && typeof (body as { id?: unknown }).id === "string"
 				? (body as { id: string }).id
 				: "all";
-		const allowed = new Set(["all", "wechat", "email", "notion", "obsidian", "tencent-docs", "git"]);
+		const allowed = new Set([
+			"all",
+			"enabled",
+			"wechat",
+			"email",
+			"notion",
+			"obsidian",
+			"tencent-docs",
+			"git",
+			"claude-code",
+			"codex",
+			"opencode",
+			"agents",
+		]);
 		if (!allowed.has(whichRaw)) return fail(`未知采集器: ${whichRaw}`);
 		try {
 			const results = await runCollector(ctx.agentDir, whichRaw as CollectorSyncId, pathRaw);

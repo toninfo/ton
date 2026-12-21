@@ -9,6 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { tonCommand } from "../../utils/ton-command.ts";
+import { enabledAgentSources, loadAgentsConfig } from "../kb/agents/config.ts";
 import { enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { MINUTE, toStored } from "../time.ts";
 import type { AssistantSettings } from "./types.ts";
@@ -40,7 +41,9 @@ function spawnDetached(command: string[], env: NodeJS.ProcessEnv): void {
 export function maybeSyncCollectors(options: CollectorSyncOptions): boolean {
 	const minutes = options.settings.knowledge.collectorSyncMinutes;
 	if (!(minutes > 0)) return false;
-	if (enabledCollectorSlots(loadCollectorsConfig(options.agentDir)).length === 0) return false;
+	const hasCollectors = enabledCollectorSlots(loadCollectorsConfig(options.agentDir)).length > 0;
+	const hasAgents = enabledAgentSources(loadAgentsConfig(options.agentDir)).length > 0;
+	if (!hasCollectors && !hasAgents) return false;
 	if (options.lastAt && options.now.getTime() - options.lastAt.getTime() < minutes * MINUTE) return false;
 	const launch = options.launch ?? spawnDetached;
 	launch([...tonCommand(options.env), "kb", "archive", "sync", "enabled"], {

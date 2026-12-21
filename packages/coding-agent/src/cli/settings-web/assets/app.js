@@ -810,12 +810,49 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
                 <h3>${escapeHtml(c.label)}</h3>
                 ${indexed}${issue}
               </div>
-              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 采集；打开开关可接管</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(c.hint || "")}</p>` : ""}
+              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 采集；打开开关可接管</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(hint)}</p>` : ""}
             </div>
           </div>
           <div class="source-actions">${syncBtn}</div>
         </header>
         ${configBlock}
+      </article>`;
+		})
+		.join("");
+}
+
+function renderAgentCards(sources, archiveRoot) {
+	const hasArchive = Boolean(archiveRoot?.trim());
+	return (sources || [])
+		.map((c) => {
+			const enabled = Boolean(c.enabled);
+			const flash = state.syncFlashId === c.id;
+			const docs = c.docs > 0 ? `<span class="badge ok">${c.docs} 条</span>` : "";
+			const issue =
+				enabled && c.status !== "ready" ? `<span class="badge warn">${escapeHtml(c.statusLabel || "未检测到")}</span>` : "";
+			const syncBtn = !hasArchive
+				? iconBtn("disabled", "sync", "请先保存归档文件夹")
+				: enabled
+					? iconBtn(`data-agent-sync="${escapeHtml(c.id)}"`, "sync", "同步", "primary")
+					: "";
+			const hint = !hasArchive ? "先在上面保存归档文件夹，再启用这个 Agent 来源。" : c.hint || "";
+			return `<article class="source-card${enabled ? " source-on" : ""}${flash ? " source-flash" : ""}" id="agent-${escapeHtml(c.id)}" data-search="${escapeHtml(`Agent 记忆 ${c.label} ${c.id}`)}">
+        <header class="source-head">
+          <div class="source-title-row">
+            <label class="switch source-switch" title="启用 / 停用该来源">
+              <input type="checkbox" data-agent-enable="${escapeHtml(c.id)}" ${enabled ? "checked" : ""} ${!hasArchive ? "disabled" : ""} />
+              <span></span>
+            </label>
+            <div class="source-main">
+              <div class="source-title-line">
+                <h3>${escapeHtml(c.label)}</h3>
+                ${docs}${issue}
+              </div>
+              <p class="source-lead">${escapeHtml(hint)}</p>
+            </div>
+          </div>
+          <div class="source-actions">${syncBtn}</div>
+        </header>
       </article>`;
 		})
 		.join("");
@@ -844,6 +881,7 @@ function renderKnowledge() {
 	const archive = state.kb?.archive;
 	const archiveRoot = archive?.root || "";
 	const collectors = state.kb?.collectors || [];
+	const agentSources = state.kb?.agentSources || [];
 	const cfg = state.kb?.collectorsConfig;
 	const meta = state.kb?.collectorsMeta;
 
@@ -868,6 +906,12 @@ function renderKnowledge() {
     </div>
     <h3 class="sources-title">内容来源</h3>
     <div class="source-list">${renderSourceCards(collectors, cfg, meta, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
+  </section>
+  <section class="card" data-search="Agent 记忆 Claude Code Codex OpenCode 会话摘要 最近活跃">
+    <div class="card-h"><div><h2>Agent 记忆</h2>
+      <p>接入 Claude Code、Codex、OpenCode 的长期记忆、会话摘要和最近活跃，让 Shui 了解你在其它 Agent 里做了什么。</p></div>
+    </div>
+    <div class="source-list">${renderAgentCards(agentSources, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
   </section>
   <details class="card extras" data-search="附加目录 向量 embedding 高级">
     <summary class="extras-sum">
@@ -1160,6 +1204,55 @@ function bindSectionActions() {
 			setKbHint(err.message);
 		}
 	});
+	el.content.querySelectorAll("[data-agent-enable]").forEach((input) => {
+		input.addEventListener("change", async () => {
+			const id = input.getAttribute("data-agent-enable");
+			const on = input.checked;
+			try {
+				const result = await api("/api/archive/agents", {
+					method: "POST",
+					body: JSON.stringify({ enabled: { [id]: on } }),
+				});
+				state.kb = {
+					...state.kb,
+					agentSources: result.agentSources ?? state.kb?.agentSources,
+					agentsConfig: result.config ?? state.kb?.agentsConfig,
+				};
+				toast(on ? "已启用；点「同步」更新长期记忆与会话摘要" : "已停用，已从检索索引移除");
+				await reloadKb();
+				render();
+			} catch (err) {
+				input.checked = !on;
+				setKbHint(err.message);
+			}
+		});
+	});
+
+	el.content.querySelectorAll("[data-agent-sync]").forEach((btn) => {
+		btn.addEventListener("click", async () => {
+			const id = btn.getAttribute("data-agent-sync");
+			const path = el.content.querySelector("#archive-root")?.value?.trim();
+			try {
+				const result = await api("/api/archive/sync", {
+					method: "POST",
+					body: JSON.stringify({ id, ...(path ? { path } : {}) }),
+				});
+				const notes = (result.results || []).map((r) => `${r.id}: ${r.note}`).join("；");
+				setKbHint(notes || "同步完成");
+				toast(notes || "同步完成");
+				state.syncFlashId = id;
+				await reloadKb();
+				render();
+				setTimeout(() => {
+					state.syncFlashId = null;
+					render();
+				}, 2600);
+			} catch (err) {
+				setKbHint(err.message);
+			}
+		});
+	});
+
 	el.content.querySelectorAll("[data-collector-enable]").forEach((input) => {
 		input.addEventListener("change", async () => {
 			const id = input.getAttribute("data-collector-enable");

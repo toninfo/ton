@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expandTildePath } from "../../config.ts";
+import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { KbService } from "../kb/service.ts";
 import { createMemoryService } from "../memory/service.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
@@ -24,6 +25,8 @@ export interface AutoContext {
 	kb: { path: string; snippet: string }[];
 	skills: { name: string; path: string }[];
 	lessons: string[];
+	/** 最近其它编程 Agent 的活动（只读线索） */
+	agentActivity?: string;
 }
 
 const STOP = new Set([
@@ -202,6 +205,12 @@ export async function gatherAutoContext(
 	const text = `${item.title}\n${item.context ?? ""}`;
 	const terms = extractTerms(text);
 	const context: AutoContext = { memories: [], kb: [], skills: [], lessons: recentLessons(agentDir, terms) };
+	try {
+		const agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
+		if (agentActivity) context.agentActivity = agentActivity;
+	} catch {
+		// Agent activity is optional.
+	}
 
 	try {
 		const memory = createMemoryService(agentDir);
@@ -247,6 +256,9 @@ export function formatAutoContext(context: AutoContext): string {
 	if (context.kb.length > 0) {
 		lines.push("知识库片段（只是线索，先核实）：");
 		for (const hit of context.kb) lines.push(`- ${hit.path}\n  ${hit.snippet.slice(0, 300)}`);
+	}
+	if (context.agentActivity) {
+		lines.push(context.agentActivity);
 	}
 	if (context.skills.length > 0) {
 		lines.push("可能适用的技能（先读 SKILL.md 再照做）：");

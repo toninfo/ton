@@ -61,7 +61,7 @@ export function createKbSearchToolDefinition(): ToolDefinition<typeof searchSche
 		name: "kb_search",
 		label: "KB search",
 		description:
-			"Search the user's personal knowledge base (notes, docs, WeChat/email/Obsidian archives). Uses FTS; hybrid (FTS∪vector / LanceDB) when embedding is configured. Follow up with kb_read.",
+			"Search the user's personal knowledge base (notes, docs, WeChat/email/Obsidian archives, and long-term memory/session summaries from Claude Code, Codex, OpenCode). Uses FTS; hybrid (FTS∪vector / LanceDB) when embedding is configured. Follow up with kb_read.",
 		promptSnippet: "Search personal KB",
 		parameters: searchSchema,
 		defaultActive: true,

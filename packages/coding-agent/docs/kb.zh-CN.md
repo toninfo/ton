@@ -19,8 +19,8 @@ ton kb search "关键词"
 
 | 命令 | 说明 |
 |---|---|
-| `ton kb archive set <path>` | 设归档根；自动建 wechat/email/notion/obsidian/tencent-docs/git |
-| `ton kb archive sync [id\|all]` | 跑采集器（wechat/email/notion/obsidian/tencent-docs） |
+| `ton kb archive set <path>` | 设归档根；自动建 wechat/email/notion/obsidian/tencent-docs/git/agents |
+| `ton kb archive sync [id\|all]` | 跑采集器（wechat/email/notion/obsidian/tencent-docs/git/claude-code/codex/opencode/agents） |
 | `ton kb archive config <json>` | 写入 `kb/collectors.json`（邮箱/Notion/Obsidian/腾讯文档凭据） |
 | `ton kb add <path> [--id name]` | 附加目录（原路径索引，不搬家） |
 | `ton kb rm <id\|path>` | 卸载根并删除索引行 |
@@ -34,6 +34,16 @@ ton kb search "关键词"
 配置与索引：`~/.ton/agent/kb/`。
 
 采集器负责把源头写入归档根；附加目录（笔记 / Notion 导出 / Obsidian vault）用 `ton kb add`。
+
+### Agent 记忆与会话摘要
+
+Settings → 知识库 → Agent 记忆 可启用 **Claude Code / Codex / OpenCode**（不含 Cursor，也不复制 Cursor 数据）。每台机器只采集本机数据，写入 `<归档根>/agents/<agent>/`，再挂载为 `archive-agents` KB 根：
+
+- 长期记忆：`CLAUDE.md`、`AGENTS.md`、项目规则、Claude memory 文件、OpenCode `role.md` 等副本
+- 会话摘要：`sessions/<id>.md`（只保留用户请求、助手结论、涉及文件；不索引原始全文，常见凭证会被脱敏）
+- 最近活跃：`kb/agents/recent-*.json`，供 Shui 对话/任务上下文与 MCP 工具 `agent_sessions_recent` 使用
+
+配置在 `kb/agents.json`；增量 offset 与最近索引在 `kb/agents/`。`ton kb archive sync claude-code|codex|opencode|agents` 可手动同步；后台采集器开启后会按 `enabled` 自动同步。
 
 ## 项目级根
 

@@ -9,7 +9,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { expandTildePath } from "../../../config.ts";
 import { nodeId, readLeases } from "../../fleet/leases.ts";
-import { addKbRoot, removeKbRoot } from "../config.ts";
+import { enabledAgentSources, loadAgentsConfig } from "../agents/config.ts";
+import { AGENT_KB_ROOT_ID, AGENTS_ARCHIVE_SUBDIR } from "../agents/types.ts";
+import { addKbRoot, loadKbConfig, removeKbRoot } from "../config.ts";
 import { wechatRootOptions } from "../connectors/wechat.ts";
 import { getKbDir } from "../paths.ts";
 import { archiveSlotRootId, isCollectorEnabled, loadCollectorsConfig } from "./collectors-config.ts";
@@ -24,6 +26,8 @@ export type ArchiveSlot = (typeof ARCHIVE_SLOTS)[number];
 export interface ArchiveLayout {
 	root: string;
 	slots: Record<ArchiveSlot, string>;
+	/** Agent 记忆/会话摘要输出目录（Claude Code / Codex / OpenCode） */
+	agents: string;
 }
 
 interface ArchiveFile {
@@ -83,9 +87,11 @@ export function ensureArchiveLayout(agentDir: string, rawRoot?: string): Archive
 		}
 		slots[slot] = dir;
 	}
+	const agents = join(chosen, AGENTS_ARCHIVE_SUBDIR);
+	mkdirSync(agents, { recursive: true });
 	mkdirSync(getKbDir(agentDir), { recursive: true });
 	writeFileSync(archiveFilePath(agentDir), `${JSON.stringify({ root: chosen }, null, 2)}\n`, "utf8");
-	return { root: chosen, slots };
+	return { root: chosen, slots, agents };
 }
 
 /** 启用/同步成功后，把对应归档子目录挂进 KB。 */
@@ -113,6 +119,7 @@ export function reconcileArchiveKbRoots(agentDir: string): void {
 		for (const slot of ARCHIVE_SLOTS) {
 			unmountArchiveSlotKbRoot(agentDir, slot);
 		}
+		removeKbRoot(agentDir, AGENT_KB_ROOT_ID);
 		return;
 	}
 	// 本机不采集不代表不该检索：对端负责的 slot 仍从镜像归档建只读索引。
@@ -128,5 +135,16 @@ export function reconcileArchiveKbRoots(agentDir: string): void {
 		} else {
 			unmountArchiveSlotKbRoot(agentDir, slot);
 		}
+	}
+	// Agent 记忆是每台机器本地的数据，不走 fleet 租约；启用任一来源就挂载共享的 archive-agents 根。
+	if (enabledAgentSources(loadAgentsConfig(agentDir)).length > 0) {
+		const existing = loadKbConfig(agentDir).roots.find((root) => root.id === AGENT_KB_ROOT_ID);
+		if (existing && existing.path !== layout.agents) removeKbRoot(agentDir, AGENT_KB_ROOT_ID);
+		addKbRoot(agentDir, layout.agents, {
+			id: AGENT_KB_ROOT_ID,
+			exclude: ["**/node_modules/**", "**/.git/**", "**/.ton/**", "**/dist/**"],
+		});
+	} else {
+		removeKbRoot(agentDir, AGENT_KB_ROOT_ID);
 	}
 }

@@ -25,7 +25,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} kb reindex [id|path]
   ${APP_NAME} kb search <query>
   ${APP_NAME} kb archive set <path>
-  ${APP_NAME} kb archive sync [wechat|email|notion|obsidian|tencent-docs|git|all]
+  ${APP_NAME} kb archive sync [wechat|email|notion|obsidian|tencent-docs|git|claude-code|codex|opencode|agents|all]
   ${APP_NAME} kb archive config <json>
   ${APP_NAME} kb archive keyscan        (sudo; /proc key scan → kb/wechat-keys.json)
   ${APP_NAME} kb archive ocr [--limit <n>]
@@ -169,6 +169,10 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 						"obsidian",
 						"tencent-docs",
 						"git",
+						"claude-code",
+						"codex",
+						"opencode",
+						"agents",
 					]);
 					if (!allowed.has(which)) {
 						error(`Unknown collector: ${which}\n${HELP_HINT}`);

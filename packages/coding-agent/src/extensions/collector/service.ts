@@ -17,6 +17,8 @@ import { join } from "node:path";
 import { collectFleetDoctor } from "../fleet/doctor.ts";
 import { claimSources, nodeId, readLeases, releaseSource } from "../fleet/leases.ts";
 import { pullFleet } from "../fleet/sync.ts";
+import { enabledAgentSources, loadAgentsConfig } from "../kb/agents/config.ts";
+import { AGENT_KB_ROOT_ID } from "../kb/agents/types.ts";
 import { archiveSlotRootId, enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { runCollector } from "../kb/archive/sync.ts";
@@ -160,9 +162,11 @@ export async function runCollectorOnce(
 			} else {
 				const repo = loadMemoryConfig(agentDir).repo;
 				if (!repo) {
-					const pausedSlots = enabledCollectorSlots(loadCollectorsConfig(agentDir)).filter((source) =>
-						paused.has(source),
-					);
+					const enabledAll: string[] = [
+						...enabledCollectorSlots(loadCollectorsConfig(agentDir)),
+						...enabledAgentSources(loadAgentsConfig(agentDir)),
+					];
+					const pausedSlots = enabledAll.filter((source) => paused.has(source));
 					const results = await runCollector(agentDir, "enabled", undefined, { skip: pausedSlots });
 					recordResults(results);
 					const failed = results.filter((result) => !result.ok);
@@ -174,33 +178,43 @@ export async function runCollectorOnce(
 					}
 				} else {
 					// 有共享仓库：按来源租约决定本机采集哪些来源，其他来源由 owner 节点负责。
-					const enabledAll = enabledCollectorSlots(loadCollectorsConfig(agentDir));
-					const pausedSlots = enabledAll.filter((source) => paused.has(source));
-					const enabled = enabledAll.filter((source) => !paused.has(source));
-					if (pausedSlots.length > 0) {
-						for (const source of pausedSlots) await releaseSource(agentDir, source, Date.now());
-						notes.push(`本机暂停: ${pausedSlots.join(", ")}`);
-						for (const source of pausedSlots) {
+					// Agent 记忆来自本机配置目录，不参与租约，每台机器各自采集自己的。
+					const cfgCollectors = loadCollectorsConfig(agentDir);
+					const enabledSlots = enabledCollectorSlots(cfgCollectors);
+					const enabledAgents = enabledAgentSources(loadAgentsConfig(agentDir));
+					const enabledAll: string[] = [...enabledSlots, ...enabledAgents];
+					const pausedTargets = enabledAll.filter((source) => paused.has(source));
+					if (pausedTargets.length > 0) {
+						for (const source of enabledSlots) {
+							if (paused.has(source)) await releaseSource(agentDir, source, Date.now());
+						}
+						notes.push(`本机暂停: ${pausedTargets.join(", ")}`);
+						for (const source of pausedTargets) {
 							health({ id: source, kind: "source", ok: true, note: "已暂停（本机）" });
 						}
 					}
-					const claims = await claimSources(agentDir, enabled, Date.now());
+					const claimable = enabledSlots.filter((source) => !paused.has(source));
+					const claims = await claimSources(agentDir, claimable, Date.now());
 					const owned = new Set([...claims.entries()].filter(([, result]) => result.ok).map(([source]) => source));
 					ownsWechat = owned.has("wechat");
-					if (owned.size === 0) {
+					for (const [source, claim] of claims) {
+						if (!claim.ok || !claim.takenFrom) continue;
+						const pulled = await pullSlotFromPeer(agentDir, source);
+						notes.push(
+							pulled.ok
+								? `接管 ${source} 前已从 ${claim.takenFrom} 拉取归档`
+								: `接管 ${source} 拉取失败（继续本地归档）: ${pulled.error ?? ""}`,
+						);
+					}
+					const slotSet = new Set<string>(enabledSlots);
+					const skip = enabledAll.filter(
+						(source) => paused.has(source) || (slotSet.has(source) && !owned.has(source)),
+					);
+					if (skip.length > 0) notes.push(`跳过未持有租约/暂停的来源: ${skip.join(", ")}`);
+					const runnable = enabledAll.filter((source) => !skip.includes(source));
+					if (runnable.length === 0) {
 						notes.push("来源租约都在其他节点，本机不采集");
 					} else {
-						for (const [source, claim] of claims) {
-							if (!claim.ok || !claim.takenFrom) continue;
-							const pulled = await pullSlotFromPeer(agentDir, source);
-							notes.push(
-								pulled.ok
-									? `接管 ${source} 前已从 ${claim.takenFrom} 拉取归档`
-									: `接管 ${source} 拉取失败（继续本地归档）: ${pulled.error ?? ""}`,
-							);
-						}
-						const skip = enabled.filter((source) => !owned.has(source));
-						if (skip.length > 0) notes.push(`跳过未持有租约的来源: ${skip.join(", ")}`);
 						const results = await runCollector(agentDir, "enabled", undefined, { skip });
 						recordResults(results);
 						const failed = results.filter((result) => !result.ok);
@@ -222,9 +236,10 @@ export async function runCollectorOnce(
 	// 对端负责的 source 也会镜像到本机；按 10 分钟节奏补只读索引，保证两边都能搜到。
 	if (config.sync) {
 		try {
-			const enabledRoots = new Set(
-				enabledCollectorSlots(loadCollectorsConfig(agentDir)).map((slot) => archiveSlotRootId(slot)),
-			);
+			const enabledRoots = new Set<string>([
+				...enabledCollectorSlots(loadCollectorsConfig(agentDir)).map((slot) => archiveSlotRootId(slot)),
+				...(enabledAgentSources(loadAgentsConfig(agentDir)).length > 0 ? [AGENT_KB_ROOT_ID] : []),
+			]);
 			const kb = createKbService(agentDir);
 			const status = await kb.status();
 			const peerRoots = status.roots.filter((root) => root.id.startsWith("archive-") && !enabledRoots.has(root.id));

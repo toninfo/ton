@@ -7,6 +7,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { expandTildePath } from "../../config.ts";
+import { loadAgentsConfig } from "../kb/agents/config.ts";
+import { readRecentAgentSessions } from "../kb/agents/recent.ts";
+import { listAgentSources } from "../kb/agents/sources.ts";
+import { AGENT_SOURCE_IDS } from "../kb/agents/types.ts";
 import { loadKbConfig } from "../kb/config.ts";
 import { getKbDir } from "../kb/paths.ts";
 import { createKbService } from "../kb/service.ts";
@@ -292,7 +296,8 @@ export function createMcpTools(): McpTool[] {
 	});
 	tools.push({
 		name: "spc_semantic_search",
-		description: "Hybrid semantic search over the knowledge base (FTS + vectors when configured).",
+		description:
+			"Hybrid semantic search over the knowledge base, including notes, docs, archives and agent memory/session summaries (Claude Code, Codex, OpenCode).",
 		inputSchema: objectSchema({ query: { type: "string" }, limit: { type: "number" } }, ["query"]),
 		async handler(args, ctx) {
 			const hits = await kb(ctx).search(str(args, "query") ?? "", num(args, "limit", 10));
@@ -321,6 +326,42 @@ export function createMcpTools(): McpTool[] {
 				? { wechat: true, root: resolveWechatArchiveRoot(ctx.agentDir), stats }
 				: { wechat: false };
 			return json({ schema: 1, knowledge, memory: { counts, root: memory(ctx).root }, archive });
+		},
+	});
+
+	// ---- Agent 记忆 / 会话摘要 ----
+	tools.push({
+		name: "agent_sessions_recent",
+		description:
+			"Recent activity summaries from other coding agents (Claude Code, Codex, OpenCode): what the user worked on, latest conclusions, updated time and summary path. Long-term memories and full session summaries are searchable via knowledge_search.",
+		inputSchema: objectSchema({
+			agent: { type: "string", enum: [...AGENT_SOURCE_IDS] },
+			since: { type: ["string", "number"] },
+			limit: { type: "number" },
+		}),
+		async handler(args, ctx) {
+			const agent = str(args, "agent");
+			const since = typeof args.since === "string" || typeof args.since === "number" ? args.since : undefined;
+			const items = readRecentAgentSessions(ctx.agentDir, {
+				agent,
+				since,
+				limit: num(args, "limit", 10),
+			});
+			return json({ as_of: new Date().toISOString(), count: items.length, items });
+		},
+	});
+	tools.push({
+		name: "agent_memory_status",
+		description:
+			"Status of agent memory/session ingestion (Claude Code, Codex, OpenCode): enabled flags, detected paths and recent sessions.",
+		inputSchema: objectSchema({}),
+		async handler(_args, ctx) {
+			return json({
+				as_of: new Date().toISOString(),
+				config: loadAgentsConfig(ctx.agentDir),
+				sources: listAgentSources(ctx.agentDir),
+				recent: readRecentAgentSessions(ctx.agentDir, { limit: 5 }),
+			});
 		},
 	});
 

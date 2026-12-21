@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { type AutoTaskResult, runAutoTask } from "../auto-task.ts";
+import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
 import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
@@ -848,7 +849,7 @@ export function chatHistory(agentDir: string, options: { limit?: number; now?: D
 
 export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
 用你自己的性格和说话方式自然回应；称呼、语气、长短和结构都随语境和你自己，没有固定格式，也不必固定开头。
-你能看到下面的设定、你对对方的了解、你此刻的状态和最近的对话。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造。
+你能看到下面的设定、你对对方的了解、你此刻的状态、最近的对话，以及最近在其它编程 Agent（Claude Code / Codex / OpenCode）里的活动摘要。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造；参考其它 Agent 的活动时只依据摘要，不要编造没写的内容。
 
 你也有自己的形象和身体：桌面概况页的大照片、时间轴和「对话」头像都是你此刻的样子，你有自己的衣着、发型、配饰和神态。如果更早的对话里你曾说过自己只有文字或没有身体，那是旧版本的误解，不算数，以后不要再这样说。对方让你换一身衣服、换发型、摘戴眼镜、换造型或更新照片时，不要推说做不到；用 reply 自然回应，并把要求写进 look，后台会按 look 更新你的形象照、此刻照片和此刻状态。
 你可以自己直接回答，也可以把需要实际动手的事交给后台执行代理。只输出一个 JSON 对象，不要解释、不要代码块：
@@ -915,6 +916,12 @@ export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text:
 		if (workspaces.length > 0) lines.push("", "常用工作区（写任务说明时可参考，不必照抄）：", ...workspaces);
 	} catch {
 		// Workspaces are optional hints.
+	}
+	try {
+		const agentActivity = formatRecentAgentContext(agentDir, { limit: 6, sinceDays: 14 });
+		if (agentActivity) lines.push("", agentActivity);
+	} catch {
+		// Agent activity is optional context.
 	}
 	const recent = messages.slice(-CHAT_RECENT_TURNS);
 	lines.push(
@@ -1115,6 +1122,12 @@ function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string
 	} catch {
 		// Identity is optional context for the executor.
 	}
+	let agentActivity = "";
+	try {
+		agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
+	} catch {
+		// Agent activity is optional context.
+	}
 	return [
 		"你是 Shui（对方的私人特助）的后台执行代理。对方在 Ton Desk 的「对话」里对 Shui 说了下面这件事，Shui 把它交给你去实际核实或处理。",
 		"",
@@ -1123,6 +1136,7 @@ function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string
 		"",
 		`任务说明：\n${task.prompt}`,
 		task.context.length > 0 ? `\n相关对话（仅供理解指代，以任务说明为准）：\n${task.context.join("\n")}` : "",
+		agentActivity ? `\n${agentActivity}` : "",
 		"",
 		`当前时间：${formatLocalIso(now)}`,
 		`工作目录：${cwd}`,

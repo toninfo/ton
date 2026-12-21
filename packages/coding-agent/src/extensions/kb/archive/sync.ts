@@ -3,6 +3,9 @@
  * Agent 不调用这里；仅 CLI / Settings。
  */
 
+import { enabledAgentSources, loadAgentsConfig } from "../agents/config.ts";
+import { syncAgentSource } from "../agents/sync.ts";
+import { AGENT_KB_ROOT_ID, AGENT_SOURCE_IDS, type AgentSourceId } from "../agents/types.ts";
 import { createKbService } from "../service.ts";
 import type { RunnableCollectorId } from "./collectors-config.ts";
 import { enabledCollectorSlots, loadCollectorsConfig, patchCollectorsConfig } from "./collectors-config.ts";
@@ -14,8 +17,8 @@ import { syncObsidianArchive } from "./obsidian-sync.ts";
 import { syncTencentDocsArchive } from "./tencent-docs-sync.ts";
 import { syncWechatArchive } from "./wechat-sync.ts";
 
-/** `enabled` runs only slots the user turned on, so background syncs never activate anything. */
-export type CollectorSyncId = RunnableCollectorId | "all" | "enabled";
+/** `enabled` runs only sources the user turned on, so background syncs never activate anything. */
+export type CollectorSyncId = RunnableCollectorId | AgentSourceId | "agents" | "all" | "enabled";
 
 export interface CollectorRunResult {
 	id: string;
@@ -27,11 +30,15 @@ export interface CollectorRunResult {
 	detail?: unknown;
 }
 
-async function reindexSlot(agentDir: string, slotId: string): Promise<void> {
-	const rootId = slotId === "wechat" ? "archive-wechat" : `archive-${slotId}`;
+async function reindexRoot(agentDir: string, rootId: string): Promise<void> {
 	await createKbService(agentDir)
 		.reindex(rootId, { embed: false })
 		.catch(() => []);
+}
+
+async function reindexSlot(agentDir: string, slotId: string): Promise<void> {
+	const rootId = slotId === "wechat" ? "archive-wechat" : `archive-${slotId}`;
+	await reindexRoot(agentDir, rootId);
 }
 
 function activateCollectorSlot(agentDir: string, slot: RunnableCollectorId, rawRoot?: string): ArchiveLayout {
@@ -46,23 +53,41 @@ export function isTransientCollectorError(note: string): boolean {
 	return /(timed?\s*out|timeout|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|network error|连接超时)/i.test(note);
 }
 
+type CollectorTarget = RunnableCollectorId | AgentSourceId;
+
+function isAgentSource(id: string): id is AgentSourceId {
+	return (AGENT_SOURCE_IDS as readonly string[]).includes(id);
+}
+
 export async function runCollector(
 	agentDir: string,
 	id: CollectorSyncId,
 	rawRoot?: string,
-	options: { skip?: readonly RunnableCollectorId[]; retry?: boolean } = {},
+	options: { skip?: readonly string[]; retry?: boolean } = {},
 ): Promise<CollectorRunResult[]> {
 	ensureArchiveLayout(agentDir, rawRoot);
-	const skip = new Set(options.skip ?? []);
-	const base: RunnableCollectorId[] =
+	const skip = new Set<string>(options.skip ?? []);
+	const allSlots: RunnableCollectorId[] = ["wechat", "email", "notion", "obsidian", "tencent-docs", "git"];
+	const allAgents: AgentSourceId[] = [...AGENT_SOURCE_IDS];
+	const base: CollectorTarget[] =
 		id === "all"
-			? ["wechat", "email", "notion", "obsidian", "tencent-docs", "git"]
+			? [...allSlots, ...allAgents]
 			: id === "enabled"
-				? enabledCollectorSlots(loadCollectorsConfig(agentDir))
-				: [id];
+				? [
+						...enabledCollectorSlots(loadCollectorsConfig(agentDir)),
+						...enabledAgentSources(loadAgentsConfig(agentDir)),
+					]
+				: id === "agents"
+					? allAgents
+					: [id];
 	const targets = base.filter((target) => !skip.has(target));
-	const runTarget = async (target: RunnableCollectorId): Promise<CollectorRunResult> => {
+	const runTarget = async (target: CollectorTarget): Promise<CollectorRunResult> => {
 		try {
+			if (isAgentSource(target)) {
+				const r = syncAgentSource(agentDir, target, rawRoot);
+				if (r.ok) await reindexRoot(agentDir, AGENT_KB_ROOT_ID);
+				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
+			}
 			if (target === "wechat") {
 				const r = await syncWechatArchive(agentDir, rawRoot);
 				activateCollectorSlot(agentDir, "wechat", rawRoot);
