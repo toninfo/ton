@@ -25,6 +25,8 @@ describe("kb CJK full-text search", () => {
 		expect(sanitizeFtsQuery("...")).toBe("");
 		expect(sanitizeFtsQuery("quantum OR nebula")).toBe("quantum OR nebula");
 		expect(sanitizeFtsQuery("OR")).toBe("");
+		expect(sanitizeFtsQuery("quantum OR OR nebula")).toBe("quantum OR nebula");
+		expect(sanitizeFtsQuery("quantum AND OR nebula")).toBe("quantum AND nebula");
 		expect(sanitizeFtsQuery("foo*")).toBe("foo*");
 	});
 

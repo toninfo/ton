@@ -56,6 +56,7 @@ export interface OntologyDocument {
 	updated_at: string;
 	entities: OntologyEntity[];
 	relations: OntologyRelation[];
+	conflicts?: OntologyConflict[];
 }
 
 export interface OntologyCandidate {
@@ -87,6 +88,7 @@ export interface OntologyConflict {
 	existingEntityId: string;
 	incoming?: string;
 	message: string;
+	at?: string;
 }
 
 export interface OntologyValidationIssue {

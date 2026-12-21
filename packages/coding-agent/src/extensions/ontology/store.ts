@@ -16,6 +16,7 @@ import {
 	isRelationType,
 	ONTOLOGY_SCHEMA,
 	type OntologyAlias,
+	type OntologyConflict,
 	type OntologyDocument,
 	type OntologyEntity,
 	type OntologyEvidence,
@@ -156,11 +157,31 @@ function coerceRelation(raw: unknown): OntologyRelation | undefined {
 	};
 }
 
+function coerceConflict(raw: unknown): OntologyConflict | undefined {
+	if (!isRecord(raw)) return undefined;
+	if (raw.kind !== "canonical" && raw.kind !== "alias" && raw.kind !== "confirm") return undefined;
+	if (typeof raw.value !== "string" || typeof raw.existingEntityId !== "string" || typeof raw.message !== "string") {
+		return undefined;
+	}
+	const conflict: OntologyConflict = {
+		kind: raw.kind,
+		value: raw.value,
+		existingEntityId: raw.existingEntityId,
+		message: raw.message,
+	};
+	if (typeof raw.incoming === "string") conflict.incoming = raw.incoming;
+	if (typeof raw.at === "string") conflict.at = raw.at;
+	return conflict;
+}
+
 function coerceOntologyDocument(raw: unknown): OntologyDocument | undefined {
 	if (!isRecord(raw) || raw.schema !== ONTOLOGY_SCHEMA || !Array.isArray(raw.entities)) return undefined;
 	const entities = raw.entities.map(coerceEntity).filter((entity): entity is OntologyEntity => entity !== undefined);
 	const relations = Array.isArray(raw.relations)
 		? raw.relations.map(coerceRelation).filter((relation): relation is OntologyRelation => relation !== undefined)
+		: [];
+	const conflicts = Array.isArray(raw.conflicts)
+		? raw.conflicts.map(coerceConflict).filter((conflict): conflict is OntologyConflict => conflict !== undefined)
 		: [];
 	return {
 		schema: ONTOLOGY_SCHEMA,
@@ -169,6 +190,7 @@ function coerceOntologyDocument(raw: unknown): OntologyDocument | undefined {
 		updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
 		entities,
 		relations,
+		...(conflicts.length > 0 ? { conflicts } : {}),
 	};
 }
 
@@ -206,6 +228,7 @@ export function validateOntology(raw: unknown): OntologyValidationResult {
 	if (typeof raw.updated_at !== "string" || !raw.updated_at.trim()) add("updated_at", "expected a timestamp string");
 	if (!Array.isArray(raw.entities)) add("entities", "expected an array");
 	if (!Array.isArray(raw.relations)) add("relations", "expected an array");
+	if (raw.conflicts !== undefined && !Array.isArray(raw.conflicts)) add("conflicts", "expected an array");
 
 	const entities = Array.isArray(raw.entities) ? raw.entities : [];
 	const relations = Array.isArray(raw.relations) ? raw.relations : [];

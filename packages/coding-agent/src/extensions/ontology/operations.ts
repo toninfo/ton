@@ -58,11 +58,25 @@ function aliasOwners(document: OntologyDocument): Map<string, Array<{ entityId: 
 	return owners;
 }
 
-function addConflict(conflicts: OntologyConflict[], seen: Set<string>, conflict: OntologyConflict): void {
-	const key = `${conflict.kind}:${conflict.value}:${conflict.existingEntityId}:${conflict.incoming ?? ""}`;
-	if (seen.has(key)) return;
+function conflictKey(conflict: OntologyConflict): string {
+	return `${conflict.kind}:${conflict.value}:${conflict.existingEntityId}:${conflict.incoming ?? ""}`;
+}
+
+function addConflict(
+	draft: OntologyDocument,
+	conflicts: OntologyConflict[],
+	seen: Set<string>,
+	conflict: OntologyConflict,
+	nowIso: string,
+): boolean {
+	const key = conflictKey(conflict);
+	if (seen.has(key)) return false;
 	seen.add(key);
 	conflicts.push(conflict);
+	const existing = draft.conflicts ?? [];
+	if (existing.some((entry) => conflictKey(entry) === key)) return false;
+	draft.conflicts = [...existing, { ...conflict, at: nowIso }];
+	return true;
 }
 
 export async function suggestOntology(
@@ -95,25 +109,45 @@ export async function suggestOntology(
 				let entity = canonicalMap.get(canonicalKey);
 				const source = candidate.source?.trim() || "manual";
 				if (entity && entity.type !== candidate.type) {
-					addConflict(conflicts, conflictKeys, {
-						kind: "canonical",
-						value: canonical,
-						existingEntityId: entity.id,
-						incoming: candidate.type,
-						message: `canonical "${canonical}" is already used by ${entity.id} as ${entity.type}`,
-					});
+					if (
+						addConflict(
+							draft,
+							conflicts,
+							conflictKeys,
+							{
+								kind: "canonical",
+								value: canonical,
+								existingEntityId: entity.id,
+								incoming: candidate.type,
+								message: `canonical "${canonical}" is already used by ${entity.id} as ${entity.type}`,
+							},
+							nowIso,
+						)
+					) {
+						changed = true;
+					}
 					continue;
 				}
 				if (!entity) {
 					const canonicalOwner = (owners.get(canonicalKey) ?? [])[0];
 					if (canonicalOwner) {
-						addConflict(conflicts, conflictKeys, {
-							kind: "canonical",
-							value: canonical,
-							existingEntityId: canonicalOwner.entityId,
-							incoming: candidate.type,
-							message: `canonical "${canonical}" conflicts with alias on ${canonicalOwner.entityId}`,
-						});
+						if (
+							addConflict(
+								draft,
+								conflicts,
+								conflictKeys,
+								{
+									kind: "canonical",
+									value: canonical,
+									existingEntityId: canonicalOwner.entityId,
+									incoming: candidate.type,
+									message: `canonical "${canonical}" conflicts with alias on ${canonicalOwner.entityId}`,
+								},
+								nowIso,
+							)
+						) {
+							changed = true;
+						}
 						continue;
 					}
 				}
@@ -153,13 +187,23 @@ export async function suggestOntology(
 					const list = owners.get(aliasKey) ?? [];
 					const other = list.find((item) => item.entityId !== entity!.id);
 					if (other) {
-						addConflict(conflicts, conflictKeys, {
-							kind: "alias",
-							value: aliasText,
-							existingEntityId: other.entityId,
-							incoming: entity.canonical,
-							message: `alias "${aliasText}" already belongs to ${other.entityId}`,
-						});
+						if (
+							addConflict(
+								draft,
+								conflicts,
+								conflictKeys,
+								{
+									kind: "alias",
+									value: aliasText,
+									existingEntityId: other.entityId,
+									incoming: entity.canonical,
+									message: `alias "${aliasText}" already belongs to ${other.entityId}`,
+								},
+								nowIso,
+							)
+						) {
+							changed = true;
+						}
 						continue;
 					}
 					if (entity.aliases.some((alias) => normalizeAlias(alias.text) === aliasKey)) continue;
@@ -255,7 +299,7 @@ export async function confirmOntology(
 				);
 				let alias = entity.aliases.find((entry) => normalizeAlias(entry.text) === aliasKey);
 				if (!alias) {
-					if (normalizeAlias(entity.canonical) !== aliasKey) {
+					if (normalizeAlias(entity.canonical) !== aliasKey && !requestedAlias) {
 						outcome = {
 							ok: false,
 							changed: false,
@@ -263,7 +307,7 @@ export async function confirmOntology(
 						};
 						return false;
 					}
-					alias = { text: entity.canonical, status: "suggested", source: "manual" };
+					alias = { text: aliasText, status: "suggested", source: "manual" };
 					entity.aliases.push(alias);
 				}
 				if (alias.status === "confirmed") {

@@ -1,6 +1,7 @@
 /** Shared reader for the hand-maintained colleague alias file (also backs resolve_colleague). */
 
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { expandTildePath } from "../../config.ts";
@@ -13,7 +14,7 @@ export interface PeopleAliasEntry {
 export function peopleAliasesPath(): string {
 	const env = process.env.TON_PEOPLE_ALIASES;
 	if (env?.trim()) return resolve(expandTildePath(env.trim()));
-	return join(process.env.HOME ?? "", ".ton", "agent", "people-aliases.yaml");
+	return join(process.env.HOME?.trim() || homedir(), ".ton", "agent", "people-aliases.yaml");
 }
 
 export function loadPeopleAliases(path = peopleAliasesPath()): PeopleAliasEntry[] {

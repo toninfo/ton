@@ -166,6 +166,26 @@ describe("ontology store and resolution", () => {
 			lock?.release();
 		}
 	});
+
+	it("persists conflict records and allows confirming a new alias explicitly", async () => {
+		const agentDir = temp("ton-ontology-conflict-record-");
+		await suggestOntology(agentDir, [{ canonical: "甲", type: "person", aliases: ["共同"], source: "test" }]);
+		expect((await confirmOntology(agentDir, "共同")).ok).toBe(true);
+		const second = await suggestOntology(agentDir, [
+			{ canonical: "乙", type: "person", aliases: ["共同"], source: "test" },
+		]);
+		expect(second.conflicts).toHaveLength(1);
+		const persisted = loadOntology(agentDir).ontology!;
+		expect(persisted.conflicts).toHaveLength(1);
+		expect(persisted.conflicts?.[0]).toMatchObject({ kind: "alias", value: "共同", incoming: "乙" });
+		expect(validateOntology(persisted).valid).toBe(true);
+
+		const entity = persisted.entities.find((item) => item.canonical === "甲")!;
+		const added = await confirmOntology(agentDir, entity.id, { alias: "甲新别名" });
+		expect(added.ok).toBe(true);
+		expect(added.changed).toBe(true);
+		expect(resolveOntologyQuery(loadOntology(agentDir).ontology!, "甲新别名").matches[0]?.canonical).toBe("甲");
+	});
 });
 
 describe("ontology candidates and CLI", () => {

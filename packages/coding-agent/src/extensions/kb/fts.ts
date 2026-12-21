@@ -470,13 +470,19 @@ export function sanitizeFtsQuery(raw: string): string {
 			return quoteFtsPhrase(token);
 		})
 		.filter(Boolean);
-	// FTS5 operators are only valid between terms; drop leading/trailing/orphan operators.
-	const tokens = mapped.filter((token, index) => {
-		if (!FTS_OPERATOR_RE.test(token)) return true;
-		const before = mapped.slice(0, index).some((entry) => !FTS_OPERATOR_RE.test(entry));
-		const after = mapped.slice(index + 1).some((entry) => !FTS_OPERATOR_RE.test(entry));
-		return before && after;
-	});
+	// FTS5 operators are only valid between terms; drop leading/trailing/adjacent operators.
+	const tokens: string[] = [];
+	for (let index = 0; index < mapped.length; index += 1) {
+		const token = mapped[index]!;
+		if (!FTS_OPERATOR_RE.test(token)) {
+			tokens.push(token);
+			continue;
+		}
+		const previous = tokens.at(-1);
+		if (!previous || FTS_OPERATOR_RE.test(previous)) continue;
+		const hasNextTerm = mapped.slice(index + 1).some((entry) => !FTS_OPERATOR_RE.test(entry));
+		if (hasNextTerm) tokens.push(token);
+	}
 	return tokens.join(" ");
 }
 
