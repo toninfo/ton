@@ -547,12 +547,88 @@ function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last) {
 	return el("div.kb-source-card", {}, ...children);
 }
 
+function kbAgentCard(ctx, c, hasArchive, last) {
+	const enabled = Boolean(c.enabled);
+	const toggle = el("input", { type: "checkbox" });
+	toggle.checked = enabled;
+	toggle.disabled = !hasArchive;
+	toggle.addEventListener("change", async () => {
+		const on = toggle.checked;
+		toggle.disabled = true;
+		try {
+			await invoke("knowledge", {
+				args: ["agents-patch", "-"],
+				stdin: JSON.stringify({ enabled: { [c.id]: on } }),
+			});
+			ctx.toast(on ? "已启用；点同步更新长期记忆与会话摘要" : "已停用，已从检索索引移除");
+			await ctx.navigate("knowledge");
+		} catch (error) {
+			toggle.checked = !on;
+			ctx.toast(`失败：${errorText(error)}`);
+		} finally {
+			toggle.disabled = !hasArchive;
+		}
+	});
+
+	const badges = [];
+	if (c.docs > 0) badges.push(kbBadge(`${c.docs} 条`, "ok"));
+	if (enabled && c.status !== "ready") {
+		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
+	}
+
+	const actions = [];
+	if (enabled && hasArchive) {
+		const sync = iconButton("refresh", "立即同步", async () => {
+			sync.disabled = true;
+			try {
+				const result = await invoke("knowledge", { args: ["sync", c.id] });
+				const note = (result.results || []).map((item) => `${item.id}: ${item.note}`).join("；");
+				ctx.toast(note || "同步完成");
+				await ctx.navigate("knowledge");
+			} catch (error) {
+				ctx.toast(`同步失败：${errorText(error)}`);
+			} finally {
+				sync.disabled = false;
+			}
+		});
+		actions.push(sync);
+	}
+	if (!hasArchive) actions.push(el("span.card-hint", { text: "先设置归档文件夹" }));
+
+	return el(
+		"div.kb-source-card",
+		{},
+		el(
+			"div.kb-source",
+			{},
+			el(
+				"div.kb-source-head",
+				{},
+				el("label.switch", {}, toggle, el("span.switch-track")),
+				el(
+					"div.kb-source-main",
+					{},
+					el("div.kb-source-title", {}, el("strong", { text: c.label }), ...badges),
+					el("div.kb-source-hint", { text: hasArchive ? c.hint || "" : "先设置归档文件夹，再启用这个 Agent 来源。" }),
+					last
+						? el("div.kb-source-meta", {
+								text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
+							})
+						: null,
+				),
+				el("div.kb-source-actions", {}, ...actions),
+			),
+		),
+	);
+}
+
 async function renderKnowledge(ctx) {
 	const data = await invoke("knowledge", { args: ["state"] });
 	const status = data.status || {};
 	const archive = data.archive || {};
 	const root = archive.root || "";
 	const collectors = Array.isArray(data.collectors) ? data.collectors : [];
+	const agentSources = Array.isArray(data.agentSources) ? data.agentSources : [];
 	const cfg = data.collectorsConfig || {};
 	const meta = data.collectorsMeta || {};
 	const owners = data.sourceOwners || {};
@@ -618,6 +694,7 @@ async function renderKnowledge(ctx) {
 	const sourceList = collectors.map((c) =>
 		kbSourceCard(ctx, c, cfg, meta, owners[c.id], node, hasArchive, lastBySource.get(c.id)),
 	);
+	const agentList = agentSources.map((c) => kbAgentCard(ctx, c, hasArchive, lastBySource.get(c.id)));
 
 	const extraRoots = (status.roots || []).filter((item) => !String(item.id).startsWith("archive-"));
 	const rootsCard = el(
@@ -743,6 +820,19 @@ async function renderKnowledge(ctx) {
 	return [
 		archiveCard,
 		el("section.card", {}, cardHead("pulse", "内容来源"), el("div.kb-source-list", {}, ...sourceList)),
+		el(
+			"section.card",
+			{},
+			cardHead("book", "Agent 记忆"),
+			el("div.card-hint", {
+				text: "接入 Claude Code、Codex、OpenCode 的长期记忆、会话摘要和最近活跃，让 Shui 了解你在其它 Agent 里做了什么（Cursor 不接入）。",
+			}),
+			el(
+				"div.kb-source-list",
+				{},
+				...(agentList.length > 0 ? agentList : [el("div.card-hint", { text: "暂无 Agent 来源。" })]),
+			),
+		),
 		rootsCard,
 		embeddingCard,
 	];

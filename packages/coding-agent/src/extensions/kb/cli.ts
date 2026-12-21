@@ -332,6 +332,21 @@ async function runDesktopAdmin(
 				emit(saved);
 				return 0;
 			}
+			case "agents-patch": {
+				const raw = rest.join(" ").trim();
+				const text = raw === "-" || (!raw && !process.stdin.isTTY) ? await readStdinText() : raw;
+				if (!text) return fail("缺少 agents JSON");
+				let body: unknown;
+				try {
+					body = JSON.parse(text);
+				} catch {
+					return fail("agents JSON 解析失败");
+				}
+				const saved = await call("POST", "/api/archive/agents", body);
+				if (!saved) return 1;
+				emit(saved);
+				return 0;
+			}
 			case "archive-root": {
 				const path = rest[0]?.trim();
 				if (!path) return fail("缺少归档文件夹路径");

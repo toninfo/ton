@@ -192,6 +192,46 @@ function fixture(command, payload) {
 			return { desktopVersion: "0.0.0", cliVersion: "0.0.0", cliMtimeMs: 0, desktopMtimeMs: 0 };
 		case "memory_status":
 			return { mode: "git", root: "/tmp/archive" };
+		case "knowledge": {
+			const args = payload?.args ?? [];
+			if (args[0] === "state") {
+				return {
+					status: { roots: [], totalDocs: 0, mode: "fts", embedding: null },
+					archive: { root: "/tmp/archive" },
+					node: "test-node",
+					collectors: [],
+					collectorsConfig: {},
+					collectorsMeta: {},
+					sourceOwners: {},
+					agentSources: [
+						{
+							id: "claude-code",
+							label: "Claude Code",
+							status: "ready",
+							statusLabel: "可同步",
+							hint: "点同步更新长期记忆与会话摘要",
+							enabled: true,
+							mounted: true,
+							docs: 3,
+							home: "~/.claude",
+						},
+						{
+							id: "codex",
+							label: "Codex",
+							status: "ready",
+							statusLabel: "可同步",
+							hint: "点同步更新长期记忆与会话摘要",
+							enabled: false,
+							mounted: true,
+							docs: 0,
+							home: "~/.codex",
+						},
+					],
+					defaults: { embedding: {} },
+				};
+			}
+			return {};
+		}
 		case "collector":
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
 		case "chat_unread":
@@ -477,6 +517,12 @@ async function runTab(tab) {
 		assert(window.document.getElementById("settings")?.classList.contains("active"), "settings: icon highlight missing");
 		// Keep references used for diagnostics.
 		assert(visible.length >= TOP_TABS.length, "tab registry is incomplete");
+	}
+
+	if (tab === "knowledge") {
+		assert(window.document.body.textContent.includes("Agent 记忆"), "knowledge: Agent memory section missing");
+		assert(window.document.body.textContent.includes("Claude Code"), "knowledge: Claude Code source missing");
+		assert(window.document.body.textContent.includes("Codex"), "knowledge: Codex source missing");
 	}
 
 	for (const id of intervals) clearInterval(id);
