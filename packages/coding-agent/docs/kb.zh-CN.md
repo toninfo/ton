@@ -37,7 +37,7 @@ ton kb search "关键词"
 
 ### Agent 记忆与会话摘要
 
-Settings → 知识库 → Agent 记忆 可启用 **Claude Code / Codex / OpenCode**（不含 Cursor，也不复制 Cursor 数据）。每台机器只采集本机数据，写入 `<归档根>/agents/<agent>/`，再挂载为 `archive-agents` KB 根：
+Settings → 知识库 → Agent 记忆 可启用 **Claude Code / Codex / OpenCode**。每台机器只采集本机数据，写入 `<归档根>/agents/<agent>/`，再挂载为 `archive-agents` KB 根：
 
 - 长期记忆：`CLAUDE.md`、`AGENTS.md`、项目规则、Claude memory 文件、OpenCode `role.md` 等副本
 - 会话摘要：`sessions/<id>.md`（只保留用户请求、助手结论、涉及文件；不索引原始全文，常见凭证会被脱敏）

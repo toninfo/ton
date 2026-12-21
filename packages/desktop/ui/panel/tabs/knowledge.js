@@ -824,9 +824,6 @@ async function renderKnowledge(ctx) {
 			"section.card",
 			{},
 			cardHead("book", "Agent 记忆"),
-			el("div.card-hint", {
-				text: "接入 Claude Code、Codex、OpenCode 的长期记忆、会话摘要和最近活跃，让 Shui 了解你在其它 Agent 里做了什么（Cursor 不接入）。",
-			}),
 			el(
 				"div.kb-source-list",
 				{},

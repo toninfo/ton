@@ -908,9 +908,7 @@ function renderKnowledge() {
     <div class="source-list">${renderSourceCards(collectors, cfg, meta, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
   </section>
   <section class="card" data-search="Agent 记忆 Claude Code Codex OpenCode 会话摘要 最近活跃">
-    <div class="card-h"><div><h2>Agent 记忆</h2>
-      <p>接入 Claude Code、Codex、OpenCode 的长期记忆、会话摘要和最近活跃，让 Shui 了解你在其它 Agent 里做了什么。</p></div>
-    </div>
+    <div class="card-h"><div><h2>Agent 记忆</h2></div></div>
     <div class="source-list">${renderAgentCards(agentSources, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
   </section>
   <details class="card extras" data-search="附加目录 向量 embedding 高级">

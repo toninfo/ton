@@ -35,7 +35,7 @@ Config and index live under `~/.ton/agent/kb/`.
 
 ### Agent memory and session summaries
 
-Settings → Knowledge → Agent memory enables **Claude Code / Codex / OpenCode** (Cursor is not read). Each machine collects its own local data into `<archive-root>/agents/<agent>/` and mounts it as the `archive-agents` KB root:
+Settings → Knowledge → Agent memory enables **Claude Code / Codex / OpenCode**. Each machine collects its own local data into `<archive-root>/agents/<agent>/` and mounts it as the `archive-agents` KB root:
 
 - Long-term memory: copies of `CLAUDE.md`, `AGENTS.md`, project rules, Claude `memory/` files and OpenCode `role.md`
 - Session summaries: `sessions/<id>.md` with requests, assistant conclusions and touched files only (no raw transcripts; common secrets are redacted)
