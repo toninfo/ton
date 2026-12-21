@@ -90,6 +90,19 @@ describe("kb FTS", () => {
 		expect(sanitizeFtsQuery("   ")).toBe("");
 	});
 
+	it("KB search handles dates and punctuation queries without failing", async () => {
+		const agentDir = tempAgentDir();
+		const notes = join(agentDir, "notes");
+		mkdirSync(notes, { recursive: true });
+		writeFileSync(join(notes, "release.md"), "# Release\n\n2026-12-21 发布 a.b 和 a-b 版本，审校 (quantum) tea。\n");
+		const kb = createKbService(agentDir);
+		await kb.add(notes);
+		for (const query of ["2026-12-21", "a.b", "a-b", "(quantum)", "quantum tea"]) {
+			const hits = await kb.search(query);
+			expect(hits.length).toBeGreaterThan(0);
+		}
+	});
+
 	it("add → search → read → update → reindex", async () => {
 		const agentDir = tempAgentDir();
 		const notes = join(agentDir, "notes");

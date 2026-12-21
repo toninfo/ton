@@ -71,6 +71,7 @@ import { loadMcpCommand } from "./extensions/mcp/cli.lazy.ts";
 import { loadMcpServe } from "./extensions/mcp-server/cli.lazy.ts";
 import { loadMemoryCommand } from "./extensions/memory/cli.lazy.ts";
 import { loadMirrorCommand } from "./extensions/mirror/cli.lazy.ts";
+import { loadOntologyCommand } from "./extensions/ontology/cli.lazy.ts";
 import { loadScheduleCommand } from "./extensions/schedule/cli.lazy.ts";
 import { loadWatchCommand } from "./extensions/watch/cli.lazy.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
@@ -646,6 +647,12 @@ export async function main(args: string[], options?: MainOptions) {
 			args[0] === "memory"
 				? await runMemoryCommand(args.slice(1), { cwd, agentDir })
 				: await runTaskCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "ontology") {
+		const { runOntologyCommand } = await loadOntologyCommand();
+		process.exitCode = await runOntologyCommand(args.slice(1), { cwd, agentDir });
 		return;
 	}
 

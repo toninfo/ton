@@ -435,22 +435,49 @@ export function cjkExpandText(text: string): string {
 		.trim();
 }
 
-/** 构造 FTS5 查询：英文原样；含 CJK 的词展开成短语，多词之间隐式 AND。 */
+const HAS_WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+const SAFE_WORD_TOKEN_RE = /^[\p{L}\p{N}_]+$/u;
+const SAFE_PREFIX_TOKEN_RE = /^[\p{L}\p{N}_]+\*$/u;
+const FTS_OPERATOR_RE = /^(?:AND|OR|NOT)$/;
+
+function quoteFtsPhrase(value: string): string {
+	const inner = value
+		.replace(/"/g, " ")
+		.replace(/[\u0000-\u001f\u007f]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	return inner ? `"${inner}"` : "";
+}
+
+/**
+ * 构造 FTS5 查询：普通词原样；含 CJK 的词展开成短语；含点号、连字符、括号等特殊字符的词
+ * 转成带引号的短语，避免被 FTS5 解析成列名/运算符而语法报错。多词之间保持隐式 AND。
+ */
 export function sanitizeFtsQuery(raw: string): string {
-	const tokens = raw
+	const rawTokens = raw
 		.replace(/["']/g, " ")
 		.split(/\s+/)
 		.map((token) => token.trim())
-		.filter((token) => token.length > 0 && !/^[-+^~(){}[\]|:]+$/.test(token));
-	if (tokens.length === 0) return "";
-	return tokens
+		.filter((token) => token.length > 0 && HAS_WORD_CHAR_RE.test(token));
+	if (rawTokens.length === 0) return "";
+	const mapped = rawTokens
 		.map((token) => {
-			if (!CJK_RE.test(token)) return token;
-			const expanded = cjkExpandText(token);
-			return expanded ? `"${expanded}"` : "";
+			if (CJK_RE.test(token)) {
+				const expanded = cjkExpandText(token);
+				return expanded ? quoteFtsPhrase(expanded) : "";
+			}
+			if (SAFE_WORD_TOKEN_RE.test(token) || SAFE_PREFIX_TOKEN_RE.test(token)) return token;
+			return quoteFtsPhrase(token);
 		})
-		.filter(Boolean)
-		.join(" ");
+		.filter(Boolean);
+	// FTS5 operators are only valid between terms; drop leading/trailing/orphan operators.
+	const tokens = mapped.filter((token, index) => {
+		if (!FTS_OPERATOR_RE.test(token)) return true;
+		const before = mapped.slice(0, index).some((entry) => !FTS_OPERATOR_RE.test(entry));
+		const after = mapped.slice(index + 1).some((entry) => !FTS_OPERATOR_RE.test(entry));
+		return before && after;
+	});
+	return tokens.join(" ");
 }
 
 export interface HybridMergeOptions {

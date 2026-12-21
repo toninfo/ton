@@ -17,6 +17,34 @@ describe("kb CJK full-text search", () => {
 		expect(sanitizeFtsQuery('"量子" tea')).toBe('"量 子" tea');
 	});
 
+	it("quotes FTS5 syntax characters safely without changing plain queries", () => {
+		expect(sanitizeFtsQuery("2026-12-21")).toBe('"2026-12-21"');
+		expect(sanitizeFtsQuery("a.b")).toBe('"a.b"');
+		expect(sanitizeFtsQuery("a-b")).toBe('"a-b"');
+		expect(sanitizeFtsQuery("(quantum)")).toBe('"(quantum)"');
+		expect(sanitizeFtsQuery("...")).toBe("");
+		expect(sanitizeFtsQuery("quantum OR nebula")).toBe("quantum OR nebula");
+		expect(sanitizeFtsQuery("OR")).toBe("");
+		expect(sanitizeFtsQuery("foo*")).toBe("foo*");
+	});
+
+	it("searches dates, dotted/hyphenated and parenthesized queries without throwing", () => {
+		const store = new KbFtsStore(join(tempDir(), "index.sqlite"));
+		store.upsert({
+			path: "/notes/dates.md",
+			rootId: "notes",
+			mtimeMs: 1,
+			hash: "h",
+			title: "日期与符号",
+			body: "发布 2026-12-21 的 a.b 文档，a-b 测试，括号 (quantum) 内容，quantum tea。",
+		});
+		for (const query of ["2026-12-21", "a.b", "a-b", "(quantum)", "quantum", "quantum tea"]) {
+			expect(() => store.search(query)).not.toThrow();
+			expect(store.search(query)).toHaveLength(1);
+		}
+		store.close();
+	});
+
 	it("matches Chinese substrings and phrases", () => {
 		const store = new KbFtsStore(join(tempDir(), "index.sqlite"));
 		store.upsert({

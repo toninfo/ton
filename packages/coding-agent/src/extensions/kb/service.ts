@@ -308,7 +308,13 @@ export class KbService {
 		const embedder = this.resolveEmbedder();
 		const searchConfig = loadKbConfig(this.agentDir).search;
 		return this.withStoresAsync(async (store, _roots, lance) => {
-			const ftsHits = store.search(query, limit);
+			let ftsHits: KbSearchHit[] = [];
+			try {
+				ftsHits = store.search(query, limit);
+			} catch {
+				// A malformed query should still be able to use vector search; never fail the whole kb_search.
+				ftsHits = [];
+			}
 			if (!embedder) return ftsHits;
 			try {
 				const [qVec] = await embedder.embed([truncateForEmbed(query, 2000)]);
