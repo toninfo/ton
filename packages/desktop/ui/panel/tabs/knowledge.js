@@ -609,7 +609,7 @@ function kbAgentCard(ctx, c, hasArchive, last) {
 					"div.kb-source-main",
 					{},
 					el("div.kb-source-title", {}, el("strong", { text: c.label }), ...badges),
-					el("div.kb-source-hint", { text: hasArchive ? c.hint || "" : "先设置归档文件夹，再启用这个 Agent 来源。" }),
+					...(hasArchive ? (c.hint ? [el("div.kb-source-hint", { text: c.hint })] : []) : [el("div.kb-source-hint", { text: "先设置归档文件夹，再启用这个 Agent 来源。" })]),
 					last
 						? el("div.kb-source-meta", {
 								text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,

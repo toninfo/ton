@@ -77,7 +77,7 @@ export function listAgentSources(agentDir: string): AgentSourceInfo[] {
 			status: ready ? "ready" : "needs-config",
 			statusLabel: ready ? "可同步" : "未检测到",
 			hint: ready
-				? "点「同步」更新长期记忆、会话摘要与最近活跃；摘要会进入知识库供 Shui 检索。"
+				? ""
 				: `未检测到 ${label} 本机数据（${displayHome(home)}）。确认已在本机使用过 ${label}，或在 agents.json 配置路径。`,
 			enabled,
 			mounted,

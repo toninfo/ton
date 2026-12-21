@@ -810,7 +810,7 @@ function renderSourceCards(collectors, cfg, meta, archiveRoot) {
                 <h3>${escapeHtml(c.label)}</h3>
                 ${indexed}${issue}
               </div>
-              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 采集；打开开关可接管</p>` : enabled && c.status !== "ready" ? `<p class="source-lead">${escapeHtml(hint)}</p>` : ""}
+              ${ownerOther ? `<p class="source-lead">由节点 ${escapeHtml(owner)} 采集；打开开关可接管</p>` : enabled && c.status !== "ready" ? `${hintHtml}` : ""}
             </div>
           </div>
           <div class="source-actions">${syncBtn}</div>
@@ -836,6 +836,7 @@ function renderAgentCards(sources, archiveRoot) {
 					? iconBtn(`data-agent-sync="${escapeHtml(c.id)}"`, "sync", "同步", "primary")
 					: "";
 			const hint = !hasArchive ? "先在上面保存归档文件夹，再启用这个 Agent 来源。" : c.hint || "";
+			const hintHtml = hint ? `<p class="source-lead">${escapeHtml(hint)}</p>` : "";
 			return `<article class="source-card${enabled ? " source-on" : ""}${flash ? " source-flash" : ""}" id="agent-${escapeHtml(c.id)}" data-search="${escapeHtml(`Agent 记忆 ${c.label} ${c.id}`)}">
         <header class="source-head">
           <div class="source-title-row">
