@@ -35,6 +35,12 @@ export function createKbExtension(options: KbExtensionOptions = {}): ExtensionFa
 		let watcher: KbWatcher | undefined;
 		let sessionCwd: string | undefined;
 		let unsubRoots: (() => void) | undefined;
+		/**
+		 * catch-up 可能比会话本身还长（ton -p 单发几十秒就结束，而首次 catch-up 要扫几万篇文档）。
+		 * 用代次号标记「当前会话还活着」：shutdown 时自增，迟到的 catch-up 就不会在会话结束后
+		 * 再挂 fs.watch —— 那些 recursive watch 是真 handle，会把进程钉住不退出（定时任务 1800s 超时）。
+		 */
+		let sessionGeneration = 0;
 
 		for (const tool of createKbToolDefinitions()) {
 			pi.registerTool(tool);
@@ -50,6 +56,7 @@ export function createKbExtension(options: KbExtensionOptions = {}): ExtensionFa
 		pi.on("session_start", (_event, ctx) => {
 			if (!autoCatchUp) return;
 			sessionCwd = ctx.cwd;
+			const generation = ++sessionGeneration;
 			const kb = createKbService(agentDir, { cwd: ctx.cwd });
 
 			void Promise.resolve()
@@ -58,6 +65,8 @@ export function createKbExtension(options: KbExtensionOptions = {}): ExtensionFa
 					await ensureDefaultKbBootstrap(agentDir, { cwd: ctx.cwd });
 					await kb.catchUp();
 					if (!enableWatch) return;
+					// 会话已经结束（例如 print 模式已 dispose）：不要再挂 watch。
+					if (generation !== sessionGeneration) return;
 					watcher?.close();
 					unsubRoots?.();
 					watcher = new KbWatcher({
@@ -93,6 +102,7 @@ export function createKbExtension(options: KbExtensionOptions = {}): ExtensionFa
 		});
 
 		pi.on("session_shutdown", () => {
+			sessionGeneration++;
 			unsubRoots?.();
 			unsubRoots = undefined;
 			watcher?.close();
