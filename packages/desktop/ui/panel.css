@@ -4983,8 +4983,17 @@ button.load-more:hover {
 .chat-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 0 4px;
+}
+
+.chat-time {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-task-chip {

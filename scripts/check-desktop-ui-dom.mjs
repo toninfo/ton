@@ -398,6 +398,11 @@ async function runTab(tab) {
 			"chat: composer input should be focused by default",
 		);
 		assert(window.document.querySelectorAll(".chat-row").length === 4, "chat: expected four rendered messages");
+		const messageTimes = [...window.document.querySelectorAll(".chat-row .chat-time")];
+		assert(
+			messageTimes.length === 4 && messageTimes.every((node) => node.textContent?.trim()),
+			"chat: every message should show its send time",
+		);
 		assert(state.text.includes("在呢，怎么了？"), "chat: reply text missing");
 		assert(
 			window.document.querySelector(".chat-result-tag")?.textContent?.includes("修复构建") &&

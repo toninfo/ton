@@ -126,6 +126,25 @@ function typingRow(name) {
 	);
 }
 
+function messageTimeLabel(value) {
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return "";
+	const now = new Date();
+	const pad = (number) => String(number).padStart(2, "0");
+	const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+	if (
+		date.getFullYear() === now.getFullYear() &&
+		date.getMonth() === now.getMonth() &&
+		date.getDate() === now.getDate()
+	) {
+		return hm;
+	}
+	if (date.getFullYear() === now.getFullYear()) {
+		return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+	}
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+}
+
 function messageRow(message, tasksById, name) {
 	const isUser = message.author === "user";
 	const activeTask = message.task_id ? tasksById.get(message.task_id) : null;
@@ -184,11 +203,15 @@ function messageRow(message, tasksById, name) {
 	}
 	const bubble = isUser ? el("div.chat-bubble", { text: message.text }) : el("div.chat-bubble.md");
 	if (!isUser) bubble.append(renderMarkdown(message.text));
+	const timeLabel = messageTimeLabel(message.at);
+	const time = timeLabel
+		? el("span.chat-time", { title: shortTime(message.at), datetime: message.at || undefined, text: timeLabel })
+		: null;
 	const body = el(
 		"div.chat-body",
 		{},
 		bubble,
-		meta.length > 0 ? el("div.chat-meta", {}, ...meta) : null,
+		meta.length > 0 || time ? el("div.chat-meta", {}, ...meta, time) : null,
 	);
 	return el(
 		`div.chat-row.${isUser ? "user" : "shui"}`,
