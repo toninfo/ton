@@ -885,6 +885,13 @@ function renderKnowledge() {
 	const cfg = state.kb?.collectorsConfig;
 	const meta = state.kb?.collectorsMeta;
 
+	const agentSection =
+		agentSources.length > 0
+			? `<section class="card" data-search="Agent 记忆 Claude Code Codex OpenCode 会话摘要 最近活跃">
+    <div class="card-h"><div><h2>Agent 记忆</h2></div></div>
+    <div class="source-list">${renderAgentCards(agentSources, archiveRoot)}</div>
+  </section>`
+			: "";
 	const knowledgeCard = rootList.length
 		? `<section class="card" data-search="知识库 额外目录">
     <div class="card-h"><div><h2>额外索引目录</h2><p>不经同步、直接索引的本地文件夹。</p></div></div>
@@ -907,10 +914,7 @@ function renderKnowledge() {
     <h3 class="sources-title">内容来源</h3>
     <div class="source-list">${renderSourceCards(collectors, cfg, meta, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
   </section>
-  <section class="card" data-search="Agent 记忆 Claude Code Codex OpenCode 会话摘要 最近活跃">
-    <div class="card-h"><div><h2>Agent 记忆</h2></div></div>
-    <div class="source-list">${renderAgentCards(agentSources, archiveRoot) || `<p class="hint">加载中…</p>`}</div>
-  </section>
+  ${agentSection}
   <details class="card extras" data-search="附加目录 向量 embedding 高级">
     <summary class="extras-sum">
       <strong>更多选项（一般不用动）</strong>

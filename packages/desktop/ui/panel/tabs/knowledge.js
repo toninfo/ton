@@ -817,22 +817,22 @@ async function renderKnowledge(ctx) {
 		el("div.card-foot", {}, ...configButtons),
 	);
 
-	return [
+	const pages = [
 		archiveCard,
 		el("section.card", {}, cardHead("pulse", "内容来源"), el("div.kb-source-list", {}, ...sourceList)),
-		el(
-			"section.card",
-			{},
-			cardHead("book", "Agent 记忆"),
-			el(
-				"div.kb-source-list",
-				{},
-				...(agentList.length > 0 ? agentList : [el("div.card-hint", { text: "暂无 Agent 来源。" })]),
-			),
-		),
-		rootsCard,
-		embeddingCard,
 	];
+	if (agentList.length > 0) {
+		pages.push(
+			el(
+				"section.card",
+				{},
+				cardHead("book", "Agent 记忆"),
+				el("div.kb-source-list", {}, ...agentList),
+			),
+		);
+	}
+	pages.push(rootsCard, embeddingCard);
+	return pages;
 }
 
 export const knowledgeTab = {

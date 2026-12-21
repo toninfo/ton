@@ -56,7 +56,8 @@ export function listAgentSources(agentDir: string): AgentSourceInfo[] {
 	const roots = loadKbConfig(agentDir).roots;
 	const mounted = roots.some((root) => root.id === AGENT_KB_ROOT_ID);
 	const archiveRoot = loadArchiveRoot(agentDir);
-	return AGENT_SOURCE_IDS.map((id) => {
+	const sources: AgentSourceInfo[] = [];
+	for (const id of AGENT_SOURCE_IDS) {
 		const options = cfg.sources?.[id];
 		const home = agentSourceHome(agentDir, id);
 		const ready =
@@ -66,9 +67,11 @@ export function listAgentSources(agentDir: string): AgentSourceInfo[] {
 					? codexDataAvailable(home)
 					: opencodeDataAvailable(options);
 		const enabled = cfg.enabled?.[id] === true;
+		// 不在本机数据里的来源不占页面；曾经启用过但数据消失的保留一行，方便关闭或排查。
+		if (!ready && !enabled) continue;
 		const docs = enabled && mounted && archiveRoot ? countMarkdown(join(archiveRoot, AGENTS_ARCHIVE_SUBDIR, id)) : 0;
 		const label = AGENT_SOURCE_LABELS[id];
-		return {
+		sources.push({
 			id,
 			label,
 			status: ready ? "ready" : "needs-config",
@@ -80,6 +83,7 @@ export function listAgentSources(agentDir: string): AgentSourceInfo[] {
 			mounted,
 			docs,
 			home: displayHome(home),
-		};
-	});
+		});
+	}
+	return sources;
 }

@@ -456,6 +456,25 @@ describe("agent knowledge sources", () => {
 		expect(again.ok).toBe(true);
 		expect(again.written).toBe(0);
 	});
+
+	it("only lists agent sources detected locally or already enabled", () => {
+		const agentDir = temp("ton-agent-detect-");
+		const emptyHome = temp("ton-agent-empty-home-");
+		const emptyConfig = temp("ton-agent-empty-config-");
+		patchAgentsConfig(agentDir, {
+			sources: {
+				"claude-code": { home: emptyHome },
+				codex: { home: emptyHome },
+				opencode: { home: emptyHome, configDir: emptyConfig },
+			},
+		});
+		expect(listAgentSources(agentDir)).toEqual([]);
+
+		patchAgentsConfig(agentDir, { enabled: { codex: true } });
+		const sources = listAgentSources(agentDir);
+		expect(sources.map((source) => source.id)).toEqual(["codex"]);
+		expect(sources[0]).toMatchObject({ enabled: true, status: "needs-config" });
+	});
 });
 
 function readdirProjectFiles(archiveRoot: string, agent: string): string[] {
