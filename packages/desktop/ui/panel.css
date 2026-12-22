@@ -1409,22 +1409,83 @@ pre {
 	font-size: 16px;
 	font-weight: 600;
 }
+.avatar-zoomable {
+	cursor: zoom-in;
+}
+.avatar-zoomable:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
 .avatar-lightbox {
 	position: fixed;
 	inset: 0;
 	z-index: 1000;
 	display: flex;
+	flex-direction: column;
 	align-items: center;
 	justify-content: center;
+	gap: 12px;
+	padding: 24px;
 	background: rgba(0, 0, 0, 0.78);
 	cursor: zoom-out;
 }
+.avatar-lightbox-figure {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	max-width: 88vw;
+	max-height: 92vh;
+	margin: 0;
+	cursor: default;
+}
 .avatar-lightbox img {
-	max-width: 82vw;
-	max-height: 82vh;
+	display: block;
+	max-width: min(86vw, 1100px);
+	max-height: 76vh;
+	width: auto;
+	height: auto;
+	object-fit: contain;
+	background: #1d2228;
 	border-radius: var(--radius-card);
 	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
 	cursor: default;
+}
+.avatar-lightbox-caption {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+}
+.avatar-lightbox-title {
+	color: var(--text);
+	font-size: 14px;
+	font-weight: 600;
+}
+.avatar-lightbox-meta {
+	color: var(--muted);
+	font-size: 12px;
+}
+.avatar-lightbox-close {
+	position: absolute;
+	top: 16px;
+	right: 18px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 50%;
+	background: rgba(16, 18, 21, 0.72);
+	color: var(--text);
+	font-size: 22px;
+	line-height: 1;
+	cursor: pointer;
+}
+.avatar-lightbox-close:hover {
+	background: rgba(34, 38, 44, 0.94);
 }
 .avatar-crop-overlay {
 	position: fixed;
@@ -2203,7 +2264,7 @@ details.origin .origin-path {
   border-radius: 10px;
   background: #232a33;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
-  cursor: pointer;
+  cursor: zoom-in;
   transition: border-color 0.15s ease;
 }
 
@@ -3594,6 +3655,12 @@ button.primary.icon-button.failed {
   border: 1px solid var(--border);
   background: #232a33;
   object-fit: cover;
+  cursor: zoom-in;
+  transition: border-color 0.15s ease;
+}
+
+.ov-moment-avatar:hover {
+  border-color: var(--border-strong);
 }
 
 .ov-moment-main {
@@ -4941,6 +5008,12 @@ button.load-more:hover {
   background: #232a33;
   object-fit: cover;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
+  cursor: zoom-in;
+  transition: border-color 0.15s ease;
+}
+
+.chat-avatar:hover {
+  border-color: rgba(96, 165, 250, 0.65);
 }
 
 .chat-body {
@@ -5114,6 +5187,12 @@ button.load-more:hover {
   border: 1px solid var(--border);
   background: #232a33;
   object-fit: cover;
+  cursor: zoom-in;
+  transition: border-color 0.15s ease;
+}
+
+.chat-empty-avatar:hover {
+  border-color: var(--border-strong);
 }
 
 .chat-empty-name {

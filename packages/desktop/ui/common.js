@@ -155,6 +155,92 @@ export function el(spec, props = {}, ...children) {
 	return node;
 }
 
+/** Shared image viewer for assistant avatars and portraits. */
+export function openAvatarLightbox(src, alt = "", options = {}) {
+	if (!src) return;
+	const previousFocus = document.activeElement;
+	let overlay;
+	let closed = false;
+	const close = () => {
+		if (closed) return;
+		closed = true;
+		overlay?.remove();
+		window.removeEventListener("keydown", onKey, true);
+		try {
+			previousFocus?.focus?.({ preventScroll: true });
+		} catch {
+			previousFocus?.focus?.();
+		}
+	};
+	const onKey = (event) => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		event.stopImmediatePropagation();
+		close();
+	};
+	const figure = el("figure.avatar-lightbox-figure", {}, el("img", { src, alt, draggable: "false" }));
+	const captionParts = [];
+	if (options.caption) captionParts.push(el("div.avatar-lightbox-title", { text: options.caption }));
+	if (options.meta) captionParts.push(el("div.avatar-lightbox-meta", { text: options.meta }));
+	if (options.actionLabel && typeof options.onAction === "function") {
+		const action = el("button.small.primary.avatar-lightbox-action", {
+			type: "button",
+			text: options.actionLabel,
+		});
+		action.addEventListener("click", () => {
+			close();
+			options.onAction();
+		});
+		captionParts.push(action);
+	}
+	if (captionParts.length > 0) figure.append(el("figcaption.avatar-lightbox-caption", {}, ...captionParts));
+	const closeButton = el("button.avatar-lightbox-close", {
+		type: "button",
+		title: "关闭",
+		"aria-label": "关闭",
+		text: "×",
+	});
+	overlay = el(
+		"div.avatar-lightbox",
+		{
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-label": options.caption ? `${options.caption} 大图` : alt || "查看大图",
+		},
+		closeButton,
+		figure,
+	);
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) close();
+	});
+	closeButton.addEventListener("click", close);
+	window.addEventListener("keydown", onKey, true);
+	document.body.append(overlay);
+	try {
+		closeButton.focus({ preventScroll: true });
+	} catch {
+		closeButton.focus();
+	}
+}
+
+/** Make an avatar image clickable/keyboard-accessible to open the shared lightbox. */
+export function bindAvatarZoom(img, options = {}) {
+	img.classList.add("avatar-zoomable");
+	img.draggable = false;
+	img.setAttribute("role", "button");
+	img.setAttribute("tabindex", options.tabIndex ?? "0");
+	img.setAttribute("aria-label", options.ariaLabel ?? "查看大图");
+	const open = () => openAvatarLightbox(img.src, img.alt || options.alt || "", options);
+	img.addEventListener("click", open);
+	img.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		open();
+	});
+	return img;
+}
+
 export async function copyText(text) {
 	try {
 		await navigator.clipboard.writeText(text);

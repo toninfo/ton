@@ -507,6 +507,7 @@ export const STATIC_EN = {
   "承诺": "Commitment",
   "特助:": "Assistant:",
   "点击查看大图": "Click to view",
+  "查看大图": "View larger image",
   "更换头像": "Change avatar",
   "恢复默认头像": "Reset avatar",
   "已恢复默认头像": "Default avatar restored",
@@ -643,6 +644,10 @@ export const TEMPLATES = [
   {
     "pattern": "^和 (.+?) 对话$",
     "replacement": "Chat with $1"
+  },
+  {
+    "pattern": "^(.+?) 大图$",
+    "replacement": "$1 larger image"
   },
   {
     "pattern": "^回复 (.+?)…$",

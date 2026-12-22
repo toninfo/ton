@@ -3,6 +3,7 @@
 import {
 	assistantAvatarSrc,
 	assistantName,
+	bindAvatarZoom,
 	el,
 	errorText,
 	invoke,
@@ -54,23 +55,6 @@ function readFileDataUrl(file) {
 		reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
 		reader.readAsDataURL(file);
 	});
-}
-
-function openAvatarLightbox(src, alt) {
-	const overlay = el("div.avatar-lightbox", {
-		onclick: () => overlay.remove(),
-	});
-	const image = el("img", { src, alt: alt ?? "" });
-	image.addEventListener("click", (event) => event.stopPropagation());
-	overlay.append(image);
-	document.body.append(overlay);
-	const onKey = (event) => {
-		if (event.key === "Escape") {
-			overlay.remove();
-			window.removeEventListener("keydown", onKey);
-		}
-	};
-	window.addEventListener("keydown", onKey);
 }
 
 /** Drag-to-position, wheel/slider zoom, crop exactly like the displayed badge. */
@@ -519,7 +503,7 @@ async function renderSettings(ctx) {
 	avatarReset.hidden = badgeImg.getAttribute("src") === defaultBadge;
 	const avatarActions = el("div.assistant-avatar-actions", {}, avatarRefresh, avatarEdit, avatarReset);
 	const badgeWrap = el("div.assistant-badge-wrap", {}, badgeImg, avatarActions, avatarInput);
-	badgeImg.addEventListener("click", () => openAvatarLightbox(badgeImg.src, badgeImg.alt));
+	bindAvatarZoom(badgeImg, { caption: assistantName() });
 	avatarInput.addEventListener("change", async () => {
 		const file = avatarInput.files?.[0];
 		avatarInput.value = "";

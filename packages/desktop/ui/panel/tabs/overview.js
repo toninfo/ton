@@ -1,6 +1,16 @@
 // Overview tab: assistant portrait, usage, status, health and running work.
 
-import { assistantName, assistantOverviewSrc, el, errorText, invoke, relativeTime, shortTime, ton } from "../../common.js";
+import {
+	assistantName,
+	assistantOverviewSrc,
+	bindAvatarZoom,
+	el,
+	errorText,
+	invoke,
+	relativeTime,
+	shortTime,
+	ton,
+} from "../../common.js";
 import { icon } from "../../icons.js";
 import { formatBytes, healthRow } from "../../ui-kit.js";
 import { AGENT_STATUS_LABEL, AGENT_STATUS_TONE } from "../items.js";
@@ -213,14 +223,21 @@ function momentReplyArea(item, name, ctx) {
 
 function momentPost(item, name, fallbackPhoto, ctx) {
 	const paragraphs = momentParagraphs(item.narrative);
-	return el(
-		"article.ov-moment",
-		{ dataset: { momentId: item.id } },
+	const avatar = bindAvatarZoom(
 		el("img.ov-moment-avatar", {
 			src: item.image || fallbackPhoto,
 			alt: name,
 			loading: "lazy",
 		}),
+		{
+			caption: name,
+			meta: [item.mood, momentTimeLabel(item.at)].filter(Boolean).join(" · "),
+		},
+	);
+	return el(
+		"article.ov-moment",
+		{ dataset: { momentId: item.id } },
+		avatar,
 		el(
 			"div.ov-moment-main",
 			{},
@@ -362,19 +379,10 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	};
 	updateSentinel();
 	attachMomentPagination(scroll, sentinel, loadMore);
-	const photoNode = el("img.ov-assistant-photo", {
-		src: photo,
-		alt: name,
-		role: "button",
-		tabindex: "0",
-		"aria-label": `和 ${name} 对话`,
-	});
-	const openChat = () => void ctx.navigate("chat");
-	photoNode.addEventListener("dblclick", openChat);
-	photoNode.addEventListener("keydown", (event) => {
-		if (event.key !== "Enter" && event.key !== " ") return;
-		event.preventDefault();
-		openChat();
+	const photoNode = bindAvatarZoom(el("img.ov-assistant-photo", { src: photo, alt: name }), {
+		caption: name,
+		actionLabel: `和 ${name} 对话`,
+		onAction: () => void ctx.navigate("chat"),
 	});
 	return el(
 		"section.ov-group.ov-assistant",

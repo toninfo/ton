@@ -2,7 +2,7 @@
 // needs real work she hands it to Ton Agent / Work Agent in the background and the result
 // lands back in the same conversation.
 
-import { assistantAvatarSrc, assistantName, el, errorText, shortTime, ton } from "../../common.js";
+import { assistantAvatarSrc, assistantName, bindAvatarZoom, el, errorText, shortTime, ton } from "../../common.js";
 import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 
@@ -103,10 +103,13 @@ function updateComposer(view) {
 }
 
 function shuiAvatar(name, extraClass = "") {
-	return el(`img.chat-avatar.assistant-avatar${extraClass}`, {
-		src: assistantAvatarSrc("assistant-avatar.png"),
-		alt: name,
-	});
+	return bindAvatarZoom(
+		el(`img.chat-avatar.assistant-avatar${extraClass}`, {
+			src: assistantAvatarSrc("assistant-avatar.png"),
+			alt: name,
+		}),
+		{ caption: name },
+	);
 }
 
 function typingRow(name) {
@@ -226,14 +229,18 @@ function renderChatMessages(view) {
 	const tasksById = new Map(view.tasks.map((task) => [task.id, task]));
 	const nodes = [];
 	if (view.messages.length === 0 && !view.pending) {
+		const emptyAvatar = bindAvatarZoom(
+			el("img.chat-empty-avatar.assistant-avatar", {
+				src: assistantAvatarSrc("assistant-avatar.png"),
+				alt: name,
+			}),
+			{ caption: name },
+		);
 		nodes.push(
 			el(
 				"div.chat-empty",
 				{},
-				el("img.chat-empty-avatar.assistant-avatar", {
-					src: assistantAvatarSrc("assistant-avatar.png"),
-					alt: name,
-				}),
+				emptyAvatar,
 				el("div.chat-empty-name", { text: name }),
 				el("div.chat-empty-text", { text: "直接跟我说，或者让我去查、去处理一件事。" }),
 			),
