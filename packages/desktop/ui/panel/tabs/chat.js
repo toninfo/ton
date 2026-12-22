@@ -46,6 +46,35 @@ function scrollToBottom(view) {
 	view.stickToBottom = true;
 }
 
+function handleChatKeydown(event) {
+	if (event.defaultPrevented || event.isComposing) return;
+	const view = chatView;
+	if (!view?.ctx || view.ctx.current !== "chat" || !view.scroll?.isConnected) return;
+	if (document.querySelector(".avatar-lightbox")) return;
+	const mod = event.ctrlKey || event.metaKey;
+	const key = event.key;
+	if (mod && !event.altKey && !event.shiftKey && (key === "End" || key === "Home")) {
+		event.preventDefault();
+		if (key === "End") {
+			scrollToBottom(view);
+			scheduleScrollSettle(view.ctx, view, [0, 80]);
+		} else {
+			view.stickToBottom = false;
+			view.scroll.scrollTop = 0;
+			view.savedScrollTop = 0;
+		}
+		return;
+	}
+	if (!mod && !event.altKey && !event.shiftKey && (key === "PageDown" || key === "PageUp")) {
+		event.preventDefault();
+		const step = Math.max(80, view.scroll.clientHeight * 0.85);
+		const delta = key === "PageDown" ? step : -step;
+		view.scroll.scrollTop = Math.max(0, view.scroll.scrollTop + delta);
+		view.stickToBottom = isNearBottom(view);
+		view.savedScrollTop = view.scroll.scrollTop;
+	}
+}
+
 function afterLayout(fn) {
 	let ran = false;
 	const run = () => {
@@ -354,7 +383,11 @@ async function renderChat(ctx) {
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
 	const name = assistantName();
-	const list = el("div.chat-list", { role: "log", "aria-live": "polite" });
+	const list = el("div.chat-list", {
+		role: "log",
+		"aria-live": "polite",
+		"aria-keyshortcuts": "Control+End Meta+End Control+Home Meta+Home PageUp PageDown",
+	});
 	const scroll = el("div.chat-scroll", {}, list);
 	const input = el("textarea.chat-input", {
 		rows: "1",
@@ -421,6 +454,7 @@ async function renderChat(ctx) {
 	});
 	if (!focusBound) {
 		focusBound = true;
+		window.addEventListener("keydown", handleChatKeydown);
 		window.addEventListener("focus", () => {
 			const active = chatView;
 			if (!active?.ctx || active.ctx.current !== "chat") return;

@@ -563,6 +563,27 @@ async function runTab(tab) {
 			"chat: an open chat should mark incoming messages read",
 		);
 		assert(window.document.querySelectorAll(".chat-row").length === 5, "chat: expected five rendered messages");
+		const chatScroll = window.document.querySelector(".chat-scroll");
+		Object.defineProperties(chatScroll, {
+			scrollHeight: { configurable: true, get: () => 2000 },
+			clientHeight: { configurable: true, get: () => 600 },
+		});
+		window.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Home", ctrlKey: true, bubbles: true, cancelable: true }),
+		);
+		assert(chatScroll.scrollTop === 0, "chat: Ctrl+Home should jump to the top");
+		window.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "End", ctrlKey: true, bubbles: true, cancelable: true }),
+		);
+		assert(chatScroll.scrollTop === 2000, "chat: Ctrl+End should jump to the latest message");
+		window.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }),
+		);
+		assert(chatScroll.scrollTop === 1490, "chat: PageUp should scroll up one page");
+		window.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }),
+		);
+		assert(chatScroll.scrollTop === 2000, "chat: PageDown should scroll down one page");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");
