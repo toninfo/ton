@@ -215,7 +215,7 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 		const naturalH = image.naturalHeight || 1024;
 		const maxW = Math.min(window.innerWidth * 0.88, 1100);
 		const maxH = Math.max(180, window.innerHeight * 0.72);
-		const scale = Math.min(maxW / naturalW, maxH / naturalH);
+		const scale = Math.min(maxW / naturalW, maxH / naturalH, 1);
 		image.style.width = `${Math.max(1, Math.round(naturalW * scale))}px`;
 		image.style.height = `${Math.max(1, Math.round(naturalH * scale))}px`;
 	};
