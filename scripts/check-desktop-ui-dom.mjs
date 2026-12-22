@@ -26,6 +26,53 @@ const TOP_TABS = ["overview", "chat", "workbench"];
 /** Per-process mutable state so the chat tab test can simulate a background message arriving. */
 const fixtureState = { chatQuestion: false, chatUnread: false, chatTasks: false, chatReadCalls: 0, closePanelCalls: 0 };
 
+function chatFixtureMessages() {
+	return [
+		{ id: "c1", at: "2026-12-18T02:00:00.000Z", author: "user", text: "在吗" },
+		{
+			id: "c2",
+			at: "2026-12-18T02:00:01.000Z",
+			author: "shui",
+			text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
+		},
+		{
+			id: "c2b",
+			at: "2026-12-18T02:00:30.000Z",
+			author: "shui",
+			text: "修复构建已经处理完了。",
+			kind: "item_result",
+			ref_item_id: "itm_q0",
+			ref_title: "修复构建",
+			result_status: "done",
+			...(fixtureState.chatTasks ? { task_id: "ct1" } : {}),
+		},
+		{
+			id: "c2c",
+			at: "2026-12-18T02:00:40.000Z",
+			author: "shui",
+			text: "重启服务前要确认窗口时间吗？",
+			kind: "question",
+			ref_item_id: "itm_q2",
+			ref_title: "重启服务",
+			resolved_at: "2026-12-18T02:00:50.000Z",
+			resolution: "approved",
+		},
+		...(fixtureState.chatQuestion
+			? [
+					{
+						id: "c4",
+						at: "2026-12-18T02:02:00.000Z",
+						author: "shui",
+						text: "要改哪个分支？",
+						kind: "question",
+						ref_item_id: "itm_q1",
+						ref_title: "修复构建",
+					},
+				]
+			: []),
+	];
+}
+
 function fixture(command, payload) {
 	if (command === "ton") {
 		const args = payload?.args ?? [];
@@ -47,7 +94,7 @@ function fixture(command, payload) {
 				return { runs: [], empty: null };
 			case "activity":
 				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
-			case "chat":
+			case "chat": {
 				if (args[1] === "read") {
 					fixtureState.chatReadCalls += 1;
 					fixtureState.chatUnread = false;
@@ -62,55 +109,47 @@ function fixture(command, payload) {
 						reply: { id: "c4", at: "2026-12-18T02:01:01.000Z", author: "shui", text: "好，我去看看。" },
 					};
 				}
+				if (args[1] === "search") {
+					const query = String(args[args.indexOf("--query") + 1] ?? "").trim();
+					const needle = query.toLowerCase();
+					const all =
+						process.env.TON_DOM_CHAT_EMPTY === "1"
+							? []
+							: [
+									{ id: "c0", at: "2026-12-17T09:00:00.000Z", author: "user", text: "上次聊过部署脚本" },
+									...chatFixtureMessages(),
+								];
+					const messages = needle
+						? all.filter(
+								(message) =>
+									message.text.toLowerCase().includes(needle) ||
+									String(message.ref_title ?? "").toLowerCase().includes(needle),
+							)
+						: [];
+					return { schema: 1, query, messages, total: messages.length };
+				}
 				if (process.env.TON_DOM_CHAT_EMPTY === "1") {
-					return { schema: 1, messages: [], tasks: [], pending: false, unread_count: 0 };
+					return { schema: 1, messages: [], tasks: [], pending: false, unread_count: 0, total: 0, has_more: false };
+				}
+				const base = chatFixtureMessages();
+				const before = args.includes("--before") ? args[args.indexOf("--before") + 1] : undefined;
+				if (before) {
+					return {
+						schema: 1,
+						messages:
+							before === "c1"
+								? [{ id: "c0", at: "2026-12-17T09:00:00.000Z", author: "user", text: "上次聊过部署脚本" }]
+								: [],
+						tasks: [],
+						pending: false,
+						unread_count: 0,
+						total: base.length + 1,
+						has_more: false,
+					};
 				}
 				return {
 					schema: 1,
-					messages: [
-						{ id: "c1", at: "2026-12-18T02:00:00.000Z", author: "user", text: "在吗" },
-						{
-							id: "c2",
-							at: "2026-12-18T02:00:01.000Z",
-							author: "shui",
-							text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
-						},
-						{
-							id: "c2b",
-							at: "2026-12-18T02:00:30.000Z",
-							author: "shui",
-							text: "修复构建已经处理完了。",
-							kind: "item_result",
-							ref_item_id: "itm_q0",
-							ref_title: "修复构建",
-							result_status: "done",
-							...(fixtureState.chatTasks ? { task_id: "ct1" } : {}),
-						},
-						{
-							id: "c2c",
-							at: "2026-12-18T02:00:40.000Z",
-							author: "shui",
-							text: "重启服务前要确认窗口时间吗？",
-							kind: "question",
-							ref_item_id: "itm_q2",
-							ref_title: "重启服务",
-							resolved_at: "2026-12-18T02:00:50.000Z",
-							resolution: "approved",
-						},
-						...(fixtureState.chatQuestion
-							? [
-									{
-										id: "c4",
-										at: "2026-12-18T02:02:00.000Z",
-										author: "shui",
-										text: "要改哪个分支？",
-										kind: "question",
-										ref_item_id: "itm_q1",
-										ref_title: "修复构建",
-									},
-								]
-							: []),
-					],
+					messages: base,
 					tasks: fixtureState.chatTasks
 						? [
 								{
@@ -125,7 +164,10 @@ function fixture(command, payload) {
 						: [],
 					pending: fixtureState.chatTasks,
 					unread_count: fixtureState.chatUnread ? 1 : 0,
+					total: base.length + 1,
+					has_more: true,
 				};
+			}
 			case "identity":
 				return {
 					schema: 1,
@@ -743,6 +785,51 @@ async function runTab(tab) {
 			window.document.querySelector('[data-message-id="c2b"]')?.classList.contains("chat-row-focus"),
 			"chat: running task bar should locate its task message",
 		);
+		// Search the whole conversation (including archived messages) and page into earlier history.
+		const searchToggle = window.document.querySelector(".chat-search-toggle");
+		assert(searchToggle, "chat: search toggle missing");
+		const searchRow = window.document.querySelector(".chat-search-row");
+		assert(searchRow?.hidden, "chat: search row should start hidden");
+		searchToggle.click();
+		assert(!searchRow.hidden, "chat: search toggle should open the search row");
+		const searchInput = window.document.querySelector(".chat-search-input");
+		assert(window.document.activeElement === searchInput, "chat: search toggle should focus the search input");
+		searchInput.value = "部署";
+		searchInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		let searchSummary = null;
+		const searchDeadline = Date.now() + 3000;
+		while (Date.now() < searchDeadline) {
+			searchSummary = window.document.querySelector(".chat-search-summary");
+			if (searchSummary && !searchSummary.textContent?.includes("搜索中")) break;
+			await sleep(10);
+		}
+		assert(searchSummary?.textContent?.includes("找到 1 条相关对话"), "chat: search summary should count matches");
+		assert(
+			[...window.document.querySelectorAll(".chat-row")].some((row) =>
+				row.textContent?.includes("上次聊过部署脚本"),
+			),
+			"chat: search should return archived messages",
+		);
+		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide during search");
+		assert(window.document.querySelector(".chat-jump-latest")?.hidden, "chat: jump button should hide during search");
+		window.document.querySelector(".chat-search-reset")?.click();
+		assert(!window.document.querySelector(".chat-search-summary"), "chat: clearing search should restore the conversation");
+		assert(
+			window.document.querySelectorAll(".chat-row").length === 5,
+			"chat: clearing search should re-render the conversation",
+		);
+		window.document.querySelector(".chat-search-close")?.click();
+		assert(searchRow.hidden, "chat: closing search should hide the search row");
+		const loadEarlier = window.document.querySelector(".chat-load-earlier");
+		assert(loadEarlier, "chat: load-earlier button should show when older history exists");
+		loadEarlier.click();
+		const earlierDeadline = Date.now() + 3000;
+		while (Date.now() < earlierDeadline && window.document.querySelector(".chat-load-earlier")) await sleep(10);
+		assert(
+			window.document.querySelector('[data-message-id="c0"]')?.textContent?.includes("上次聊过部署脚本"),
+			"chat: load-earlier should prepend archived messages",
+		);
+		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide once history is complete");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

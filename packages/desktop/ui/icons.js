@@ -138,6 +138,10 @@ const ICONS = {
 		["path", { d: "M6 6l12 12" }],
 		["path", { d: "M18 6 6 18" }],
 	],
+	search: [
+		["circle", { cx: 10.8, cy: 10.8, r: 6.3 }],
+		["path", { d: "m15.5 15.5 4.2 4.2" }],
+	],
 };
 
 /** Any source's card glyph: ton's own system items, the native knowledge base, then the stream. */

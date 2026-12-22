@@ -19,6 +19,7 @@ import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 
 const MAX_MESSAGE_CHARS = 2000;
+const CHAT_PAGE_SIZE = 80;
 const QUICK_PROMPTS = ["看看现在有什么要处理的", "最近有什么事没回？", "总结一下今天的进展"];
 const QUESTION_RESOLUTION_LABELS = {
 	approved: "已批准",
@@ -62,9 +63,12 @@ function scrollToTop(view) {
 }
 
 function updateJumpButton(view) {
+	const searching = chatSearchActive(view) || view.searchOpen;
 	const button = view.jumpButton;
 	if (button) {
-		if (view.stickToBottom) {
+		if (searching) {
+			button.hidden = true;
+		} else if (view.stickToBottom) {
 			view.pendingNew = 0;
 			button.hidden = true;
 		} else {
@@ -72,7 +76,7 @@ function updateJumpButton(view) {
 			button.textContent = view.pendingNew > 0 ? `↓ ${view.pendingNew} 条新消息` : "↓ 最新消息";
 		}
 	}
-	if (view.earliestButton) view.earliestButton.hidden = view.scroll.scrollTop < 160;
+	if (view.earliestButton) view.earliestButton.hidden = searching || view.scroll.scrollTop < 160;
 }
 
 function handleChatKeydown(event) {
@@ -345,6 +349,131 @@ function useQuickPrompt(view, text) {
 	view.input.focus();
 }
 
+function chatSearchActive(view) {
+	return Boolean(view.search?.query);
+}
+
+function focusComposer(view) {
+	try {
+		view.input.focus({ preventScroll: true });
+	} catch {
+		view.input.focus();
+	}
+}
+
+/** Leave search results and return to the live conversation, optionally keeping the search row open. */
+function resetChatSearch(view, ctx, options = {}) {
+	const { keepRow = false, focus = "composer" } = options;
+	const wasSearching = chatSearchActive(view);
+	view.search = null;
+	view.searchToken = (view.searchToken || 0) + 1;
+	if (!keepRow) {
+		view.searchOpen = false;
+		if (view.searchRow) view.searchRow.hidden = true;
+		if (view.searchInput) view.searchInput.value = "";
+		if (view.searchToggle) view.searchToggle.setAttribute("aria-expanded", "false");
+	} else if (view.searchInput) {
+		view.searchInput.value = "";
+	}
+	if (wasSearching && chatView === view) {
+		renderChatMessages(view);
+		view.stickToBottom = true;
+		scrollToBottom(view);
+		updateJumpButton(view);
+		scheduleScrollSettle(ctx, view, [0, 80]);
+	}
+	if (focus === "search" && view.searchInput) view.searchInput.focus();
+	else if (focus === "composer" && chatView === view) focusComposer(view);
+	updateJumpButton(view);
+}
+
+async function runChatSearch(view, ctx, rawQuery) {
+	const query = String(rawQuery ?? "").trim();
+	if (!query) {
+		resetChatSearch(view, ctx, { keepRow: true, focus: "search" });
+		return;
+	}
+	view.searchOpen = true;
+	if (view.searchRow) view.searchRow.hidden = false;
+	if (view.searchToggle) view.searchToggle.setAttribute("aria-expanded", "true");
+	const token = (view.searchToken = (view.searchToken || 0) + 1);
+	view.search = { query, loading: true, matches: [], total: 0, error: "" };
+	renderChatMessages(view);
+	updateJumpButton(view);
+	if (view.scroll) view.scroll.scrollTop = 0;
+	try {
+		const data = await ton("chat", "search", "--query", query, "--limit", "200", "--json");
+		if (chatView !== view || view.searchToken !== token) return;
+		const matches = Array.isArray(data?.messages) ? data.messages : [];
+		const totalRaw = Number(data?.total);
+		view.search = {
+			query,
+			loading: false,
+			matches,
+			total: Number.isFinite(totalRaw) ? totalRaw : matches.length,
+			error: "",
+		};
+		renderChatMessages(view);
+		updateJumpButton(view);
+		if (view.scroll) view.scroll.scrollTop = 0;
+	} catch (error) {
+		if (chatView !== view || view.searchToken !== token) return;
+		view.search = { query, loading: false, matches: [], total: 0, error: errorText(error) };
+		renderChatMessages(view);
+		updateJumpButton(view);
+	}
+}
+
+async function loadEarlierMessages(view, ctx) {
+	if (view.loadingEarlier || !view.hasMore) return;
+	const oldest = view.messages.find((message) => message.id);
+	if (!oldest) return;
+	view.loadingEarlier = true;
+	const button = view.list.querySelector(".chat-load-earlier");
+	if (button) {
+		button.disabled = true;
+		button.textContent = "载入中…";
+	}
+	let reloaded = false;
+	try {
+		const data = await ton("chat", "history", "--limit", String(CHAT_PAGE_SIZE), "--before", oldest.id, "--json");
+		if (chatView !== view) return;
+		const loaded = Array.isArray(data?.messages) ? data.messages : [];
+		const known = new Set(view.messages.map((message) => message.id));
+		const earlier = loaded.filter((message) => !known.has(message.id));
+		const totalRaw = Number(data?.total);
+		if (Number.isFinite(totalRaw)) view.total = totalRaw;
+		view.loadingEarlier = false;
+		if (earlier.length > 0) {
+			const scrollHeight = view.scroll.scrollHeight;
+			const scrollTop = view.scroll.scrollTop;
+			view.loadedEarlier = [...earlier, ...(view.loadedEarlier || [])];
+			view.messages = [...earlier, ...view.messages];
+			view.hasMore = view.total > view.messages.length;
+			renderChatMessages(view);
+			view.scroll.scrollTop = scrollTop + (view.scroll.scrollHeight - scrollHeight);
+			view.stickToBottom = isNearBottom(view);
+			updateJumpButton(view);
+		} else {
+			view.hasMore = view.total > view.messages.length;
+			renderChatMessages(view);
+			updateJumpButton(view);
+		}
+		reloaded = true;
+	} catch (error) {
+		if (chatView === view) ctx.toast(`载入失败：${errorText(error)}`);
+	} finally {
+		view.loadingEarlier = false;
+		if (!reloaded && chatView === view) {
+			const current = view.list.querySelector(".chat-load-earlier");
+			if (current) {
+				current.disabled = false;
+				current.textContent = "载入更早的消息";
+			}
+		}
+	}
+}
+
 function selfBarNodes(name) {
 	const avatar = bindAvatarZoom(
 		el("img.chat-self-avatar.assistant-self-avatar", {
@@ -355,15 +484,21 @@ function selfBarNodes(name) {
 	);
 	const mood = el("span.chat-self-mood");
 	const line = el("div.chat-self-line");
+	const searchButton = el(
+		"button.chat-self-icon.chat-search-toggle",
+		{ type: "button", title: "搜索对话", "aria-label": "搜索对话", "aria-expanded": "false" },
+		icon("search", 14),
+	);
 	const link = el("button.link.chat-self-link", { type: "button", text: "查看自述" });
 	const bar = el(
 		"header.chat-self-bar",
 		{},
 		avatar,
 		el("div.chat-self-info", {}, el("div.chat-self-title", {}, el("strong", { text: name }), mood), line),
+		searchButton,
 		link,
 	);
-	return { bar, avatar, mood, line, link };
+	return { bar, avatar, mood, line, link, searchButton };
 }
 
 function updateSelfBar(view) {
@@ -491,6 +626,45 @@ function renderChatMessages(view) {
 	const name = assistantName();
 	const tasksById = new Map(view.tasks.map((task) => [task.id, task]));
 	const nodes = [];
+	if (chatSearchActive(view)) {
+		const search = view.search;
+		const summary = search.loading
+			? "搜索中…"
+			: search.error
+				? `搜索失败：${search.error}`
+				: search.total > search.matches.length
+					? `找到 ${search.total} 条相关对话（显示最近 ${search.matches.length} 条）`
+					: `找到 ${search.total} 条相关对话`;
+		nodes.push(
+			el(
+				"div.chat-search-summary",
+				{ role: "status" },
+				el(`span${search.error ? ".chat-search-error" : ""}`, { text: summary }),
+				el("button.link.chat-search-reset", {
+					type: "button",
+					text: "清除搜索",
+					onclick: () => resetChatSearch(view, view.ctx, { keepRow: true, focus: "search" }),
+				}),
+			),
+		);
+		if (!search.loading && !search.error && search.matches.length === 0) {
+			nodes.push(el("div.chat-search-empty", { text: "没有找到相关对话" }));
+		}
+		let lastDay = "";
+		for (const message of search.matches) {
+			const key = dayKey(message.at);
+			if (key && key !== lastDay) {
+				nodes.push(
+					el("div.chat-date-divider", { role: "separator" }, el("span", { text: chatDateLabel(message.at) })),
+				);
+				lastDay = key;
+			}
+			nodes.push(messageRow(message, tasksById, name));
+		}
+		view.list.replaceChildren(...nodes);
+		updateContextBar(view);
+		return;
+	}
 	if (view.messages.length === 0 && !view.pending) {
 		const emptyAvatar = bindAvatarZoom(
 			el("img.chat-empty-avatar.assistant-avatar.assistant-self-avatar", {
@@ -518,6 +692,16 @@ function renderChatMessages(view) {
 					),
 				),
 			),
+		);
+	}
+	if (view.hasMore && view.messages.length > 0) {
+		nodes.push(
+			el("button.chat-load-earlier", {
+				type: "button",
+				disabled: view.loadingEarlier ? true : undefined,
+				text: view.loadingEarlier ? "载入中…" : "载入更早的消息",
+				onclick: () => void loadEarlierMessages(view, view.ctx),
+			}),
 		);
 	}
 	let lastDay = "";
@@ -558,17 +742,42 @@ async function refreshChatData(ctx, options = {}) {
 	void refreshSelfAvatar();
 	void refreshIdentityProfile();
 	try {
-		const data = await ton("chat", "history", "--limit", "200", "--json");
+		const data = await ton("chat", "history", "--limit", String(CHAT_PAGE_SIZE), "--json");
 		if (ctx.current !== "chat" || chatView !== view) return false;
-		const messages = Array.isArray(data?.messages) ? data.messages : [];
+		const fresh = Array.isArray(data?.messages) ? data.messages : [];
 		const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
 		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
+		const freshIds = new Set(fresh.map((message) => message.id));
+		// Pages the user already pulled from the archive stay above the live page across polls.
+		const loadedEarlier =
+			fresh.length === 0 ? [] : (view.loadedEarlier || []).filter((message) => !freshIds.has(message.id));
+		view.loadedEarlier = loadedEarlier;
+		const messages = loadedEarlier.length > 0 ? [...loadedEarlier, ...fresh] : fresh;
+		const totalRaw = Number(data?.total);
+		const total = Number.isFinite(totalRaw) ? totalRaw : messages.length;
 		const signature = messageSignature(messages, tasks);
-		if (!options.force && signature === view.signature) return true;
+		if (!options.force && signature === view.signature) {
+			view.total = total;
+			view.hasMore = total > view.messages.length;
+			updateJumpButton(view);
+			return true;
+		}
 		const previousIds = new Set(view.messages.map((message) => message.id));
 		const arrived = messages.filter((message) => !previousIds.has(message.id)).length;
+		view.messages = messages;
+		view.tasks = tasks;
+		view.signature = signature;
+		view.total = total;
+		view.hasMore = total > messages.length;
+		if (chatSearchActive(view)) {
+			// Keep search results on screen; the live conversation is ready for when search is cleared.
+			updateContextBar(view);
+			updateComposer(view);
+			updateJumpButton(view);
+			return true;
+		}
 		const stick = view.stickToBottom || isNearBottom(view);
-		setChatData(view, messages, tasks);
+		renderChatMessages(view);
 		if (options.scroll || stick) {
 			scrollToBottom(view);
 			scheduleScrollSettle(ctx, view);
@@ -587,6 +796,7 @@ async function submitChatMessage(view, ctx) {
 	if (view.sending) return;
 	const text = view.input.value.trim();
 	if (!text) return;
+	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
 	view.sending = true;
 	view.pending = { text };
 	view.input.value = "";
@@ -629,15 +839,29 @@ async function submitChatMessage(view, ctx) {
 
 async function renderChat(ctx) {
 	const [data] = await Promise.all([
-		ton("chat", "history", "--limit", "200", "--json"),
+		ton("chat", "history", "--limit", String(CHAT_PAGE_SIZE), "--json"),
 		refreshSelfAvatar(),
 		refreshIdentityProfile(true),
 	]);
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+	const totalRaw = Number(data?.total);
+	const total = Number.isFinite(totalRaw) ? totalRaw : messages.length;
 	const name = assistantName();
 	const selfBar = selfBarNodes(name);
 	selfBar.link.addEventListener("click", () => void ctx.navigate("overview"));
+	const searchInput = el("input.chat-search-input", {
+		type: "search",
+		placeholder: "搜索对话，回车",
+		"aria-label": "搜索对话",
+		maxlength: "100",
+	});
+	const searchClose = el(
+		"button.chat-search-close",
+		{ type: "button", title: "关闭搜索", "aria-label": "关闭搜索" },
+		icon("x", 13),
+	);
+	const searchRow = el("div.chat-search-row", { hidden: true }, icon("search", 14), searchInput, searchClose);
 	const list = el("div.chat-list", {
 		role: "log",
 		"aria-live": "polite",
@@ -699,6 +923,9 @@ async function renderChat(ctx) {
 		pendingQuestionLabel,
 		tasksButton,
 		tasksLabel,
+		searchRow,
+		searchInput,
+		searchToggle: selfBar.searchButton,
 		ctx,
 		signature: messageSignature(messages, tasks),
 		sending: false,
@@ -706,6 +933,13 @@ async function renderChat(ctx) {
 		stickToBottom: true,
 		pendingNew: 0,
 		savedScrollTop: 0,
+		total,
+		hasMore: total > messages.length,
+		loadedEarlier: [],
+		loadingEarlier: false,
+		search: null,
+		searchOpen: false,
+		searchToken: 0,
 	};
 	jumpButton.addEventListener("click", () => {
 		view.pendingNew = 0;
@@ -714,10 +948,35 @@ async function renderChat(ctx) {
 		scheduleScrollSettle(ctx, view, [0, 80]);
 	});
 	earliestButton.addEventListener("click", () => scrollToTop(view));
+	selfBar.searchButton.addEventListener("click", () => {
+		if (view.searchOpen) {
+			resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
+			return;
+		}
+		view.searchOpen = true;
+		searchRow.hidden = false;
+		selfBar.searchButton.setAttribute("aria-expanded", "true");
+		updateJumpButton(view);
+		searchInput.focus();
+	});
+	searchClose.addEventListener("click", () => resetChatSearch(view, ctx, { keepRow: false, focus: "composer" }));
+	searchInput.addEventListener("keydown", (event) => {
+		if (event.key === "Enter") {
+			event.preventDefault();
+			void runChatSearch(view, ctx, searchInput.value);
+			return;
+		}
+		if (event.key === "Escape") {
+			event.preventDefault();
+			resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
+		}
+	});
 	pendingQuestionButton.addEventListener("click", () => {
 		const pending = pendingQuestionList(view.messages);
 		const target = pending[pending.length - 1];
-		if (target) scrollToMessage(view, target.id);
+		if (!target) return;
+		if (chatSearchActive(view)) resetChatSearch(view, view.ctx, { keepRow: false, focus: "composer" });
+		scrollToMessage(view, target.id);
 	});
 	tasksButton.addEventListener("click", () => {
 		const taskIds = new Set((view.tasks || []).map((task) => task.id));
@@ -729,8 +988,12 @@ async function renderChat(ctx) {
 				break;
 			}
 		}
-		if (target) scrollToMessage(view, target.id);
-		else void ctx.navigate("overview");
+		if (!target) {
+			void ctx.navigate("overview");
+			return;
+		}
+		if (chatSearchActive(view)) resetChatSearch(view, view.ctx, { keepRow: false, focus: "composer" });
+		scrollToMessage(view, target.id);
 	});
 	chatView = view;
 	scroll.addEventListener(
@@ -802,6 +1065,7 @@ async function renderChat(ctx) {
 				"div.chat-shell",
 				{},
 				selfBar.bar,
+				searchRow,
 				earliestButton,
 				scroll,
 				jumpButton,
@@ -833,7 +1097,9 @@ export const chatTab = {
 		const view = chatView;
 		if (!view) return refreshChatData(ctx);
 		void refreshIdentityProfile(true);
-		if (view.stickToBottom) {
+		if (chatSearchActive(view)) {
+			view.scroll.scrollTop = 0;
+		} else if (view.stickToBottom) {
 			scrollToBottom(view);
 			scheduleScrollSettle(ctx, view, [0, 80, 220]);
 		} else if (view.savedScrollTop > 0) {

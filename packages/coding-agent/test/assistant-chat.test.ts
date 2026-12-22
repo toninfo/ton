@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	activeChatTasks,
+	allChatMessages,
 	answerChatQuestion,
 	CHAT_SYSTEM,
 	chatArchiveDir,
@@ -20,6 +21,7 @@ import {
 	reconcileOpenQuestions,
 	resolveItemQuestions,
 	runChatTask,
+	searchChatMessages,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
 
@@ -354,12 +356,82 @@ describe("assistant chat", () => {
 			});
 		}
 		const history = chatHistory(agentDir, { limit: 200 });
-		expect(history.messages).toHaveLength(80);
-		expect(history.messages[0]?.text).toBe("message 1");
+		expect(history.messages).toHaveLength(82);
+		expect(history.messages[0]?.text).toBe("message 0");
 		expect(history.messages.at(-1)?.text).toBe("reply 40");
+		expect(history.total).toBe(82);
+		expect(history.has_more).toBe(false);
 		const archived = readArchivedChatMessages(agentDir, 100);
 		expect(archived.map((message) => message.text)).toEqual(["message 0", "reply 0"]);
 		expect(existsSync(chatArchiveDir(agentDir))).toBe(true);
+		expect(allChatMessages(agentDir)).toHaveLength(82);
+
+		// The latest page stops at the newest message and reports older history.
+		const latest = chatHistory(agentDir, { limit: 10 });
+		expect(latest.messages.map((message) => message.text)).toEqual([
+			"message 36",
+			"reply 36",
+			"message 37",
+			"reply 37",
+			"message 38",
+			"reply 38",
+			"message 39",
+			"reply 39",
+			"message 40",
+			"reply 40",
+		]);
+		expect(latest.total).toBe(82);
+		expect(latest.has_more).toBe(true);
+		// Paging before the oldest loaded id crosses from the active file into the archive.
+		const older = chatHistory(agentDir, { limit: 5, before: latest.messages[0]?.id });
+		expect(older.messages.map((message) => message.text)).toEqual([
+			"reply 33",
+			"message 34",
+			"reply 34",
+			"message 35",
+			"reply 35",
+		]);
+		expect(older.has_more).toBe(true);
+		const fromStart = chatHistory(agentDir, { limit: 200, before: latest.messages[0]?.id });
+		expect(fromStart.messages).toHaveLength(72);
+		expect(fromStart.messages[0]?.text).toBe("message 0");
+		expect(fromStart.has_more).toBe(false);
+	});
+
+	it("searches the whole conversation, including archived messages and item titles", async () => {
+		const agentDir = setup();
+		const base = Date.parse("2026-12-18T01:00:00.000Z");
+		for (let index = 0; index < 41; index++) {
+			await sendChatMessage({
+				agentDir,
+				cwd: agentDir,
+				text: index === 0 ? "查一下 MySQL 备份" : `message ${index}`,
+				now: new Date(base + index * 1000),
+				triageModel: "deepseek-flash",
+				complete: async () =>
+					JSON.stringify({
+						reply: index === 0 ? "旧备份查过了" : `reply ${index}`,
+						task: "",
+						executor: "ton",
+					}),
+			});
+		}
+		const archivedMatch = searchChatMessages(agentDir, { query: "mysql" });
+		expect(archivedMatch.total).toBe(1);
+		expect(archivedMatch.messages[0]).toMatchObject({ author: "user", text: "查一下 MySQL 备份" });
+		const limited = searchChatMessages(agentDir, { query: "MESSAGE", limit: 3 });
+		expect(limited.total).toBe(40);
+		expect(limited.messages.map((message) => message.text)).toEqual(["message 38", "message 39", "message 40"]);
+		expect(searchChatMessages(agentDir, { query: "   " })).toEqual({ schema: 1, query: "", messages: [], total: 0 });
+		await postChatQuestion(agentDir, {
+			text: "要现在重启吗？",
+			itemId: "itm_title",
+			itemTitle: "修复构建",
+			now: new Date(base + 60_000),
+		});
+		const titleMatch = searchChatMessages(agentDir, { query: "修复构建" });
+		expect(titleMatch.total).toBe(1);
+		expect(titleMatch.messages[0]).toMatchObject({ kind: "question", ref_item_id: "itm_title" });
 	});
 
 	it("lets Shui change outfit/image through a look request and reports completion", async () => {

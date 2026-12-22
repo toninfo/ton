@@ -529,6 +529,14 @@ export const STATIC_EN = {
   "看看现在有什么要处理的": "What needs my attention now?",
   "最近有什么事没回？": "What messages are still unanswered?",
   "总结一下今天的进展": "Summarize today's progress",
+  "搜索对话": "Search conversation",
+  "搜索对话，回车": "Search conversation, Enter",
+  "清除搜索": "Clear search",
+  "关闭搜索": "Close search",
+  "搜索中…": "Searching...",
+  "没有找到相关对话": "No matching messages",
+  "载入更早的消息": "Load earlier messages",
+  "载入中…": "Loading...",
   "更换头像": "Change avatar",
   "恢复默认头像": "Reset avatar",
   "已恢复默认头像": "Default avatar restored",
@@ -1457,5 +1465,13 @@ export const TEMPLATES = [
   {
     "pattern": "^(.+?)\\ 行$",
     "replacement": "$1 lines"
+  },
+  {
+    "pattern": "^找到\\ (\\d+)\\ 条相关对话$",
+    "replacement": "Found $1 matching messages"
+  },
+  {
+    "pattern": "^找到\\ (\\d+)\\ 条相关对话（显示最近\\ (\\d+)\\ 条）$",
+    "replacement": "Found $1 matching messages (showing latest $2)"
   }
 ];

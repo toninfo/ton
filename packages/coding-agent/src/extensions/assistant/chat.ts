@@ -110,6 +110,17 @@ export interface ChatHistory {
 	tasks: ChatTaskSummary[];
 	pending: boolean;
 	unread_count: number;
+	/** Messages across the active file and the archive; `messages` is one page of these. */
+	total: number;
+	has_more: boolean;
+}
+
+export interface ChatSearchResult {
+	schema: 1;
+	query: string;
+	/** Chronological, capped to the latest `limit` matches; `total` counts every match. */
+	messages: ChatMessage[];
+	total: number;
 }
 
 export interface ChatReadState {
@@ -380,7 +391,7 @@ export async function markChatRead(agentDir: string): Promise<{ schema: 1; ok: t
 	}
 }
 
-export function readArchivedChatMessages(agentDir: string, limit = 100): ChatMessage[] {
+function readAllArchivedChatMessages(agentDir: string): ChatMessage[] {
 	const dir = chatArchiveDir(agentDir);
 	if (!existsSync(dir)) return [];
 	let names: string[] = [];
@@ -404,8 +415,52 @@ export function readArchivedChatMessages(agentDir: string, limit = 100): ChatMes
 			// Skip a malformed archive line/file; newer files remain readable.
 		}
 	}
+	return messages;
+}
+
+export function readArchivedChatMessages(agentDir: string, limit = 100): ChatMessage[] {
+	const messages = readAllArchivedChatMessages(agentDir);
 	const max = Math.max(1, Math.min(500, Math.floor(limit)));
 	return messages.slice(-max);
+}
+
+/**
+ * Full conversation in chronological order: archived months first, then the active file. A message
+ * that exists in both keeps the active copy (it may carry a later answer/resolution) without
+ * duplicating its position.
+ */
+export function allChatMessages(agentDir: string): ChatMessage[] {
+	const archived = readAllArchivedChatMessages(agentDir);
+	const active = loadChatMessages(agentDir);
+	if (archived.length === 0) return active;
+	const activeById = new Map(active.map((message) => [message.id, message]));
+	const seen = new Set<string>();
+	const merged: ChatMessage[] = [];
+	for (const message of archived) {
+		if (seen.has(message.id)) continue;
+		seen.add(message.id);
+		merged.push(activeById.get(message.id) ?? message);
+	}
+	for (const message of active) {
+		if (seen.has(message.id)) continue;
+		seen.add(message.id);
+		merged.push(message);
+	}
+	return merged;
+}
+
+/** Case-insensitive substring search across the active conversation and the archive. */
+export function searchChatMessages(agentDir: string, options: { query: string; limit?: number }): ChatSearchResult {
+	const query = options.query.trim();
+	if (!query) return { schema: 1, query: "", messages: [], total: 0 };
+	const needle = query.toLowerCase();
+	const requested = Math.floor(options.limit ?? 50);
+	const limit = Math.max(1, Math.min(500, Number.isFinite(requested) ? requested : 50));
+	const matches = allChatMessages(agentDir).filter((message) => {
+		if (message.text.toLowerCase().includes(needle)) return true;
+		return Boolean(message.ref_title?.toLowerCase().includes(needle));
+	});
+	return { schema: 1, query, messages: matches.slice(-limit), total: matches.length };
 }
 
 async function appendMessages(agentDir: string, entries: ChatMessage[]): Promise<void> {
@@ -828,10 +883,20 @@ export function activeChatTasks(agentDir: string, now = new Date()): ChatTask[] 
 	return tasks;
 }
 
-export function chatHistory(agentDir: string, options: { limit?: number; now?: Date } = {}): ChatHistory {
+export function chatHistory(
+	agentDir: string,
+	options: { limit?: number; before?: string; now?: Date } = {},
+): ChatHistory {
 	const requested = Math.floor(options.limit ?? CHAT_HISTORY_DEFAULT);
 	const limit = Math.max(1, Math.min(CHAT_HISTORY_MAX, Number.isFinite(requested) ? requested : CHAT_HISTORY_DEFAULT));
-	const messages = loadChatMessages(agentDir).slice(-limit);
+	const all = allChatMessages(agentDir);
+	let end = all.length;
+	if (options.before) {
+		const index = all.findIndex((message) => message.id === options.before);
+		if (index >= 0) end = index;
+	}
+	const start = Math.max(0, end - limit);
+	const messages = all.slice(start, end);
 	const tasks = activeChatTasks(agentDir, options.now).map(
 		(task): ChatTaskSummary => ({
 			id: task.id,
@@ -844,7 +909,15 @@ export function chatHistory(agentDir: string, options: { limit?: number; now?: D
 		}),
 	);
 	const unreadCount = unreadMessages(loadChatMessages(agentDir), loadChatRead(agentDir)).length;
-	return { schema: 1, messages, tasks, pending: tasks.length > 0, unread_count: unreadCount };
+	return {
+		schema: 1,
+		messages,
+		tasks,
+		pending: tasks.length > 0,
+		unread_count: unreadCount,
+		total: all.length,
+		has_more: start > 0,
+	};
 }
 
 export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。

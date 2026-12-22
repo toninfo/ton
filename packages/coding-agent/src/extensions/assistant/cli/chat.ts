@@ -11,6 +11,7 @@ import {
 	postChatQuestion,
 	readArchivedChatMessages,
 	runChatTask,
+	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
 import type { AssistantService } from "../service.ts";
@@ -25,20 +26,38 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		item: "value",
 		text: "value",
 		now: "value",
+		before: "value",
+		query: "value",
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName || "Shui";
 	if (action === "history") {
 		const limit = parsePositiveInt(parsed, "limit", 100);
+		const before = text(parsed, "before")?.trim() || undefined;
 		const now = parseNow(parsed);
 		await service.reconcileChatQuestions(now);
-		const history = chatHistory(service.agentDir, { limit, now });
+		const history = chatHistory(service.agentDir, { limit, now, ...(before ? { before } : {}) });
 		out(history, () =>
 			history.messages.length === 0
 				? "还没有对话"
 				: history.messages
 						.slice(-20)
 						.map((message) => `${message.author === "user" ? "对方" : name}：${message.text}`)
+						.join("\n"),
+		);
+		return 0;
+	}
+	if (action === "search") {
+		const query = text(parsed, "query")?.trim();
+		if (!query) throw new Error("Usage: ton assistant chat search --query '<text>'");
+		const limit = Math.min(500, parsePositiveInt(parsed, "limit", 50));
+		await service.reconcileChatQuestions(parseNow(parsed));
+		const result = searchChatMessages(service.agentDir, { query, limit });
+		out(result, () =>
+			result.messages.length === 0
+				? `没有找到包含「${query}」的对话`
+				: result.messages
+						.map((message) => `${message.at} ${message.author === "user" ? "对方" : name}：${message.text}`)
 						.join("\n"),
 		);
 		return 0;

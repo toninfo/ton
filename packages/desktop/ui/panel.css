@@ -5210,6 +5210,122 @@ button.load-more:hover {
   white-space: nowrap;
 }
 
+.chat-self-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-self-icon:hover,
+.chat-self-icon[aria-expanded="true"] {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.chat-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 3px 4px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+}
+
+.chat-search-row[hidden] {
+  display: none;
+}
+
+.chat-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.chat-search-input::placeholder {
+  color: var(--text-faint);
+}
+
+.chat-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-search-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.chat-load-earlier {
+  align-self: center;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.chat-load-earlier:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.chat-load-earlier:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-search-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 4px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.chat-search-error {
+  color: var(--bad-text);
+}
+
+.chat-search-empty {
+  padding: 28px 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
 .chat-context-bar {
   display: flex;
   flex-wrap: wrap;
