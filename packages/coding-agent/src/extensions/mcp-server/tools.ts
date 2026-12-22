@@ -167,46 +167,72 @@ function recentMail(agentDir: string, since: number, limit: number): { items: Ma
 	return { items, fresh: true };
 }
 
-function peopleAliasesPath(): string {
-	const env = process.env.TON_PEOPLE_ALIASES;
-	if (env?.trim()) return resolve(expandTildePath(env.trim()));
-	return join(process.env.HOME ?? "", ".ton", "agent", "people-aliases.yaml");
+interface PeopleAliasEntry {
+	canonical: string;
+	aliases: string[];
 }
 
-function loadPeopleAliases(): Array<{ canonical: string; aliases: string[] }> {
-	const path = peopleAliasesPath();
+function normalizePersonName(value: string): string {
+	return value.replace(/\s+/g, "").toLowerCase();
+}
+
+function peopleAliasesPath(agentDir: string): string {
+	const env = process.env.TON_PEOPLE_ALIASES;
+	if (env?.trim()) return resolve(expandTildePath(env.trim()));
+	return join(agentDir, "people-aliases.yaml");
+}
+
+function stringList(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value
+		.filter((item): item is string => typeof item === "string")
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+function coercePeopleAlias(record: Record<string, unknown>, fallbackCanonical = ""): PeopleAliasEntry | undefined {
+	const preferred = typeof record.preferred === "string" ? record.preferred.trim() : "";
+	const canonicalRaw =
+		typeof record.canonical === "string"
+			? record.canonical.trim()
+			: typeof record.name === "string"
+				? record.name.trim()
+				: fallbackCanonical.trim();
+	const canonical = canonicalRaw || preferred;
+	if (!canonical) return undefined;
+	const aliases = [...stringList(record.aliases), ...(preferred ? [preferred] : [])].filter(
+		(alias) => normalizePersonName(alias) !== normalizePersonName(canonical),
+	);
+	return { canonical, aliases: [...new Set(aliases)] };
+}
+
+function loadPeopleAliases(agentDir: string): PeopleAliasEntry[] {
+	const path = peopleAliasesPath(agentDir);
 	if (!existsSync(path)) return [];
 	try {
 		const parsed = parseYaml(readFileSync(path, "utf8")) as unknown;
-		const out: Array<{ canonical: string; aliases: string[] }> = [];
+		let rows: unknown[] = [];
 		if (Array.isArray(parsed)) {
-			for (const entry of parsed) {
-				if (!entry || typeof entry !== "object") continue;
-				const record = entry as Record<string, unknown>;
-				const canonical =
-					typeof record.name === "string"
-						? record.name
-						: typeof record.canonical === "string"
-							? record.canonical
-							: "";
-				if (!canonical) continue;
-				const aliases = Array.isArray(record.aliases)
-					? record.aliases.filter((value): value is string => typeof value === "string")
-					: [];
-				const preferred = typeof record.preferred === "string" ? [record.preferred] : [];
-				out.push({ canonical, aliases: [...aliases, ...preferred] });
-			}
-			return out;
-		}
-		if (parsed && typeof parsed === "object") {
-			for (const [canonical, value] of Object.entries(parsed as Record<string, unknown>)) {
-				if (Array.isArray(value)) {
-					out.push({
-						canonical,
-						aliases: value.filter((item): item is string => typeof item === "string"),
-					});
+			rows = parsed;
+		} else if (parsed && typeof parsed === "object") {
+			const record = parsed as Record<string, unknown>;
+			if (Array.isArray(record.people)) {
+				rows = record.people;
+			} else {
+				const out: PeopleAliasEntry[] = [];
+				for (const [canonical, value] of Object.entries(record)) {
+					if (!Array.isArray(value)) continue;
+					const entry = coercePeopleAlias({ canonical, aliases: value });
+					if (entry) out.push(entry);
 				}
+				return out;
 			}
+		}
+		const out: PeopleAliasEntry[] = [];
+		for (const row of rows) {
+			if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+			const entry = coercePeopleAlias(row as Record<string, unknown>);
+			if (entry) out.push(entry);
 		}
 		return out;
 	} catch {
@@ -644,25 +670,28 @@ export function createMcpTools(): McpTool[] {
 	// ---- 同事别名 ----
 	tools.push({
 		name: "resolve_colleague",
-		description: "Resolve a colleague alias (exact match) from the local aliases file.",
+		description:
+			"Resolve a colleague alias (exact match on canonical/preferred/aliases) from the local aliases file.",
 		inputSchema: objectSchema({ name: { type: "string" }, names: { type: "array", items: { type: "string" } } }),
-		async handler(args) {
+		async handler(args, ctx) {
 			const queries = [
 				...(str(args, "name") ? [str(args, "name") as string] : []),
 				...(strArray(args, "names") ?? []),
 			];
-			const table = loadPeopleAliases();
+			const table = loadPeopleAliases(ctx.agentDir);
 			const matches = queries.map((query) => {
-				const needle = query.trim().toLowerCase();
-				const hits = table.filter(
-					(entry) =>
-						entry.canonical.toLowerCase() === needle ||
-						entry.aliases.some((alias) => alias.toLowerCase() === needle),
-				);
+				const needle = normalizePersonName(query.trim());
+				const hits = needle
+					? table.filter(
+							(entry) =>
+								normalizePersonName(entry.canonical) === needle ||
+								entry.aliases.some((alias) => normalizePersonName(alias) === needle),
+						)
+					: [];
 				const unique = [...new Set(hits.map((entry) => entry.canonical))];
 				return { query, matches: unique, ambiguous: unique.length > 1 };
 			});
-			return json({ aliasPath: peopleAliasesPath(), matches });
+			return json({ aliasPath: peopleAliasesPath(ctx.agentDir), matches });
 		},
 	});
 

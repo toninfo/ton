@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -94,6 +94,53 @@ describe("ton mcp server", () => {
 		const wechat = byId.get(4)?.result as { isError?: boolean; content: Array<{ text: string }> };
 		expect(wechat.isError).toBe(true);
 		expect(wechat.content[0]?.text).toContain("archive_unavailable");
+	});
+
+	it("resolves colleagues from people alias file", async () => {
+		const agentDir = tempAgentDir();
+		writeFileSync(
+			join(agentDir, "people-aliases.yaml"),
+			[
+				"version: 1",
+				"people:",
+				'  - canonical: "张三"',
+				'    preferred: "三哥"',
+				'    note: "测试"',
+				"  - canonical: 李四",
+				"    preferred: 李老师",
+				'    aliases: ["AliasFour"]',
+				"  - canonical: 甲",
+				'    aliases: ["重名"]',
+				"  - canonical: 乙",
+				'    aliases: ["重名"]',
+			].join("\n"),
+		);
+		const responses = await runSession(
+			[
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: {
+						name: "resolve_colleague",
+						arguments: { name: " 三 哥 ", names: ["aliasfour", "重名", "不存在"] },
+					},
+				},
+			],
+			agentDir,
+		);
+		const result = responses[0]?.result as { content: Array<{ text: string }> };
+		const payload = JSON.parse(result.content[0]?.text ?? "{}") as {
+			aliasPath: string;
+			matches: Array<{ query: string; matches: string[]; ambiguous: boolean }>;
+		};
+		expect(payload.aliasPath).toBe(join(agentDir, "people-aliases.yaml"));
+		expect(payload.matches).toEqual([
+			{ query: " 三 哥 ", matches: ["张三"], ambiguous: false },
+			{ query: "aliasfour", matches: ["李四"], ambiguous: false },
+			{ query: "重名", matches: ["甲", "乙"], ambiguous: true },
+			{ query: "不存在", matches: [], ambiguous: false },
+		]);
 	});
 
 	it("returns JSON-RPC errors for unknown tools and parse failures", async () => {
