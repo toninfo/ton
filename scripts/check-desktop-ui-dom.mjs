@@ -126,6 +126,28 @@ function fixture(command, payload) {
 					pending: fixtureState.chatTasks,
 					unread_count: fixtureState.chatUnread ? 1 : 0,
 				};
+			case "identity":
+				return {
+					schema: 1,
+					text: [
+						"# Shui",
+						"",
+						"## 我是谁",
+						"我是 Shui，测试用户的私人特助。",
+						"",
+						"## 性格",
+						"- 开朗",
+						"- 细致",
+						"- 直率",
+						"",
+						"## 说话方式",
+						"- 中文为主",
+						"",
+						"## 基本资料",
+						"- 性别：女",
+						"- 爱好：读书、喝茶",
+					].join("\n"),
+				};
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
 			case "moment":
@@ -533,6 +555,18 @@ async function runTab(tab) {
 			quickButtons[0].click();
 			assert(chatInput.value === quickButtons[0].textContent, "chat: quick prompt should fill the composer");
 			assert(window.document.activeElement === chatInput, "chat: quick prompt should focus the composer");
+			const profilePanel = window.document.querySelector(".chat-profile");
+			assert(profilePanel, "chat: assistant profile panel missing");
+			for (const text of ["Shui", "私人特助", "开朗", "性别", "女", "读书、喝茶"]) {
+				assert(profilePanel.textContent?.includes(text), `chat: profile panel missing ${text}`);
+			}
+			const profileEdit = window.document.querySelector(".chat-profile-edit");
+			assert(profileEdit, "chat: profile edit link missing");
+			profileEdit.click();
+			const settingsState = await waitForRender(window, "settings");
+			assert(settingsState.children > 0 && !settingsState.error, "chat: edit profile should open settings");
+			window.document.querySelector('#tabs button[data-tab="chat"]')?.click();
+			await waitForRender(window, "chat");
 			const selfLink = window.document.querySelector(".chat-self-link");
 			assert(selfLink, "chat: view-self link missing");
 			selfLink.click();
@@ -547,20 +581,18 @@ async function runTab(tab) {
 		}
 		const selfBar = window.document.querySelector(".chat-self-bar");
 		assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
-		const todayPanel = window.document.querySelector(".chat-today");
-		assert(todayPanel?.textContent?.includes("今天"), "chat: today side panel missing");
+		const profilePanel = window.document.querySelector(".chat-profile");
+		assert(profilePanel, "chat: assistant profile panel missing");
+		for (const text of ["Shui", "私人特助", "开朗", "性别", "女", "读书、喝茶"]) {
+			assert(profilePanel.textContent?.includes(text), `chat: profile panel missing ${text}`);
+		}
 		if (process.env.TON_DOM_MOMENT === "1") {
 			assert(
 				selfBar.textContent?.includes("放空中") && selfBar.textContent?.includes("在阳台发呆"),
 				"chat: self status bar should show current self moment",
 			);
-			assert(
-				todayPanel.textContent?.includes("最近自述") && todayPanel.textContent?.includes("放空中"),
-				"chat: today panel should show recent self updates",
-			);
 		} else {
 			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: self status fallback missing");
-			assert(todayPanel.textContent?.includes("今天还没有自述"), "chat: today panel empty state missing");
 		}
 		const shuiAvatar = window.document.querySelector(".chat-row.shui .chat-avatar");
 		assert(shuiAvatar, "chat: assistant avatar missing");

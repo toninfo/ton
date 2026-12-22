@@ -3,11 +3,11 @@
 // lands back in the same conversation.
 
 import {
+	assistantAvatarSrc,
 	assistantName,
 	assistantSelfAvatarSrc,
 	bindAvatarZoom,
 	currentSelfMoment,
-	currentSelfMoments,
 	el,
 	errorText,
 	refreshSelfAvatar,
@@ -29,6 +29,9 @@ const QUESTION_RESOLUTION_LABELS = {
 /** Current chat DOM; polling and focus refresh update it in place without wiping the draft. */
 let chatView = null;
 let focusBound = false;
+let identityProfile = null;
+let identityLoadedAt = 0;
+let identityLoading = false;
 
 function executorLabel(executor) {
 	return executor === "work" ? "Work Agent" : "Ton Agent";
@@ -233,11 +236,106 @@ function chatDateLabel(at) {
 	return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-function clockLabel(at) {
-	const date = new Date(at);
-	if (Number.isNaN(date.getTime())) return "";
-	const pad = (value) => String(value).padStart(2, "0");
-	return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function parseAssistantProfile(text) {
+	const sections = new Map();
+	let current = "";
+	for (const raw of String(text || "").split(/\r?\n/)) {
+		const line = raw.trim();
+		const heading = line.match(/^##\s+(.+?)\s*$/);
+		if (heading) {
+			current = heading[1];
+			if (!sections.has(current)) sections.set(current, []);
+			continue;
+		}
+		if (!line.startsWith("- ") && !/^\d+\.\s+/.test(line)) continue;
+		if (!current) continue;
+		sections.get(current).push(line.replace(/^-\s+|^\d+\.\s+/, "").trim());
+	}
+	const bullets = (heading) => sections.get(heading) || [];
+	const who = (sections.get("我是谁") || []).join(" ").replace(/\s+/g, " ").trim();
+	const roleMatch = who.match(/的(私人特助|特助|助理)/) || who.match(/(私人特助|特助)/);
+	const basic = bullets("基本资料").flatMap((line) => {
+		const match = line.match(/^([^：:]+)[：:]\s*(.*)$/);
+		if (!match) return [];
+		const label = match[1].trim();
+		return label ? [[label, match[2].trim()]] : [];
+	});
+	return {
+		role: roleMatch ? roleMatch[1] : "私人特助",
+		intro: who,
+		traits: bullets("性格").slice(0, 4),
+		voice: bullets("说话方式").slice(0, 3),
+		basic,
+	};
+}
+
+async function refreshIdentityProfile(force = false) {
+	const now = Date.now();
+	if (!force && identityProfile && now - identityLoadedAt < 60_000) return;
+	if (identityLoading) return;
+	identityLoading = true;
+	try {
+		const data = await ton("identity", "show").catch(() => null);
+		if (!data) return;
+		identityProfile = parseAssistantProfile(typeof data.text === "string" ? data.text : "");
+		identityLoadedAt = Date.now();
+		if (chatView) updateProfilePanel(chatView);
+	} finally {
+		identityLoading = false;
+	}
+}
+
+function updateProfilePanel(view) {
+	if (!view.profilePanel) return;
+	const name = assistantName();
+	const profile = identityProfile || { role: "私人特助", intro: "", traits: [], voice: [], basic: [] };
+	const portrait = bindAvatarZoom(
+		el("img.chat-profile-avatar", { src: assistantAvatarSrc("assistant-portrait.png"), alt: name }),
+		{ caption: name },
+	);
+	const children = [
+		el("div.chat-profile-portrait-wrap", {}, portrait),
+		el(
+			"div.chat-profile-head",
+			{},
+			el("h3", { text: name }),
+			el("span.chat-profile-role", { text: profile.role || "私人特助" }),
+		),
+		profile.intro ? el("p.chat-profile-intro", { text: profile.intro }) : null,
+	];
+	if (profile.basic.length > 0) {
+		children.push(
+			el(
+				"dl.chat-profile-facts",
+				{},
+				profile.basic.map(([label, value]) =>
+					el(
+						"div.chat-profile-fact",
+						{},
+						el("dt", { text: label }),
+						el("dd", { text: value || "—" }),
+					),
+				),
+			),
+		);
+	}
+	const section = (title, items) =>
+		el(
+			"section.chat-profile-section",
+			{},
+			el("h4", { text: title }),
+			el("ul", {}, items.map((item) => el("li", { text: item }))),
+		);
+	if (profile.traits.length > 0) children.push(section("性格", profile.traits));
+	if (profile.voice.length > 0) children.push(section("说话方式", profile.voice));
+	children.push(
+		el("button.link.chat-profile-edit", {
+			type: "button",
+			text: "编辑简介",
+			onclick: () => void view.ctx.navigate("settings"),
+		}),
+	);
+	view.profilePanel.replaceChildren(...children.filter(Boolean));
 }
 
 function useQuickPrompt(view, text) {
@@ -245,65 +343,6 @@ function useQuickPrompt(view, text) {
 	autosize(view.input);
 	updateComposer(view);
 	view.input.focus();
-}
-
-function updateTodayPanel(view) {
-	if (!view.todayBody) return;
-	const now = new Date();
-	view.todayDate.textContent = `${now.getMonth() + 1}月${now.getDate()}日`;
-	const all = currentSelfMoments();
-	const today = dayKey(now.toISOString());
-	const todays = all.filter((moment) => dayKey(moment.at) === today);
-	const moments = todays.length > 0 ? todays : all.slice(0, 4);
-	const children = [];
-	if (moments.length === 0) {
-		children.push(el("div.chat-today-empty", { text: "今天还没有自述" }));
-		children.push(
-			el(
-				"button.link.chat-today-link",
-				{ type: "button", text: "查看全部自述", onclick: () => void view.ctx.navigate("overview") },
-			),
-		);
-		view.todayBody.replaceChildren(...children);
-		return;
-	}
-	children.push(el("div.chat-today-label", { text: todays.length > 0 ? "今日自述" : "最近自述" }));
-	for (const moment of moments) {
-		children.push(
-			el(
-				"div.chat-today-item",
-				{},
-				el(
-					"div.chat-today-meta",
-					{},
-					el("span.chat-today-time", { text: clockLabel(moment.at) }),
-					moment.mood ? el("span.chat-today-mood", { text: moment.mood }) : null,
-				),
-				el("div.chat-today-activity", { text: moment.activity || moment.narrative || "—" }),
-			),
-		);
-	}
-	const done = view.messages.filter(
-		(message) => dayKey(message.at) === today && message.kind === "item_result" && message.result_status === "done",
-	);
-	if (done.length > 0) {
-		children.push(el("div.chat-today-label", { text: "已完成" }));
-		for (const message of done.slice(-3).reverse()) {
-			const item = el("button.chat-today-done", {
-				type: "button",
-				text: message.ref_title || message.text || "已完成",
-			});
-			item.addEventListener("click", () => scrollToMessage(view, message.id));
-			children.push(item);
-		}
-	}
-	children.push(
-		el(
-			"button.link.chat-today-link",
-			{ type: "button", text: "查看全部自述", onclick: () => void view.ctx.navigate("overview") },
-		),
-	);
-	view.todayBody.replaceChildren(...children);
 }
 
 function selfBarNodes(name) {
@@ -504,7 +543,6 @@ function renderChatMessages(view) {
 	}
 	view.list.replaceChildren(...nodes);
 	updateContextBar(view);
-	updateTodayPanel(view);
 }
 
 function setChatData(view, messages, tasks) {
@@ -518,6 +556,7 @@ async function refreshChatData(ctx, options = {}) {
 	if (ctx.current !== "chat" || !chatView) return false;
 	const view = chatView;
 	void refreshSelfAvatar();
+	void refreshIdentityProfile();
 	try {
 		const data = await ton("chat", "history", "--limit", "200", "--json");
 		if (ctx.current !== "chat" || chatView !== view) return false;
@@ -592,6 +631,7 @@ async function renderChat(ctx) {
 	const [data] = await Promise.all([
 		ton("chat", "history", "--limit", "200", "--json"),
 		refreshSelfAvatar(),
+		refreshIdentityProfile(true),
 	]);
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
@@ -641,14 +681,7 @@ async function renderChat(ctx) {
 		{ type: "button", hidden: true, title: "回到最早", "aria-label": "回到最早" },
 		"↑ 回到最早",
 	);
-	const todayDate = el("span.chat-today-date");
-	const todayBody = el("div.chat-today-body");
-	const todayPanel = el(
-		"aside.chat-today",
-		{},
-		el("div.chat-today-head", {}, el("h3", { text: "今天" }), todayDate),
-		todayBody,
-	);
+	const profilePanel = el("aside.chat-profile");
 	const view = {
 		messages,
 		tasks,
@@ -659,9 +692,7 @@ async function renderChat(ctx) {
 		form,
 		jumpButton,
 		earliestButton,
-		todayPanel,
-		todayDate,
-		todayBody,
+		profilePanel,
 		selfBar,
 		contextBar,
 		pendingQuestionButton,
@@ -726,6 +757,7 @@ async function renderChat(ctx) {
 		void submitChatMessage(view, ctx);
 	});
 	updateSelfBar(view);
+	updateProfilePanel(view);
 	renderChatMessages(view);
 	updateComposer(view);
 	afterLayout(() => {
@@ -759,9 +791,7 @@ async function renderChat(ctx) {
 		});
 		window.addEventListener("ton-self-avatar-updated", () => {
 			const active = chatView;
-			if (!active) return;
-			updateSelfBar(active);
-			updateTodayPanel(active);
+			if (active) updateSelfBar(active);
 		});
 	}
 	return [
@@ -778,7 +808,7 @@ async function renderChat(ctx) {
 				contextBar,
 				form,
 			),
-			todayPanel,
+			profilePanel,
 		),
 	];
 }
@@ -802,6 +832,7 @@ export const chatTab = {
 	resume(ctx) {
 		const view = chatView;
 		if (!view) return refreshChatData(ctx);
+		void refreshIdentityProfile(true);
 		if (view.stickToBottom) {
 			scrollToBottom(view);
 			scheduleScrollSettle(ctx, view, [0, 80, 220]);

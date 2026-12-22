@@ -5004,12 +5004,12 @@ button.load-more:hover {
   margin: 0;
 }
 
-.chat-today {
+.chat-profile {
   display: none;
   flex: none;
   flex-direction: column;
-  gap: 8px;
-  width: 232px;
+  gap: 10px;
+  width: 252px;
   height: calc(100vh - 92px);
   overflow-y: auto;
   padding: 8px 0 12px 16px;
@@ -5019,107 +5019,123 @@ button.load-more:hover {
 }
 
 @media (min-width: 1220px) {
-  .chat-today {
+  .chat-profile {
     display: flex;
   }
 }
 
-.chat-today-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.chat-profile-portrait-wrap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #232a33;
 }
 
-.chat-today-head h3 {
+.chat-profile-avatar {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  cursor: zoom-in;
+  transition: border-color 0.15s ease;
+}
+
+.chat-profile-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.chat-profile-head h3 {
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 
-.chat-today-date {
-  color: var(--muted);
+.chat-profile-role {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.12);
+  color: var(--accent-soft);
   font-size: 11px;
 }
 
-.chat-today-body {
+.chat-profile-intro {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.chat-profile-facts {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  min-height: 0;
+  gap: 5px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.chat-today-label {
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 2px;
-}
-
-.chat-today-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-left: 9px;
-  border-left: 2px solid rgba(96, 165, 250, 0.35);
-}
-
-.chat-today-meta {
-  display: flex;
+.chat-profile-fact {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 8px;
   align-items: baseline;
-  gap: 6px;
-  min-width: 0;
 }
 
-.chat-today-time {
-  flex: none;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.chat-today-mood {
-  overflow: hidden;
-  color: var(--text-soft);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-today-activity {
-  display: -webkit-box;
-  overflow: hidden;
+.chat-profile-fact dt {
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  font-size: 11px;
 }
 
-.chat-today-done {
-  display: block;
-  width: 100%;
+.chat-profile-fact dd {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.chat-profile-section h4 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.chat-profile-section ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
   padding: 0;
-  border: 0;
-  background: none;
+  list-style: none;
+}
+
+.chat-profile-section li {
+  position: relative;
+  padding-left: 9px;
   color: var(--text-soft);
   font-size: 12px;
-  line-height: 1.45;
-  text-align: left;
-  cursor: pointer;
+  line-height: 1.5;
 }
 
-.chat-today-done:hover {
-  color: var(--accent);
+.chat-profile-section li::before {
+  content: "";
+  position: absolute;
+  top: 0.68em;
+  left: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-faint);
 }
 
-.chat-today-empty {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.chat-today-link {
+.chat-profile-edit {
   align-self: flex-start;
-  margin-top: 4px;
+  margin-top: 2px;
   font-size: 11.5px !important;
 }
 
@@ -5658,7 +5674,7 @@ button.load-more:hover {
   }
 
   .chat-shell,
-  .chat-today {
+  .chat-profile {
     height: calc(100vh - 88px);
   }
 }
