@@ -11,8 +11,10 @@ import {
 	momentHistoryPage,
 	momentImageDataUrl,
 	momentImagePath,
+	momentLargeDataUrl,
 	momentRepliesState,
 	momentReplyPending,
+	momentThumbDataUrl,
 	refreshMoment,
 	refreshMomentReplies,
 	repliesForMoment,
@@ -106,6 +108,24 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 								`${formatTimeLabel(item.at)}  ${item.is_current ? "此刻" : item.duty === "on" ? "上班" : "不在岗"} · ${item.mood}\n${item.activity}`,
 						)
 						.join("\n\n"),
+		);
+		return 0;
+	}
+	if (action === "image") {
+		const requested = text(parsed, "id")?.trim();
+		const state = loadMomentState(service.agentDir);
+		const id = !requested || requested === "current" ? state?.id : requested;
+		if (!id) {
+			out({ schema: 1, id: null, image: null, source: null }, () => "还没有自述");
+			return 0;
+		}
+		const large = momentLargeDataUrl(service.agentDir, id);
+		const full = id === state?.id ? momentImageDataUrl(service.agentDir) : null;
+		const thumb = momentThumbDataUrl(service.agentDir, id);
+		const image = large || full || thumb;
+		const source = large ? "large" : full ? "full" : thumb ? "thumb" : null;
+		out({ schema: 1, id, image, source }, () =>
+			image ? (source === "thumb" ? "这条旧自述只保留了头像尺寸" : "已读取自述大图") : "找不到这张自述图片",
 		);
 		return 0;
 	}

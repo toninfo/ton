@@ -248,6 +248,8 @@ function normalizePhase(value: unknown): MomentPhase | undefined {
 
 const MOMENT_THUMB_WIDTH = 144;
 const MOMENT_THUMB_BYTES = 40_000;
+const MOMENT_LARGE_WIDTH = 1024;
+const MOMENT_LARGE_BYTES = 500_000;
 
 function momentIdFor(at: string, narrative: string): string {
 	const parsed = Date.parse(at);
@@ -309,6 +311,54 @@ export async function ensureMomentThumb(agentDir: string, id: string, bytes?: Bu
 		if (!resized?.data) return null;
 		const ext = resized.mimeType === "image/png" ? "png" : "jpg";
 		const path = join(momentThumbDir(agentDir), `${safeId}.${ext}`);
+		writeImage(path, Buffer.from(resized.data, "base64"));
+		return `data:${resized.mimeType};base64,${resized.data}`;
+	} catch {
+		return null;
+	}
+}
+
+export function momentLargeDataUrl(agentDir: string, id: string): string | null {
+	const base = join(momentThumbDir(agentDir), `${safeMomentId(id)}-large`);
+	for (const [ext, mime] of [
+		["jpg", "image/jpeg"],
+		["png", "image/png"],
+	] as const) {
+		const path = `${base}.${ext}`;
+		if (!existsSync(path)) continue;
+		try {
+			return `data:${mime};base64,${readFileSync(path).toString("base64")}`;
+		} catch {
+			// Try the other extension.
+		}
+	}
+	return null;
+}
+
+/** Save a lightbox-sized copy of a moment image; returns its data URL when available. */
+export async function ensureMomentLarge(agentDir: string, id: string, bytes?: Buffer): Promise<string | null> {
+	const safeId = safeMomentId(id);
+	const existing = momentLargeDataUrl(agentDir, id);
+	if (existing) return existing;
+	if (!bytes) {
+		const currentPath = momentImagePath(agentDir);
+		if (!existsSync(currentPath)) return null;
+		try {
+			bytes = readFileSync(currentPath);
+		} catch {
+			return null;
+		}
+	}
+	try {
+		const resized = await resizeImageInProcess(new Uint8Array(bytes), "image/png", {
+			maxWidth: MOMENT_LARGE_WIDTH,
+			maxHeight: MOMENT_LARGE_WIDTH,
+			maxBytes: MOMENT_LARGE_BYTES,
+			jpegQuality: 85,
+		});
+		if (!resized?.data) return null;
+		const ext = resized.mimeType === "image/png" ? "png" : "jpg";
+		const path = join(momentThumbDir(agentDir), `${safeId}-large.${ext}`);
 		writeImage(path, Buffer.from(resized.data, "base64"));
 		return `data:${resized.mimeType};base64,${resized.data}`;
 	} catch {
@@ -998,6 +1048,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 			}
 			if (!state.id) state.id = momentIdFor(state.updated_at, state.narrative);
 			await ensureMomentThumb(options.agentDir, state.id, bytes);
+			await ensureMomentLarge(options.agentDir, state.id, bytes);
 			const done: MomentState = {
 				...state,
 				image_at: attemptAt,

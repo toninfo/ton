@@ -2,7 +2,17 @@
 // needs real work she hands it to Ton Agent / Work Agent in the background and the result
 // lands back in the same conversation.
 
-import { assistantAvatarSrc, assistantName, bindAvatarZoom, el, errorText, shortTime, ton } from "../../common.js";
+import {
+	assistantName,
+	assistantSelfAvatarSrc,
+	bindAvatarZoom,
+	el,
+	errorText,
+	refreshSelfAvatar,
+	resolveCurrentSelfImage,
+	shortTime,
+	ton,
+} from "../../common.js";
 import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 
@@ -104,11 +114,11 @@ function updateComposer(view) {
 
 function shuiAvatar(name, extraClass = "") {
 	return bindAvatarZoom(
-		el(`img.chat-avatar.assistant-avatar${extraClass}`, {
-			src: assistantAvatarSrc("assistant-avatar.png"),
+		el(`img.chat-avatar.assistant-avatar.assistant-self-avatar${extraClass}`, {
+			src: assistantSelfAvatarSrc("assistant-avatar.png"),
 			alt: name,
 		}),
-		{ caption: name },
+		{ caption: name, resolveSrc: resolveCurrentSelfImage },
 	);
 }
 
@@ -230,11 +240,11 @@ function renderChatMessages(view) {
 	const nodes = [];
 	if (view.messages.length === 0 && !view.pending) {
 		const emptyAvatar = bindAvatarZoom(
-			el("img.chat-empty-avatar.assistant-avatar", {
-				src: assistantAvatarSrc("assistant-avatar.png"),
+			el("img.chat-empty-avatar.assistant-avatar.assistant-self-avatar", {
+				src: assistantSelfAvatarSrc("assistant-avatar.png"),
 				alt: name,
 			}),
-			{ caption: name },
+			{ caption: name, resolveSrc: resolveCurrentSelfImage },
 		);
 		nodes.push(
 			el(
@@ -270,6 +280,7 @@ function setChatData(view, messages, tasks) {
 async function refreshChatData(ctx, options = {}) {
 	if (ctx.current !== "chat" || !chatView) return false;
 	const view = chatView;
+	void refreshSelfAvatar();
 	try {
 		const data = await ton("chat", "history", "--limit", "200", "--json");
 		if (ctx.current !== "chat" || chatView !== view) return false;
@@ -336,7 +347,10 @@ async function submitChatMessage(view, ctx) {
 }
 
 async function renderChat(ctx) {
-	const data = await ton("chat", "history", "--limit", "200", "--json");
+	const [data] = await Promise.all([
+		ton("chat", "history", "--limit", "200", "--json"),
+		refreshSelfAvatar(),
+	]);
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
 	const name = assistantName();

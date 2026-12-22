@@ -1441,12 +1441,11 @@ pre {
 }
 .avatar-lightbox img {
 	display: block;
-	max-width: min(86vw, 1100px);
-	max-height: 76vh;
+	max-width: 88vw;
+	max-height: 72vh;
 	width: auto;
 	height: auto;
 	object-fit: contain;
-	background: #1d2228;
 	border-radius: var(--radius-card);
 	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
 	cursor: default;
@@ -2264,7 +2263,7 @@ details.origin .origin-path {
   border-radius: 10px;
   background: #232a33;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
-  cursor: zoom-in;
+  cursor: pointer;
   transition: border-color 0.15s ease;
 }
 

@@ -443,43 +443,36 @@ async function runTab(tab) {
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
 		assert(!photo.getAttribute("title"), "overview: portrait should not show a tooltip");
-		assert(photo.getAttribute("role") === "button", "overview: portrait should be a zoomable button");
-		photo.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-		const lightbox = window.document.querySelector(".avatar-lightbox");
-		assert(lightbox, "overview: clicking the portrait should open the lightbox");
-		assert(
-			lightbox.querySelector("img")?.src === photo.src,
-			"overview: lightbox should show the portrait image",
-		);
-		assert(lightbox.textContent?.includes("Shui"), "overview: lightbox should show the assistant name");
-		const closePanelCalls = fixtureState.closePanelCalls;
-		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-		assert(!window.document.querySelector(".avatar-lightbox"), "overview: Escape should close the lightbox");
-		assert(fixtureState.closePanelCalls === closePanelCalls, "overview: Escape in lightbox should not close the panel");
 		if (withMoment) {
 			const avatar = window.document.querySelector(".ov-assistant-timeline .ov-moment-avatar");
 			assert(avatar, "overview: timeline avatar missing");
 			avatar.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 			const momentLightbox = window.document.querySelector(".avatar-lightbox");
 			assert(momentLightbox, "overview: clicking a timeline avatar should open the lightbox");
+			const momentImage = momentLightbox.querySelector("img");
 			assert(
-				momentLightbox.querySelector("img")?.src === avatar.src,
+				momentImage?.src === avatar.src,
 				"overview: timeline lightbox should show the moment image",
 			);
-			assert(momentLightbox.textContent?.includes("放空中"), "overview: timeline lightbox should show mood context");
-			momentLightbox.querySelector(".avatar-lightbox-close")?.click();
-			assert(!window.document.querySelector(".avatar-lightbox"), "overview: close button should close the lightbox");
-		} else {
-			photo.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-			const action = window.document.querySelector(".avatar-lightbox-action");
-			assert(action?.textContent?.includes("对话"), "overview: lightbox chat action missing");
-			action.click();
-			const chatState = await waitForRender(window, "chat");
 			assert(
-				chatState.children > 0 && window.document.querySelector(".chat-input"),
-				"overview: lightbox action should open chat",
+				Number.parseFloat(momentImage?.style.width ?? "") > 300,
+				"overview: lightbox image should be displayed large",
 			);
+			assert(momentLightbox.textContent?.includes("放空中"), "overview: timeline lightbox should show mood context");
+			const closePanelCalls = fixtureState.closePanelCalls;
+			window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			assert(!window.document.querySelector(".avatar-lightbox"), "overview: Escape should close the lightbox");
+			assert(fixtureState.closePanelCalls === closePanelCalls, "overview: Escape in lightbox should not close the panel");
+			avatar.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			window.document.querySelector(".avatar-lightbox-close")?.click();
+			assert(!window.document.querySelector(".avatar-lightbox"), "overview: close button should close the lightbox");
 		}
+		photo.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+		const chatState = await waitForRender(window, "chat");
+		assert(
+			chatState.children > 0 && window.document.querySelector(".chat-input"),
+			"overview: double-clicking the portrait should open chat",
+		);
 	}
 
 	if (tab === "chat") {
@@ -503,6 +496,13 @@ async function runTab(tab) {
 		}
 		const shuiAvatar = window.document.querySelector(".chat-row.shui .chat-avatar");
 		assert(shuiAvatar, "chat: assistant avatar missing");
+		assert(shuiAvatar.classList.contains("assistant-self-avatar"), "chat: avatar should use the self avatar source");
+		if (process.env.TON_DOM_MOMENT === "1") {
+			assert(
+				shuiAvatar.getAttribute("src")?.startsWith("data:image/"),
+				"chat: avatar should match the current self moment image",
+			);
+		}
 		shuiAvatar.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const avatarLightbox = window.document.querySelector(".avatar-lightbox");
 		assert(avatarLightbox, "chat: clicking an assistant avatar should open the lightbox");
@@ -707,6 +707,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "overview"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_CHAT_EMPTY: "1" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_MOMENT: "1" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--bubble"], { stdio: "inherit" });
 console.log(

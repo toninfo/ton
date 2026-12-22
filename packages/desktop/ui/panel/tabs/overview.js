@@ -232,6 +232,14 @@ function momentPost(item, name, fallbackPhoto, ctx) {
 		{
 			caption: name,
 			meta: [item.mood, momentTimeLabel(item.at)].filter(Boolean).join(" · "),
+			resolveSrc: async () => {
+				try {
+					const data = await ton("moment", "image", "--id", item.id);
+					return typeof data?.image === "string" ? data.image : "";
+				} catch {
+					return "";
+				}
+			},
 		},
 	);
 	return el(
@@ -379,10 +387,19 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	};
 	updateSentinel();
 	attachMomentPagination(scroll, sentinel, loadMore);
-	const photoNode = bindAvatarZoom(el("img.ov-assistant-photo", { src: photo, alt: name }), {
-		caption: name,
-		actionLabel: `和 ${name} 对话`,
-		onAction: () => void ctx.navigate("chat"),
+	const photoNode = el("img.ov-assistant-photo", {
+		src: photo,
+		alt: name,
+		role: "button",
+		tabindex: "0",
+		"aria-label": `和 ${name} 对话`,
+	});
+	const openChat = () => void ctx.navigate("chat");
+	photoNode.addEventListener("dblclick", openChat);
+	photoNode.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		openChat();
 	});
 	return el(
 		"section.ov-group.ov-assistant",

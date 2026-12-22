@@ -14,6 +14,9 @@ const ASSISTANT_AVATAR_KEY = "ton-assistant-avatar";
 /** Shui's generated portraits, refreshed by the assistant; loaded once per page. */
 let generatedPortrait = "";
 let generatedOverviewPortrait = "";
+let generatedSelfAvatar = "";
+let selfMomentId = "";
+let selfAvatarFetchedAt = 0;
 try {
 	const portrait = await invoke("ton", { args: ["portrait", "data"] });
 	if (portrait?.data) generatedPortrait = portrait.data;
@@ -45,6 +48,47 @@ export function assistantOverviewSrc(fallback) {
 	}
 }
 
+/** The same avatar used by the current self moment in overview (falls back to the overview portrait). */
+export function assistantSelfAvatarSrc(fallback) {
+	return generatedSelfAvatar || assistantOverviewSrc(fallback);
+}
+
+export function currentSelfMomentId() {
+	return selfMomentId;
+}
+
+/** Load the current self moment's avatar thumbnail so chat matches the self timeline. */
+export async function refreshSelfAvatar(force = false) {
+	const now = Date.now();
+	if (!force && selfAvatarFetchedAt > 0 && now - selfAvatarFetchedAt < 60_000) return false;
+	selfAvatarFetchedAt = now;
+	try {
+		const page = await ton("moment", "history", "--limit", "1");
+		const item = Array.isArray(page?.items) ? page.items[0] : null;
+		if (!item?.image) return false;
+		selfMomentId = typeof item.id === "string" ? item.id : "";
+		if (item.image === generatedSelfAvatar) return false;
+		generatedSelfAvatar = item.image;
+		for (const img of document.querySelectorAll("img.assistant-self-avatar")) img.src = generatedSelfAvatar;
+		window.dispatchEvent(new CustomEvent("ton-self-avatar-updated", { detail: generatedSelfAvatar }));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Resolve the full-size image for the current self moment (for the lightbox). */
+export async function resolveCurrentSelfImage() {
+	if (!selfMomentId) await refreshSelfAvatar(true);
+	if (!selfMomentId) return "";
+	try {
+		const data = await ton("moment", "image", "--id", selfMomentId);
+		return typeof data?.image === "string" ? data.image : "";
+	} catch {
+		return "";
+	}
+}
+
 export function setAssistantAvatar(dataUrl) {
 	localStorage.setItem(ASSISTANT_AVATAR_KEY, dataUrl);
 }
@@ -70,7 +114,11 @@ export function setGeneratedPortrait(dataUrl, overviewDataUrl) {
 	if (overviewDataUrl !== undefined) generatedOverviewPortrait = overviewDataUrl || "";
 	if (!generatedPortrait) return;
 	for (const img of document.querySelectorAll("img.assistant-avatar, img.assistant-badge, img.tile-avatar")) {
+		if (img.classList.contains("assistant-self-avatar")) continue;
 		img.src = generatedPortrait;
+	}
+	for (const img of document.querySelectorAll("img.assistant-self-avatar")) {
+		img.src = assistantSelfAvatarSrc("assistant-avatar.png");
 	}
 	for (const img of document.querySelectorAll("img.ov-assistant-photo")) {
 		img.src = generatedOverviewPortrait || generatedPortrait;
@@ -161,11 +209,22 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 	const previousFocus = document.activeElement;
 	let overlay;
 	let closed = false;
+	const image = el("img", { src, alt, draggable: "false" });
+	const sizeImage = () => {
+		const naturalW = image.naturalWidth || 1024;
+		const naturalH = image.naturalHeight || 1024;
+		const maxW = Math.min(window.innerWidth * 0.88, 1100);
+		const maxH = Math.max(180, window.innerHeight * 0.72);
+		const scale = Math.min(maxW / naturalW, maxH / naturalH);
+		image.style.width = `${Math.max(1, Math.round(naturalW * scale))}px`;
+		image.style.height = `${Math.max(1, Math.round(naturalH * scale))}px`;
+	};
 	const close = () => {
 		if (closed) return;
 		closed = true;
 		overlay?.remove();
 		window.removeEventListener("keydown", onKey, true);
+		window.removeEventListener("resize", sizeImage);
 		try {
 			previousFocus?.focus?.({ preventScroll: true });
 		} catch {
@@ -179,21 +238,12 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 		event.stopImmediatePropagation();
 		close();
 	};
-	const figure = el("figure.avatar-lightbox-figure", {}, el("img", { src, alt, draggable: "false" }));
+	image.addEventListener("load", sizeImage);
+	sizeImage();
+	const figure = el("figure.avatar-lightbox-figure", {}, image);
 	const captionParts = [];
 	if (options.caption) captionParts.push(el("div.avatar-lightbox-title", { text: options.caption }));
 	if (options.meta) captionParts.push(el("div.avatar-lightbox-meta", { text: options.meta }));
-	if (options.actionLabel && typeof options.onAction === "function") {
-		const action = el("button.small.primary.avatar-lightbox-action", {
-			type: "button",
-			text: options.actionLabel,
-		});
-		action.addEventListener("click", () => {
-			close();
-			options.onAction();
-		});
-		captionParts.push(action);
-	}
 	if (captionParts.length > 0) figure.append(el("figcaption.avatar-lightbox-caption", {}, ...captionParts));
 	const closeButton = el("button.avatar-lightbox-close", {
 		type: "button",
@@ -216,11 +266,22 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 	});
 	closeButton.addEventListener("click", close);
 	window.addEventListener("keydown", onKey, true);
+	window.addEventListener("resize", sizeImage);
 	document.body.append(overlay);
 	try {
 		closeButton.focus({ preventScroll: true });
 	} catch {
 		closeButton.focus();
+	}
+	if (typeof options.resolveSrc === "function") {
+		Promise.resolve(options.resolveSrc())
+			.then((fullSrc) => {
+				if (closed || typeof fullSrc !== "string" || !fullSrc) return;
+				if (fullSrc === image.src || fullSrc === image.getAttribute("src")) return;
+				image.src = fullSrc;
+				if (image.complete) sizeImage();
+			})
+			.catch(() => undefined);
 	}
 }
 

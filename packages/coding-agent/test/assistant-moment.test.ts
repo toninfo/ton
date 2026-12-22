@@ -12,6 +12,7 @@ import {
 	momentDue,
 	momentHistoryPage,
 	momentImagePath,
+	momentLargeDataUrl,
 	momentPhase,
 	momentRepliesState,
 	momentReplyPending,
@@ -176,6 +177,7 @@ describe("assistant moment", () => {
 		});
 		expect(first.ok).toBe(true);
 		expect(first.state?.id).toMatch(/^m-/);
+		expect(momentLargeDataUrl(agentDir, first.state!.id!)).toMatch(/^data:image\/(png|jpeg);base64,/);
 		await refreshMoment({
 			agentDir,
 			cwd: agentDir,
