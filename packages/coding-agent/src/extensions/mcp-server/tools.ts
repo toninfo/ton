@@ -6,7 +6,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { expandTildePath } from "../../config.ts";
 import { loadAgentsConfig } from "../kb/agents/config.ts";
 import { readRecentAgentSessions } from "../kb/agents/recent.ts";
 import { listAgentSources } from "../kb/agents/sources.ts";
@@ -17,6 +16,7 @@ import { createKbService } from "../kb/service.ts";
 import { resolveWechatArchiveRoot, WechatArchiveIndex } from "../kb/wechat/archive-index.ts";
 import { loadWechatSelfIds } from "../kb/wechat/self-ids.ts";
 import { createMemoryService, dueMs } from "../memory/service.ts";
+import { loadPeopleAliases, peopleAliasesHint, resolveColleagueAliases } from "../people-aliases.ts";
 
 export interface McpToolContext {
 	agentDir: string;
@@ -165,79 +165,6 @@ function recentMail(agentDir: string, since: number, limit: number): { items: Ma
 		.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
 		.slice(0, limit);
 	return { items, fresh: true };
-}
-
-interface PeopleAliasEntry {
-	canonical: string;
-	aliases: string[];
-}
-
-function normalizePersonName(value: string): string {
-	return value.replace(/\s+/g, "").toLowerCase();
-}
-
-function peopleAliasesPath(agentDir: string): string {
-	const env = process.env.TON_PEOPLE_ALIASES;
-	if (env?.trim()) return resolve(expandTildePath(env.trim()));
-	return join(agentDir, "people-aliases.yaml");
-}
-
-function stringList(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	return value
-		.filter((item): item is string => typeof item === "string")
-		.map((item) => item.trim())
-		.filter(Boolean);
-}
-
-function coercePeopleAlias(record: Record<string, unknown>, fallbackCanonical = ""): PeopleAliasEntry | undefined {
-	const preferred = typeof record.preferred === "string" ? record.preferred.trim() : "";
-	const canonicalRaw =
-		typeof record.canonical === "string"
-			? record.canonical.trim()
-			: typeof record.name === "string"
-				? record.name.trim()
-				: fallbackCanonical.trim();
-	const canonical = canonicalRaw || preferred;
-	if (!canonical) return undefined;
-	const aliases = [...stringList(record.aliases), ...(preferred ? [preferred] : [])].filter(
-		(alias) => normalizePersonName(alias) !== normalizePersonName(canonical),
-	);
-	return { canonical, aliases: [...new Set(aliases)] };
-}
-
-function loadPeopleAliases(agentDir: string): PeopleAliasEntry[] {
-	const path = peopleAliasesPath(agentDir);
-	if (!existsSync(path)) return [];
-	try {
-		const parsed = parseYaml(readFileSync(path, "utf8")) as unknown;
-		let rows: unknown[] = [];
-		if (Array.isArray(parsed)) {
-			rows = parsed;
-		} else if (parsed && typeof parsed === "object") {
-			const record = parsed as Record<string, unknown>;
-			if (Array.isArray(record.people)) {
-				rows = record.people;
-			} else {
-				const out: PeopleAliasEntry[] = [];
-				for (const [canonical, value] of Object.entries(record)) {
-					if (!Array.isArray(value)) continue;
-					const entry = coercePeopleAlias({ canonical, aliases: value });
-					if (entry) out.push(entry);
-				}
-				return out;
-			}
-		}
-		const out: PeopleAliasEntry[] = [];
-		for (const row of rows) {
-			if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-			const entry = coercePeopleAlias(row as Record<string, unknown>);
-			if (entry) out.push(entry);
-		}
-		return out;
-	} catch {
-		return [];
-	}
 }
 
 function wechatUnavailable(): ToolContent {
@@ -678,20 +605,17 @@ export function createMcpTools(): McpTool[] {
 				...(str(args, "name") ? [str(args, "name") as string] : []),
 				...(strArray(args, "names") ?? []),
 			];
-			const table = loadPeopleAliases(ctx.agentDir);
-			const matches = queries.map((query) => {
-				const needle = normalizePersonName(query.trim());
-				const hits = needle
-					? table.filter(
-							(entry) =>
-								normalizePersonName(entry.canonical) === needle ||
-								entry.aliases.some((alias) => normalizePersonName(alias) === needle),
-						)
-					: [];
-				const unique = [...new Set(hits.map((entry) => entry.canonical))];
-				return { query, matches: unique, ambiguous: unique.length > 1 };
+			const loaded = loadPeopleAliases(ctx.agentDir, ctx.cwd);
+			const matches = resolveColleagueAliases(loaded.entries, queries);
+			const hint = peopleAliasesHint(loaded);
+			return json({
+				aliasPath: loaded.path,
+				exists: loaded.exists,
+				count: loaded.entries.length,
+				...(loaded.error ? { error: loaded.error } : {}),
+				...(hint ? { hint } : {}),
+				matches,
 			});
-			return json({ aliasPath: peopleAliasesPath(ctx.agentDir), matches });
 		},
 	});
 

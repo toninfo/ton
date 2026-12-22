@@ -156,6 +156,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 | `prompts` | `string[]` | `[]` | Prompt-template files or directories. |
 | `themes` | `string[]` | `[]` | Theme files or directories. |
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands. |
+| `peopleAliasesPath` | string | `people-aliases.yaml` in the agent directory | Colleague alias YAML used by MCP `resolve_colleague`. Supports a leading `~`; relative paths resolve from the working directory. `TON_PEOPLE_ALIASES` overrides this setting. |
 
 Resource arrays support glob exclusions with `!pattern`, exact inclusion with `+path`, and exact exclusion with `-path`. Ton loads resources listed in both user-level and project settings.
 

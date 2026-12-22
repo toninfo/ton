@@ -177,6 +177,7 @@ export interface Settings {
 	warnings?: WarningSettings;
 	codemode?: CodemodeSettings;
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
+	peopleAliasesPath?: string; // Colleague alias YAML for MCP resolve_colleague; supports leading ~
 	httpProxy?: string; // Proxy URL applied as HTTP_PROXY and HTTPS_PROXY for Pi-managed HTTP clients
 	httpIdleTimeoutMs?: number; // HTTP header/body idle timeout in milliseconds; 0 disables it
 	cacheWarming?: CacheWarmingMode; // default: "streaming"; global only because each refresh costs money

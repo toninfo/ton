@@ -132,14 +132,41 @@ describe("ton mcp server", () => {
 		const result = responses[0]?.result as { content: Array<{ text: string }> };
 		const payload = JSON.parse(result.content[0]?.text ?? "{}") as {
 			aliasPath: string;
-			matches: Array<{ query: string; matches: string[]; ambiguous: boolean }>;
+			exists: boolean;
+			count: number;
+			matches: Array<{
+				query: string;
+				matches: string[];
+				ambiguous: boolean;
+				details: Array<Record<string, string>>;
+			}>;
 		};
 		expect(payload.aliasPath).toBe(join(agentDir, "people-aliases.yaml"));
+		expect(payload.exists).toBe(true);
+		expect(payload.count).toBe(4);
 		expect(payload.matches).toEqual([
-			{ query: " 三 哥 ", matches: ["张三"], ambiguous: false },
-			{ query: "aliasfour", matches: ["李四"], ambiguous: false },
-			{ query: "重名", matches: ["甲", "乙"], ambiguous: true },
-			{ query: "不存在", matches: [], ambiguous: false },
+			{
+				query: " 三 哥 ",
+				matches: ["张三"],
+				ambiguous: false,
+				details: [{ canonical: "张三", preferred: "三哥", team: "", note: "测试", matched_by: "preferred" }],
+			},
+			{
+				query: "aliasfour",
+				matches: ["李四"],
+				ambiguous: false,
+				details: [{ canonical: "李四", preferred: "李老师", team: "", note: "", matched_by: "alias" }],
+			},
+			{
+				query: "重名",
+				matches: ["甲", "乙"],
+				ambiguous: true,
+				details: [
+					{ canonical: "甲", preferred: "甲", team: "", note: "", matched_by: "alias" },
+					{ canonical: "乙", preferred: "乙", team: "", note: "", matched_by: "alias" },
+				],
+			},
+			{ query: "不存在", matches: [], ambiguous: false, details: [] },
 		]);
 	});
 
