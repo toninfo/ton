@@ -527,6 +527,12 @@ async function runTab(tab) {
 			const selfBar = window.document.querySelector(".chat-self-bar");
 			assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
 			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: empty self status fallback missing");
+			const quickButtons = [...window.document.querySelectorAll(".chat-quick-prompt")];
+			assert(quickButtons.length === 3, "chat: empty state should show three quick prompts");
+			const chatInput = window.document.querySelector(".chat-input");
+			quickButtons[0].click();
+			assert(chatInput.value === quickButtons[0].textContent, "chat: quick prompt should fill the composer");
+			assert(window.document.activeElement === chatInput, "chat: quick prompt should focus the composer");
 			const selfLink = window.document.querySelector(".chat-self-link");
 			assert(selfLink, "chat: view-self link missing");
 			selfLink.click();
@@ -541,13 +547,20 @@ async function runTab(tab) {
 		}
 		const selfBar = window.document.querySelector(".chat-self-bar");
 		assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
+		const todayPanel = window.document.querySelector(".chat-today");
+		assert(todayPanel?.textContent?.includes("今天"), "chat: today side panel missing");
 		if (process.env.TON_DOM_MOMENT === "1") {
 			assert(
 				selfBar.textContent?.includes("放空中") && selfBar.textContent?.includes("在阳台发呆"),
 				"chat: self status bar should show current self moment",
 			);
+			assert(
+				todayPanel.textContent?.includes("最近自述") && todayPanel.textContent?.includes("放空中"),
+				"chat: today panel should show recent self updates",
+			);
 		} else {
 			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: self status fallback missing");
+			assert(todayPanel.textContent?.includes("今天还没有自述"), "chat: today panel empty state missing");
 		}
 		const shuiAvatar = window.document.querySelector(".chat-row.shui .chat-avatar");
 		assert(shuiAvatar, "chat: assistant avatar missing");
@@ -573,6 +586,8 @@ async function runTab(tab) {
 			"chat: composer input should be focused by default",
 		);
 		assert(window.document.querySelectorAll(".chat-row").length === 4, "chat: expected four rendered messages");
+		const dateDivider = window.document.querySelector(".chat-date-divider");
+		assert(dateDivider?.textContent?.trim(), "chat: date divider missing");
 		const messageTimes = [...window.document.querySelectorAll(".chat-row .chat-time")];
 		assert(
 			messageTimes.length === 4 && messageTimes.every((node) => node.textContent?.trim()),
@@ -655,6 +670,13 @@ async function runTab(tab) {
 		);
 		jumpButton.click();
 		assert(chatScroll.scrollTop === 1400 && jumpButton.hidden, "chat: jump button should return to the latest message");
+		const earliestButton = window.document.querySelector(".chat-jump-earliest");
+		assert(earliestButton && !earliestButton.hidden, "chat: earliest button should show when scrolled down");
+		earliestButton.click();
+		assert(
+			earliestButton.hidden && chatScroll.scrollTop === 0 && !jumpButton.hidden,
+			"chat: earliest button should return to the top",
+		);
 		window.dispatchEvent(
 			new window.KeyboardEvent("keydown", { key: "Home", ctrlKey: true, bubbles: true, cancelable: true }),
 		);

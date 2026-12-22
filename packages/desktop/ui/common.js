@@ -17,6 +17,7 @@ let generatedOverviewPortrait = "";
 let generatedSelfAvatar = "";
 let selfMomentId = "";
 let selfMoment = null;
+let selfMoments = [];
 let selfAvatarFetchedAt = 0;
 try {
 	const portrait = await invoke("ton", { args: ["portrait", "data"] });
@@ -62,28 +63,35 @@ export function currentSelfMoment() {
 	return selfMoment;
 }
 
-/** Load the current self moment's avatar thumbnail and brief self status. */
+export function currentSelfMoments() {
+	return selfMoments;
+}
+
+/** Load the current self moment's avatar thumbnail and recent self updates. */
 export async function refreshSelfAvatar(force = false) {
 	const now = Date.now();
 	if (!force && selfAvatarFetchedAt > 0 && now - selfAvatarFetchedAt < 30_000) return false;
 	selfAvatarFetchedAt = now;
 	try {
-		const page = await ton("moment", "history", "--limit", "1");
-		const item = Array.isArray(page?.items) ? page.items[0] : null;
-		if (!item) return false;
-		selfMomentId = typeof item.id === "string" ? item.id : "";
-		const image = typeof item.image === "string" ? item.image : "";
-		const nextMoment = {
-			id: selfMomentId,
+		const page = await ton("moment", "history", "--limit", "20");
+		const items = Array.isArray(page?.items) ? page.items : [];
+		if (items.length === 0) return false;
+		const moments = items.map((item) => ({
+			id: typeof item.id === "string" ? item.id : "",
 			at: typeof item.at === "string" ? item.at : "",
 			duty: typeof item.duty === "string" ? item.duty : "",
 			activity: typeof item.activity === "string" ? item.activity : "",
 			mood: typeof item.mood === "string" ? item.mood : "",
 			narrative: typeof item.narrative === "string" ? item.narrative : "",
-			image,
-		};
-		const changed = image !== generatedSelfAvatar || JSON.stringify(nextMoment) !== JSON.stringify(selfMoment);
+			image: typeof item.image === "string" ? item.image : "",
+		}));
+		const previous = JSON.stringify(selfMoments);
+		const nextMoment = moments[0] || null;
+		const image = nextMoment?.image || "";
 		selfMoment = nextMoment;
+		selfMoments = moments;
+		selfMomentId = nextMoment?.id || "";
+		const changed = image !== generatedSelfAvatar || JSON.stringify(moments) !== previous;
 		if (image) generatedSelfAvatar = image;
 		if (image) {
 			for (const img of document.querySelectorAll("img.assistant-self-avatar")) img.src = image;

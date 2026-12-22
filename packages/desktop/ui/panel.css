@@ -4984,14 +4984,143 @@ button.load-more:hover {
 }
 
 /* Chat: direct conversation with Shui */
+.chat-layout {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
 .chat-shell {
   position: relative;
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
   height: calc(100vh - 92px);
   min-height: 300px;
   max-width: 880px;
-  margin: 0 auto;
+  margin: 0;
+}
+
+.chat-today {
+  display: none;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  width: 232px;
+  height: calc(100vh - 92px);
+  overflow-y: auto;
+  padding: 8px 0 12px 16px;
+  border-left: 1px solid var(--border);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+@media (min-width: 1220px) {
+  .chat-today {
+    display: flex;
+  }
+}
+
+.chat-today-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-today-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chat-today-date {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-today-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+
+.chat-today-label {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.chat-today-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 9px;
+  border-left: 2px solid rgba(96, 165, 250, 0.35);
+}
+
+.chat-today-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-today-time {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.chat-today-mood {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-today-activity {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-today-done {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-today-done:hover {
+  color: var(--accent);
+}
+
+.chat-today-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chat-today-link {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: 11.5px !important;
 }
 
 .chat-self-bar {
@@ -5117,10 +5246,10 @@ button.load-more:hover {
   box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.45), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-.chat-jump-latest {
+.chat-jump-latest,
+.chat-jump-earliest {
   position: absolute;
   right: 24px;
-  bottom: 82px;
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -5136,12 +5265,22 @@ button.load-more:hover {
   cursor: pointer;
 }
 
-.chat-jump-latest:hover {
+.chat-jump-latest {
+  bottom: 82px;
+}
+
+.chat-jump-earliest {
+  top: 84px;
+}
+
+.chat-jump-latest:hover,
+.chat-jump-earliest:hover {
   border-color: var(--accent);
   color: var(--text);
 }
 
-.chat-jump-latest[hidden] {
+.chat-jump-latest[hidden],
+.chat-jump-earliest[hidden] {
   display: none;
 }
 
@@ -5409,6 +5548,44 @@ button.load-more:hover {
   line-height: 1.6;
 }
 
+.chat-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 14px;
+  max-width: 520px;
+}
+
+.chat-quick-prompt {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-quick-prompt:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+
+.chat-date-divider {
+  display: flex;
+  justify-content: center;
+  align-self: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .chat-composer {
   display: flex;
   align-items: flex-end;
@@ -5480,7 +5657,8 @@ button.load-more:hover {
     max-width: 90%;
   }
 
-  .chat-shell {
+  .chat-shell,
+  .chat-today {
     height: calc(100vh - 88px);
   }
 }

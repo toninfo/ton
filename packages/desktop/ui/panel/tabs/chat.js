@@ -7,6 +7,7 @@ import {
 	assistantSelfAvatarSrc,
 	bindAvatarZoom,
 	currentSelfMoment,
+	currentSelfMoments,
 	el,
 	errorText,
 	refreshSelfAvatar,
@@ -18,6 +19,7 @@ import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 
 const MAX_MESSAGE_CHARS = 2000;
+const QUICK_PROMPTS = ["看看现在有什么要处理的", "最近有什么事没回？", "总结一下今天的进展"];
 const QUESTION_RESOLUTION_LABELS = {
 	approved: "已批准",
 	rejected: "已拒绝",
@@ -49,16 +51,25 @@ function scrollToBottom(view) {
 	updateJumpButton(view);
 }
 
+function scrollToTop(view) {
+	view.stickToBottom = false;
+	view.scroll.scrollTop = 0;
+	view.savedScrollTop = 0;
+	updateJumpButton(view);
+}
+
 function updateJumpButton(view) {
 	const button = view.jumpButton;
-	if (!button) return;
-	if (view.stickToBottom) {
-		view.pendingNew = 0;
-		button.hidden = true;
-		return;
+	if (button) {
+		if (view.stickToBottom) {
+			view.pendingNew = 0;
+			button.hidden = true;
+		} else {
+			button.hidden = false;
+			button.textContent = view.pendingNew > 0 ? `↓ ${view.pendingNew} 条新消息` : "↓ 最新消息";
+		}
 	}
-	button.hidden = false;
-	button.textContent = view.pendingNew > 0 ? `↓ ${view.pendingNew} 条新消息` : "↓ 最新消息";
+	if (view.earliestButton) view.earliestButton.hidden = view.scroll.scrollTop < 160;
 }
 
 function handleChatKeydown(event) {
@@ -76,10 +87,7 @@ function handleChatKeydown(event) {
 			updateJumpButton(view);
 			scheduleScrollSettle(view.ctx, view, [0, 80]);
 		} else {
-			view.stickToBottom = false;
-			view.scroll.scrollTop = 0;
-			view.savedScrollTop = 0;
-			updateJumpButton(view);
+			scrollToTop(view);
 		}
 		return;
 	}
@@ -204,6 +212,98 @@ function messageTimeLabel(value) {
 		return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
 	}
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+}
+
+function dayKey(at) {
+	const date = new Date(at);
+	if (Number.isNaN(date.getTime())) return "";
+	const pad = (value) => String(value).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function chatDateLabel(at) {
+	const date = new Date(at);
+	if (Number.isNaN(date.getTime())) return "";
+	const now = new Date();
+	const dayStart = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+	const diff = Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
+	if (diff === 0) return "今天";
+	if (diff === 1) return "昨天";
+	if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`;
+	return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+function clockLabel(at) {
+	const date = new Date(at);
+	if (Number.isNaN(date.getTime())) return "";
+	const pad = (value) => String(value).padStart(2, "0");
+	return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function useQuickPrompt(view, text) {
+	view.input.value = text;
+	autosize(view.input);
+	updateComposer(view);
+	view.input.focus();
+}
+
+function updateTodayPanel(view) {
+	if (!view.todayBody) return;
+	const now = new Date();
+	view.todayDate.textContent = `${now.getMonth() + 1}月${now.getDate()}日`;
+	const all = currentSelfMoments();
+	const today = dayKey(now.toISOString());
+	const todays = all.filter((moment) => dayKey(moment.at) === today);
+	const moments = todays.length > 0 ? todays : all.slice(0, 4);
+	const children = [];
+	if (moments.length === 0) {
+		children.push(el("div.chat-today-empty", { text: "今天还没有自述" }));
+		children.push(
+			el(
+				"button.link.chat-today-link",
+				{ type: "button", text: "查看全部自述", onclick: () => void view.ctx.navigate("overview") },
+			),
+		);
+		view.todayBody.replaceChildren(...children);
+		return;
+	}
+	children.push(el("div.chat-today-label", { text: todays.length > 0 ? "今日自述" : "最近自述" }));
+	for (const moment of moments) {
+		children.push(
+			el(
+				"div.chat-today-item",
+				{},
+				el(
+					"div.chat-today-meta",
+					{},
+					el("span.chat-today-time", { text: clockLabel(moment.at) }),
+					moment.mood ? el("span.chat-today-mood", { text: moment.mood }) : null,
+				),
+				el("div.chat-today-activity", { text: moment.activity || moment.narrative || "—" }),
+			),
+		);
+	}
+	const done = view.messages.filter(
+		(message) => dayKey(message.at) === today && message.kind === "item_result" && message.result_status === "done",
+	);
+	if (done.length > 0) {
+		children.push(el("div.chat-today-label", { text: "已完成" }));
+		for (const message of done.slice(-3).reverse()) {
+			const item = el("button.chat-today-done", {
+				type: "button",
+				text: message.ref_title || message.text || "已完成",
+			});
+			item.addEventListener("click", () => scrollToMessage(view, message.id));
+			children.push(item);
+		}
+	}
+	children.push(
+		el(
+			"button.link.chat-today-link",
+			{ type: "button", text: "查看全部自述", onclick: () => void view.ctx.navigate("overview") },
+		),
+	);
+	view.todayBody.replaceChildren(...children);
 }
 
 function selfBarNodes(name) {
@@ -367,10 +467,31 @@ function renderChatMessages(view) {
 				emptyAvatar,
 				el("div.chat-empty-name", { text: name }),
 				el("div.chat-empty-text", { text: "直接跟我说，或者让我去查、去处理一件事。" }),
+				el(
+					"div.chat-quick-prompts",
+					{},
+					QUICK_PROMPTS.map((prompt) =>
+						el("button.chat-quick-prompt", {
+							type: "button",
+							text: prompt,
+							onclick: () => useQuickPrompt(view, prompt),
+						}),
+					),
+				),
 			),
 		);
 	}
-	for (const message of view.messages) nodes.push(messageRow(message, tasksById, name));
+	let lastDay = "";
+	for (const message of view.messages) {
+		const key = dayKey(message.at);
+		if (key && key !== lastDay) {
+			nodes.push(
+				el("div.chat-date-divider", { role: "separator" }, el("span", { text: chatDateLabel(message.at) })),
+			);
+			lastDay = key;
+		}
+		nodes.push(messageRow(message, tasksById, name));
+	}
 	if (view.pending) {
 		nodes.push(
 			el(
@@ -383,6 +504,7 @@ function renderChatMessages(view) {
 	}
 	view.list.replaceChildren(...nodes);
 	updateContextBar(view);
+	updateTodayPanel(view);
 }
 
 function setChatData(view, messages, tasks) {
@@ -514,6 +636,19 @@ async function renderChat(ctx) {
 		{ type: "button", hidden: true, title: "回到最新消息", "aria-label": "回到最新消息" },
 		"↓ 最新消息",
 	);
+	const earliestButton = el(
+		"button.chat-jump-earliest",
+		{ type: "button", hidden: true, title: "回到最早", "aria-label": "回到最早" },
+		"↑ 回到最早",
+	);
+	const todayDate = el("span.chat-today-date");
+	const todayBody = el("div.chat-today-body");
+	const todayPanel = el(
+		"aside.chat-today",
+		{},
+		el("div.chat-today-head", {}, el("h3", { text: "今天" }), todayDate),
+		todayBody,
+	);
 	const view = {
 		messages,
 		tasks,
@@ -523,6 +658,10 @@ async function renderChat(ctx) {
 		send,
 		form,
 		jumpButton,
+		earliestButton,
+		todayPanel,
+		todayDate,
+		todayBody,
 		selfBar,
 		contextBar,
 		pendingQuestionButton,
@@ -543,6 +682,7 @@ async function renderChat(ctx) {
 		updateJumpButton(view);
 		scheduleScrollSettle(ctx, view, [0, 80]);
 	});
+	earliestButton.addEventListener("click", () => scrollToTop(view));
 	pendingQuestionButton.addEventListener("click", () => {
 		const pending = pendingQuestionList(view.messages);
 		const target = pending[pending.length - 1];
@@ -619,10 +759,28 @@ async function renderChat(ctx) {
 		});
 		window.addEventListener("ton-self-avatar-updated", () => {
 			const active = chatView;
-			if (active) updateSelfBar(active);
+			if (!active) return;
+			updateSelfBar(active);
+			updateTodayPanel(active);
 		});
 	}
-	return [el("div.chat-shell", {}, selfBar.bar, scroll, jumpButton, contextBar, form)];
+	return [
+		el(
+			"div.chat-layout",
+			{},
+			el(
+				"div.chat-shell",
+				{},
+				selfBar.bar,
+				earliestButton,
+				scroll,
+				jumpButton,
+				contextBar,
+				form,
+			),
+			todayPanel,
+		),
+	];
 }
 
 export const chatTab = {
