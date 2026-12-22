@@ -117,6 +117,14 @@ function fixture(command, payload) {
 			case "self":
 				return { self: { mood: "平静", narrative: "" } };
 			case "moment":
+				if (args[1] === "image") {
+					return {
+						schema: 1,
+						id: "m-current",
+						image: "data:image/jpeg;base64,iVBORw0KGgo=",
+						source: "thumb",
+					};
+				}
 				if (args[1] === "show" && process.env.TON_DOM_MOMENT === "1") {
 					return {
 						state: {
@@ -446,6 +454,8 @@ async function runTab(tab) {
 		if (withMoment) {
 			const avatar = window.document.querySelector(".ov-assistant-timeline .ov-moment-avatar");
 			assert(avatar, "overview: timeline avatar missing");
+			Object.defineProperty(window.HTMLImageElement.prototype, "naturalWidth", { configurable: true, get: () => 144 });
+			Object.defineProperty(window.HTMLImageElement.prototype, "naturalHeight", { configurable: true, get: () => 144 });
 			avatar.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 			const momentLightbox = window.document.querySelector(".avatar-lightbox");
 			assert(momentLightbox, "overview: clicking a timeline avatar should open the lightbox");
@@ -454,11 +464,23 @@ async function runTab(tab) {
 				momentImage?.src === avatar.src,
 				"overview: timeline lightbox should show the moment image",
 			);
-			assert(
-				Number.parseFloat(momentImage?.style.width ?? "") > 300,
-				"overview: lightbox image should be displayed large",
-			);
+			assert(momentImage?.style.width === "144px", "overview: lightbox must not upscale past original pixels");
 			assert(momentLightbox.textContent?.includes("放空中"), "overview: timeline lightbox should show mood context");
+			await sleep(20);
+			assert(
+				momentLightbox.textContent?.includes("旧记录仅保留缩略图"),
+				"overview: thumbnail-only moment should show a note",
+			);
+			const nextButton = momentLightbox.querySelector(".avatar-lightbox-next");
+			assert(nextButton && !nextButton.hidden && !nextButton.disabled, "overview: gallery next should be enabled");
+			nextButton.click();
+			assert(momentLightbox.textContent?.includes("安静"), "overview: gallery next should switch moment");
+			assert(momentLightbox.textContent?.includes("2 / 2"), "overview: gallery index should update");
+			assert(nextButton.disabled, "overview: gallery next should disable at the last item");
+			window.dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+			);
+			assert(momentLightbox.textContent?.includes("放空中"), "overview: ArrowLeft should switch back");
 			const closePanelCalls = fixtureState.closePanelCalls;
 			window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 			assert(!window.document.querySelector(".avatar-lightbox"), "overview: Escape should close the lightbox");
@@ -540,6 +562,27 @@ async function runTab(tab) {
 		assert(markdown?.querySelector("code"), "chat: markdown inline code missing");
 		assert(markdown?.querySelector("table th") && markdown?.querySelector("table td"), "chat: markdown table missing");
 		assert(markdown?.querySelectorAll("ul li").length === 2, "chat: markdown list missing");
+		const jumpButton = window.document.querySelector(".chat-jump-latest");
+		assert(jumpButton?.hidden, "chat: jump button should be hidden at the latest message");
+		const chatScroll = window.document.querySelector(".chat-scroll");
+		let scrollTopValue = 0;
+		Object.defineProperties(chatScroll, {
+			scrollHeight: { configurable: true, get: () => 2000 },
+			clientHeight: { configurable: true, get: () => 600 },
+			scrollTop: {
+				configurable: true,
+				get: () => scrollTopValue,
+				set: (value) => {
+					scrollTopValue = Math.max(0, Math.min(1400, Number(value) || 0));
+				},
+			},
+		});
+		chatScroll.scrollTop = 0;
+		chatScroll.dispatchEvent(new window.Event("scroll"));
+		assert(
+			!jumpButton.hidden && jumpButton.textContent?.includes("最新消息"),
+			"chat: scrolled-up view should show the jump-to-latest button",
+		);
 		// A background agent posts a question while the chat tab is open and idle: the unread
 		// poll dispatches ton-chat-unread, which must refresh the conversation and mark it read.
 		const readsBeforeQuestion = fixtureState.chatReadCalls;
@@ -563,27 +606,30 @@ async function runTab(tab) {
 			"chat: an open chat should mark incoming messages read",
 		);
 		assert(window.document.querySelectorAll(".chat-row").length === 5, "chat: expected five rendered messages");
-		const chatScroll = window.document.querySelector(".chat-scroll");
-		Object.defineProperties(chatScroll, {
-			scrollHeight: { configurable: true, get: () => 2000 },
-			clientHeight: { configurable: true, get: () => 600 },
-		});
+		assert(
+			!jumpButton.hidden && jumpButton.textContent?.includes("1 条新消息"),
+			"chat: new messages while scrolled up should update the jump button",
+		);
+		jumpButton.click();
+		assert(chatScroll.scrollTop === 1400 && jumpButton.hidden, "chat: jump button should return to the latest message");
 		window.dispatchEvent(
 			new window.KeyboardEvent("keydown", { key: "Home", ctrlKey: true, bubbles: true, cancelable: true }),
 		);
 		assert(chatScroll.scrollTop === 0, "chat: Ctrl+Home should jump to the top");
+		assert(!jumpButton.hidden, "chat: Ctrl+Home should show the jump button");
 		window.dispatchEvent(
 			new window.KeyboardEvent("keydown", { key: "End", ctrlKey: true, bubbles: true, cancelable: true }),
 		);
-		assert(chatScroll.scrollTop === 2000, "chat: Ctrl+End should jump to the latest message");
+		assert(chatScroll.scrollTop === 1400 && jumpButton.hidden, "chat: Ctrl+End should jump to the latest message");
 		window.dispatchEvent(
 			new window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }),
 		);
-		assert(chatScroll.scrollTop === 1490, "chat: PageUp should scroll up one page");
+		assert(chatScroll.scrollTop === 890, "chat: PageUp should scroll up one page");
+		assert(!jumpButton.hidden, "chat: PageUp should show the jump button");
 		window.dispatchEvent(
 			new window.KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }),
 		);
-		assert(chatScroll.scrollTop === 2000, "chat: PageDown should scroll down one page");
+		assert(chatScroll.scrollTop === 1400 && jumpButton.hidden, "chat: PageDown should return to the bottom");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

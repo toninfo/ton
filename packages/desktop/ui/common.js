@@ -60,7 +60,7 @@ export function currentSelfMomentId() {
 /** Load the current self moment's avatar thumbnail so chat matches the self timeline. */
 export async function refreshSelfAvatar(force = false) {
 	const now = Date.now();
-	if (!force && selfAvatarFetchedAt > 0 && now - selfAvatarFetchedAt < 60_000) return false;
+	if (!force && selfAvatarFetchedAt > 0 && now - selfAvatarFetchedAt < 30_000) return false;
 	selfAvatarFetchedAt = now;
 	try {
 		const page = await ton("moment", "history", "--limit", "1");
@@ -80,12 +80,15 @@ export async function refreshSelfAvatar(force = false) {
 /** Resolve the full-size image for the current self moment (for the lightbox). */
 export async function resolveCurrentSelfImage() {
 	if (!selfMomentId) await refreshSelfAvatar(true);
-	if (!selfMomentId) return "";
+	if (!selfMomentId) return { src: "", note: "" };
 	try {
 		const data = await ton("moment", "image", "--id", selfMomentId);
-		return typeof data?.image === "string" ? data.image : "";
+		return {
+			src: typeof data?.image === "string" ? data.image : "",
+			note: data?.source === "thumb" ? "旧记录仅保留缩略图" : "",
+		};
 	} catch {
-		return "";
+		return { src: "", note: "" };
 	}
 }
 
@@ -209,7 +212,14 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 	const previousFocus = document.activeElement;
 	let overlay;
 	let closed = false;
+	let token = 0;
 	const image = el("img", { src, alt, draggable: "false" });
+	const titleNode = el("div.avatar-lightbox-title");
+	const metaNode = el("div.avatar-lightbox-meta");
+	const noteNode = el("div.avatar-lightbox-note");
+	const indexNode = el("div.avatar-lightbox-index");
+	const captionNode = el("figcaption.avatar-lightbox-caption", {}, titleNode, metaNode, noteNode, indexNode);
+	captionNode.hidden = true;
 	const sizeImage = () => {
 		const naturalW = image.naturalWidth || 1024;
 		const naturalH = image.naturalHeight || 1024;
@@ -219,6 +229,28 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 		image.style.width = `${Math.max(1, Math.round(naturalW * scale))}px`;
 		image.style.height = `${Math.max(1, Math.round(naturalH * scale))}px`;
 	};
+	const gallery = typeof options.gallery === "function" ? options.gallery() : options.gallery;
+	const entries =
+		Array.isArray(gallery) && gallery.length > 0
+			? gallery
+			: [
+					{
+						src,
+						alt,
+						caption: options.caption || "",
+						meta: options.meta || "",
+						resolveImage: options.resolveImage,
+					},
+				];
+	let entryIndex = 0;
+	if (Array.isArray(gallery) && gallery.length > 0) {
+		const byId = options.galleryId ? entries.findIndex((entry) => entry.id === options.galleryId) : -1;
+		if (byId >= 0) entryIndex = byId;
+		else {
+			const bySrc = entries.findIndex((entry) => entry.src === src);
+			if (bySrc >= 0) entryIndex = bySrc;
+		}
+	}
 	const close = () => {
 		if (closed) return;
 		closed = true;
@@ -231,26 +263,99 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 			previousFocus?.focus?.();
 		}
 	};
-	const onKey = (event) => {
-		if (event.key !== "Escape") return;
-		event.preventDefault();
-		event.stopPropagation();
-		event.stopImmediatePropagation();
-		close();
-	};
-	image.addEventListener("load", sizeImage);
-	sizeImage();
-	const figure = el("figure.avatar-lightbox-figure", {}, image);
-	const captionParts = [];
-	if (options.caption) captionParts.push(el("div.avatar-lightbox-title", { text: options.caption }));
-	if (options.meta) captionParts.push(el("div.avatar-lightbox-meta", { text: options.meta }));
-	if (captionParts.length > 0) figure.append(el("figcaption.avatar-lightbox-caption", {}, ...captionParts));
 	const closeButton = el("button.avatar-lightbox-close", {
 		type: "button",
 		title: "关闭",
 		"aria-label": "关闭",
 		text: "×",
 	});
+	const prevButton = el("button.avatar-lightbox-prev", {
+		type: "button",
+		title: "上一条",
+		"aria-label": "上一条",
+		text: "‹",
+	});
+	const nextButton = el("button.avatar-lightbox-next", {
+		type: "button",
+		title: "下一条",
+		"aria-label": "下一条",
+		text: "›",
+	});
+	const updateNav = () => {
+		const multiple = entries.length > 1;
+		prevButton.hidden = !multiple;
+		nextButton.hidden = !multiple;
+		prevButton.disabled = !multiple || entryIndex <= 0;
+		nextButton.disabled = !multiple || entryIndex >= entries.length - 1;
+		indexNode.hidden = !multiple;
+		indexNode.textContent = multiple ? `${entryIndex + 1} / ${entries.length}` : "";
+	};
+	const applyEntry = (entry, resolve = true) => {
+		token += 1;
+		const currentToken = token;
+		image.src = entry.src || "";
+		image.alt = entry.alt || "";
+		const caption = entry.caption || "";
+		const meta = entry.meta || "";
+		const note = entry.note || "";
+		titleNode.textContent = caption;
+		metaNode.textContent = meta;
+		noteNode.textContent = note;
+		titleNode.hidden = !caption;
+		metaNode.hidden = !meta;
+		noteNode.hidden = !note;
+		captionNode.hidden = !caption && !meta && !note && entries.length <= 1;
+		updateNav();
+		overlay?.setAttribute("aria-label", caption ? `${caption} 大图` : entry.alt || "查看大图");
+		sizeImage();
+		if (resolve && typeof entry.resolveImage === "function") {
+			Promise.resolve(entry.resolveImage())
+				.then((result) => {
+					if (closed || currentToken !== token) return;
+					const fullSrc = typeof result === "string" ? result : result?.src;
+					const fullNote = typeof result === "object" && result ? result.note : "";
+					if (fullNote !== undefined) {
+						noteNode.textContent = fullNote || "";
+						noteNode.hidden = !fullNote;
+						captionNode.hidden = !titleNode.textContent && !metaNode.textContent && !fullNote;
+					}
+					if (
+						typeof fullSrc === "string" &&
+						fullSrc &&
+						fullSrc !== image.src &&
+						fullSrc !== image.getAttribute("src")
+					) {
+						image.src = fullSrc;
+						if (image.complete) sizeImage();
+					}
+				})
+				.catch(() => undefined);
+		}
+	};
+	const step = (delta) => {
+		const next = entryIndex + delta;
+		if (next < 0 || next >= entries.length) return;
+		entryIndex = next;
+		applyEntry(entries[entryIndex]);
+	};
+	const onKey = (event) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			event.stopImmediatePropagation();
+			close();
+			return;
+		}
+		if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && entries.length > 1) {
+			const next = event.key === "ArrowLeft" ? entryIndex - 1 : entryIndex + 1;
+			if (next < 0 || next >= entries.length) return;
+			event.preventDefault();
+			event.stopPropagation();
+			step(event.key === "ArrowLeft" ? -1 : 1);
+		}
+	};
+	image.addEventListener("load", sizeImage);
+	const figure = el("figure.avatar-lightbox-figure", {}, image, captionNode);
 	overlay = el(
 		"div.avatar-lightbox",
 		{
@@ -259,29 +364,24 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 			"aria-label": options.caption ? `${options.caption} 大图` : alt || "查看大图",
 		},
 		closeButton,
+		prevButton,
+		nextButton,
 		figure,
 	);
 	overlay.addEventListener("click", (event) => {
 		if (event.target === overlay) close();
 	});
 	closeButton.addEventListener("click", close);
+	prevButton.addEventListener("click", () => step(-1));
+	nextButton.addEventListener("click", () => step(1));
 	window.addEventListener("keydown", onKey, true);
 	window.addEventListener("resize", sizeImage);
 	document.body.append(overlay);
+	applyEntry(entries[entryIndex] || entries[0]);
 	try {
 		closeButton.focus({ preventScroll: true });
 	} catch {
 		closeButton.focus();
-	}
-	if (typeof options.resolveSrc === "function") {
-		Promise.resolve(options.resolveSrc())
-			.then((fullSrc) => {
-				if (closed || typeof fullSrc !== "string" || !fullSrc) return;
-				if (fullSrc === image.src || fullSrc === image.getAttribute("src")) return;
-				image.src = fullSrc;
-				if (image.complete) sizeImage();
-			})
-			.catch(() => undefined);
 	}
 }
 

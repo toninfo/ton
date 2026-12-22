@@ -1465,6 +1465,18 @@ pre {
 	color: var(--muted);
 	font-size: 12px;
 }
+.avatar-lightbox-note,
+.avatar-lightbox-index {
+	color: var(--text-faint);
+	font-size: 11px;
+}
+.avatar-lightbox-caption[hidden],
+.avatar-lightbox-title[hidden],
+.avatar-lightbox-meta[hidden],
+.avatar-lightbox-note[hidden],
+.avatar-lightbox-index[hidden] {
+	display: none;
+}
 .avatar-lightbox-close {
 	position: absolute;
 	top: 16px;
@@ -1485,6 +1497,44 @@ pre {
 }
 .avatar-lightbox-close:hover {
 	background: rgba(34, 38, 44, 0.94);
+}
+.avatar-lightbox-prev,
+.avatar-lightbox-next {
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 38px;
+	height: 38px;
+	padding: 0;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 50%;
+	background: rgba(16, 18, 21, 0.72);
+	color: var(--text);
+	font-size: 26px;
+	line-height: 1;
+	cursor: pointer;
+}
+.avatar-lightbox-prev {
+	left: 18px;
+}
+.avatar-lightbox-next {
+	right: 18px;
+}
+.avatar-lightbox-prev:hover,
+.avatar-lightbox-next:hover {
+	background: rgba(34, 38, 44, 0.94);
+}
+.avatar-lightbox-prev:disabled,
+.avatar-lightbox-next:disabled {
+	opacity: 0.3;
+	pointer-events: none;
+}
+.avatar-lightbox-prev[hidden],
+.avatar-lightbox-next[hidden] {
+	display: none;
 }
 .avatar-crop-overlay {
 	position: fixed;
@@ -4935,12 +4985,41 @@ button.load-more:hover {
 
 /* Chat: direct conversation with Shui */
 .chat-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: calc(100vh - 92px);
   min-height: 300px;
   max-width: 880px;
   margin: 0 auto;
+}
+
+.chat-jump-latest {
+  position: absolute;
+  right: 24px;
+  bottom: 82px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(27, 31, 36, 0.94);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.2;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+.chat-jump-latest:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.chat-jump-latest[hidden] {
+  display: none;
 }
 
 .chat-scroll {

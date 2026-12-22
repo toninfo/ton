@@ -221,25 +221,42 @@ function momentReplyArea(item, name, ctx) {
 	return el("div.ov-moment-interaction", {}, replyList, el("div.ov-moment-reply-actions", {}, toggle, form));
 }
 
-function momentPost(item, name, fallbackPhoto, ctx) {
+async function resolveMomentImage(id) {
+	try {
+		const data = await ton("moment", "image", "--id", id);
+		return {
+			src: typeof data?.image === "string" ? data.image : "",
+			note: data?.source === "thumb" ? "旧记录仅保留缩略图" : "",
+		};
+	} catch {
+		return { src: "", note: "" };
+	}
+}
+
+function momentGalleryEntry(item, name, fallbackPhoto) {
+	return {
+		id: item.id,
+		src: item.image || fallbackPhoto,
+		alt: name,
+		caption: name,
+		meta: [item.mood, momentTimeLabel(item.at)].filter(Boolean).join(" · "),
+		resolveImage: () => resolveMomentImage(item.id),
+	};
+}
+
+function momentPost(item, name, fallbackPhoto, ctx, gallery) {
 	const paragraphs = momentParagraphs(item.narrative);
+	const entry = momentGalleryEntry(item, name, fallbackPhoto);
 	const avatar = bindAvatarZoom(
 		el("img.ov-moment-avatar", {
-			src: item.image || fallbackPhoto,
+			src: entry.src,
 			alt: name,
 			loading: "lazy",
 		}),
 		{
-			caption: name,
-			meta: [item.mood, momentTimeLabel(item.at)].filter(Boolean).join(" · "),
-			resolveSrc: async () => {
-				try {
-					const data = await ton("moment", "image", "--id", item.id);
-					return typeof data?.image === "string" ? data.image : "";
-				} catch {
-					return "";
-				}
-			},
+			...entry,
+			gallery,
+			galleryId: item.id,
 		},
 	);
 	return el(
@@ -336,8 +353,9 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 	const signature = momentDataSignature(momentData);
 	const feed = await ensureMomentFeed(signature, momentData, selfData, onDuty);
 	disconnectMomentObserver();
+	const gallery = () => feed.items.map((item) => momentGalleryEntry(item, name, fallbackPhoto));
 	const list = el("div.ov-moment-list", {});
-	for (const item of feed.items) list.append(momentPost(item, name, fallbackPhoto, ctx));
+	for (const item of feed.items) list.append(momentPost(item, name, fallbackPhoto, ctx, gallery));
 	const sentinel = el("button.ov-moment-more", { type: "button" });
 	const status = el("span.ov-moment-status", { text: "" });
 	const scroll = el("div.ov-moment-scroll.ov-assistant-timeline", {}, list, sentinel);
@@ -373,7 +391,7 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 			currentFeed.total = Number(page?.total ?? currentFeed.total);
 			currentFeed.hasMore = Boolean(page?.has_more);
 			currentFeed.offset = Number(page?.offset ?? currentFeed.offset) + items.length;
-			for (const item of fresh) list.append(momentPost(item, name, fallbackPhoto, ctx));
+			for (const item of fresh) list.append(momentPost(item, name, fallbackPhoto, ctx, gallery));
 		} catch {
 			if (document.contains(list)) status.textContent = "加载失败，请稍后重试";
 		} finally {

@@ -1,6 +1,6 @@
 // Panel entry: tab registry, render/poll loop and bootstrap wiring.
 
-import { el, errorText, invoke, listen, refreshGeneratedPortrait, ton } from "../common.js";
+import { el, errorText, invoke, listen, refreshGeneratedPortrait, refreshSelfAvatar, ton } from "../common.js";
 import { bindLanguageButton, initI18n } from "../i18n.js";
 import { icon } from "../icons.js";
 import { emptyState } from "../ui-kit.js";
@@ -438,6 +438,7 @@ await listen("assistant-state", (event) => {
 	// Refresh after the tick finishes, when mood/narrative data is already written. The start
 	// event only flips the tray state; refreshing there would show stale content.
 	if (event.payload?.running !== true) void refreshLive(true);
+	if (event.payload?.running !== true && ctx.current === "chat") void refreshSelfAvatar(true);
 	void refreshGeneratedPortrait();
 });
 

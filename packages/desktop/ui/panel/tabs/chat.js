@@ -44,6 +44,20 @@ function isNearBottom(view) {
 function scrollToBottom(view) {
 	view.scroll.scrollTop = view.scroll.scrollHeight;
 	view.stickToBottom = true;
+	view.pendingNew = 0;
+	updateJumpButton(view);
+}
+
+function updateJumpButton(view) {
+	const button = view.jumpButton;
+	if (!button) return;
+	if (view.stickToBottom) {
+		view.pendingNew = 0;
+		button.hidden = true;
+		return;
+	}
+	button.hidden = false;
+	button.textContent = view.pendingNew > 0 ? `↓ ${view.pendingNew} 条新消息` : "↓ 最新消息";
 }
 
 function handleChatKeydown(event) {
@@ -56,12 +70,15 @@ function handleChatKeydown(event) {
 	if (mod && !event.altKey && !event.shiftKey && (key === "End" || key === "Home")) {
 		event.preventDefault();
 		if (key === "End") {
+			view.pendingNew = 0;
 			scrollToBottom(view);
+			updateJumpButton(view);
 			scheduleScrollSettle(view.ctx, view, [0, 80]);
 		} else {
 			view.stickToBottom = false;
 			view.scroll.scrollTop = 0;
 			view.savedScrollTop = 0;
+			updateJumpButton(view);
 		}
 		return;
 	}
@@ -72,6 +89,7 @@ function handleChatKeydown(event) {
 		view.scroll.scrollTop = Math.max(0, view.scroll.scrollTop + delta);
 		view.stickToBottom = isNearBottom(view);
 		view.savedScrollTop = view.scroll.scrollTop;
+		updateJumpButton(view);
 	}
 }
 
@@ -147,7 +165,7 @@ function shuiAvatar(name, extraClass = "") {
 			src: assistantSelfAvatarSrc("assistant-avatar.png"),
 			alt: name,
 		}),
-		{ caption: name, resolveSrc: resolveCurrentSelfImage },
+		{ caption: name, resolveImage: resolveCurrentSelfImage },
 	);
 }
 
@@ -273,7 +291,7 @@ function renderChatMessages(view) {
 				src: assistantSelfAvatarSrc("assistant-avatar.png"),
 				alt: name,
 			}),
-			{ caption: name, resolveSrc: resolveCurrentSelfImage },
+			{ caption: name, resolveImage: resolveCurrentSelfImage },
 		);
 		nodes.push(
 			el(
@@ -318,12 +336,17 @@ async function refreshChatData(ctx, options = {}) {
 		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
 		const signature = messageSignature(messages, tasks);
 		if (!options.force && signature === view.signature) return true;
+		const previousIds = new Set(view.messages.map((message) => message.id));
+		const arrived = messages.filter((message) => !previousIds.has(message.id)).length;
 		const stick = view.stickToBottom || isNearBottom(view);
 		setChatData(view, messages, tasks);
 		if (options.scroll || stick) {
 			scrollToBottom(view);
 			scheduleScrollSettle(ctx, view);
+		} else if (arrived > 0) {
+			view.pendingNew = (view.pendingNew || 0) + arrived;
 		}
+		updateJumpButton(view);
 		updateComposer(view);
 		return true;
 	} catch {
@@ -401,6 +424,11 @@ async function renderChat(ctx) {
 		icon("arrow-up", 16),
 	);
 	const form = el("form.chat-composer", {}, input, send);
+	const jumpButton = el(
+		"button.chat-jump-latest",
+		{ type: "button", hidden: true, title: "回到最新消息", "aria-label": "回到最新消息" },
+		"↓ 最新消息",
+	);
 	const view = {
 		messages,
 		tasks,
@@ -409,13 +437,21 @@ async function renderChat(ctx) {
 		input,
 		send,
 		form,
+		jumpButton,
 		ctx,
 		signature: messageSignature(messages, tasks),
 		sending: false,
 		pending: null,
 		stickToBottom: true,
+		pendingNew: 0,
 		savedScrollTop: 0,
 	};
+	jumpButton.addEventListener("click", () => {
+		view.pendingNew = 0;
+		scrollToBottom(view);
+		updateJumpButton(view);
+		scheduleScrollSettle(ctx, view, [0, 80]);
+	});
 	chatView = view;
 	scroll.addEventListener(
 		"scroll",
@@ -423,6 +459,7 @@ async function renderChat(ctx) {
 			if (!scroll.isConnected) return;
 			view.stickToBottom = isNearBottom(view);
 			view.savedScrollTop = scroll.scrollTop;
+			updateJumpButton(view);
 		},
 		{ passive: true },
 	);
@@ -471,7 +508,7 @@ async function renderChat(ctx) {
 			void refreshChatData(active.ctx);
 		});
 	}
-	return [el("div.chat-shell", {}, scroll, form)];
+	return [el("div.chat-shell", {}, scroll, jumpButton, form)];
 }
 
 export const chatTab = {
@@ -482,7 +519,9 @@ export const chatTab = {
 	render: renderChat,
 	pollEvery: 5000,
 	poll(ctx) {
-		if (!chatView || chatView.sending || chatView.tasks.length === 0) return;
+		if (!chatView) return;
+		void refreshSelfAvatar();
+		if (chatView.sending || chatView.tasks.length === 0) return;
 		void refreshChatData(ctx);
 	},
 	refresh(ctx) {

@@ -508,6 +508,11 @@ export const STATIC_EN = {
   "特助:": "Assistant:",
   "点击查看大图": "Click to view",
   "查看大图": "View larger image",
+  "回到最新消息": "Back to latest messages",
+  "↓ 最新消息": "↓ Latest messages",
+  "旧记录仅保留缩略图": "Old entry only keeps a thumbnail",
+  "上一条": "Previous",
+  "下一条": "Next",
   "更换头像": "Change avatar",
   "恢复默认头像": "Reset avatar",
   "已恢复默认头像": "Default avatar restored",
@@ -648,6 +653,10 @@ export const TEMPLATES = [
   {
     "pattern": "^(.+?) 大图$",
     "replacement": "$1 larger image"
+  },
+  {
+    "pattern": "^↓ (.+?) 条新消息$",
+    "replacement": "↓ $1 new messages"
   },
   {
     "pattern": "^回复 (.+?)…$",
