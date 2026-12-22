@@ -6,6 +6,7 @@ import {
 	assistantName,
 	assistantSelfAvatarSrc,
 	bindAvatarZoom,
+	currentSelfMoment,
 	el,
 	errorText,
 	refreshSelfAvatar,
@@ -205,6 +206,72 @@ function messageTimeLabel(value) {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
 }
 
+function selfBarNodes(name) {
+	const avatar = bindAvatarZoom(
+		el("img.chat-self-avatar.assistant-self-avatar", {
+			src: assistantSelfAvatarSrc("assistant-avatar.png"),
+			alt: name,
+		}),
+		{ caption: name, resolveImage: resolveCurrentSelfImage },
+	);
+	const mood = el("span.chat-self-mood");
+	const line = el("div.chat-self-line");
+	const link = el("button.link.chat-self-link", { type: "button", text: "查看自述" });
+	const bar = el(
+		"header.chat-self-bar",
+		{},
+		avatar,
+		el("div.chat-self-info", {}, el("div.chat-self-title", {}, el("strong", { text: name }), mood), line),
+		link,
+	);
+	return { bar, avatar, mood, line, link };
+}
+
+function updateSelfBar(view) {
+	if (!view.selfBar) return;
+	const moment = currentSelfMoment();
+	const mood = moment?.mood || "";
+	const line = moment ? moment.activity || moment.narrative : "";
+	view.selfBar.mood.textContent = mood;
+	view.selfBar.mood.hidden = !mood;
+	view.selfBar.line.textContent = line || "此刻还没有自述";
+}
+
+function pendingQuestionList(messages) {
+	return messages.filter(
+		(message) =>
+			message?.kind === "question" && message.author !== "user" && !message.answered_at && !message.resolved_at,
+	);
+}
+
+function scrollToMessage(view, messageId) {
+	const node = [...view.list.querySelectorAll("[data-message-id]")].find(
+		(entry) => entry.dataset.messageId === messageId,
+	);
+	if (!node) return false;
+	const nodeRect = node.getBoundingClientRect();
+	const scrollRect = view.scroll.getBoundingClientRect();
+	const delta = nodeRect.top - scrollRect.top;
+	view.scroll.scrollTop += delta - Math.max(24, (view.scroll.clientHeight - nodeRect.height) / 2);
+	view.stickToBottom = isNearBottom(view);
+	view.savedScrollTop = view.scroll.scrollTop;
+	updateJumpButton(view);
+	node.classList.add("chat-row-focus");
+	setTimeout(() => node.classList.remove("chat-row-focus"), 1400);
+	return true;
+}
+
+function updateContextBar(view) {
+	if (!view.contextBar) return;
+	const pending = pendingQuestionList(view.messages);
+	const taskCount = Array.isArray(view.tasks) ? view.tasks.length : 0;
+	view.contextBar.hidden = pending.length === 0 && taskCount === 0;
+	view.pendingQuestionButton.hidden = pending.length === 0;
+	view.pendingQuestionLabel.textContent = `有 ${pending.length} 个问题等你回复`;
+	view.tasksButton.hidden = taskCount === 0;
+	view.tasksLabel.textContent = `${taskCount} 个任务正在执行`;
+}
+
 function messageRow(message, tasksById, name) {
 	const isUser = message.author === "user";
 	const activeTask = message.task_id ? tasksById.get(message.task_id) : null;
@@ -275,7 +342,7 @@ function messageRow(message, tasksById, name) {
 	);
 	return el(
 		`div.chat-row.${isUser ? "user" : "shui"}`,
-		{ title: shortTime(message.at) },
+		{ title: shortTime(message.at), dataset: { messageId: message.id || "" } },
 		isUser ? null : shuiAvatar(name),
 		body,
 	);
@@ -315,6 +382,7 @@ function renderChatMessages(view) {
 		nodes.push(typingRow(name));
 	}
 	view.list.replaceChildren(...nodes);
+	updateContextBar(view);
 }
 
 function setChatData(view, messages, tasks) {
@@ -406,6 +474,8 @@ async function renderChat(ctx) {
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
 	const name = assistantName();
+	const selfBar = selfBarNodes(name);
+	selfBar.link.addEventListener("click", () => void ctx.navigate("overview"));
 	const list = el("div.chat-list", {
 		role: "log",
 		"aria-live": "polite",
@@ -424,6 +494,21 @@ async function renderChat(ctx) {
 		icon("arrow-up", 16),
 	);
 	const form = el("form.chat-composer", {}, input, send);
+	const pendingQuestionLabel = el("span");
+	const pendingQuestionButton = el(
+		"button.chat-context-item.pending",
+		{ type: "button" },
+		icon("message", 12),
+		pendingQuestionLabel,
+	);
+	const tasksLabel = el("span");
+	const tasksButton = el("button.chat-context-item.running", { type: "button" }, icon("bolt", 12), tasksLabel);
+	const contextBar = el(
+		"div.chat-context-bar",
+		{ hidden: true },
+		pendingQuestionButton,
+		tasksButton,
+	);
 	const jumpButton = el(
 		"button.chat-jump-latest",
 		{ type: "button", hidden: true, title: "回到最新消息", "aria-label": "回到最新消息" },
@@ -438,6 +523,12 @@ async function renderChat(ctx) {
 		send,
 		form,
 		jumpButton,
+		selfBar,
+		contextBar,
+		pendingQuestionButton,
+		pendingQuestionLabel,
+		tasksButton,
+		tasksLabel,
 		ctx,
 		signature: messageSignature(messages, tasks),
 		sending: false,
@@ -451,6 +542,24 @@ async function renderChat(ctx) {
 		scrollToBottom(view);
 		updateJumpButton(view);
 		scheduleScrollSettle(ctx, view, [0, 80]);
+	});
+	pendingQuestionButton.addEventListener("click", () => {
+		const pending = pendingQuestionList(view.messages);
+		const target = pending[pending.length - 1];
+		if (target) scrollToMessage(view, target.id);
+	});
+	tasksButton.addEventListener("click", () => {
+		const taskIds = new Set((view.tasks || []).map((task) => task.id));
+		let target = null;
+		for (let index = view.messages.length - 1; index >= 0; index -= 1) {
+			const message = view.messages[index];
+			if (message?.task_id && taskIds.has(message.task_id)) {
+				target = message;
+				break;
+			}
+		}
+		if (target) scrollToMessage(view, target.id);
+		else void ctx.navigate("overview");
 	});
 	chatView = view;
 	scroll.addEventListener(
@@ -476,6 +585,7 @@ async function renderChat(ctx) {
 		event.preventDefault();
 		void submitChatMessage(view, ctx);
 	});
+	updateSelfBar(view);
 	renderChatMessages(view);
 	updateComposer(view);
 	afterLayout(() => {
@@ -507,8 +617,12 @@ async function renderChat(ctx) {
 			if (!active?.ctx || active.ctx.current !== "chat") return;
 			void refreshChatData(active.ctx);
 		});
+		window.addEventListener("ton-self-avatar-updated", () => {
+			const active = chatView;
+			if (active) updateSelfBar(active);
+		});
 	}
-	return [el("div.chat-shell", {}, scroll, jumpButton, form)];
+	return [el("div.chat-shell", {}, selfBar.bar, scroll, jumpButton, contextBar, form)];
 }
 
 export const chatTab = {

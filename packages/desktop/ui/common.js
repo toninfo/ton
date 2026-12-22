@@ -16,6 +16,7 @@ let generatedPortrait = "";
 let generatedOverviewPortrait = "";
 let generatedSelfAvatar = "";
 let selfMomentId = "";
+let selfMoment = null;
 let selfAvatarFetchedAt = 0;
 try {
 	const portrait = await invoke("ton", { args: ["portrait", "data"] });
@@ -57,7 +58,11 @@ export function currentSelfMomentId() {
 	return selfMomentId;
 }
 
-/** Load the current self moment's avatar thumbnail so chat matches the self timeline. */
+export function currentSelfMoment() {
+	return selfMoment;
+}
+
+/** Load the current self moment's avatar thumbnail and brief self status. */
 export async function refreshSelfAvatar(force = false) {
 	const now = Date.now();
 	if (!force && selfAvatarFetchedAt > 0 && now - selfAvatarFetchedAt < 30_000) return false;
@@ -65,13 +70,28 @@ export async function refreshSelfAvatar(force = false) {
 	try {
 		const page = await ton("moment", "history", "--limit", "1");
 		const item = Array.isArray(page?.items) ? page.items[0] : null;
-		if (!item?.image) return false;
+		if (!item) return false;
 		selfMomentId = typeof item.id === "string" ? item.id : "";
-		if (item.image === generatedSelfAvatar) return false;
-		generatedSelfAvatar = item.image;
-		for (const img of document.querySelectorAll("img.assistant-self-avatar")) img.src = generatedSelfAvatar;
-		window.dispatchEvent(new CustomEvent("ton-self-avatar-updated", { detail: generatedSelfAvatar }));
-		return true;
+		const image = typeof item.image === "string" ? item.image : "";
+		const nextMoment = {
+			id: selfMomentId,
+			at: typeof item.at === "string" ? item.at : "",
+			duty: typeof item.duty === "string" ? item.duty : "",
+			activity: typeof item.activity === "string" ? item.activity : "",
+			mood: typeof item.mood === "string" ? item.mood : "",
+			narrative: typeof item.narrative === "string" ? item.narrative : "",
+			image,
+		};
+		const changed = image !== generatedSelfAvatar || JSON.stringify(nextMoment) !== JSON.stringify(selfMoment);
+		selfMoment = nextMoment;
+		if (image) generatedSelfAvatar = image;
+		if (image) {
+			for (const img of document.querySelectorAll("img.assistant-self-avatar")) img.src = image;
+		}
+		if (changed) {
+			window.dispatchEvent(new CustomEvent("ton-self-avatar-updated", { detail: selfMoment }));
+		}
+		return changed;
 	} catch {
 		return false;
 	}

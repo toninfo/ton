@@ -24,7 +24,7 @@ const TABS = [
 const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
 const TOP_TABS = ["overview", "chat", "workbench"];
 /** Per-process mutable state so the chat tab test can simulate a background message arriving. */
-const fixtureState = { chatQuestion: false, chatUnread: false, chatReadCalls: 0, closePanelCalls: 0 };
+const fixtureState = { chatQuestion: false, chatUnread: false, chatTasks: false, chatReadCalls: 0, closePanelCalls: 0 };
 
 function fixture(command, payload) {
 	if (command === "ton") {
@@ -84,6 +84,7 @@ function fixture(command, payload) {
 							ref_item_id: "itm_q0",
 							ref_title: "修复构建",
 							result_status: "done",
+							...(fixtureState.chatTasks ? { task_id: "ct1" } : {}),
 						},
 						{
 							id: "c2c",
@@ -110,8 +111,19 @@ function fixture(command, payload) {
 								]
 							: []),
 					],
-					tasks: [],
-					pending: false,
+					tasks: fixtureState.chatTasks
+						? [
+								{
+									id: "ct1",
+									at: "2026-12-18T02:00:20.000Z",
+									kind: "work",
+									status: "running",
+									executor: "work",
+									user_text: "修复构建",
+								},
+							]
+						: [],
+					pending: fixtureState.chatTasks,
 					unread_count: fixtureState.chatUnread ? 1 : 0,
 				};
 			case "self":
@@ -512,9 +524,30 @@ async function runTab(tab) {
 			);
 			overlay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 			assert(!window.document.querySelector(".avatar-lightbox"), "chat: backdrop click should close the lightbox");
+			const selfBar = window.document.querySelector(".chat-self-bar");
+			assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
+			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: empty self status fallback missing");
+			const selfLink = window.document.querySelector(".chat-self-link");
+			assert(selfLink, "chat: view-self link missing");
+			selfLink.click();
+			const overviewState = await waitForRender(window, "overview");
+			assert(
+				overviewState.children > 0 && !overviewState.error,
+				"chat: view-self link should open overview",
+			);
 			for (const id of intervals.keys()) clearInterval(id);
 			window.close();
 			return visible.length;
+		}
+		const selfBar = window.document.querySelector(".chat-self-bar");
+		assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
+		if (process.env.TON_DOM_MOMENT === "1") {
+			assert(
+				selfBar.textContent?.includes("放空中") && selfBar.textContent?.includes("在阳台发呆"),
+				"chat: self status bar should show current self moment",
+			);
+		} else {
+			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: self status fallback missing");
 		}
 		const shuiAvatar = window.document.querySelector(".chat-row.shui .chat-avatar");
 		assert(shuiAvatar, "chat: assistant avatar missing");
@@ -606,6 +639,16 @@ async function runTab(tab) {
 			"chat: an open chat should mark incoming messages read",
 		);
 		assert(window.document.querySelectorAll(".chat-row").length === 5, "chat: expected five rendered messages");
+		const pendingItem = window.document.querySelector(".chat-context-item.pending");
+		assert(
+			pendingItem && !pendingItem.hidden && pendingItem.textContent?.includes("1 个问题等你回复"),
+			"chat: pending question bar should show waiting count",
+		);
+		pendingItem.click();
+		assert(
+			window.document.querySelector('[data-message-id="c4"]')?.classList.contains("chat-row-focus"),
+			"chat: pending question bar should locate the question",
+		);
 		assert(
 			!jumpButton.hidden && jumpButton.textContent?.includes("1 条新消息"),
 			"chat: new messages while scrolled up should update the jump button",
@@ -630,6 +673,22 @@ async function runTab(tab) {
 			new window.KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }),
 		);
 		assert(chatScroll.scrollTop === 1400 && jumpButton.hidden, "chat: PageDown should return to the bottom");
+		fixtureState.chatTasks = true;
+		window.dispatchEvent(new window.CustomEvent("ton-chat-unread", { detail: { count: 1 } }));
+		const taskDeadline = Date.now() + 3000;
+		while (
+			Date.now() < taskDeadline &&
+			!window.document.querySelector(".chat-context-item.running:not([hidden])")
+		) {
+			await sleep(10);
+		}
+		const taskItem = window.document.querySelector(".chat-context-item.running");
+		assert(taskItem && !taskItem.hidden && taskItem.textContent?.includes("1 个任务正在执行"), "chat: running task bar missing");
+		taskItem.click();
+		assert(
+			window.document.querySelector('[data-message-id="c2b"]')?.classList.contains("chat-row-focus"),
+			"chat: running task bar should locate its task message",
+		);
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

@@ -513,6 +513,8 @@ export const STATIC_EN = {
   "旧记录仅保留缩略图": "Old entry only keeps a thumbnail",
   "上一条": "Previous",
   "下一条": "Next",
+  "查看自述": "View self update",
+  "此刻还没有自述": "No self update yet",
   "更换头像": "Change avatar",
   "恢复默认头像": "Reset avatar",
   "已恢复默认头像": "Default avatar restored",
@@ -657,6 +659,14 @@ export const TEMPLATES = [
   {
     "pattern": "^↓ (.+?) 条新消息$",
     "replacement": "↓ $1 new messages"
+  },
+  {
+    "pattern": "^有 (.+?) 个问题等你回复$",
+    "replacement": "$1 questions waiting for your reply"
+  },
+  {
+    "pattern": "^(.+?) 个任务正在执行$",
+    "replacement": "$1 tasks running"
   },
   {
     "pattern": "^回复 (.+?)…$",
