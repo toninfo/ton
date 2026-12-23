@@ -785,10 +785,10 @@ async function renderSettings(ctx) {
 	const mcpControl = el(
 		"span.assistant-mcp-control",
 		{},
-		el("label.switch", {}, supportEnabledInput, el("span.switch-track")),
 		iconButton("sliders", "管理 MCP token", () =>
 			openAssistantMcpDialog(ctx, supportMcp, assistantOn.checked),
 		),
+		el("label.switch", {}, supportEnabledInput, el("span.switch-track")),
 	);
 	const assistantSettingsColumn1 = el(
 		"div.assistant-settings-column",

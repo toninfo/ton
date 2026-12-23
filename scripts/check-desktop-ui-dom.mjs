@@ -519,6 +519,11 @@ async function runTab(tab) {
 				"上班,MCP,自动画像,画像分析时间,工作 Agent,待办复查,汇报频率",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
+		const mcpControl = window.document.querySelector(".assistant-mcp-control");
+		assert(
+			mcpControl?.firstElementChild?.getAttribute("aria-label") === "管理 MCP token",
+			"settings: MCP manager icon should sit before the MCP switch",
+		);
 		const mcpManagerButton = window.document.querySelector('button[aria-label="管理 MCP token"]');
 		assert(mcpManagerButton, "settings: MCP manager icon button missing");
 		mcpManagerButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
