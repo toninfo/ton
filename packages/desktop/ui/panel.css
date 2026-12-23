@@ -1361,13 +1361,6 @@ pre {
 	background: #1d2228;
 	cursor: zoom-in;
 }
-.assistant-badge[hidden] {
-	display: none;
-}
-.assistant-badge-video {
-	background: #000;
-	object-fit: cover;
-}
 .assistant-avatar-actions {
 	position: absolute;
 	top: 6px;
@@ -1444,16 +1437,6 @@ pre {
 	max-width: 88vw;
 	max-height: 92vh;
 	margin: 0;
-	cursor: default;
-}
-.avatar-lightbox video {
-	display: block;
-	max-width: 88vw;
-	max-height: 72vh;
-	object-fit: contain;
-	border-radius: var(--radius-card);
-	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
-	background: #000;
 	cursor: default;
 }
 .avatar-lightbox img {

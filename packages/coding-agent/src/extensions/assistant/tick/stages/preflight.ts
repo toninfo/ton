@@ -8,7 +8,7 @@ import { readCollectorStatus } from "../../../collector/service.ts";
 import { MINUTE, toStored } from "../../../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "../../archive-sync.ts";
 import { loadModels } from "../../models.ts";
-import { maybeRefreshPortraitLoop, portraitDue, refreshPortrait } from "../../portrait.ts";
+import { portraitDue, refreshPortrait } from "../../portrait.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
 import { maybeRequestReview } from "../../review.ts";
 import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../../self-review.ts";
@@ -41,7 +41,6 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 	}
 
 	// 0c. Weekly self-review: Shui revises her own self-model, no approval step.
-	let portraitRefreshed = false;
 	if (!options.snapshots && !options.mockTriage && selfReviewDue(store, now)) {
 		try {
 			const complete = await options.completer();
@@ -70,7 +69,6 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 					reason: moodChanged ? "mood" : "daily",
 					mood: review.ok ? review.mood : undefined,
 				});
-				portraitRefreshed = portrait.ok;
 				store.event({
 					now,
 					actor: "system",
@@ -88,23 +86,6 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				runId,
 				detail: { error: error instanceof Error ? error.message : String(error) },
 			});
-		}
-	}
-	// 0d. A refreshed portrait gets its short loop on a later tick, so one tick never waits twice.
-	if (!options.snapshots && !options.mockTriage && !portraitRefreshed) {
-		try {
-			const loop = await maybeRefreshPortraitLoop(options.agentDir, { now, timeoutMs: 120_000 });
-			if (!loop.skipped) {
-				store.event({
-					now,
-					actor: "system",
-					action: loop.ok ? "portrait_loop_refresh" : "portrait_loop_error",
-					runId,
-					detail: { url: loop.url ?? "", error: loop.error ?? "" },
-				});
-			}
-		} catch {
-			// Loop generation is optional; never fail the tick over it.
 		}
 	}
 }

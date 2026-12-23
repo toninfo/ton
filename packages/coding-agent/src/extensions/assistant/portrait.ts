@@ -26,13 +26,6 @@ export interface PortraitState {
 	look: string;
 	/** Separate candid cutout for the overview page; empty when generation failed. */
 	overview_url?: string;
-	/** Optional 5-second looping animation URL for the main portrait. */
-	loop_url?: string;
-	loop_updated_at?: string;
-	/** The main portrait URL this loop was generated from. */
-	loop_for_url?: string;
-	loop_error?: string;
-	loop_attempted_at?: string;
 }
 
 function imageEndpoint(baseUrl: string): string {
@@ -55,10 +48,6 @@ export function portraitBasePath(agentDir: string): string {
 
 export function portraitOverviewImagePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "portrait-overview.png");
-}
-
-export function portraitLoopPath(agentDir: string): string {
-	return join(getAssistantDir(agentDir), "portrait-loop.mp4");
 }
 
 /** The packaged default portrait, or a user-selected base saved by the desktop. */
@@ -102,11 +91,6 @@ export function loadPortraitState(agentDir: string): PortraitState | undefined {
 			reason: typeof raw.reason === "string" ? raw.reason : "",
 			look: typeof raw.look === "string" ? raw.look : "",
 			...(typeof raw.overview_url === "string" ? { overview_url: raw.overview_url } : {}),
-			...(typeof raw.loop_url === "string" ? { loop_url: raw.loop_url } : {}),
-			...(typeof raw.loop_updated_at === "string" ? { loop_updated_at: raw.loop_updated_at } : {}),
-			...(typeof raw.loop_for_url === "string" ? { loop_for_url: raw.loop_for_url } : {}),
-			...(typeof raw.loop_error === "string" ? { loop_error: raw.loop_error } : {}),
-			...(typeof raw.loop_attempted_at === "string" ? { loop_attempted_at: raw.loop_attempted_at } : {}),
 		};
 	} catch {
 		return undefined;
@@ -154,16 +138,15 @@ async function choosePortraitDirection(options: {
 		"",
 		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		options.previousLook
-			? `你上一次的形象描述（可以延续其中一部分，也可以随时完全换掉）：\n${options.previousLook.slice(0, 1500)}`
+			? `你上一次的形象描述（仅作参考，不必延续；如果显得成熟、老气，或与你现在 18 岁、刚入职的年龄身份不符，请直接换掉）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
 		"",
-		"这是你自己的新形象照，主肖像将是一张全身照：你想以什么样子出现完全由你决定——发型、妆容、全身服装、鞋履、配饰、表情、站姿、场景、光线和画面风格全部随你。请写出适合全身完整入画的站姿、服装、鞋履和场景方向，不要写半身、特写或裁掉脚部的构图。没有清单，没有标准答案，也没有固定风格；怎么自在怎么来，可以延续，也可以彻底改变。",
+		"这是你自己的新员工形象照，设置页主肖像是一张类似员工照的干净半身照。发型、服装、配饰、表情可以在适合你年龄和岗位的范围内自由决定，也可以延续或改变；但整体必须符合你 18 岁、2026 年刚入职场、担任私人特助的身份：清爽、年轻、自然、有学生气的新鲜感但不幼稚，不要成熟厚重、老气或精明强干的职业装造型。背景会统一为简洁干净的浅色纯色背景，光线柔和均匀，正面看向镜头。请写出具体方向：发型、妆容、得体的年轻职场半身着装、配饰、自然表情和姿态。",
 	]
 		.filter(Boolean)
 		.join("\n");
-	const system = `你是对方的私人特助。这是你自己的一张新的形象照。你想怎么呈现自己都由你完整决定，没有固定风格、没有清单、没有限制；可以延续之前的自己，也可以随时换一个方向。
-只输出一个 JSON 对象，不要解释、不要代码块：
-{"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、场景、光线和氛围，用你自己的话写，语言随你"}`;
+	const system = `你是对方的私人特助。这是你自己的一张新的员工形象照（半身照）。形象细节由你决定，但要符合你 18 岁、刚入职场做特助的年龄和身份：清爽、年轻、自然、得体，避免成熟老气的造型。只输出一个 JSON 对象，不要解释、不要代码块：
+{"direction":"给生图模型的完整形象描述：你此刻想呈现的适合 18 岁新人的发型、淡妆、年轻职场半身着装、配饰、表情和姿态，用你自己的话写，语言随你"}`;
 	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));
 	const retry = "上一次输出无法解析或缺少 direction。只输出一个 JSON 对象，必须包含 direction。";
 	let lastError = "形象方向生成失败";
@@ -194,14 +177,15 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	return [
-		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, background and visual style are hers to choose freely and may evolve in any direction.",
-		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
-		"Full-body shot: show Shui from head to toe, standing, entire figure including legs and shoes inside the frame with comfortable breathing room above the head and below the feet; never crop her head, body or feet; vertical full-body composition.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person, but ignore the reference image's clothing, hairstyle, makeup, pose and background; render her as a fresh, natural 18-year-old young woman — clearly youthful and age-appropriate, not a mature executive.",
+		"If image 2 is present, it is her previous portrait; keep only her face identity and continuity as the same person, ignoring any mature outfit, styling or framing.",
+		"Employee-photo style half-body portrait: Shui from head down to around the waist/upper torso, centered, facing the camera with a natural, approachable expression; clean plain light neutral background (soft off-white, light gray or very pale blue); soft even studio lighting; realistic photographic look, modest and professional.",
+		"Age-appropriate wardrobe and styling: simple, fresh, youthful smart-casual workwear for an 18-year-old new special assistant (for example a light-colored collared shirt or soft blouse, optionally with a neat fine-knit cardigan or simple vest); light natural makeup, simple youthful hairstyle, minimal understated accessories. Do not style her in heavy long coats, mature dark power suits, formal mature executive wear, heavy makeup, or glamorous/evening fashion.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly while still keeping the full-body framing and visible shoes; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
-			: "She decides her own look freely for this portrait; follow her own aesthetic without imposing any fixed style.",
-		"Create a new full-body portrait of Shui following her own choices.",
+			? `Her own direction for this portrait (follow its hairstyle, outfit, accessory and expression choices where they fit this age-appropriate employee half-body photo; keep the same face from Image 1; ignore any part of the direction that asks for full-body framing, a dramatic scene, mature styling or heavy makeup):\n${direction}`
+			: "She chooses her own look within this age-appropriate employee half-body style.",
+		"Create a new half-body employee-style portrait of Shui.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
@@ -211,12 +195,12 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	return [
-		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, background and visual style are hers to choose freely.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, outfit, accessories, expression, pose, background and visual style are hers to choose freely, but she should clearly look like a fresh, natural 18-year-old young woman rather than a mature executive.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
-			: "She decides her own look and setting freely for this portrait.",
-		"Create a separate portrait of Shui following her own direction; composition, background, pose, expression and visual style are all hers to choose.",
+			? `Her own direction for this portrait (follow its outfit, hairstyle, accessory and expression choices; if it conflicts with the reference image's clothing or styling, the direction wins — keep the same person from Image 1; keep the styling age-appropriate for an 18-year-old new assistant and ignore mature/heavy business styling):\n${direction}`
+			: "She decides her own look and setting freely for this portrait, with fresh, age-appropriate styling for an 18-year-old new assistant.",
+		"Create a separate portrait of Shui with fresh, youthful, age-appropriate styling; composition, background, pose, expression and visual style are hers to choose.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
@@ -242,7 +226,8 @@ async function generateOverviewPortrait(options: {
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
+				negative_prompt:
+					"text, letters, words, caption, watermark, signature, logo, border, frame, mature older woman, heavy makeup, mature business suit, long wool coat, trench coat, executive styling, glamour photography",
 				extra_body: { image: [options.base], response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
@@ -267,102 +252,6 @@ async function generateOverviewPortrait(options: {
 		return { ok: true, url, path };
 	} catch (error) {
 		return { ok: false, error: `下载概览图失败：${error instanceof Error ? error.message : String(error)}` };
-	}
-}
-
-const PORTRAIT_VIDEO_MODEL = "agnes-video-2.5-flash";
-const PORTRAIT_LOOP_PROMPT =
-	"Full-body shot of the same woman standing calmly. A subtle seamless 5-second low-frame-rate idle loop: gentle breathing, slight natural weight shift, hair and coat hem swaying softly in a light breeze, one slow blink, soft daylight flicker. Camera locked, no cuts, no zoom, return to the exact starting pose at the end. Keep face, outfit, shoes, background and framing exactly consistent; no text, no watermark.";
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-type PortraitAssetResult = { ok: boolean; url?: string; path?: string; error?: string };
-
-async function generatePortraitLoop(options: {
-	agentDir: string;
-	endpoint: string;
-	key: string;
-	imageUrl: string;
-	timeoutMs: number;
-}): Promise<PortraitAssetResult> {
-	const base = options.endpoint.replace(/\/images\/generations$/, "");
-	let createUrl: string;
-	let pollUrl: string;
-	try {
-		const root = new URL(base);
-		createUrl = `${base}/videos`;
-		pollUrl = `${root.origin}/agnesapi`;
-	} catch {
-		return { ok: false, error: "无效的视频生成地址" };
-	}
-	const deadline = Date.now() + Math.max(10_000, options.timeoutMs);
-	let created: { video_id?: string; code?: string; message?: string; error?: { message?: string } } | undefined;
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		try {
-			const response = await assistantFetch(createUrl, {
-				method: "POST",
-				headers: { Authorization: `Bearer ${options.key}`, "Content-Type": "application/json" },
-				body: JSON.stringify({
-					model: PORTRAIT_VIDEO_MODEL,
-					prompt: PORTRAIT_LOOP_PROMPT,
-					mode: "keyframe",
-					seconds: "5",
-					size: "720P",
-					first_frame: options.imageUrl,
-					last_frame: options.imageUrl,
-				}),
-				signal: AbortSignal.timeout(Math.min(30_000, Math.max(2_000, deadline - Date.now()))),
-			});
-			created = (await response.json().catch(() => ({}))) as typeof created;
-			if (created?.video_id) break;
-			const code = created?.code ?? "";
-			const message = created?.message ?? created?.error?.message ?? `HTTP ${response.status}`;
-			if (code === "video_queue_full" && attempt < 2 && Date.now() + 8000 < deadline) {
-				await sleep(8000);
-				created = undefined;
-				continue;
-			}
-			return { ok: false, error: `视频生成失败：${message}` };
-		} catch (error) {
-			if (attempt < 2) {
-				await sleep(2000);
-				continue;
-			}
-			return { ok: false, error: `视频生成失败：${error instanceof Error ? error.message : String(error)}` };
-		}
-	}
-	if (!created?.video_id) return { ok: false, error: "视频生成失败：未返回 video_id" };
-	for (;;) {
-		if (Date.now() >= deadline) return { ok: false, error: "视频生成超时" };
-		await sleep(2000);
-		try {
-			const response = await assistantFetch(
-				`${pollUrl}?video_id=${encodeURIComponent(created.video_id)}&model_name=${encodeURIComponent(PORTRAIT_VIDEO_MODEL)}`,
-				{
-					headers: { Authorization: `Bearer ${options.key}` },
-					signal: AbortSignal.timeout(Math.min(20_000, Math.max(2_000, deadline - Date.now()))),
-				},
-			);
-			const data = (await response.json().catch(() => ({}))) as {
-				status?: string;
-				url?: string;
-				error?: { message?: string };
-			};
-			if (data.status === "completed" && data.url) {
-				const video = await assistantFetch(data.url, { signal: AbortSignal.timeout(120_000) });
-				if (!video.ok) return { ok: false, error: `下载循环动画失败 HTTP ${video.status}` };
-				const bytes = Buffer.from(await video.arrayBuffer());
-				mkdirSync(getAssistantDir(options.agentDir), { recursive: true });
-				writeFileSync(portraitLoopPath(options.agentDir), bytes, { mode: 0o600 });
-				return { ok: true, url: data.url, path: portraitLoopPath(options.agentDir) };
-			}
-			if (data.status === "failed") return { ok: false, error: `视频生成失败：${data.error?.message ?? "unknown"}` };
-		} catch (error) {
-			if (Date.now() >= deadline)
-				return { ok: false, error: `视频生成超时：${error instanceof Error ? error.message : String(error)}` };
-		}
 	}
 }
 
@@ -457,7 +346,7 @@ export async function refreshPortrait(
 				prompt,
 				size: "1024x1024",
 				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, close-up, headshot, half-body, cropped body, cut-off feet, cut-off head",
+					"text, letters, words, caption, watermark, signature, logo, border, frame, full-body, cropped head, tight face-only close-up, mature older woman, heavy makeup, mature business suit, long wool coat, trench coat, executive styling, dramatic background, fashion editorial, glamour photography",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
@@ -482,7 +371,6 @@ export async function refreshPortrait(
 	}
 	const now = options.now ?? new Date();
 	const lookText = direction;
-	rmSync(portraitLoopPath(agentDir), { force: true });
 	const overview = await overviewPromise;
 	savePortraitState(agentDir, {
 		schema: 1,
@@ -503,76 +391,4 @@ export async function refreshPortrait(
 		overview_path: overview.path,
 		overview_error: overview.error,
 	};
-}
-
-/** Generate the main portrait's 5-second loop from the current portrait URL. */
-export async function refreshPortraitLoop(
-	agentDir: string,
-	options: { now?: Date; timeoutMs?: number } = {},
-): Promise<PortraitAssetResult> {
-	const state = loadPortraitState(agentDir);
-	if (!state?.latest_url) return { ok: false, error: "还没有主肖像" };
-	const models = loadModels(agentDir);
-	const entry = models.imageModels[models.imageEdit];
-	const endpoint = imageEndpoint(entry?.baseUrl || "https://apihub.agnes-ai.com/v1");
-	const key = agnesKey(agentDir, models.imageEdit);
-	const now = options.now ?? new Date();
-	if (!key) {
-		const error = "Agnes key 未配置（AGNES_API_KEY 或 ~/.config/ton/agnes-key）";
-		savePortraitState(agentDir, {
-			...state,
-			loop_attempted_at: now.toISOString(),
-			loop_error: error,
-		});
-		return { ok: false, error };
-	}
-	const result = await generatePortraitLoop({
-		agentDir,
-		endpoint,
-		key,
-		imageUrl: state.latest_url,
-		timeoutMs: Math.min(options.timeoutMs ?? 150_000, 150_000),
-	});
-	const latest = loadPortraitState(agentDir) ?? state;
-	// A newer portrait arrived while the video was rendering; its loop must match the newer image.
-	if (latest.latest_url && latest.latest_url !== state.latest_url) {
-		return { ok: false, error: "主肖像已更新，丢弃旧的循环动画" };
-	}
-	if (result.ok) {
-		savePortraitState(agentDir, {
-			...latest,
-			loop_url: result.url ?? "",
-			loop_for_url: state.latest_url,
-			loop_updated_at: now.toISOString(),
-			loop_attempted_at: now.toISOString(),
-			loop_error: "",
-		});
-	} else {
-		savePortraitState(agentDir, {
-			...latest,
-			loop_attempted_at: now.toISOString(),
-			loop_error: result.error ?? "",
-		});
-	}
-	return result;
-}
-
-/** Generate the loop only when the current portrait has none, skipping recent failed retries. */
-export async function maybeRefreshPortraitLoop(
-	agentDir: string,
-	options: { now?: Date; timeoutMs?: number; force?: boolean } = {},
-): Promise<PortraitAssetResult & { skipped?: boolean }> {
-	const state = loadPortraitState(agentDir);
-	if (!state?.latest_url) return { ok: false, skipped: true, error: "还没有主肖像" };
-	if (state.loop_for_url === state.latest_url && state.loop_url && existsSync(portraitLoopPath(agentDir))) {
-		return { ok: true, skipped: true, url: state.loop_url, path: portraitLoopPath(agentDir) };
-	}
-	const now = options.now ?? new Date();
-	if (!options.force && state.loop_attempted_at) {
-		const attempted = Date.parse(state.loop_attempted_at);
-		if (Number.isFinite(attempted) && now.getTime() - attempted < 60 * 60 * 1000) {
-			return { ok: false, skipped: true, error: state.loop_error || "循环动画生成失败，稍后重试" };
-		}
-	}
-	return refreshPortraitLoop(agentDir, { now, timeoutMs: options.timeoutMs });
 }

@@ -428,68 +428,6 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 	}
 }
 
-/** Lightbox for the main portrait's looping animation. */
-export function openVideoLightbox(videoSrc, poster, alt = "", options = {}) {
-	if (!videoSrc) return;
-	const previousFocus = document.activeElement;
-	let overlay;
-	let closed = false;
-	const close = () => {
-		if (closed) return;
-		closed = true;
-		overlay?.remove();
-		window.removeEventListener("keydown", onKey, true);
-		try {
-			previousFocus?.focus?.({ preventScroll: true });
-		} catch {
-			previousFocus?.focus?.();
-		}
-	};
-	const onKey = (event) => {
-		if (event.key !== "Escape") return;
-		event.preventDefault();
-		event.stopPropagation();
-		event.stopImmediatePropagation();
-		close();
-	};
-	const video = el("video.avatar-lightbox-video", {
-		src: videoSrc,
-		poster: poster || undefined,
-		controls: true,
-		autoplay: true,
-		loop: true,
-		muted: true,
-		playsinline: true,
-		alt: alt || "",
-	});
-	video.muted = true;
-	video.loop = true;
-	video.autoplay = true;
-	const closeButton = el("button.avatar-lightbox-close", {
-		type: "button",
-		title: "关闭",
-		"aria-label": "关闭",
-		text: "×",
-	});
-	overlay = el(
-		"div.avatar-lightbox",
-		{ role: "dialog", "aria-modal": "true", "aria-label": options.caption ? `${options.caption} 大图` : alt || "查看大图" },
-		closeButton,
-		video,
-	);
-	overlay.addEventListener("click", (event) => {
-		if (event.target === overlay) close();
-	});
-	closeButton.addEventListener("click", close);
-	window.addEventListener("keydown", onKey, true);
-	document.body.append(overlay);
-	try {
-		closeButton.focus({ preventScroll: true });
-	} catch {
-		closeButton.focus();
-	}
-}
-
 /** Make an avatar image clickable/keyboard-accessible to open the shared lightbox. */
 export function bindAvatarZoom(img, options = {}) {
 	img.classList.add("avatar-zoomable");

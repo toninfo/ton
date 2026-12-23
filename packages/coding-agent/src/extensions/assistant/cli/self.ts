@@ -4,11 +4,9 @@ import {
 	buildPortraitPrompt,
 	loadPortraitState,
 	portraitImagePath,
-	portraitLoopPath,
 	portraitOverviewImagePath,
 	portraitStatePath,
 	refreshPortrait,
-	refreshPortraitLoop,
 } from "../portrait.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
@@ -120,24 +118,6 @@ export async function runPortraitCommand(
 			: null;
 		out({ schema: 1, data, overview_data: overviewData, updated_at: state?.updated_at ?? null }, () => path);
 		return 0;
-	}
-	if (action === "loop") {
-		const path = portraitLoopPath(service.agentDir);
-		if (!existsSync(path)) {
-			out({ schema: 1, data: null }, () => "还没有循环动画");
-			return 0;
-		}
-		const data = `data:video/mp4;base64,${readFileSync(path).toString("base64")}`;
-		const state = loadPortraitState(service.agentDir);
-		out({ schema: 1, data, updated_at: state?.updated_at ?? null }, () => path);
-		return 0;
-	}
-	if (action === "loop-refresh") {
-		const result = await refreshPortraitLoop(service.agentDir, { timeoutMs: 150_000 });
-		out({ schema: 1, ...result }, () =>
-			result.ok ? `循环动画已更新：${result.path}` : `循环动画生成失败：${result.error}`,
-		);
-		return result.ok ? 0 : 1;
 	}
 	if (action === "refresh") {
 		const result = await refreshPortrait(service.agentDir, {
