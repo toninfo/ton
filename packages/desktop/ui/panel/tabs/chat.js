@@ -3,7 +3,6 @@
 // lands back in the same conversation.
 
 import {
-	assistantAvatarSrc,
 	assistantName,
 	assistantSelfAvatarSrc,
 	bindAvatarZoom,
@@ -302,9 +301,17 @@ function updateProfilePanel(view) {
 	const name = assistantName();
 	const profile = identityProfile || { role: "私人特助", intro: "" };
 	const portrait = bindAvatarZoom(
-		el("img.chat-profile-avatar", { src: assistantAvatarSrc("assistant-portrait.png"), alt: name }),
-		{ caption: name },
+		el("img.chat-profile-avatar.assistant-self-avatar", {
+			src: assistantSelfAvatarSrc("assistant-avatar.png"),
+			alt: name,
+		}),
+		{ caption: name, resolveImage: resolveCurrentSelfImage },
 	);
+	void resolveCurrentSelfImage()
+		.then((result) => {
+			if (portrait.isConnected && typeof result?.src === "string" && result.src) portrait.src = result.src;
+		})
+		.catch(() => undefined);
 	const children = [
 		el("div.chat-profile-portrait-wrap", {}, portrait),
 		el(
@@ -1030,7 +1037,9 @@ async function renderChat(ctx) {
 		});
 		window.addEventListener("ton-self-avatar-updated", () => {
 			const active = chatView;
-			if (active) updateSelfBar(active);
+			if (!active) return;
+			updateSelfBar(active);
+			updateProfilePanel(active);
 		});
 	}
 	return [

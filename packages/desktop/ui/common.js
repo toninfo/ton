@@ -18,6 +18,9 @@ let generatedSelfAvatar = "";
 let selfMomentId = "";
 let selfMoment = null;
 let selfMoments = [];
+let selfFullImage = "";
+let selfFullImageId = "";
+let selfFullImageNote = "";
 let selfAvatarFetchedAt = 0;
 try {
 	const portrait = await invoke("ton", { args: ["portrait", "data"] });
@@ -91,6 +94,11 @@ export async function refreshSelfAvatar(force = false) {
 		selfMoment = nextMoment;
 		selfMoments = moments;
 		selfMomentId = nextMoment?.id || "";
+		if (selfFullImageId !== selfMomentId) {
+			selfFullImage = "";
+			selfFullImageId = "";
+			selfFullImageNote = "";
+		}
 		const changed = image !== generatedSelfAvatar || JSON.stringify(moments) !== previous;
 		if (image) generatedSelfAvatar = image;
 		if (image) {
@@ -109,12 +117,19 @@ export async function refreshSelfAvatar(force = false) {
 export async function resolveCurrentSelfImage() {
 	if (!selfMomentId) await refreshSelfAvatar(true);
 	if (!selfMomentId) return { src: "", note: "" };
+	if (selfFullImageId === selfMomentId && selfFullImage) {
+		return { src: selfFullImage, note: selfFullImageNote };
+	}
 	try {
 		const data = await ton("moment", "image", "--id", selfMomentId);
-		return {
-			src: typeof data?.image === "string" ? data.image : "",
-			note: data?.source === "thumb" ? "旧记录仅保留缩略图" : "",
-		};
+		const src = typeof data?.image === "string" ? data.image : "";
+		const note = data?.source === "thumb" ? "旧记录仅保留缩略图" : "";
+		if (src) {
+			selfFullImage = src;
+			selfFullImageId = selfMomentId;
+			selfFullImageNote = note;
+		}
+		return { src, note };
 	} catch {
 		return { src: "", note: "" };
 	}

@@ -638,6 +638,10 @@ async function runTab(tab) {
 				selfBar.textContent?.includes("放空中") && selfBar.textContent?.includes("在阳台发呆"),
 				"chat: self status bar should show current self moment",
 			);
+			assert(
+				window.document.querySelector(".chat-profile-avatar")?.getAttribute("src")?.startsWith("data:image/"),
+				"chat: profile card avatar should use the current self image",
+			);
 		} else {
 			assert(selfBar.textContent?.includes("此刻还没有自述"), "chat: self status fallback missing");
 		}
