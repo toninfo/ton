@@ -3,7 +3,6 @@
 import {
 	assistantName,
 	assistantOverviewSrc,
-	ownerName,
 	bindAvatarZoom,
 	el,
 	errorText,
@@ -153,7 +152,7 @@ function momentReplyNode(reply, name) {
 	return el(
 		"div.ov-reply",
 		{ dataset: { author: reply.author } },
-		el("span.ov-reply-author", { text: reply.author === "user" ? ownerName() : name }),
+		el("span.ov-reply-author", { text: reply.author === "user" ? "我" : name }),
 		el("span.ov-reply-text", { text: reply.text }),
 		el("time.ov-reply-time", { text: momentTimeLabel(reply.at) }),
 	);

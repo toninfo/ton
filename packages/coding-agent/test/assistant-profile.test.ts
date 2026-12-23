@@ -122,7 +122,7 @@ describe("identity", () => {
 
 	it("derives basic facts from core.md and the configured name", () => {
 		const dir = tempAgentDir();
-		updateSettings(dir, { assistantName: "小水", ownerName: "测试用户" });
+		updateSettings(dir, { assistantName: "小水" });
 		expect(assistantName(dir)).toBe("小水");
 		const facts = shuiCoreFacts(dir);
 		expect(facts).toMatchObject({ name: "小水", gender: "女", ageNumber: "18", role: "特助" });

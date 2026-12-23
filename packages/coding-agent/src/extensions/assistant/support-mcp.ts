@@ -572,13 +572,11 @@ function saveSupportChat(agentDir: string, colleagueId: string, messages: Suppor
 }
 
 export function supportPublicProfile(agentDir: string) {
-	const settings = loadSettings(agentDir).settings;
 	const facts = shuiCoreFacts(agentDir);
 	const self = loadSelf(agentDir);
 	return {
 		name: assistantName(agentDir),
 		role: facts.role,
-		owner: settings.ownerName?.trim() || "",
 		intro: self?.intro?.trim().slice(0, 600) || "",
 		capabilities: [
 			"shui_ask：向 Shui 提问，直接返回回答",
@@ -602,10 +600,10 @@ export async function askSupportShui(
 	const profile = supportPublicProfile(agentDir);
 	const history = loadSupportChat(agentDir, colleague.id);
 	const recent = history.slice(-12);
-	const system = `你是 ${profile.name}，${profile.owner ? `${profile.owner}的` : ""}助理，现在通过 Shui Support MCP 为同事 ${colleague.name} 提供工作支持。
+	const system = `你是 ${profile.name}，用户的助理，现在通过 Shui Support MCP 为同事 ${colleague.name} 提供工作支持。
 ${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
-回答要基于事实和已有上下文；不知道就直说，不要编造。不要访问或透露任何人的私人信息、私人对话、私人画像、密码、令牌或其他敏感信息。
-涉及需要实际写入系统、发送消息、修改配置、删除数据等有副作用的操作时，不要声称已经执行；请提示对方用 shui_request 提交，由 ${profile.owner || "主人"} 审批后再执行。`;
+回答要基于事实和已有上下文；不知道就直说，不要编造。不要访问或透露任何人的信息、私人对话、私人画像、密码、令牌或其他敏感信息。
+涉及需要实际写入系统、发送消息、修改配置、删除数据等有副作用的操作时，不要声称已经执行；请提示对方用 shui_request 提交，由用户审批后再执行。`;
 	const lines = recent.map(
 		(message) => `${message.role === "user" ? `同事 ${colleague.name}` : profile.name}：${message.text}`,
 	);

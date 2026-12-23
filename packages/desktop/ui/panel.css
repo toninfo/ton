@@ -1339,11 +1339,14 @@ pre {
 }
 .assistant-panel {
 	display: grid;
-	grid-template-columns: 156px minmax(0, 1fr) minmax(270px, 320px);
+	grid-template-columns: 156px minmax(0, 1fr);
 	align-items: start;
 	gap: 22px;
 }
 .assistant-settings-column {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
 	min-width: 0;
 }
 .assistant-badge-wrap {
@@ -1620,6 +1623,18 @@ pre {
 .settings-grid.assistant-settings-grid .field > .switch {
 	align-self: center;
 }
+.assistant-mcp-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+}
+.assistant-mcp-control .icon-button {
+	width: 24px;
+	min-width: 24px;
+	height: 24px;
+	padding: 0;
+}
 .assistant-row {
 	display: flex;
 	align-items: center;
@@ -1663,18 +1678,6 @@ pre {
 .assistant-icon-row {
 	display: flex;
 	gap: 6px;
-}
-@media (max-width: 1080px) {
-	.assistant-panel {
-		grid-template-columns: 156px minmax(0, 1fr);
-	}
-	.assistant-mcp {
-		grid-column: 1 / -1;
-		border-left: 0;
-		border-top: 1px solid var(--border);
-		padding: 14px 0 0;
-		margin-top: 4px;
-	}
 }
 .cards.settings textarea {
 	min-height: 110px;
@@ -6040,10 +6043,7 @@ button.load-more:hover {
 }
 
 .assistant-mcp {
-  border-left: 1px solid var(--border);
-  padding-left: 20px;
   min-width: 0;
-  align-self: stretch;
 }
 .assistant-mcp-head {
   display: flex;
@@ -6177,9 +6177,25 @@ button.load-more:hover {
   background: var(--panel);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
 }
+.support-dialog-wide {
+  width: min(680px, 94vw);
+}
+.support-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.support-dialog-head h3 {
+  margin: 0;
+}
 .support-dialog h3 {
   margin: 0 0 10px;
   font-size: 15px;
+}
+.support-dialog-head h3 {
+  margin: 0;
 }
 .support-dialog .mcp-code {
   margin: 12px 0;

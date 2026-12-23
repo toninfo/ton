@@ -508,16 +508,23 @@ async function runTab(tab) {
 		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
 		assert(!window.document.querySelector(".assistant-core"), "settings: fixed starting facts should be hidden");
 		assert(
-			window.document.querySelector(".assistant-card .assistant-mcp"),
-			"settings: assistant MCP section should live inside the assistant card",
+			!window.document.querySelector(".assistant-card .assistant-mcp"),
+			"settings: token list should be in a floating dialog, not embedded in the card",
 		);
 		const assistantFieldLabels = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].map(
 			(node) => node.textContent,
 		);
 		assert(
-			assistantFieldLabels[0] === "上班" && assistantFieldLabels[1] === "MCP",
-			"settings: 上班 and MCP switches should be the first two assistant fields",
+			assistantFieldLabels.join(",") ===
+				"上班,MCP,自动画像,画像分析时间,工作 Agent,待办复查,汇报频率",
+			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
+		const mcpManagerButton = window.document.querySelector('button[aria-label="管理 MCP token"]');
+		assert(mcpManagerButton, "settings: MCP manager icon button missing");
+		mcpManagerButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		const mcpManager = window.document.querySelector(".support-mcp-manager");
+		assert(mcpManager, "settings: clicking the MCP icon should open the token manager dialog");
+		mcpManager.closest(".support-dialog-overlay")?.remove();
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");
