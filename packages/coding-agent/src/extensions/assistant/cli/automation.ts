@@ -278,6 +278,9 @@ export async function runAnswerCommand(rest: string[], service: AssistantService
 	const [ref] = parsed.positionals;
 	const answer = text(parsed, "text");
 	if (!ref || !answer?.trim()) throw new AssistantError(`Usage: ${APP_NAME} assistant answer <id> --text <回答>`);
+	if (process.env.TON_AUTO_ITEM?.trim()) {
+		throw new AssistantError("后台自动任务不能冒充用户回答问题；请用 note 回写结果，或用 chat ask 向用户提问");
+	}
 	const now = new Date();
 	const result = service.answer(ref, answer, now);
 	try {

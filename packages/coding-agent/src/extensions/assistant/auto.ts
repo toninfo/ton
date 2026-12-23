@@ -128,6 +128,7 @@ export function autoTaskPrompt(
 		"- 通知文案用「顽皮又暴躁的女强人」口吻：短、拽、带点不耐烦，可以吐槽事情，但不要辱骂用户；任务名、结果、链接等信息必须准确。不要每条都用同一个开头。",
 		"- 需要用户决策或提供信息时，不要猜；普通询问直接发到 Shui 的「对话」里（不再发询问气泡）：",
 		`  ton assistant chat ask ${item.id} --text '<具体问题>'`,
+		"- 不要调用 `ton assistant chat send` 或 `ton assistant answer`：它们是用户侧命令，会以用户身份写入对话；后台任务只通过 note、chat ask 和气泡向用户汇报。",
 		`  对方在对话里回复后会自动转成答案并继续这个事项；待办里也可以手动回答（ton assistant answer ${item.id} --text '<回答>'）。`,
 		"- 只有确实是 P0/P1 紧急、必须马上打断对方的问题（线上故障、截止/有人在等、不回答就无法继续），才在 chat ask 之后再额外发一条询问气泡：",
 		`  ton assistant notify --bubble --source auto --ref ${item.id} --kind question --title '等你回复' --body '<具体问题>' --urgency P1`,

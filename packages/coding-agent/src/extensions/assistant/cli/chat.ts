@@ -14,7 +14,7 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
-import type { AssistantService } from "../service.ts";
+import { AssistantError, type AssistantService } from "../service.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
@@ -81,6 +81,11 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	if (action === "send") {
 		const message = text(parsed, "text")?.trim();
 		if (!message) throw new Error("--text 不能为空");
+		if (process.env.TON_AUTO_ITEM?.trim()) {
+			throw new AssistantError(
+				"后台自动任务不能以用户身份发送对话消息；请用 note 回写结果，或用 chat ask 向用户提问",
+			);
+		}
 		const now = parseNow(parsed);
 		await service.reconcileChatQuestions(now);
 		const question = pendingChatQuestion(service.agentDir, (itemId) => {

@@ -446,6 +446,33 @@ describe("auto dispatch", () => {
 		});
 	});
 
+	it("blocks auto runs from sending user-authored chat messages or answers", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const service = serviceWith(agentDir, []);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		process.env.TON_AUTO_ITEM = item.id;
+		const sent = await run(["chat", "send", "--text", "冒充用户发消息", "--json"]);
+		expect(sent.code).not.toBe(0);
+		expect(chatHistory(agentDir).messages).toHaveLength(0);
+		const answered = await run(["answer", item.id, "--text", "冒充用户回答", "--json"]);
+		expect(answered.code).not.toBe(0);
+		expect(store.eventsForItem(item.id).filter((event) => event.action === "answer")).toHaveLength(0);
+	});
+
 	it("answers stacked chat questions one by one from newest to oldest", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);
