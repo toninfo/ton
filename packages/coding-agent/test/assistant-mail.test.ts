@@ -415,10 +415,9 @@ describe("assistant outbound mail", () => {
 		const prompt = autoTaskPrompt(item, defaultSettings(), { memories: [], kb: [], skills: [], lessons: [] }, []);
 		expect(prompt).toContain("自主判断与对外发邮件");
 		expect(prompt).toContain("ton assistant mail send");
-		expect(prompt).toContain("提醒或同步而不是催促或施压");
-		expect(prompt).toContain("同事，您好：");
+		expect(prompt).toContain("邮件语气和称呼按你自己的判断自然表达");
 		expect(prompt).toContain("邮件只提供已核实的事实");
-		expect(prompt).toContain("不要给处理建议、操作步骤、方案或判断");
+		expect(prompt).toContain("不要给没有依据的处理建议、承诺或判断");
 		expect(prompt).toContain("邮件落款用你当前的助理名");
 		expect(prompt).not.toContain("女强人");
 		expect(prompt).toContain("--dedupe-key");

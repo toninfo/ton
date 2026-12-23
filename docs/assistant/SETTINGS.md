@@ -15,8 +15,6 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `snoozeHours` | `2` |
 | `muteDays` | `3` |
 | `maxCardsPerWindow` | `3` |
-| `collapseMinutes` | `10` |
-| `p0MaxMinutes` | `30` |
 | `expireDays` | `7` |
 | `triageModel` | `"deepseek-flash"` |
 | `assistantName` | `"Shui"` |

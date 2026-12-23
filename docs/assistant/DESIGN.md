@@ -229,8 +229,6 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 | `snoozeHours` | 2 | 「知道了」 |
 | `muteDays` | 3 | 「别再说了」 |
 | `maxCardsPerWindow` | 3 | 单窗最多卡片数，超出进待办 |
-| `collapseMinutes` | 10 | 遗留配置；桌面气泡现固定 60 秒无响应自动关闭，不再读取此值 |
-| `p0MaxMinutes` | 30 | 遗留配置；同上 |
 
 完整键与默认值见 `SETTINGS.md`（由 `defaultSettings()` 生成，`npm run check` 会拦截漂移）。下表只列策略层直接消费的参数。
 

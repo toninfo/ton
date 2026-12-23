@@ -4,8 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAssistantDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
+import { DEFAULT_ASSISTANT_NAME } from "./names.ts";
 
-export const DEFAULT_ASSISTANT_NAME = "Shui";
+export { DEFAULT_ASSISTANT_NAME };
 
 export function assistantName(agentDir: string): string {
 	return loadSettings(agentDir).settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;

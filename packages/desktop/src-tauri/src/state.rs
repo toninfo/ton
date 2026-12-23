@@ -17,8 +17,6 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub struct DesktopConfig {
     pub tick_minutes: u64,
-    pub collapse_minutes: u64,
-    pub p0_max_minutes: u64,
     pub max_cards: usize,
     pub idle_minutes: u64,
     pub suppress_fullscreen: bool,
@@ -32,8 +30,6 @@ impl Default for DesktopConfig {
     fn default() -> Self {
         DesktopConfig {
             tick_minutes: 30,
-            collapse_minutes: 10,
-            p0_max_minutes: 30,
             max_cards: 3,
             idle_minutes: 10,
             suppress_fullscreen: true,
@@ -58,8 +54,6 @@ impl DesktopConfig {
         let flag = |key: &str, fallback: bool| desktop[key].as_bool().unwrap_or(fallback);
         DesktopConfig {
             tick_minutes: number("tickMinutes", defaults.tick_minutes).max(5),
-            collapse_minutes: number("collapseMinutes", defaults.collapse_minutes),
-            p0_max_minutes: number("p0MaxMinutes", defaults.p0_max_minutes),
             max_cards: number("maxCardsPerWindow", defaults.max_cards as u64).min(3) as usize,
             idle_minutes: desktop["idleMinutes"]
                 .as_u64()
@@ -199,10 +193,9 @@ mod tests {
     #[test]
     fn reads_desktop_settings_from_status() {
         let config = DesktopConfig::from_status(&json!({
-            "desktop": { "tickMinutes": 1, "collapseMinutes": 5, "maxCardsPerWindow": 9, "idleMinutes": 0, "suppressLocked": false }
+            "desktop": { "tickMinutes": 1, "maxCardsPerWindow": 9, "idleMinutes": 0, "suppressLocked": false }
         }));
         assert_eq!(config.tick_minutes, 5);
-        assert_eq!(config.collapse_minutes, 5);
         assert_eq!(config.max_cards, 3);
         assert_eq!(config.idle_minutes, 0);
         assert!(!config.suppress_locked);

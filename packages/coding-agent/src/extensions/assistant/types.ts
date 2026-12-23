@@ -252,8 +252,6 @@ export interface AssistantSettings {
 	snoozeHours: number;
 	muteDays: number;
 	maxCardsPerWindow: number;
-	collapseMinutes: number;
-	p0MaxMinutes: number;
 	expireDays: number;
 	triageModel: string;
 	/** Display/prompt name for the assistant; identity.md can still carry a fuller persona. */

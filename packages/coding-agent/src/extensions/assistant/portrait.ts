@@ -146,7 +146,7 @@ async function choosePortraitDirection(options: {
 	]
 		.filter(Boolean)
 		.join("\n");
-	const system = `你是对方的私人特助。这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
+	const system = `你是对方的${facts.role}。这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、光线和氛围，用你自己的话写，语言随你"}`;
 	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));

@@ -147,7 +147,6 @@ impl BubbleState {
 
 /// What the bubble page renders.
 pub fn snapshot(shared: &Shared) -> Value {
-    let config = shared.config();
     let Ok(state) = shared.bubble.lock() else {
         return json!({ "items": [] });
     };
@@ -169,8 +168,6 @@ pub fn snapshot(shared: &Shared) -> Value {
             Phase::Breath => "breath",
             Phase::Grown => "grown",
         },
-        "collapseMinutes": config.collapse_minutes,
-        "p0MaxMinutes": config.p0_max_minutes,
     })
 }
 

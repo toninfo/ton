@@ -158,6 +158,8 @@ fn host_registered() -> Option<bool> {
     value.get::<bool>()
 }
 
+const DEFAULT_ASSISTANT_NAME: &str = "Shui";
+
 fn assistant_name() -> String {
     let dir = std::env::var_os("TON_CODING_AGENT_DIR")
         .map(std::path::PathBuf::from)
@@ -167,14 +169,14 @@ fn assistant_name() -> String {
                 .map(|home| std::path::PathBuf::from(home).join(".ton").join("agent"))
         });
     let Some(dir) = dir else {
-        return "Shui".to_string();
+        return DEFAULT_ASSISTANT_NAME.to_string();
     };
     std::fs::read_to_string(dir.join("assistant").join("settings.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|value| value.get("assistantName")?.as_str().map(str::to_string))
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Shui".to_string())
+        .unwrap_or_else(|| DEFAULT_ASSISTANT_NAME.to_string())
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<Tray> {

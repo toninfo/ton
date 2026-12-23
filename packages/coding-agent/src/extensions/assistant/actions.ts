@@ -138,7 +138,7 @@ function zentaoPrompt(
 	const type = str(payload.type);
 	const id = str(payload.id);
 	const lines = [
-		identity?.trim() ? `你的设定（必须遵守）：\n${identity.trim()}\n` : "",
+		identity?.trim() ? `你的设定：\n${identity.trim()}\n` : "",
 		type === "bug"
 			? `处理禅道 Bug #${id}：${str(payload.title)}`
 			: `处理禅道${type === "task" ? "任务" : "待办"} #${id}：${str(payload.name) || item.title}`,

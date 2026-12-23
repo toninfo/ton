@@ -6,9 +6,9 @@ import {
 	activeChatTasks,
 	allChatMessages,
 	answerChatQuestion,
-	CHAT_SYSTEM,
 	chatArchiveDir,
 	chatHistory,
+	chatSystemPrompt,
 	chatUnread,
 	chatUnreadPath,
 	clearChat,
@@ -58,7 +58,7 @@ describe("assistant chat", () => {
 		});
 		expect(result.reply.text).toBe("在呢，怎么了？");
 		expect(result.task).toBeUndefined();
-		expect(seenSystem).toBe(CHAT_SYSTEM);
+		expect(seenSystem).toBe(chatSystemPrompt(agentDir));
 		expect(seenUser).toContain("对方刚刚说：\n在吗");
 		expect(seenUser).toContain("固定起点");
 		expect(seenUser).toContain("年龄：18 岁");

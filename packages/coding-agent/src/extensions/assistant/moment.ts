@@ -17,7 +17,7 @@ import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { ensurePortraitBase } from "./portrait.ts";
-import { assistantName, DEFAULT_ASSISTANT_NAME, renderShuiCore } from "./profile/core.ts";
+import { assistantName, DEFAULT_ASSISTANT_NAME, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
@@ -709,12 +709,16 @@ function buildMomentPrompt(
 	return lines.join("\n");
 }
 
-const MOMENT_SYSTEM = `你是对方的私人特助，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
+const MOMENT_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
 每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
 下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"activity":"你自己写的此刻在做什么","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定","outfit":"此刻的衣服、配饰和发型简述（若需要延续上一套就保持一致）"}
 如果你预计过一会儿还会有值得再记录的新时刻，可以额外加上可选字段 "next_after_minutes"（20–180 的整数）；没有就省略。`;
+
+export function momentSystemPrompt(agentDir: string): string {
+	return MOMENT_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
+}
 
 const MOMENT_RETRY =
 	"上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene（outfit 可选）。";
@@ -751,7 +755,7 @@ async function generateMoment(options: {
 		if (signal.aborted) break;
 		let raw: string;
 		try {
-			raw = await raceAbort(options.complete(MOMENT_SYSTEM, prompt, signal), signal);
+			raw = await raceAbort(options.complete(momentSystemPrompt(options.agentDir), prompt, signal), signal);
 		} catch (error) {
 			throw new Error(error instanceof Error ? error.message : String(error));
 		}
@@ -1173,7 +1177,7 @@ export async function momentHistoryPage(
 	};
 }
 
-const REPLY_SYSTEM = `你是对方的私人特助，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
+const REPLY_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
 要求：
 - 用你自己的口吻、长短和方式自然接话；可以有自己的情绪、态度和幽默。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
@@ -1182,6 +1186,10 @@ const REPLY_SYSTEM = `你是对方的私人特助，也是你自己。对方在�
 - 如果这次交流让你有明显的心情变化、真的值得过一会儿再记录一条新的自述或换一张形象，才把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你觉得合适的时机来）；普通聊天、小幅波动或没有明显变化就设为 false，moment_after_minutes 填 0。不要默认设为 true。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false,"moment_after_minutes":0,"remember":"可选：对方交代的以后要记住的事"}`;
+
+function momentReplySystemPrompt(agentDir: string): string {
+	return REPLY_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
+}
 
 const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
 
@@ -1245,7 +1253,7 @@ async function generateMomentReply(options: {
 		if (signal.aborted) break;
 		let raw: string;
 		try {
-			raw = await raceAbort(options.complete(REPLY_SYSTEM, prompt, signal), signal);
+			raw = await raceAbort(options.complete(momentReplySystemPrompt(options.agentDir), prompt, signal), signal);
 		} catch (error) {
 			throw new Error(error instanceof Error ? error.message : String(error));
 		}

@@ -3,6 +3,7 @@ import { isValidHhmm } from "../time.ts";
 import { CODING_AGENT_ORDER } from "./agents.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { ensureAssistantDir, getPrefsPath, getSettingsPath } from "./paths.ts";
+import { DEFAULT_ASSISTANT_NAME } from "./profile/names.ts";
 import type { AssistantSettings } from "./types.ts";
 
 /** prefs.md goes into the triage system prompt; longer text is cut. */
@@ -19,11 +20,9 @@ export function defaultSettings(): AssistantSettings {
 		snoozeHours: 2,
 		muteDays: 3,
 		maxCardsPerWindow: 3,
-		collapseMinutes: 10,
-		p0MaxMinutes: 30,
 		expireDays: 7,
 		triageModel: "deepseek-flash",
-		assistantName: "Shui",
+		assistantName: DEFAULT_ASSISTANT_NAME,
 		ownerName: "",
 		maxCandidates: 30,
 		maxProbeMs: 20_000,
@@ -249,7 +248,7 @@ export function loadSettings(agentDir: string): LoadedSettings {
 	settings.assistantName =
 		String(settings.assistantName ?? "")
 			.trim()
-			.slice(0, 40) || "Shui";
+			.slice(0, 40) || DEFAULT_ASSISTANT_NAME;
 	settings.ownerName = String(settings.ownerName ?? "")
 		.trim()
 		.slice(0, 40);

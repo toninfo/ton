@@ -124,5 +124,5 @@ export function readProfilePromptOrPrefs(agentDir: string, maxBytes = PROFILE_PR
 }
 
 export function shuiSystem(base: string, identity: string): string {
-	return identity.trim() ? `${base}\n\n你的设定（必须遵守）：\n${identity.trim()}` : base;
+	return identity.trim() ? `${base}\n\n你的设定：\n${identity.trim()}` : base;
 }

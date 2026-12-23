@@ -45,8 +45,8 @@ export function autoTaskPrompt(
 	const roots = settings.repoRoots.filter(Boolean);
 	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
 	const personaBlock = persona?.identity.trim()
-		? `你的设定（必须遵守）：\n${persona.identity.trim()}`
-		: `你是特助:${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}，是用户本人的特助。`;
+		? `你的设定：\n${persona.identity.trim()}`
+		: `你是用户本人的助理（${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}）。`;
 	const lines = [
 		`${personaBlock}\n\n替用户处理这条事项，先判断你能否在本地完成或准备好：`,
 		"",
@@ -112,8 +112,8 @@ export function autoTaskPrompt(
 		`- 发信命令（可先 \`ton assistant mail accounts --json\` 查看可用账号）：`,
 		`  ton assistant mail send --to '<内部同事邮箱>' [--cc '<...>'] --subject '<主题>' --body '<正文>' --item ${item.id} --dedupe-key '<这件事的稳定标识>' --reason '<为什么判断低风险且值得发>'`,
 		"- 正文较长时先写入临时文件再用 `--body-file <path>`。",
-		"- 邮件语气要客气、克制，是提醒或同步而不是催促或施压。称呼要友好、尊重：有把握时用「姓氏+老师，您好：」等公司习惯称呼；不确定怎么称呼时不要写名字，直接用「同事，您好：」或「老师，您好：」，不要生硬直呼姓名。",
-		"- 邮件只提供已核实的事实：对象、时间、现象、数据、当前状态和影响，把事情描述清楚即可；不要给处理建议、操作步骤、方案或判断，也不要用「建议 / 应该 / 可以……处理」这类指导口吻。不要指责、不要编造，不确定的地方明确说明；不要替用户做未经授权的承诺。",
+		"- 邮件语气和称呼按你自己的判断自然表达，保持礼貌、克制；不确定怎么称呼时，用你觉得得体、不冒犯的方式。",
+		"- 邮件只提供已核实的事实：对象、时间、现象、数据、当前状态和影响，把事情描述清楚即可；不要给没有依据的处理建议、承诺或判断，不要指责、不要编造，不确定的地方明确说明。",
 		`- 邮件落款用你当前的助理名（${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}），不要写死固定落款。`,
 		"- 防重复是硬要求：发前可用 `ton assistant mail sent --json` 查看近期发送记录；`--dedupe-key` 用事项/资源/收件人等稳定标识，不要用会变化的措辞。同一事项、同一收件人或近期相似主题会被工具拒绝；若返回 duplicate，不要换说法重发，在回写里说明已有发送即可。",
 		"- 如果是在回复对方的来信/邮件，加 `--reply`（有原邮件 Message-ID 时加 `--in-reply-to '<message-id>'`；主题带 `Re:` / `回复:` 也会自动识别）。回复邮件不受 24h 相似主题/同收件人防重复限制，但不要复用之前提醒邮件的 `--dedupe-key`；同一封回复仍不要重复发送。",

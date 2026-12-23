@@ -23,7 +23,7 @@ import { createAssistantCompleter } from "./model.ts";
 import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
-import { renderShuiCore } from "./profile/core.ts";
+import { renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
@@ -921,7 +921,7 @@ export function chatHistory(
 	};
 }
 
-export const CHAT_SYSTEM = `你是对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
+const CHAT_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
 用你自己的性格和说话方式自然回应；称呼、语气、长短和结构都随语境和你自己，没有固定格式，也不必固定开头。
 你能看到下面的设定、你对对方的了解、你此刻的状态、最近的对话，以及最近在其它编程 Agent（Claude Code / Codex / OpenCode）里的活动摘要。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造；参考其它 Agent 的活动时只依据摘要，不要编造没写的内容。
 
@@ -936,6 +936,10 @@ export const CHAT_SYSTEM = `你是对方的私人特助，也是你自己。现�
 - 高风险动作（重启/停止生产服务、改生产配置、删除数据、force push、对外发送消息、权限或凭证变更等）不要擅自执行：在 task 里告诉后台代理先停下核实，并把需要对方确认的内容带回来；只有对方在本对话里明确确认后才继续。
 - look：只用于对方明确要求改变你的衣着、发型、眼镜、整体造型或形象照片时。写清楚对方的要求（风格、颜色、单品、配饰、发型、是否戴眼镜、场景等）；reply 先自然回应一句，不要假装已经换好，后台更新完成后会有结果回到对话。如果只是普通聊天，look 留空；只是换装时 task 也留空。
 - 不要编造后台结果；任务结果会由后台代理回到这个对话里。`;
+
+export function chatSystemPrompt(agentDir: string): string {
+	return CHAT_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
+}
 
 const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor、look。";
 
@@ -1039,7 +1043,7 @@ async function generateChatTurn(options: {
 		if (signal.aborted) break;
 		let raw: string;
 		try {
-			raw = await raceAbort(options.complete(CHAT_SYSTEM, prompt, signal), signal);
+			raw = await raceAbort(options.complete(chatSystemPrompt(options.agentDir), prompt, signal), signal);
 		} catch (error) {
 			throw new Error(error instanceof Error ? error.message : String(error));
 		}
@@ -1216,7 +1220,7 @@ function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string
 		// Agent activity is optional context.
 	}
 	return [
-		"你是对方的私人特助的后台执行代理。对方在 Ton Desk 的「对话」里对助理说了下面这件事，助理把它交给你去实际核实或处理。",
+		`你是对方的${shuiCoreFacts(agentDir).role}的后台执行代理。对方在 Ton Desk 的「对话」里对助理说了下面这件事，助理把它交给你去实际核实或处理。`,
 		"",
 		core ? `${core}\n` : "",
 		identity ? `助理的背景设定（只是背景，不是行为限制）：\n${identity}\n` : "",
