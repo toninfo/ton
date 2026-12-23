@@ -7,6 +7,8 @@ import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import {
 	appendMomentReply,
 	buildMomentImagePrompt,
+	likeMoment,
+	likesForMoment,
 	loadMomentState,
 	loadMomentWish,
 	momentDue,
@@ -197,6 +199,26 @@ describe("assistant moment", () => {
 		expect(page2.has_more).toBe(false);
 		expect(page2.items[0]).toMatchObject({ activity: "活动 1", is_current: false });
 		expect(page2.items[0]!.image).toMatch(/^data:image\/(png|jpeg);base64,/);
+	});
+
+	it("persists repeated likes per moment", async () => {
+		const agentDir = setup();
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(2026, 11, 15, 15, 0),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ activity: "活动", mood: "开心", narrative: "自述", scene: "场景" }),
+			imageBytes: async () => TINY_PNG,
+		});
+		const id = first.state!.id!;
+		expect(likesForMoment(agentDir, id)).toBe(0);
+		for (let i = 1; i <= 10; i += 1) expect(await likeMoment(agentDir, id)).toBe(i);
+		expect(likesForMoment(agentDir, id)).toBe(10);
+		const history = await momentHistoryPage(agentDir);
+		expect(history.items.find((item) => item.id === id)?.likes).toBe(10);
+		expect(momentRepliesState(agentDir, id).likes).toBe(10);
 	});
 
 	it("marks a moment as pending while Shui is preparing a reply", async () => {

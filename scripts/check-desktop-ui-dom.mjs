@@ -24,7 +24,7 @@ const TABS = [
 const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
 const TOP_TABS = ["overview", "chat", "workbench"];
 /** Per-process mutable state so the chat tab test can simulate a background message arriving. */
-const fixtureState = { chatQuestion: false, chatUnread: false, chatTasks: false, chatReadCalls: 0, closePanelCalls: 0 };
+const fixtureState = { chatQuestion: false, chatUnread: false, chatTasks: false, chatReadCalls: 0, closePanelCalls: 0, momentLikes: 0 };
 
 function chatFixtureMessages() {
 	return [
@@ -196,6 +196,10 @@ function fixture(command, payload) {
 					},
 				};
 			case "moment":
+				if (args[1] === "like") {
+					fixtureState.momentLikes += 1;
+					return { schema: 1, ok: true, id: args[args.indexOf("--id") + 1] ?? "m-current", likes: fixtureState.momentLikes };
+				}
 				if (args[1] === "image") {
 					return {
 						schema: 1,
@@ -215,6 +219,7 @@ function fixture(command, payload) {
 							scene: "balcony",
 						},
 						image: "data:image/png;base64,iVBORw0KGgo=",
+						likes: 0,
 						replies: [
 							{ id: "r1", at: "2026-12-16T03:00:00.000Z", author: "user", text: "测试留言" },
 							{ id: "r2", at: "2026-12-16T03:01:00.000Z", author: "shui", text: "收到啦" },
@@ -235,6 +240,7 @@ function fixture(command, payload) {
 							scene: "balcony",
 							is_current: true,
 							image: "data:image/jpeg;base64,iVBORw0KGgo=",
+							likes: 0,
 							replies: [
 								{ id: "r1", at: "2026-12-16T03:00:00.000Z", author: "user", text: "测试留言" },
 								{ id: "r2", at: "2026-12-16T03:01:00.000Z", author: "shui", text: "收到啦" },
@@ -251,6 +257,7 @@ function fixture(command, payload) {
 							scene: "desk",
 							is_current: false,
 							image: "data:image/jpeg;base64,iVBORw0KGgo=",
+							likes: 0,
 							replies: [],
 							pending: true,
 						},
@@ -524,6 +531,12 @@ async function runTab(tab) {
 			assert(state.text.includes("放空中"), "overview: current mood missing");
 			assert(state.text.includes("上午把记录整理完了，泡了一杯茶。"), "overview: older moment missing");
 			assert(window.document.querySelectorAll(".ov-reply").length === 2, "overview: flat replies missing");
+			const likeButton = window.document.querySelector(".ov-like-toggle");
+			assert(likeButton, "overview: like button missing");
+			likeButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			assert(likeButton.classList.contains("liked"), "overview: like button should become active");
+			assert(likeButton.textContent === "1", "overview: like count should update");
 			assert(state.text.includes("测试留言") && state.text.includes("收到啦"), "overview: reply text missing");
 			assert(
 				window.document.querySelector(".ov-reply-typing")?.getAttribute("aria-label")?.includes("正在输入"),

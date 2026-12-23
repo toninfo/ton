@@ -428,6 +428,55 @@ export function repliesForMoment(agentDir: string, momentId: string): MomentRepl
 	return loadAllMomentReplies(agentDir)[momentId] ?? [];
 }
 
+export function momentLikesPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "moment-likes.json");
+}
+
+export function loadAllMomentLikes(agentDir: string): Record<string, number> {
+	const path = momentLikesPath(agentDir);
+	if (!existsSync(path)) return {};
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as { by_moment?: unknown };
+		if (!raw || typeof raw !== "object" || !raw.by_moment || typeof raw.by_moment !== "object") return {};
+		const likes: Record<string, number> = {};
+		for (const [id, value] of Object.entries(raw.by_moment as Record<string, unknown>)) {
+			if (typeof id !== "string" || !id || typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+				continue;
+			likes[id] = Math.min(9999, Math.floor(value));
+		}
+		return likes;
+	} catch {
+		return {};
+	}
+}
+
+function saveAllMomentLikes(agentDir: string, byMoment: Record<string, number>): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true });
+	const path = momentLikesPath(agentDir);
+	const temp = `${path}.tmp-${process.pid}`;
+	writeFileSync(temp, `${JSON.stringify({ schema: 1, by_moment: byMoment }, null, 2)}\n`, { mode: 0o600 });
+	renameSync(temp, path);
+}
+
+export function likesForMoment(agentDir: string, momentId: string): number {
+	return loadAllMomentLikes(agentDir)[momentId] ?? 0;
+}
+
+export async function likeMoment(agentDir: string, momentId: string): Promise<number> {
+	if (!momentEntryById(agentDir, momentId)) throw new Error(`找不到这条自述：${momentId}`);
+	const lock = await acquireNamedLock(agentDir, "moment-likes", { momentId }, 10_000, 60_000);
+	if (!lock) throw new Error("点赞写入正忙，请稍后再试");
+	try {
+		const map = loadAllMomentLikes(agentDir);
+		const next = Math.min(9999, (map[momentId] ?? 0) + 1);
+		map[momentId] = next;
+		saveAllMomentLikes(agentDir, map);
+		return next;
+	} finally {
+		lock.release();
+	}
+}
+
 function momentEntryById(agentDir: string, momentId: string) {
 	const state = loadMomentState(agentDir);
 	if (!state) return undefined;
@@ -484,11 +533,12 @@ export function momentReplyPending(agentDir: string, momentId: string): boolean 
 export function momentRepliesState(
 	agentDir: string,
 	momentId: string,
-): { id: string; replies: MomentReply[]; pending: boolean } {
+): { id: string; replies: MomentReply[]; pending: boolean; likes: number } {
 	return {
 		id: momentId,
 		replies: repliesForMoment(agentDir, momentId),
 		pending: momentReplyPending(agentDir, momentId),
+		likes: likesForMoment(agentDir, momentId),
 	};
 }
 
@@ -1100,6 +1150,7 @@ export interface MomentTimelineItem {
 	is_current: boolean;
 	image: string | null;
 	replies: MomentReply[];
+	likes: number;
 	/** Shui is currently reading/writing a reply under this moment. */
 	pending: boolean;
 }
@@ -1149,6 +1200,7 @@ export async function momentHistoryPage(
 	});
 	const page = entries.slice(offset, offset + limit);
 	const allReplies = loadAllMomentReplies(agentDir);
+	const allLikes = loadAllMomentLikes(agentDir);
 	const items: MomentTimelineItem[] = [];
 	for (const entry of page) {
 		const image = entry.is_current
@@ -1165,6 +1217,7 @@ export async function momentHistoryPage(
 			is_current: entry.is_current,
 			image,
 			replies: allReplies[entry.id] ?? [],
+			likes: allLikes[entry.id] ?? 0,
 			pending: momentReplyPending(agentDir, entry.id),
 		});
 	}

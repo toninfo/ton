@@ -5,6 +5,8 @@ import { tonCommand } from "../../../utils/ton-command.ts";
 import { inspectNamedLock } from "../locks.ts";
 import {
 	appendMomentReply,
+	likeMoment,
+	likesForMoment,
 	loadMomentState,
 	type MomentDuty,
 	momentDue,
@@ -75,6 +77,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 				duty,
 				state,
 				replies: state?.id ? repliesForMoment(service.agentDir, state.id) : [],
+				likes: state?.id ? likesForMoment(service.agentDir, state.id) : 0,
 				replies_pending: state?.id ? momentReplyPending(service.agentDir, state.id) : false,
 				image,
 				image_path: momentImagePath(service.agentDir),
@@ -127,6 +130,15 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 		out({ schema: 1, id, image, source }, () =>
 			image ? (source === "thumb" ? "这条旧自述只保留了头像尺寸" : "已读取自述大图") : "找不到这张自述图片",
 		);
+		return 0;
+	}
+	if (action === "like") {
+		const requested = text(parsed, "id")?.trim();
+		const state = loadMomentState(service.agentDir);
+		const momentId = !requested || requested === "current" ? state?.id : requested;
+		if (!momentId) throw new Error("还没有自述");
+		const likes = await likeMoment(service.agentDir, momentId);
+		out({ schema: 1, ok: true, id: momentId, likes }, () => `已喜欢（${likes} 次）`);
 		return 0;
 	}
 	if (action === "reply") {

@@ -121,6 +121,7 @@ function momentDataSignature(momentData) {
 		state?.mood ?? "",
 		momentData?.replies_pending ? "1" : "0",
 		replies,
+		String(momentData?.likes ?? 0),
 	].join("|");
 }
 
@@ -201,6 +202,49 @@ function momentReplyArea(item, name, ctx) {
 		form.hidden = !form.hidden;
 		if (!form.hidden) input.focus();
 	});
+	const likeCount = el("span.ov-like-count", { text: "", hidden: true });
+	const likeButton = el(
+		"button.ov-like-toggle",
+		{ type: "button", title: "喜欢", "aria-label": "喜欢", "aria-pressed": "false" },
+		icon("heart", 14),
+		likeCount,
+	);
+	let likes = Math.max(0, Math.min(9999, Math.trunc(Number(item.likes) || 0)));
+	const applyLike = (count) => {
+		likes = Math.max(0, Math.min(9999, Math.trunc(Number(count) || 0)));
+		likeButton.dataset.likes = String(likes);
+		likeButton.classList.toggle("liked", likes > 0);
+		likeButton.setAttribute("aria-pressed", likes > 0 ? "true" : "false");
+		likeButton.title = likes > 0 ? `已喜欢 ${likes} 次` : "喜欢";
+		likeButton.setAttribute("aria-label", likes > 0 ? `喜欢，已点 ${likes} 次` : "喜欢");
+		likeCount.hidden = likes === 0;
+		likeCount.textContent = likes > 0 ? String(likes) : "";
+		if (likes > 0) {
+			const level = Math.min(10, likes);
+			const t = (level - 1) / 9;
+			const r = Math.round(225 - 35 * t);
+			const g = Math.round(125 - 85 * t);
+			const b = Math.round(140 - 90 * t);
+			likeButton.style.color = `rgb(${r}, ${g}, ${b})`;
+		} else {
+			likeButton.style.removeProperty("color");
+		}
+	};
+	applyLike(likes);
+	likeButton.addEventListener("click", async () => {
+		if (likeButton.disabled) return;
+		likeButton.disabled = true;
+		try {
+			const result = await ton("moment", "like", "--id", item.id, "--json");
+			const next = Number(result?.likes ?? likes + 1);
+			item.likes = next;
+			applyLike(next);
+		} catch (error) {
+			ctx.toast(`点赞失败：${errorText(error)}`);
+		} finally {
+			likeButton.disabled = false;
+		}
+	});
 	form.addEventListener("submit", async (event) => {
 		event.preventDefault();
 		const message = input.value.trim();
@@ -219,7 +263,17 @@ function momentReplyArea(item, name, ctx) {
 			send.disabled = false;
 		}
 	});
-	return el("div.ov-moment-interaction", {}, replyList, el("div.ov-moment-reply-actions", {}, toggle, form));
+	return el(
+		"div.ov-moment-interaction",
+		{},
+		replyList,
+		el(
+			"div.ov-moment-reply-actions",
+			{},
+			el("div.ov-moment-action-buttons", {}, toggle, likeButton),
+			form,
+		),
+	);
 }
 
 async function resolveMomentImage(id) {
@@ -303,6 +357,7 @@ function fallbackMomentItem(momentData, selfData, onDuty) {
 		is_current: true,
 		image: momentData?.image || null,
 		replies: Array.isArray(momentData?.replies) ? momentData.replies : [],
+		likes: Number(momentData?.likes ?? 0) || 0,
 		pending: Boolean(momentData?.replies_pending),
 	};
 }
