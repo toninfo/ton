@@ -13,7 +13,6 @@ export const DEFAULT_IDENTITY = `# Shui
 
 ## 基本资料
 - 性别：女
-- 爱好：
 `;
 
 export interface LoadedIdentity {

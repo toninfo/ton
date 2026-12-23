@@ -18,6 +18,7 @@ function seed(agentDir: string): void {
 		narrative: "我是 Shui。",
 		mood: "平静",
 		embodiment: "",
+		hobbies: [],
 		traits: ["冷静"],
 		values: ["保护注意力"],
 		boundaries: ["不擅自发消息"],
@@ -49,6 +50,7 @@ describe("Shui self-model", () => {
 					narrative: "我比昨天更克制。",
 					mood: "有点累但满足",
 					embodiment: "我有自己的身体和情绪。",
+					hobbies: ["看展", "散步"],
 					traits: ["克制"],
 					values: ["先证据后结论"],
 					boundaries: ["不擅自发消息", "不假装人类"],
@@ -68,6 +70,7 @@ describe("Shui self-model", () => {
 			expect(self?.narrative).toBe("我比昨天更克制。");
 			expect(self?.mood).toContain("累");
 			expect(self?.embodiment).toContain("身体");
+			expect(self?.hobbies).toEqual(["看展", "散步"]);
 			expect(self?.traits).toEqual(["克制"]);
 			expect(self?.reflections).toHaveLength(1);
 		} finally {
@@ -106,6 +109,7 @@ describe("Shui self-model", () => {
 			narrative: "我是 Shui，直接、简短。",
 			mood: "平静",
 			embodiment: "",
+			hobbies: [],
 			traits: [],
 			values: [],
 			boundaries: [],

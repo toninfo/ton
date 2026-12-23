@@ -20,6 +20,7 @@ function setup(mood = "平静") {
 		narrative: "我是 Shui。",
 		mood,
 		embodiment: "",
+		hobbies: [],
 		traits: [],
 		values: [],
 		boundaries: [],

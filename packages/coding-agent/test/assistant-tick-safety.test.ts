@@ -97,6 +97,7 @@ describe("mood updates", () => {
 			narrative: "我是 Shui。",
 			mood: "平静",
 			embodiment: "",
+			hobbies: [],
 			traits: [],
 			values: [],
 			boundaries: [],

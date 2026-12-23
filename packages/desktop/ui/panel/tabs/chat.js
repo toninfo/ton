@@ -264,6 +264,12 @@ function parseAssistantProfile(text, self) {
 		const label = match[1].trim();
 		return label ? [[label, match[2].trim()]] : [];
 	});
+	const selfHobbies = Array.isArray(self?.hobbies)
+		? self.hobbies.filter((item) => typeof item === "string" && item.trim())
+		: [];
+	const identityHobby = basic.find(([label]) => label === "爱好")?.[1] || "";
+	const basicWithoutHobby = basic.filter(([label]) => label !== "爱好");
+	basicWithoutHobby.push(["爱好", selfHobbies.length > 0 ? selfHobbies.join("、") : identityHobby]);
 	const selfTraits = Array.isArray(self?.traits)
 		? self.traits.filter((item) => typeof item === "string" && item.trim()).slice(0, 4)
 		: [];
@@ -275,7 +281,7 @@ function parseAssistantProfile(text, self) {
 		intro: who,
 		traits: selfTraits.length > 0 ? selfTraits : bullets("性格").slice(0, 4),
 		voice: selfVoice.length > 0 ? selfVoice : bullets("说话方式").slice(0, 3),
-		basic,
+		basic: basicWithoutHobby,
 	};
 }
 

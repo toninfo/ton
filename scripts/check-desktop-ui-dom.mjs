@@ -179,7 +179,6 @@ function fixture(command, payload) {
 						"",
 						"## 基本资料",
 						"- 性别：女",
-						"- 爱好：读书、喝茶",
 					].join("\n"),
 				};
 			case "self":
@@ -187,6 +186,7 @@ function fixture(command, payload) {
 					self: {
 						mood: "平静",
 						narrative: "",
+						hobbies: ["读书", "喝茶"],
 						traits: ["开朗", "细致", "直率"],
 						voice: ["中文为主"],
 					},
