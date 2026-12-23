@@ -1582,7 +1582,7 @@ pre {
 	display: block;
 	width: 100%;
 }
-.assistant-settings-grid {
+.settings-grid.assistant-settings-grid {
 	flex: 1;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 14px 24px;
@@ -1590,13 +1590,13 @@ pre {
 	margin-top: 0;
 	padding-top: 2px;
 }
-.assistant-settings-grid .assistant-inline-control input[type="number"] {
+.settings-grid.assistant-settings-grid .assistant-inline-control input[type="number"] {
 	width: 56px;
 }
-.assistant-settings-grid .field > input[type="number"] {
+.settings-grid.assistant-settings-grid .field > input[type="number"] {
 	width: 88px;
 }
-.assistant-settings-grid .field > .switch {
+.settings-grid.assistant-settings-grid .field > .switch {
 	align-self: flex-start;
 }
 .assistant-row {
@@ -1647,7 +1647,7 @@ pre {
 	.assistant-panel {
 		flex-wrap: wrap;
 	}
-	.assistant-settings-grid {
+	.settings-grid.assistant-settings-grid {
 		flex-basis: 100%;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
@@ -1659,7 +1659,7 @@ pre {
 	.assistant-panel {
 		flex-direction: column;
 	}
-	.assistant-settings-grid {
+	.settings-grid.assistant-settings-grid {
 		grid-template-columns: 1fr;
 	}
 	.assistant-badge {
