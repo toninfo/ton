@@ -171,6 +171,9 @@ function fixture(command, payload) {
 			case "identity":
 				return {
 					schema: 1,
+					core: {
+						text: "- 性别：女\n- 年龄：18 岁（成年人）\n- 2026 年加入 ton，为用户工作\n- 岗位：特助",
+					},
 					text: [
 						"# Shui",
 						"",
@@ -494,6 +497,8 @@ async function runTab(tab) {
 		assert(window.document.getElementById("settings")?.classList.contains("active"), "settings: icon should be active");
 		const badge = window.document.querySelector(".assistant-badge");
 		assert(badge, "settings: assistant badge missing");
+		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
+		assert(window.document.querySelector(".assistant-core")?.textContent?.includes("2026"), "settings: fixed starting facts missing");
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");

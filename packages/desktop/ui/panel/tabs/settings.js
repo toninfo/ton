@@ -257,15 +257,18 @@ async function renderSettings(ctx) {
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
 
-	const identityArea = el("textarea", { spellcheck: "false" });
-	identityArea.value = identity?.text ?? "";
-	const identitySave = iconButton(
-		"save",
-		"保存身份设定",
-		(event) => void ctx.save(event.currentTarget, "身份设定已保存", "identity", "set", "--text", identityArea.value),
-		"primary",
+	const coreText = typeof identity?.core?.text === "string" ? identity.core.text : "";
+	const gender = coreText.match(/性别[：:]\s*(\S+)/)?.[1] || "—";
+	const joinedYear = coreText.match(/(\d{4})\s*年加入/)?.[1] || "—";
+	const role = coreText.match(/岗位[：:]\s*(\S+)/)?.[1] || "特助";
+	const identityPanel = el(
+		"div.assistant-core",
+		{},
+		el("div.assistant-core-title", { text: "固定起点" }),
+		el("div.assistant-core-row", {}, el("span", { text: "性别" }), el("strong", { text: gender })),
+		el("div.assistant-core-row", {}, el("span", { text: "入职年份" }), el("strong", { text: `${joinedYear} 年` })),
+		el("div.assistant-core-row", {}, el("span", { text: "岗位" }), el("strong", { text: role })),
 	);
-	const identityPanel = el("div.assistant-identity", {}, identityArea, identitySave);
 
 	const profileDaily = el("input", { type: "checkbox" });
 	profileDaily.checked = settings.profile?.enabled === true;
@@ -522,10 +525,13 @@ async function renderSettings(ctx) {
 		}
 	});
 	const renameIdentity = (previous, next) => {
-		if (!identityArea.value.includes(previous)) return;
-		const updated = identityArea.value.split(previous).join(next);
-		identityArea.value = updated;
-		ton("identity", "set", "--text", updated).catch(() => {});
+		void ton("identity", "show")
+			.then((current) => {
+				const text = typeof current?.text === "string" ? current.text : "";
+				if (!text.includes(previous)) return;
+				return ton("identity", "set", "--text", text.split(previous).join(next));
+			})
+			.catch(() => {});
 	};
 	const assistantCard = el(
 		"section.card.card-wide",

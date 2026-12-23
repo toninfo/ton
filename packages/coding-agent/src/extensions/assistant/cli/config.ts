@@ -7,6 +7,7 @@ import { maskModels } from "../config-value.ts";
 import { type AssistantModels, agnesKeyConfigured, loadModels, modelsPath, saveModels } from "../models.ts";
 import { getIdentityPath, getPrefsPath, getProfileJsonPath, getSettingsPath, getStateDbPath } from "../paths.ts";
 import { loadPortraitState, portraitImagePath, portraitStatePath } from "../portrait.ts";
+import { readShuiCore } from "../profile/core.ts";
 import { readIdentity, resetIdentity, writeIdentity } from "../profile/identity.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs } from "../settings.ts";
@@ -165,7 +166,8 @@ export async function runIdentityCommand(
 	const [action = "show", ...words] = parsed.positionals;
 	if (action === "show") {
 		const identity = readIdentity(service.agentDir);
-		out(identity, () => identity.text);
+		const core = readShuiCore(service.agentDir);
+		out({ ...identity, core }, () => identity.text);
 		return 0;
 	}
 	if (action === "set") {

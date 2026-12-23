@@ -1618,30 +1618,34 @@ pre {
 .assistant-inline-control input[type="number"] {
 	width: 56px;
 }
-.assistant-identity {
-	position: relative;
-	flex: 1;
-	min-width: 0;
+.assistant-core {
 	display: flex;
+	flex: none;
 	flex-direction: column;
-}
-.cards.settings .assistant-identity > button.icon-button {
-	position: absolute;
-	right: 8px;
-	bottom: 8px;
-	background: var(--panel);
+	gap: 8px;
+	width: 180px;
+	padding: 10px 12px;
 	border: 1px solid var(--border);
-	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+	border-radius: var(--radius-control);
+	background: rgba(255, 255, 255, 0.025);
 }
-.cards.settings .assistant-identity textarea {
-	flex: 1;
-	height: auto;
-	min-height: 90px;
-	margin: 0;
-	padding: 8px 10px;
+.assistant-core-title {
+	color: var(--muted);
+	font-size: 11px;
+}
+.assistant-core-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
 	font-size: 12px;
-	line-height: 1.6;
-	resize: none;
+}
+.assistant-core-row span {
+	color: var(--muted);
+}
+.assistant-core-row strong {
+	color: var(--text);
+	font-weight: 500;
 }
 .assistant-divider {
 	height: 1px;
