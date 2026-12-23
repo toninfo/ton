@@ -195,6 +195,20 @@ function fixture(command, payload) {
 						voice: ["中文为主"],
 					},
 				};
+			case "support-mcp":
+				if (args[1] === "show") {
+					return {
+						schema: 1,
+						enabled: true,
+						host: "0.0.0.0",
+						port: 8787,
+						endpoint: "http://127.0.0.1:8787/mcp",
+						running: true,
+						pid: 1234,
+						colleagues: [],
+					};
+				}
+				return { schema: 1, ok: true };
 			case "moment":
 				if (args[1] === "like") {
 					fixtureState.momentLikes += 1;
