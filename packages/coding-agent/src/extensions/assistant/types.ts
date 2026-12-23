@@ -258,6 +258,8 @@ export interface AssistantSettings {
 	triageModel: string;
 	/** Display/prompt name for the assistant; identity.md can still carry a fuller persona. */
 	assistantName: string;
+	/** How the desktop UI addresses the user (e.g. a display name); empty falls back to "我". */
+	ownerName: string;
 	maxCandidates: number;
 	maxProbeMs: number;
 	maxTriageMs: number;

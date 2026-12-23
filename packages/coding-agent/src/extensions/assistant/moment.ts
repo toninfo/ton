@@ -17,7 +17,7 @@ import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { ensurePortraitBase } from "./portrait.ts";
-import { renderShuiCore } from "./profile/core.ts";
+import { assistantName, DEFAULT_ASSISTANT_NAME, renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
@@ -796,16 +796,17 @@ function imageEndpoint(baseUrl: string): string {
 
 export function buildMomentImagePrompt(
 	scene: string,
-	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean; look?: string } = {},
+	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean; look?: string; name?: string } = {},
 ): string {
+	const name = options.name?.trim() || DEFAULT_ASSISTANT_NAME;
 	const intro = options.keepOutfit
 		? options.hasReference
-			? "Image 1 is the face identity reference for Shui. Image 2 is her previous moment portrait: keep her recognizable as the same person and keep the exact same outfit, accessories and hairstyle as in Image 2. Do not change her clothes, accessories or hairstyle; only change the setting/environment, expression, pose, lighting, camera framing and mood."
-			: `Image 1 is the face identity reference for Shui. Keep her recognizable as the same person. Keep the same outfit, accessories and hairstyle as her previous look${options.outfit ? ` (${options.outfit})` : ""}; do not change her clothes, accessories or hairstyle. Only change the setting/environment, expression, pose, lighting, camera framing and mood.`
-		: "Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.";
+			? `Image 1 is the face identity reference for ${name}. Image 2 is her previous moment portrait: keep her recognizable as the same person and keep the exact same outfit, accessories and hairstyle as in Image 2. Do not change her clothes, accessories or hairstyle; only change the setting/environment, expression, pose, lighting, camera framing and mood.`
+			: `Image 1 is the face identity reference for ${name}. Keep her recognizable as the same person. Keep the same outfit, accessories and hairstyle as her previous look${options.outfit ? ` (${options.outfit})` : ""}; do not change her clothes, accessories or hairstyle. Only change the setting/environment, expression, pose, lighting, camera framing and mood.`
+		: `Image 1 is the face identity reference for ${name}. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.`;
 	return [
 		intro,
-		"Create a portrait of Shui following her own direction for this moment:",
+		`Create a portrait of ${name} following her own direction for this moment:`,
 		scene,
 		options.look?.trim()
 			? `Explicit look requirement from the user (follow strictly, including outfit, glasses, hairstyle and accessories): ${options.look.trim()}`
@@ -852,6 +853,7 @@ async function generateMomentImage(options: {
 					outfit: options.outfit,
 					hasReference: images.length > 1,
 					...(options.look ? { look: options.look } : {}),
+					name: assistantName(options.agentDir),
 				}),
 				size: "1024x1024",
 				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
@@ -1173,7 +1175,7 @@ export async function momentHistoryPage(
 
 const REPLY_SYSTEM = `你是对方的私人特助，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
 要求：
-- 自然、简短，一般 1–3 句、不超过 80 字，像朋友圈回复或私下接话；可以有自己的情绪、态度和幽默，不必讨好，不要客服腔。
+- 用你自己的口吻、长短和方式自然接话；可以有自己的情绪、态度和幽默。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
 - 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。

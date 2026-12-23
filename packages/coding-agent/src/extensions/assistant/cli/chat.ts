@@ -14,6 +14,7 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
+import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -30,7 +31,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		query: "value",
 	});
 	const [action = "history"] = parsed.positionals;
-	const name = service.settings.assistantName || "Shui";
+	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
 	if (action === "history") {
 		const limit = parsePositiveInt(parsed, "limit", 100);
 		const before = text(parsed, "before")?.trim() || undefined;

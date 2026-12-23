@@ -14,6 +14,7 @@ import { postItemResult } from "./chat.ts";
 import { type GhRun, ghRunList } from "./github-runs.ts";
 import { acquireWorkspaceLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
+import { DEFAULT_ASSISTANT_NAME } from "./profile/core.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
@@ -45,7 +46,7 @@ export function autoTaskPrompt(
 	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
 	const personaBlock = persona?.identity.trim()
 		? `你的设定（必须遵守）：\n${persona.identity.trim()}`
-		: `你是特助:${settings.assistantName || "Shui"}，是用户本人的特助。`;
+		: `你是特助:${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}，是用户本人的特助。`;
 	const lines = [
 		`${personaBlock}\n\n替用户处理这条事项，先判断你能否在本地完成或准备好：`,
 		"",
@@ -113,7 +114,7 @@ export function autoTaskPrompt(
 		"- 正文较长时先写入临时文件再用 `--body-file <path>`。",
 		"- 邮件语气要客气、克制，是提醒或同步而不是催促或施压。称呼要友好、尊重：有把握时用「姓氏+老师，您好：」等公司习惯称呼；不确定怎么称呼时不要写名字，直接用「同事，您好：」或「老师，您好：」，不要生硬直呼姓名。",
 		"- 邮件只提供已核实的事实：对象、时间、现象、数据、当前状态和影响，把事情描述清楚即可；不要给处理建议、操作步骤、方案或判断，也不要用「建议 / 应该 / 可以……处理」这类指导口吻。不要指责、不要编造，不确定的地方明确说明；不要替用户做未经授权的承诺。",
-		`- 邮件落款用你当前的助理名（${settings.assistantName?.trim() || "Shui"}），不要写死固定落款。`,
+		`- 邮件落款用你当前的助理名（${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}），不要写死固定落款。`,
 		"- 防重复是硬要求：发前可用 `ton assistant mail sent --json` 查看近期发送记录；`--dedupe-key` 用事项/资源/收件人等稳定标识，不要用会变化的措辞。同一事项、同一收件人或近期相似主题会被工具拒绝；若返回 duplicate，不要换说法重发，在回写里说明已有发送即可。",
 		"- 如果是在回复对方的来信/邮件，加 `--reply`（有原邮件 Message-ID 时加 `--in-reply-to '<message-id>'`；主题带 `Re:` / `回复:` 也会自动识别）。回复邮件不受 24h 相似主题/同收件人防重复限制，但不要复用之前提醒邮件的 `--dedupe-key`；同一封回复仍不要重复发送。",
 		"- 发出后在给用户的回写或气泡里说明：发给了谁、主题是什么、依据是什么。",
@@ -126,7 +127,7 @@ export function autoTaskPrompt(
 		"- 关键节点用大气泡告知，不要每个命令都发：开始处理、定位到根因或形成计划、推送/等待外部结果。命令：",
 		`  ton assistant notify --bubble --source auto --ref ${item.id} --kind progress --title '<短标题>' --body '<一句话进展>' --urgency P3`,
 		"- 通知文案按你当前形成的说话方式自然表达，简洁准确；不要每条都用同一个开头。",
-		`- 需要用户决策或提供信息时，不要猜；普通询问直接发到 ${settings.assistantName?.trim() || "Shui"} 的「对话」里（不再发询问气泡）：`,
+		`- 需要用户决策或提供信息时，不要猜；普通询问直接发到 ${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME} 的「对话」里（不再发询问气泡）：`,
 		`  ton assistant chat ask ${item.id} --text '<具体问题>'`,
 		"- 不要调用 `ton assistant chat send` 或 `ton assistant answer`：它们是用户侧命令，会以用户身份写入对话；后台任务只通过 note、chat ask 和气泡向用户汇报。",
 		`  对方在对话里回复后会自动转成答案并继续这个事项；待办里也可以手动回答（ton assistant answer ${item.id} --text '<回答>'）。`,

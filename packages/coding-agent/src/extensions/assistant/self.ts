@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAssistantDir } from "./paths.ts";
+import { assistantName } from "./profile/core.ts";
 
 export interface SelfReflection {
 	at: string;
@@ -195,7 +196,7 @@ function isPristineSelf(model: SelfModel): boolean {
 export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES): string {
 	const model = loadSelf(agentDir);
 	if (!model || isPristineSelf(model)) return "";
-	const lines: string[] = ["# 我（Shui）的自我"];
+	const lines: string[] = [`# 我（${assistantName(agentDir)}）的自我`];
 	if (model.narrative.trim()) lines.push(model.narrative.trim(), "");
 	if (model.intro.trim()) lines.push("## 自我介绍", model.intro.trim(), "");
 	if (model.mood.trim()) lines.push(`## 当前心情`, model.mood.trim(), "");

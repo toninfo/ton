@@ -1,6 +1,16 @@
 // Panel entry: tab registry, render/poll loop and bootstrap wiring.
 
-import { el, errorText, invoke, listen, refreshGeneratedPortrait, refreshSelfAvatar, ton } from "../common.js";
+import {
+	el,
+	errorText,
+	invoke,
+	listen,
+	refreshGeneratedPortrait,
+	refreshSelfAvatar,
+	setAssistantName,
+	setOwnerName,
+	ton,
+} from "../common.js";
 import { bindLanguageButton, initI18n } from "../i18n.js";
 import { icon } from "../icons.js";
 import { emptyState } from "../ui-kit.js";
@@ -441,6 +451,14 @@ await listen("assistant-state", (event) => {
 	if (event.payload?.running !== true && ctx.current === "chat") void refreshSelfAvatar(true);
 	void refreshGeneratedPortrait();
 });
+
+try {
+	const loaded = await ton("settings");
+	if (loaded?.settings?.assistantName) setAssistantName(loaded.settings.assistantName);
+	setOwnerName(loaded?.settings?.ownerName);
+} catch {
+	// Older CLI builds may not return settings; keep the cached/default display name.
+}
 
 try {
 	applyShell(await invoke("assistant_state"));

@@ -24,6 +24,7 @@ export function defaultSettings(): AssistantSettings {
 		expireDays: 7,
 		triageModel: "deepseek-flash",
 		assistantName: "Shui",
+		ownerName: "",
 		maxCandidates: 30,
 		maxProbeMs: 20_000,
 		maxTriageMs: 45_000,
@@ -249,6 +250,9 @@ export function loadSettings(agentDir: string): LoadedSettings {
 		String(settings.assistantName ?? "")
 			.trim()
 			.slice(0, 40) || "Shui";
+	settings.ownerName = String(settings.ownerName ?? "")
+		.trim()
+		.slice(0, 40);
 	if (!["ci", "all", "off"].includes(settings.autoPush)) {
 		errors.push("autoPush: expected ci, all or off");
 		settings.autoPush = "ci";

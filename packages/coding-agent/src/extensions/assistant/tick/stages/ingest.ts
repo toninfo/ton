@@ -32,7 +32,7 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 		]),
 	);
 	store.transaction(() => {
-		const health = healthCandidates(store, snapshots, now);
+		const health = healthCandidates(store, snapshots, now, settings.assistantName?.trim() || "ton");
 		const systemItems = health;
 		const systemSnapshot: SourceSnapshot = {
 			server: SYSTEM_SERVER,

@@ -158,6 +158,25 @@ fn host_registered() -> Option<bool> {
     value.get::<bool>()
 }
 
+fn assistant_name() -> String {
+    let dir = std::env::var_os("TON_CODING_AGENT_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| std::path::PathBuf::from(home).join(".ton").join("agent"))
+        });
+    let Some(dir) = dir else {
+        return "Shui".to_string();
+    };
+    std::fs::read_to_string(dir.join("assistant").join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("assistantName")?.as_str().map(str::to_string))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Shui".to_string())
+}
+
 pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     #[cfg(target_os = "linux")]
     wait_for_host();
@@ -190,7 +209,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     )?;
     let mut builder = TrayIconBuilder::with_id("ton")
         .icon(draw())
-        .tooltip("Silen's Assistant")
+        .tooltip(assistant_name())
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
@@ -216,7 +235,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     #[cfg(target_os = "linux")]
     {
         // SNI Title: the bold first tooltip line. The status text stays in ToolTip.description.
-        builder = builder.title("Silen's Assistant");
+        let title = assistant_name();
+        builder = builder.title(title);
     }
     let icon = builder.build(app)?;
     Ok(Tray { icon })
@@ -255,7 +275,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     let Ok(tray) = shared.tray.lock() else { return };
     let Some(tray) = tray.as_ref() else { return };
     let _ = tray.icon.set_icon(Some(draw()));
-    // 第一行（SNI Title）由创建时的 tooltip 固定为「Silen's Assistant」；这里只给第二行状态。
+    // 第一行（SNI Title）由创建时的 tooltip 固定为助理名；这里只给第二行状态。
     let mut tooltip = format!("待处理 {}", status.pending);
     if status.pending_unread > 0 {
         tooltip.push_str(&format!(" · 新待办 {}", status.pending_unread));

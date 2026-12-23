@@ -7,10 +7,12 @@ import {
 	el,
 	errorText,
 	invoke,
+	ownerName,
 	resetAssistantAvatar,
 	setAssistantAvatar,
 	setAssistantName,
 	setGeneratedPortrait,
+	setOwnerName,
 	shortTime,
 	ton,
 } from "../../common.js";
@@ -254,6 +256,7 @@ async function renderSettings(ctx) {
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
+	setOwnerName(settings.ownerName);
 
 	const profileDaily = el("input", { type: "checkbox" });
 	profileDaily.checked = settings.profile?.enabled === true;
@@ -420,7 +423,7 @@ async function renderSettings(ctx) {
 		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
 		void ctx.save(
 			null,
-			"Shui 设置已保存",
+			`${assistantName()} 设置已保存`,
 			"settings",
 			"set",
 			`enabled=${assistantOn.checked}`,
@@ -455,7 +458,7 @@ async function renderSettings(ctx) {
 	const defaultBadge = "assistant-portrait.png";
 	const badgeImg = el("img.assistant-badge", {
 		src: assistantAvatarSrc(defaultBadge),
-		alt: `特助 ${assistantName()}`,
+		alt: assistantName(),
 		title: "点击查看大图",
 	});
 	const avatarInput = el("input", { type: "file", accept: "image/*", hidden: true });
@@ -508,17 +511,25 @@ async function renderSettings(ctx) {
 		}
 	});
 	const renameIdentity = (previous, next) => {
-		void ton("identity", "show")
-			.then((current) => {
-				const text = typeof current?.text === "string" ? current.text : "";
-				if (!text.includes(previous)) return;
-				return ton("identity", "set", "--text", text.split(previous).join(next));
-			})
-			.catch(() => {});
+		void ton("identity", "rename", "--from", previous, "--to", next).catch(() => {});
 	};
+	const ownerField = el("input", {
+		type: "text",
+		maxlength: "40",
+		value: settings.ownerName ?? "",
+		placeholder: "我",
+		title: "助理在界面里如何称呼你",
+	});
+	ownerField.addEventListener("change", () => {
+		const raw = ownerField.value.trim().slice(0, 40);
+		ownerField.value = raw;
+		setOwnerName(raw);
+		void ctx.save(null, "称呼已更新", "settings", "set", `ownerName=${raw}`);
+	});
 	const assistantSettingsGrid = el(
 		"div.settings-grid.assistant-settings-grid",
 		{},
+		field("对你的称呼", null, ownerField),
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("汇报频率（分钟）", null, assistantTick),
 		field("工作 Agent", null, agentSelect),
@@ -753,7 +764,7 @@ async function renderSettings(ctx) {
 					"details.card-more",
 					{},
 					el("summary", { text: `工具清单（${mcpTools.length}）` }),
-					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· Shui 待办" }),
+					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
 					el(
 						"div.mcp-tools",
 						{},

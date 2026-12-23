@@ -1,4 +1,4 @@
-// Chat tab: direct conversation with Shui. Shui answers in her own voice; when something
+// Chat tab: direct conversation with the assistant. Answers stay in the assistant's own voice; when something
 // needs real work she hands it to Ton Agent / Work Agent in the background and the result
 // lands back in the same conversation.
 
@@ -257,8 +257,12 @@ function parseAssistantProfile(text, self) {
 			if (!sections.has(current)) sections.set(current, []);
 			continue;
 		}
+		if (!line || !current) continue;
+		if (current === "我是谁") {
+			sections.get(current).push(line.replace(/^-\s+|^\d+\.\s+/, "").trim());
+			continue;
+		}
 		if (!line.startsWith("- ") && !/^\d+\.\s+/.test(line)) continue;
-		if (!current) continue;
 		sections.get(current).push(line.replace(/^-\s+|^\d+\.\s+/, "").trim());
 	}
 	const who = (sections.get("我是谁") || []).join(" ").replace(/\s+/g, " ").trim();
@@ -269,7 +273,7 @@ function parseAssistantProfile(text, self) {
 		firstSentences(typeof self?.narrative === "string" ? self.narrative : "") ||
 		who;
 	return {
-		role: roleMatch ? roleMatch[1] : "私人特助",
+		role: roleMatch ? roleMatch[1] : "特助",
 		intro: fallbackIntro,
 	};
 }
@@ -299,7 +303,7 @@ async function refreshIdentityProfile(force = false) {
 function updateProfilePanel(view) {
 	if (!view.profilePanel) return;
 	const name = assistantName();
-	const profile = identityProfile || { role: "私人特助", intro: "" };
+	const profile = identityProfile || { role: "特助", intro: "" };
 	const portrait = bindAvatarZoom(
 		el("img.chat-profile-avatar.assistant-self-avatar", {
 			src: assistantSelfAvatarSrc("assistant-avatar.png"),
@@ -318,7 +322,7 @@ function updateProfilePanel(view) {
 			"div.chat-profile-head",
 			{},
 			el("h3", { text: name }),
-			el("span.chat-profile-role", { text: profile.role || "私人特助" }),
+			el("span.chat-profile-role", { text: profile.role || "特助" }),
 		),
 		profile.intro ? el("p.chat-profile-intro", { text: profile.intro }) : null,
 	];
@@ -1064,7 +1068,7 @@ async function renderChat(ctx) {
 
 export const chatTab = {
 	label: "对话",
-	title: "和 Shui 直接对话",
+	title: "和助理直接对话",
 	icon: "message",
 	live: true,
 	render: renderChat,

@@ -5,6 +5,39 @@ import { join } from "node:path";
 import { getAssistantDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 
+export const DEFAULT_ASSISTANT_NAME = "Shui";
+
+export function assistantName(agentDir: string): string {
+	return loadSettings(agentDir).settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+}
+
+export interface ShuiCoreFacts {
+	name: string;
+	gender: string;
+	ageText: string;
+	ageNumber: string;
+	role: string;
+}
+
+function coreField(text: string, label: string): string {
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim().replace(/^[-*]\s*/, "");
+		const match = line.match(new RegExp(`^${label}\\s*[：:]\\s*(.+)$`));
+		if (match?.[1]) return match[1].trim();
+	}
+	return "";
+}
+
+/** Parse the few basic facts used by prompts and UI without duplicating core.md. */
+export function shuiCoreFacts(agentDir: string): ShuiCoreFacts {
+	const text = readShuiCore(agentDir).text;
+	const gender = coreField(text, "性别") || "女";
+	const ageText = coreField(text, "年龄") || "18 岁";
+	const ageNumber = ageText.match(/\d+/)?.[0] || "18";
+	const role = coreField(text, "岗位") || "特助";
+	return { name: assistantName(agentDir), gender, ageText, ageNumber, role };
+}
+
 export const DEFAULT_CORE = `- 性别：女
 - 年龄：18 岁（成年人）
 - 2026 年加入 ton，为用户工作
@@ -35,7 +68,7 @@ export function readShuiCore(agentDir: string): LoadedCore {
 }
 
 export function renderShuiCore(agentDir: string): string {
-	const name = loadSettings(agentDir).settings.assistantName?.trim() || "Shui";
+	const name = assistantName(agentDir);
 	const core = readShuiCore(agentDir)
 		.text.trim()
 		.replace(/^#.*\r?\n+/, "")

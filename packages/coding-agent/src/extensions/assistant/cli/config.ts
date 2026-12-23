@@ -9,6 +9,7 @@ import { getIdentityPath, getPrefsPath, getProfileJsonPath, getSettingsPath, get
 import { loadPortraitState, portraitImagePath, portraitStatePath } from "../portrait.ts";
 import { readShuiCore } from "../profile/core.ts";
 import { readIdentity, resetIdentity, writeIdentity } from "../profile/identity.ts";
+import { renameAssistant } from "../profile/rename.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs } from "../settings.ts";
 import { isRecord } from "../util.ts";
@@ -162,7 +163,7 @@ export async function runIdentityCommand(
 	service: AssistantService,
 	out: CommandOutput,
 ): Promise<number> {
-	const parsed = parse(rest, { json: "flag", text: "value", file: "value" });
+	const parsed = parse(rest, { json: "flag", text: "value", file: "value", from: "value", to: "value" });
 	const [action = "show", ...words] = parsed.positionals;
 	if (action === "show") {
 		const identity = readIdentity(service.agentDir);
@@ -182,6 +183,19 @@ export async function runIdentityCommand(
 	if (action === "reset") {
 		const result = resetIdentity(service.agentDir);
 		out({ schema: 1, ok: true, ...result }, () => "已恢复默认身份设定");
+		return 0;
+	}
+	if (action === "rename") {
+		const previous = text(parsed, "from") ?? "";
+		const next = text(parsed, "to") ?? words.join(" ");
+		if (!previous.trim() || !next.trim()) {
+			throw new AssistantError(`Usage: ${APP_NAME} assistant identity rename --from <old> --to <new>`);
+		}
+		const result = await renameAssistant(service.agentDir, previous, next);
+		out(
+			{ schema: 1, ...result },
+			() => `已改名为 ${result.assistantName}（更新：${result.updated.join("、") || "无"}）`,
+		);
 		return 0;
 	}
 	throw new AssistantError(`unknown identity action "${action}"`);

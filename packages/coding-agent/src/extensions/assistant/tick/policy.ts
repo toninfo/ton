@@ -72,14 +72,14 @@ export function repeatKeyOf(item: ItemRow): string | undefined {
 	return typeof key === "string" && key !== "" ? `${item.server}\u0000${key}` : undefined;
 }
 
-function systemCandidate(itemKey: string, title: string, why: string, now: Date): Candidate {
+function systemCandidate(itemKey: string, title: string, why: string, now: Date, assistantName = "ton"): Candidate {
 	return {
 		id: "",
 		server: SYSTEM_SERVER,
 		stream: SYSTEM_STREAM,
 		itemKey,
 		title: clip(title, 40),
-		context: "Silen's Assistant",
+		context: assistantName,
 		urgencyHint: "P1",
 		observedAt: now.toISOString(),
 		suggested: "none",
@@ -89,7 +89,12 @@ function systemCandidate(itemKey: string, title: string, why: string, now: Date)
 }
 
 /** Probe health: failure streaks and auth errors become system items. */
-export function healthCandidates(store: AssistantStore, results: readonly SourceSnapshot[], now: Date): Candidate[] {
+export function healthCandidates(
+	store: AssistantStore,
+	results: readonly SourceSnapshot[],
+	now: Date,
+	assistantName = "ton",
+): Candidate[] {
 	const candidates: Candidate[] = [];
 	for (const result of results) {
 		const key = `probe_fail:${result.server}`;
@@ -126,6 +131,7 @@ export function healthCandidates(store: AssistantStore, results: readonly Source
 				`模型判断连续 ${triage.count} 轮失败`,
 				"检查 triageModel 配置与模型额度",
 				now,
+				assistantName,
 			),
 		);
 	}

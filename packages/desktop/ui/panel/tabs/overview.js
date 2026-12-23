@@ -3,6 +3,7 @@
 import {
 	assistantName,
 	assistantOverviewSrc,
+	ownerName,
 	bindAvatarZoom,
 	el,
 	errorText,
@@ -151,7 +152,7 @@ function momentReplyNode(reply, name) {
 	return el(
 		"div.ov-reply",
 		{ dataset: { author: reply.author } },
-		el("span.ov-reply-author", { text: reply.author === "user" ? "亮哥" : name }),
+		el("span.ov-reply-author", { text: reply.author === "user" ? ownerName() : name }),
 		el("span.ov-reply-text", { text: reply.text }),
 		el("time.ov-reply-time", { text: momentTimeLabel(reply.at) }),
 	);
@@ -210,7 +211,7 @@ function momentReplyArea(item, name, ctx) {
 			input.value = "";
 			replyWatch = { id: item.id, startedAt: Date.now() };
 			momentFeed = null;
-			ctx.toast("已发送，等 Shui 回你…");
+			ctx.toast(`已发送，等 ${name} 回你…`);
 			if (!(await refreshOverviewAssistant(ctx, { force: true }))) await ctx.navigate("overview");
 		} catch (error) {
 			ctx.toast(`回复失败：${errorText(error)}`);

@@ -16,10 +16,15 @@ import {
 	rollbackProfile,
 	runProfileAnalysis,
 } from "../src/extensions/assistant/profile/analyze.ts";
-import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
+import {
+	assistantName,
+	readShuiCore,
+	renderShuiCore,
+	shuiCoreFacts,
+} from "../src/extensions/assistant/profile/core.ts";
 import type { EvidenceBundle } from "../src/extensions/assistant/profile/evidence.ts";
 import {
-	DEFAULT_IDENTITY,
+	defaultIdentity,
 	readIdentity,
 	resetIdentity,
 	writeIdentity,
@@ -31,6 +36,7 @@ import {
 	validateExtraction,
 } from "../src/extensions/assistant/profile/merge.ts";
 import { readShuiContext, renderProfileForPrompt } from "../src/extensions/assistant/profile/prompt.ts";
+import { renameAssistant } from "../src/extensions/assistant/profile/rename.ts";
 import {
 	emptyProfile,
 	listHistory,
@@ -41,7 +47,7 @@ import {
 	saveState,
 } from "../src/extensions/assistant/profile/store.ts";
 import type { Profile } from "../src/extensions/assistant/profile/types.ts";
-import { defaultSettings } from "../src/extensions/assistant/settings.ts";
+import { defaultSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { type Completer, runTriage } from "../src/extensions/assistant/triage.ts";
 import type { AssistantSettings } from "../src/extensions/assistant/types.ts";
@@ -101,15 +107,67 @@ describe("identity", () => {
 		const dir = tempAgentDir();
 		const initial = readIdentity(dir);
 		expect(initial.default).toBe(true);
-		expect(initial.text).toBe(DEFAULT_IDENTITY);
+		expect(initial.text).toBe(defaultIdentity(dir));
+		expect(initial.text).toContain("我是 Shui，用户的特助。");
+		expect(initial.text).not.toContain("2026");
 		writeIdentity(dir, "# 自定义\n\n直接、简短。");
 		const saved = readIdentity(dir);
 		expect(saved.default).toBe(false);
 		expect(saved.text).toContain("直接、简短");
 		expect(existsSync(getIdentityPath(dir))).toBe(true);
 		resetIdentity(dir);
-		expect(readIdentity(dir).text).toBe(DEFAULT_IDENTITY);
+		expect(readIdentity(dir).text).toBe(defaultIdentity(dir));
 		expect(() => writeIdentity(dir, "x".repeat(9000))).toThrow();
+	});
+
+	it("derives basic facts from core.md and the configured name", () => {
+		const dir = tempAgentDir();
+		updateSettings(dir, { assistantName: "小水", ownerName: "测试用户" });
+		expect(assistantName(dir)).toBe("小水");
+		const facts = shuiCoreFacts(dir);
+		expect(facts).toMatchObject({ name: "小水", gender: "女", ageNumber: "18", role: "特助" });
+		expect(defaultIdentity(dir)).toContain("我是 小水，用户的特助。");
+	});
+
+	it("renames active assistant files while keeping chat history intact", async () => {
+		const dir = tempAgentDir();
+		settingsFor(dir);
+		writeFileSync(join(dir, "assistant", "core.md"), "# Shui 的固定起点\n\n- 性别：女\n- 岗位：特助\n");
+		writeIdentity(dir, "# Shui\n\n## 我是谁\n我是 Shui，用户的特助。\n");
+		writeFileSync(
+			join(dir, "assistant", "self.json"),
+			`${JSON.stringify(
+				{
+					schema: 1,
+					revision: 1,
+					updated_at: "2026-12-23T00:00:00.000Z",
+					narrative: "我是 Shui",
+					intro: "",
+					mood: "平静",
+					embodiment: "",
+					hobbies: [],
+					traits: [],
+					values: [],
+					boundaries: [],
+					voice: [],
+					limits: [],
+					reflections: [],
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		writeFileSync(join(dir, "assistant", "moment.json"), JSON.stringify({ narrative: "Shui 在窗边" }));
+		writeFileSync(join(dir, "assistant", "chat.json"), JSON.stringify({ messages: [{ text: "Shui 你好" }] }));
+		const result = await renameAssistant(dir, "Shui", "小水");
+		expect(result.updated).toEqual(
+			expect.arrayContaining(["settings.json", "core.md", "identity.md", "self.json", "moment.json"]),
+		);
+		expect(readIdentity(dir).text).toContain("小水");
+		expect(readFileSync(join(dir, "assistant", "core.md"), "utf8")).toContain("小水");
+		expect(readFileSync(join(dir, "assistant", "self.json"), "utf8")).toContain("我是 小水");
+		expect(readFileSync(join(dir, "assistant", "moment.json"), "utf8")).toContain("小水");
+		expect(readFileSync(join(dir, "assistant", "chat.json"), "utf8")).toContain("Shui 你好");
 	});
 });
 

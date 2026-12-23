@@ -197,6 +197,28 @@ export function resetAssistantName() {
 	localStorage.removeItem(ASSISTANT_NAME_KEY);
 }
 
+const OWNER_NAME_KEY = "ton-owner-name";
+export const DEFAULT_OWNER_NAME = "我";
+
+export function ownerName() {
+	try {
+		return localStorage.getItem(OWNER_NAME_KEY)?.trim() || DEFAULT_OWNER_NAME;
+	} catch {
+		return DEFAULT_OWNER_NAME;
+	}
+}
+
+export function setOwnerName(name) {
+	const clean = String(name ?? "").trim().slice(0, 40);
+	try {
+		if (clean) localStorage.setItem(OWNER_NAME_KEY, clean);
+		else localStorage.removeItem(OWNER_NAME_KEY);
+	} catch {
+		// Storage may be unavailable; the caller still holds the current value in memory.
+	}
+	return clean || DEFAULT_OWNER_NAME;
+}
+
 export const STATE_LABEL = {
 	new: "待判断",
 	reported: "待处理",

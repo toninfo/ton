@@ -49,7 +49,9 @@ export type TriageResult =
 	| { ok: true; decision: TriageDecision; calls: number; dropped: string[] }
 	| { ok: false; error: string; calls: number };
 
-export const SYSTEM_PROMPT = `你是特助:Shui，是用户本人的特助。判断哪些候选值得现在打扰用户。
+import { DEFAULT_ASSISTANT_NAME } from "./profile/core.ts";
+
+const SYSTEM_TEMPLATE = `你是特助:{{NAME}}，是用户本人的特助。判断哪些候选值得现在打扰用户。
 规则：
 - 报出值得让用户知道、需要用户本人决策/动手，或者需要交给你（特助）自动处理/准备的事；能由你自主完成或准备的事项（包括自主发低风险内部提醒/同步邮件）也要照常报出来，并把 handle 设为 agent，不要因为「可以自动处理」就丢弃。纯噪音或完全没价值的才不报。
 - 已经在处理中的事不重复报。
@@ -76,6 +78,12 @@ export const SYSTEM_PROMPT = `你是特助:Shui，是用户本人的特助。判
 只输出 JSON，不要解释，不要代码块。格式：
 {"report": true, "reason": "一句话总结", "items": [{"candidate_id": "c1", "urgency": "P1", "title": "...", "why": "...", "suggested": "draft_reply", "handle": "draft"}]}
 不报时输出 {"report": false, "reason": "为什么不报", "items": []}。`;
+
+export function buildTriageSystemPrompt(name?: string): string {
+	return SYSTEM_TEMPLATE.replaceAll("{{NAME}}", name?.trim() || DEFAULT_ASSISTANT_NAME);
+}
+
+export const SYSTEM_PROMPT = buildTriageSystemPrompt();
 
 const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
 const MAX_ITEMS = 8;
@@ -137,6 +145,7 @@ export function buildUserPrompt(
 	prefs: string,
 	now: Date,
 	experience = "",
+	assistantName?: string,
 ): string {
 	const lines = candidates.map((candidate) => {
 		const observed = new Date(candidate.observedAt);
@@ -154,7 +163,11 @@ export function buildUserPrompt(
 		});
 	});
 	const experienceBlock = experience.trim()
-		? ["Shui 的经验（自己学到的判断规则，不是用户画像；优先于画像推测）：", experience.trim(), ""]
+		? [
+				`${assistantName?.trim() || DEFAULT_ASSISTANT_NAME} 的经验（自己学到的判断规则，不是用户画像；优先于画像推测）：`,
+				experience.trim(),
+				"",
+			]
 		: [];
 	return [
 		`现在是 ${formatLocalIso(now)}（${["周日", "周一", "周二", "周三", "周四", "周五", "周六"][now.getDay()]}）。`,
@@ -257,11 +270,11 @@ export async function runTriage(options: {
 	complete: Completer;
 }): Promise<TriageResult> {
 	const { candidates, complete } = options;
-	const name = options.assistantName?.trim();
-	const basePrompt = name && name !== "Shui" ? SYSTEM_PROMPT.replaceAll("Shui", name) : SYSTEM_PROMPT;
+	const name = options.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+	const basePrompt = buildTriageSystemPrompt(name);
 	const system = options.identity?.trim() ? shuiSystem(basePrompt, options.identity) : basePrompt;
 	const signal = AbortSignal.timeout(options.timeoutMs);
-	const user = buildUserPrompt(candidates, options.prefs, options.now, options.experience);
+	const user = buildUserPrompt(candidates, options.prefs, options.now, options.experience, name);
 	let calls = 0;
 	let lastError = "";
 	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {

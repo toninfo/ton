@@ -7,7 +7,7 @@
 import { formatLocalIso } from "../time.ts";
 import { createOpenAICompleter } from "./model.ts";
 import { loadModels, textModel } from "./models.ts";
-import { renderShuiCore } from "./profile/core.ts";
+import { assistantName, renderShuiCore } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
@@ -16,7 +16,7 @@ const SYSTEM_PROMPT = `你是助理的即时自我更新器。根据 Shui 当前
 - mood 用你自己的方式写此刻心情。
 - narrative 用你自己的方式写自述；体裁、长短、语气、表情和内容都由你决定，怎么自在怎么来。
 - 不要新增具体人的姓名、家庭信息或其他隐私；可以保留原自述里已有的称呼。
-- 心情和自述可以随互动自然更新，小幅波动照常写进 mood 就好，不需要每次都放大。
+- 心情和自述可以随互动自然更新。
 - moment_refresh 只用于「这次变化或发生的事真的值得过一会儿再单独记录一条新自述、换一张形象」的稀少时刻，不要默认设为 true；如果确实值得，就把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你认为合适的时机来）；否则 moment_refresh 设为 false，moment_after_minutes 填 0。
 只输出 JSON，不要解释、不要代码块：
 {"mood":"此刻心情","narrative":"更新后的自述","reason":"一句话理由","moment_refresh":false,"moment_after_minutes":0}`;
@@ -62,6 +62,7 @@ export async function runMoodCheck(options: {
 		}
 	}
 	const core = renderShuiCore(options.agentDir);
+	const systemPrompt = SYSTEM_PROMPT.replaceAll("Shui", assistantName(options.agentDir));
 	const user = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		core,
@@ -80,7 +81,7 @@ export async function runMoodCheck(options: {
 		calls += 1;
 		let text: string;
 		try {
-			text = await raceAbort(complete(SYSTEM_PROMPT, prompt, signal), signal);
+			text = await raceAbort(complete(systemPrompt, prompt, signal), signal);
 		} catch (error) {
 			return { ok: false, calls, error: error instanceof Error ? error.message : String(error) };
 		}

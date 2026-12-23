@@ -12,6 +12,7 @@ import type { AssistantStore } from "../store.ts";
 import { listSuppressions } from "../suppress.ts";
 import { type Completer, extractJson, raceAbort } from "../triage.ts";
 import type { AssistantSettings } from "../types.ts";
+import { assistantName } from "./core.ts";
 import { collectEvidence, type EvidenceBundle, FULL_SHARES, INCREMENTAL_SHARES, renderEvidence } from "./evidence.ts";
 import { deriveReminderItems, mergeExtraction, seedRemindersFromPrefs, validateExtraction } from "./merge.ts";
 import {
@@ -40,7 +41,7 @@ const SPAWN_THROTTLE_MS = 30 * 60 * 1000;
 const LOCK_MAX_AGE_MS = 90 * 60 * 1000;
 const FULL_BATCH_SESSIONS = 120;
 
-const PROFILE_SYSTEM_PROMPT = `你是用户画像分析器，不是助手 Shui，也不扮演用户。你的任务是从证据中提取关于用户的事实。
+const PROFILE_SYSTEM_TEMPLATE = `你是用户画像分析器，不是助手 {{NAME}}，也不扮演用户。你的任务是从证据中提取关于用户的事实。
 规则：
 - 只写证据支持、对助理工作有用的事实；不要推断健康状况、政治/宗教倾向、性取向、家庭隐私等敏感属性。
 - 不记录密码、密钥、账号、身份证、电话、邮箱等敏感信息。
@@ -299,6 +300,7 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 		let modelCalls = 0;
 		const truncated = new Set<string>();
 		let anyEvidence = false;
+		const profileSystemPrompt = PROFILE_SYSTEM_TEMPLATE.replaceAll("{{NAME}}", assistantName(agentDir));
 		for (let call = 0; call < settings.profile.maxCallsPerRun; call += 1) {
 			const sections = mode === "full" && call > 0 ? (["wechat"] as const) : undefined;
 			const bundle: EvidenceBundle =
@@ -330,7 +332,7 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 				try {
 					extractionText = await raceAbort(
 						completer(
-							attempt === 0 ? PROFILE_SYSTEM_PROMPT : `${PROFILE_SYSTEM_PROMPT}\n\n${RETRY_HINT}`,
+							attempt === 0 ? profileSystemPrompt : `${profileSystemPrompt}\n\n${RETRY_HINT}`,
 							prompt,
 							signal,
 						),
