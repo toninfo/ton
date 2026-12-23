@@ -6078,14 +6078,10 @@ button.load-more:hover {
 .assistant-mcp-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px 8px;
-  margin-top: 10px;
-}
-.assistant-mcp-toolbar .card-hint {
-  flex: 1;
-  min-width: 0;
+  margin-top: 8px;
 }
 .assistant-mcp-list {
   margin-top: 8px;

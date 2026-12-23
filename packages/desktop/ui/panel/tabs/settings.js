@@ -282,7 +282,7 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 		el(
 			"div.support-dialog",
 			{},
-			el("h3", { text: colleague ? "编辑同事" : "添加同事" }),
+			el("h3", { text: colleague ? "编辑 access token" : "添加 access token" }),
 			el(
 				"div.settings-grid.support-dialog-grid",
 				{},
@@ -422,21 +422,17 @@ function buildSupportManagerContent(ctx, info, assistantWorking, refresh) {
 		el(
 			"div.assistant-mcp-toolbar",
 			{},
-			el("span.card-hint", { text: "写操作先转审批" }),
-			el("button.primary.small", {
-				type: "button",
-				text: "添加同事",
-				onclick: () =>
-					openSupportColleagueDialog({
-						ctx,
-						onDone: refresh,
-						onCreated: (result) => showSupportTokenDialog(result, { onClose: refresh }),
-					}),
-			}),
+			iconButton("plus", "添加 access token", () =>
+				openSupportColleagueDialog({
+					ctx,
+					onDone: refresh,
+					onCreated: (result) => showSupportTokenDialog(result, { onClose: refresh }),
+				}),
+			),
 		),
 		rows.length > 0
 			? el("div.assistant-mcp-list", {}, ...rows)
-			: el("div.assistant-mcp-empty", { text: "还没有同事 token" }),
+			: el("div.assistant-mcp-empty", { text: "还没有 access token" }),
 	);
 }
 

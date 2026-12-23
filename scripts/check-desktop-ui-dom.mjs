@@ -524,6 +524,10 @@ async function runTab(tab) {
 		mcpManagerButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const mcpManager = window.document.querySelector(".support-mcp-manager");
 		assert(mcpManager, "settings: clicking the MCP icon should open the token manager dialog");
+		assert(!mcpManager.textContent?.includes("写操作先转审批"), "settings: approval hint text should be removed");
+		const addTokenButton = mcpManager.querySelector('button[aria-label="添加 access token"]');
+		assert(addTokenButton, "settings: add access token icon button missing");
+		assert(!addTokenButton.textContent?.trim(), "settings: add access token button should be icon-only");
 		mcpManager.closest(".support-dialog-overlay")?.remove();
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
