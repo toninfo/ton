@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import {
 	answerChatQuestion,
+	approvalVerdict,
 	chatHistory,
 	chatUnread,
 	clearChat,
@@ -92,12 +93,37 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		const question = pendingChatQuestion(service.agentDir, (itemId) => {
 			try {
 				const item = service.requireItem(itemId);
-				return item.needs_answer === 1 && item.state !== "done" && item.state !== "deleted";
+				return (
+					(item.needs_answer === 1 || item.needs_approval === 1) &&
+					item.state !== "done" &&
+					item.state !== "deleted"
+				);
 			} catch {
 				return false;
 			}
 		});
 		if (question?.ref_item_id) {
+			const item = service.requireItem(question.ref_item_id);
+			if (item.needs_approval === 1) {
+				const verdict = approvalVerdict(message);
+				if (!verdict) throw new AssistantError("请直接回复「同意」或「拒绝」");
+				if (verdict === "approve") await service.approve(item.id, now, "user");
+				else await service.reject(item.id, message, now, "user");
+				const answered = await answerChatQuestion({
+					agentDir: service.agentDir,
+					questionMessageId: question.id,
+					itemId: question.ref_item_id,
+					itemTitle: question.ref_title ?? "",
+					text: message,
+					now,
+					ackText: verdict === "approve" ? "已同意，开始执行。" : "已拒绝。",
+				});
+				out(
+					{ schema: 1, ok: true, routed: "approval", verdict, item_id: question.ref_item_id, ...answered },
+					() => `${name}：${answered.ack.text}`,
+				);
+				return 0;
+			}
 			service.answer(question.ref_item_id, message, now);
 			const answered = await answerChatQuestion({
 				agentDir: service.agentDir,

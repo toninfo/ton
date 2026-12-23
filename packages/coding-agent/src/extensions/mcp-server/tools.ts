@@ -6,7 +6,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { answerChatQuestion, chatHistory, pendingChatQuestion, sendChatMessage } from "../assistant/chat.ts";
+import {
+	answerChatQuestion,
+	approvalVerdict,
+	chatHistory,
+	pendingChatQuestion,
+	sendChatMessage,
+} from "../assistant/chat.ts";
 import { loadAgentsConfig } from "../kb/agents/config.ts";
 import { readRecentAgentSessions } from "../kb/agents/recent.ts";
 import { listAgentSources } from "../kb/agents/sources.ts";
@@ -541,12 +547,40 @@ export function createMcpTools(): McpTool[] {
 			const question = pendingChatQuestion(ctx.agentDir, (itemId) => {
 				try {
 					const item = service.requireItem(itemId);
-					return item.needs_answer === 1 && item.state !== "done" && item.state !== "deleted";
+					return (
+						(item.needs_answer === 1 || item.needs_approval === 1) &&
+						item.state !== "done" &&
+						item.state !== "deleted"
+					);
 				} catch {
 					return false;
 				}
 			});
 			if (question?.ref_item_id) {
+				const item = service.requireItem(question.ref_item_id);
+				if (item.needs_approval === 1) {
+					const verdict = approvalVerdict(message);
+					if (!verdict) return text("请直接回复「同意」或「拒绝」", true);
+					if (verdict === "approve") await service.approve(item.id, now, "user");
+					else await service.reject(item.id, message, now, "user");
+					const answered = await answerChatQuestion({
+						agentDir: ctx.agentDir,
+						questionMessageId: question.id,
+						itemId: question.ref_item_id,
+						itemTitle: question.ref_title ?? "",
+						text: message,
+						now,
+						ackText: verdict === "approve" ? "已同意，开始执行。" : "已拒绝。",
+					});
+					return json({
+						schema: 1,
+						ok: true,
+						routed: "approval",
+						verdict,
+						item_id: question.ref_item_id,
+						...answered,
+					});
+				}
 				service.answer(question.ref_item_id, message, now);
 				const answered = await answerChatQuestion({
 					agentDir: ctx.agentDir,

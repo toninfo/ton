@@ -50,6 +50,7 @@ import { runMaintenanceCommand } from "./maintenance.ts";
 import { runMomentCommand } from "./moment.ts";
 import { runProfileCommand } from "./profile.ts";
 import { runPortraitCommand, runSelfCommand } from "./self.ts";
+import { runSupportMcpCommand } from "./support-mcp.ts";
 import { runTickCommand } from "./tick.ts";
 
 export async function dispatch(
@@ -147,6 +148,8 @@ export async function dispatch(
 			return runSelfCommand(rest, service, out);
 		case "profile":
 			return runProfileCommand(rest, service, out);
+		case "support-mcp":
+			return runSupportMcpCommand(rest, service, out);
 		default:
 			throw new AssistantError(`unknown assistant command "${command}"\n${HELP_HINT}`);
 	}

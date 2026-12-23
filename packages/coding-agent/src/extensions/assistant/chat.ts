@@ -537,6 +537,17 @@ export function pendingChatQuestion(agentDir: string, isPending: (itemId: string
  * Route a chat reply into a waiting inbox item and record both the user's answer and Shui's
  * acknowledgement in the conversation (no extra coding-agent session is started here).
  */
+/** Interpret a short chat reply to a pending approval question. */
+export function approvalVerdict(message: string): "approve" | "reject" | null {
+	const text = message.trim().toLowerCase();
+	if (!text) return null;
+	const negative = /(不同意|拒绝|不行|不可以|不要|先不|暂不|别执行|别改|取消|reject|\bno\b)/i.test(text);
+	if (negative) return "reject";
+	if (/^(同意|批准|确认|可以|执行|好的?|行|ok|okay|yes|approve)[\s。.!！]*$/i.test(text)) return "approve";
+	if (/(同意|批准|approve|go ahead)/i.test(text)) return "approve";
+	return null;
+}
+
 export async function answerChatQuestion(options: {
 	agentDir: string;
 	questionMessageId: string;
@@ -544,6 +555,7 @@ export async function answerChatQuestion(options: {
 	itemTitle?: string;
 	text: string;
 	now: Date;
+	ackText?: string;
 }): Promise<{ question: ChatMessage; user: ChatMessage; ack: ChatMessage }> {
 	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
 	if (!text) throw new Error("消息不能为空");
@@ -580,9 +592,11 @@ export async function answerChatQuestion(options: {
 			id: newChatId("cm", options.now),
 			at: stamp,
 			author: "shui",
-			text: title
-				? `收到，已经把回答转给处理「${title}」的 Agent 了，它会接着往下做。`
-				: "收到，已经把回答转给处理这件事的 Agent 了，它会接着往下做。",
+			text:
+				options.ackText?.trim() ||
+				(title
+					? `收到，已经把回答转给处理「${title}」的 Agent 了，它会接着往下做。`
+					: "收到，已经把回答转给处理这件事的 Agent 了，它会接着往下做。"),
 			kind: "question_ack",
 			ref_item_id: options.itemId,
 			...(title ? { ref_title: title } : {}),

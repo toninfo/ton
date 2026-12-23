@@ -17,7 +17,7 @@ import {
 	ton,
 } from "../../common.js";
 import { icon } from "../../icons.js";
-import { cardHead, copyIconButton, field, iconButton } from "../../ui-kit.js";
+import { cardHead, confirmIconButton, copyIconButton, field, iconButton } from "../../ui-kit.js";
 
 const KIND_LABEL = { contract: "契约源", zentao: "禅道适配器", kb: "内置知识源" };
 
@@ -230,6 +230,97 @@ function assistantCardHead(onRename) {
 	return head;
 }
 
+function showSupportTokenDialog(result, ctx) {
+	const configText = JSON.stringify(result.mcp_config ?? {}, null, 2);
+	const code = el("pre.mcp-code", { text: configText });
+	const overlay = el(
+		"div.support-dialog-overlay",
+		{},
+		el(
+			"div.support-dialog",
+			{},
+			el("h3", { text: "助理 MCP token（仅显示一次）" }),
+			el("p.card-hint", { text: `使用人：${result.colleague?.name ?? ""}。关闭后不再显示完整 token，遗失请点「轮换」。` }),
+			code,
+			el(
+				"div.card-foot",
+				{},
+				copyIconButton(() => code.textContent ?? ""),
+				el("button.primary", {
+					type: "button",
+					text: "我已保存",
+					onclick: () => {
+						overlay.remove();
+						void ctx.navigate("settings");
+					},
+				}),
+			),
+		),
+	);
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) overlay.remove();
+	});
+	document.body.append(overlay);
+}
+
+function openSupportColleagueDialog({ colleague, ctx, onDone }) {
+	const nameInput = el("input", { type: "text", maxlength: "60", value: colleague?.name ?? "", placeholder: "同事姓名" });
+	const noteInput = el("input", { type: "text", maxlength: "200", value: colleague?.note ?? "", placeholder: "备注（可选）" });
+	const dailyInput = el("input", {
+		type: "number",
+		min: "0",
+		value: String(colleague?.dailyCalls ?? 0),
+		title: "0 = 不限制",
+	});
+	const submit = el("button.primary", { type: "button", text: colleague ? "保存" : "生成 token" });
+	const cancel = el("button", {
+		type: "button",
+		text: "取消",
+		onclick: () => overlay.remove(),
+	});
+	const overlay = el(
+		"div.support-dialog-overlay",
+		{},
+		el(
+			"div.support-dialog",
+			{},
+			el("h3", { text: colleague ? "编辑同事" : "添加同事" }),
+			el("div.settings-grid.support-dialog-grid", {}, field("姓名", null, nameInput), field("备注", null, noteInput), field("每日调用上限（0=不限）", null, dailyInput)),
+			el("div.card-foot", {}, cancel, submit),
+		),
+	);
+	submit.addEventListener("click", async () => {
+		const name = nameInput.value.trim();
+		if (!name) {
+			ctx.toast("姓名不能为空");
+			return;
+		}
+		submit.disabled = true;
+		try {
+			const daily = String(Math.max(0, Math.floor(Number(dailyInput.value) || 0)));
+			if (colleague) {
+				await ton("support-mcp", "update", "--id", colleague.id, "--name", name, "--note", noteInput.value.trim(), "--daily-calls", daily);
+				overlay.remove();
+				ctx.toast("已更新同事");
+				await onDone?.();
+			} else {
+				const result = await ton("support-mcp", "add", "--name", name, "--note", noteInput.value.trim(), "--daily-calls", daily);
+				overlay.remove();
+				showSupportTokenDialog(result, ctx);
+			}
+		} catch (error) {
+			ctx.toast(`保存失败：${errorText(error)}`);
+		} finally {
+			submit.disabled = false;
+		}
+	});
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) overlay.remove();
+	});
+	document.body.append(overlay);
+	nameInput.focus();
+}
+
 async function renderSettings(ctx) {
 	// Doctor probes every MCP source and can take up to a minute; never block the page on it.
 	const doctorPromise = ton("doctor").catch(() => null);
@@ -243,6 +334,7 @@ async function renderSettings(ctx) {
 		autostartOn,
 		usageStats,
 		modelInfo,
+		supportMcp,
 	] = await Promise.all([
 			ton("settings"),
 			ton("profile", "status").catch(() => null),
@@ -253,6 +345,7 @@ async function renderSettings(ctx) {
 			invoke("autostart_state").catch(() => false),
 			ton("usage", "--days", "30").catch(() => null),
 			ton("models").catch(() => null),
+			ton("support-mcp", "show").catch(() => null),
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
@@ -780,6 +873,107 @@ async function renderSettings(ctx) {
 				)
 			: null,
 	);
+	const supportMcpCard = (() => {
+		const info = supportMcp ?? {};
+		const colleagues = Array.isArray(info.colleagues) ? info.colleagues : [];
+		const enabledInput = el("input", { type: "checkbox" });
+		enabledInput.checked = info.enabled === true;
+		enabledInput.addEventListener("change", async () => {
+			const next = enabledInput.checked;
+			enabledInput.disabled = true;
+			try {
+				await ton("support-mcp", "set", "--enabled", String(next));
+				if (next) await ton("support-mcp", "start");
+				else await ton("support-mcp", "stop");
+				ctx.toast(next ? "助理 MCP 已开启" : "助理 MCP 已关闭");
+				await ctx.navigate("settings");
+			} catch (error) {
+				enabledInput.checked = !next;
+				ctx.toast(`操作失败：${errorText(error)}`);
+			} finally {
+				enabledInput.disabled = false;
+			}
+		});
+		const rows = colleagues.map((colleague) =>
+			el(
+				"div.support-colleague",
+				{},
+				el(
+					"div.support-colleague-main",
+					{},
+					el("strong", { text: colleague.name }),
+					el("span.card-hint", { text: `${colleague.tokenPrefix}… · ${colleague.enabled ? "启用" : "停用"}` }),
+					el(
+						"span.card-hint",
+						{
+							text: `${colleague.lastUsedAt ? `最近使用 ${shortTime(colleague.lastUsedAt)}` : "未使用"} · 今日 ${colleague.callsToday ?? 0}${colleague.dailyCalls ? `/${colleague.dailyCalls}` : ""}`,
+						},
+					),
+				),
+				el(
+					"div.support-colleague-actions",
+					{},
+					iconButton("pencil", "编辑", () =>
+						openSupportColleagueDialog({
+							colleague,
+							ctx,
+							onDone: () => ctx.navigate("settings"),
+						}),
+					),
+					iconButton("refresh", "轮换 token", async () => {
+						try {
+							const result = await ton("support-mcp", "rotate", "--id", colleague.id);
+							showSupportTokenDialog(result, ctx);
+						} catch (error) {
+							ctx.toast(`轮换失败：${errorText(error)}`);
+						}
+					}),
+					iconButton("power", colleague.enabled ? "停用" : "启用", async () => {
+						try {
+							await ton("support-mcp", "update", "--id", colleague.id, "--enabled", String(!colleague.enabled));
+							ctx.toast(colleague.enabled ? "已停用" : "已启用");
+							await ctx.navigate("settings");
+						} catch (error) {
+							ctx.toast(`操作失败：${errorText(error)}`);
+						}
+					}),
+					confirmIconButton("trash", "删除", async () => {
+						try {
+							await ton("support-mcp", "remove", "--id", colleague.id);
+							ctx.toast("已删除同事 token");
+							await ctx.navigate("settings");
+						} catch (error) {
+							ctx.toast(`删除失败：${errorText(error)}`);
+						}
+					}),
+				),
+			),
+		);
+		return el(
+			"section.card.card-wide",
+			{},
+			cardHead("bolt", "助理 MCP"),
+			el(
+				"div.settings-inline.support-mcp-head",
+				{},
+				el("span.field-label", { text: "同事访问" }),
+				el("label.switch", {}, enabledInput, el("span.switch-track")),
+				el("span.card-hint", { text: `${info.running ? "运行中" : "未运行"} · ${info.endpoint || "地址未生成"}` }),
+			),
+			el("div.card-hint", { text: "给同事的 Shui Support MCP；每个同事一个 token。写操作、发消息、改配置都会先转到对话/气泡等你审批。" }),
+			rows.length > 0 ? el("div.support-colleagues", {}, ...rows) : el("div.card-hint", { text: "还没有同事 token" }),
+			el(
+				"div.card-foot",
+				{},
+				el("button.primary", {
+					type: "button",
+					text: "添加同事",
+					onclick: () => openSupportColleagueDialog({ ctx, onDone: () => ctx.navigate("settings") }),
+				}),
+			),
+		);
+	})();
+
 	const costLimitInput = el("input.cost-limit-input", {
 		type: "number",
 		min: "0",
@@ -1038,6 +1232,7 @@ async function renderSettings(ctx) {
 			desktopCard,
 			contractCard,
 			mcpCard,
+			supportMcpCard,
 		),
 	].filter(Boolean);
 }

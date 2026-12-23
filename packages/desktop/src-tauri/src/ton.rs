@@ -265,7 +265,7 @@ pub const ALLOWED: &[&str] = &[
     "inbox", "ack", "skip", "act", "dismiss", "delete", "status", "pause", "resume", "runs", "trace",
     "stats", "usage", "prefs", "settings", "activity", "doctor", "contract", "identity", "profile",
     "agents", "verify", "review", "retry", "approve", "reject", "answer", "flow",
-    "models", "portrait", "moment", "self", "chat", "daemon", "maintenance",
+    "models", "portrait", "moment", "self", "chat", "daemon", "maintenance", "support-mcp",
 ];
 
 /// `schedule` subcommands the panel may run. `execute` stays internal to the scheduler.

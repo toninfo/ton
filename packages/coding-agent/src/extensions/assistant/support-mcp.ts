@@ -1,0 +1,592 @@
+/**
+ * Shui 对外助理 MCP：同事 token、独立会话、共享介绍与审批请求。
+ * Tokens are stored as SHA-256 hashes in the local support-mcp.json (0600); plaintext is shown once.
+ */
+
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir, networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { toStored } from "../time.ts";
+import { enqueueBubble } from "./bubble-queue.ts";
+import { postChatQuestion } from "./chat.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
+import { getAssistantDir } from "./paths.ts";
+import { assistantName, shuiCoreFacts } from "./profile/core.ts";
+import { loadSelf } from "./self.ts";
+import { AssistantService } from "./service.ts";
+import { loadSettings } from "./settings.ts";
+import type { Candidate } from "./types.ts";
+import { clip, str } from "./util.ts";
+import { toView } from "./view.ts";
+
+export interface SupportColleague {
+	id: string;
+	name: string;
+	note: string;
+	enabled: boolean;
+	tokenHash: string;
+	tokenPrefix: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+	callsDay: string;
+	callsToday: number;
+	dailyCalls: number;
+}
+
+export interface SupportMcpConfig {
+	schema: 1;
+	enabled: boolean;
+	host: string;
+	port: number;
+	colleagues: SupportColleague[];
+}
+
+export interface SupportRequestRecord {
+	id: string;
+	colleagueId: string;
+	colleagueName: string;
+	itemId: string;
+	title: string;
+	request: string;
+	createdAt: string;
+}
+
+export function supportMcpConfigPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "support-mcp.json");
+}
+
+export function supportMcpPidPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "support-mcp.pid");
+}
+
+export function supportMcpLogPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "support-mcp.log");
+}
+
+function supportMcpRequestsPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "support-mcp-requests.json");
+}
+
+function supportMcpChannelsDir(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "channels");
+}
+
+function defaultSupportMcpConfig(): SupportMcpConfig {
+	return { schema: 1, enabled: false, host: "0.0.0.0", port: 8787, colleagues: [] };
+}
+
+function sanitizeDailyCalls(value: unknown): number {
+	const n = Number(value);
+	return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function sanitizeProfile(value: unknown): SupportColleague[] {
+	if (!Array.isArray(value)) return [];
+	return value
+		.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+		.map((entry) => ({
+			id: str(entry.id)?.trim() || `c-${randomBytes(4).toString("hex")}`,
+			name: str(entry.name)?.trim().slice(0, 60) || "同事",
+			note: str(entry.note)?.trim().slice(0, 200) || "",
+			enabled: entry.enabled !== false,
+			tokenHash: str(entry.tokenHash) || "",
+			tokenPrefix: str(entry.tokenPrefix) || "",
+			createdAt: str(entry.createdAt) || new Date().toISOString(),
+			lastUsedAt: str(entry.lastUsedAt) || null,
+			callsDay: str(entry.callsDay) || "",
+			callsToday: Number.isFinite(Number(entry.callsToday)) ? Math.max(0, Math.floor(Number(entry.callsToday))) : 0,
+			dailyCalls: sanitizeDailyCalls(entry.dailyCalls),
+		}))
+		.filter((entry) => entry.id);
+}
+
+export function loadSupportMcpConfig(agentDir: string): SupportMcpConfig {
+	const path = supportMcpConfigPath(agentDir);
+	if (!existsSync(path)) return defaultSupportMcpConfig();
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		const port = Number(raw.port);
+		return {
+			schema: 1,
+			enabled: raw.enabled === true,
+			host: str(raw.host)?.trim() || "0.0.0.0",
+			port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8787,
+			colleagues: sanitizeProfile(raw.colleagues),
+		};
+	} catch {
+		return defaultSupportMcpConfig();
+	}
+}
+
+export function saveSupportMcpConfig(agentDir: string, config: SupportMcpConfig): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	atomicWriteFile(supportMcpConfigPath(agentDir), `${JSON.stringify(config, null, 2)}\n`);
+}
+
+function today(now = new Date()): string {
+	const pad = (value: number) => String(value).padStart(2, "0");
+	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export function publicSupportColleague(colleague: SupportColleague): Omit<SupportColleague, "tokenHash"> & {
+	hasToken: boolean;
+} {
+	const { tokenHash: _tokenHash, ...rest } = colleague;
+	return { ...rest, hasToken: Boolean(colleague.tokenHash) };
+}
+
+export function publicSupportMcpConfig(agentDir: string, config = loadSupportMcpConfig(agentDir)) {
+	return {
+		schema: 1 as const,
+		enabled: config.enabled,
+		host: config.host,
+		port: config.port,
+		endpoint: supportEndpoint(config),
+		colleagues: config.colleagues.map(publicSupportColleague),
+	};
+}
+
+function generateToken(): string {
+	return `shui_${randomBytes(24).toString("base64url")}`;
+}
+
+function hashToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+function tokenPrefix(token: string): string {
+	return token.slice(0, 12);
+}
+
+function makeId(): string {
+	return `c-${randomBytes(4).toString("hex")}`;
+}
+
+export function addSupportColleague(
+	agentDir: string,
+	input: { name: string; note?: string; dailyCalls?: number },
+	now = new Date(),
+): { colleague: Omit<SupportColleague, "tokenHash"> & { hasToken: boolean }; token: string } {
+	const name = input.name.trim().slice(0, 60);
+	if (!name) throw new Error("同事名称不能为空");
+	const config = loadSupportMcpConfig(agentDir);
+	const token = generateToken();
+	const colleague: SupportColleague = {
+		id: makeId(),
+		name,
+		note: input.note?.trim().slice(0, 200) || "",
+		enabled: true,
+		tokenHash: hashToken(token),
+		tokenPrefix: tokenPrefix(token),
+		createdAt: now.toISOString(),
+		lastUsedAt: null,
+		callsDay: today(now),
+		callsToday: 0,
+		dailyCalls: sanitizeDailyCalls(input.dailyCalls),
+	};
+	config.colleagues.push(colleague);
+	saveSupportMcpConfig(agentDir, config);
+	return { colleague: publicSupportColleague(colleague), token };
+}
+
+export function rotateSupportColleagueToken(
+	agentDir: string,
+	id: string,
+): { colleague: Omit<SupportColleague, "tokenHash"> & { hasToken: boolean }; token: string } {
+	const config = loadSupportMcpConfig(agentDir);
+	const colleague = config.colleagues.find((entry) => entry.id === id);
+	if (!colleague) throw new Error(`找不到同事：${id}`);
+	const token = generateToken();
+	colleague.tokenHash = hashToken(token);
+	colleague.tokenPrefix = tokenPrefix(token);
+	colleague.lastUsedAt = null;
+	saveSupportMcpConfig(agentDir, config);
+	return { colleague: publicSupportColleague(colleague), token };
+}
+
+export function updateSupportColleague(
+	agentDir: string,
+	id: string,
+	patch: { name?: string; note?: string; enabled?: boolean; dailyCalls?: number },
+): Omit<SupportColleague, "tokenHash"> & { hasToken: boolean } {
+	const config = loadSupportMcpConfig(agentDir);
+	const colleague = config.colleagues.find((entry) => entry.id === id);
+	if (!colleague) throw new Error(`找不到同事：${id}`);
+	if (patch.name !== undefined) {
+		const name = patch.name.trim().slice(0, 60);
+		if (!name) throw new Error("同事名称不能为空");
+		colleague.name = name;
+	}
+	if (patch.note !== undefined) colleague.note = patch.note.trim().slice(0, 200);
+	if (patch.enabled !== undefined) colleague.enabled = patch.enabled;
+	if (patch.dailyCalls !== undefined) colleague.dailyCalls = sanitizeDailyCalls(patch.dailyCalls);
+	saveSupportMcpConfig(agentDir, config);
+	return publicSupportColleague(colleague);
+}
+
+export function removeSupportColleague(agentDir: string, id: string): boolean {
+	const config = loadSupportMcpConfig(agentDir);
+	const next = config.colleagues.filter((entry) => entry.id !== id);
+	if (next.length === config.colleagues.length) return false;
+	config.colleagues = next;
+	saveSupportMcpConfig(agentDir, config);
+	return true;
+}
+
+export function setSupportMcpServer(
+	agentDir: string,
+	patch: { enabled?: boolean; host?: string; port?: number },
+): ReturnType<typeof publicSupportMcpConfig> {
+	const config = loadSupportMcpConfig(agentDir);
+	if (patch.enabled !== undefined) config.enabled = patch.enabled;
+	if (patch.host !== undefined) {
+		const host = patch.host.trim();
+		if (!host) throw new Error("监听地址不能为空");
+		config.host = host;
+	}
+	if (patch.port !== undefined) {
+		if (!Number.isInteger(patch.port) || patch.port < 1 || patch.port > 65535) {
+			throw new Error("端口必须是 1-65535 的整数");
+		}
+		config.port = patch.port;
+	}
+	saveSupportMcpConfig(agentDir, config);
+	return publicSupportMcpConfig(agentDir, config);
+}
+
+function detectLanHost(): string {
+	for (const entries of Object.values(networkInterfaces())) {
+		for (const entry of entries ?? []) {
+			if (entry.family === "IPv4" && !entry.internal) return entry.address;
+		}
+	}
+	return "127.0.0.1";
+}
+
+export function supportEndpoint(
+	config = loadSupportMcpConfig(process.env.TON_CODING_AGENT_DIR || process.env.HOME || "."),
+): string {
+	const host = config.host === "0.0.0.0" || config.host === "::" ? detectLanHost() : config.host;
+	return `http://${host}:${config.port}/mcp`;
+}
+
+export function supportMcpClientConfig(endpoint: string, token: string) {
+	return {
+		mcpServers: {
+			shui: {
+				type: "http",
+				url: endpoint,
+				headers: { Authorization: `Bearer ${token}` },
+			},
+		},
+	};
+}
+
+export function authenticateSupportToken(
+	agentDir: string,
+	token: string,
+	options: { count?: boolean } = {},
+): { ok: true; colleague: SupportColleague } | { ok: false; reason: "invalid" | "limit" } {
+	const raw = token.trim();
+	if (!raw) return { ok: false, reason: "invalid" };
+	const config = loadSupportMcpConfig(agentDir);
+	const digest = Buffer.from(hashToken(raw), "hex");
+	for (const colleague of config.colleagues) {
+		if (!colleague.enabled || !colleague.tokenHash) continue;
+		const expected = Buffer.from(colleague.tokenHash, "hex");
+		if (expected.length !== digest.length || !timingSafeEqual(expected, digest)) continue;
+		if (options.count !== false) {
+			const day = today();
+			if (colleague.callsDay !== day) {
+				colleague.callsDay = day;
+				colleague.callsToday = 0;
+			}
+			if (colleague.dailyCalls > 0 && colleague.callsToday >= colleague.dailyCalls) {
+				return { ok: false, reason: "limit" };
+			}
+			colleague.callsToday += 1;
+			colleague.lastUsedAt = new Date().toISOString();
+			saveSupportMcpConfig(agentDir, config);
+		}
+		return { ok: true, colleague };
+	}
+	return { ok: false, reason: "invalid" };
+}
+
+function loadSupportRequests(agentDir: string): Record<string, SupportRequestRecord> {
+	const path = supportMcpRequestsPath(agentDir);
+	if (!existsSync(path)) return {};
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as { requests?: unknown };
+		if (!raw || typeof raw !== "object" || !raw.requests || typeof raw.requests !== "object") return {};
+		const out: Record<string, SupportRequestRecord> = {};
+		for (const [id, value] of Object.entries(raw.requests as Record<string, unknown>)) {
+			if (!value || typeof value !== "object") continue;
+			const row = value as Record<string, unknown>;
+			const record: SupportRequestRecord = {
+				id,
+				colleagueId: str(row.colleagueId) || "",
+				colleagueName: str(row.colleagueName) || "",
+				itemId: str(row.itemId) || "",
+				title: str(row.title) || "",
+				request: str(row.request) || "",
+				createdAt: str(row.createdAt) || "",
+			};
+			if (record.colleagueId && record.itemId) out[id] = record;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+function saveSupportRequests(agentDir: string, requests: Record<string, SupportRequestRecord>): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	atomicWriteFile(supportMcpRequestsPath(agentDir), `${JSON.stringify({ schema: 1, requests }, null, 2)}\n`);
+}
+
+export async function createSupportRequest(
+	agentDir: string,
+	colleague: SupportColleague,
+	input: { title?: string; request: string },
+	now = new Date(),
+): Promise<{ request_id: string; item_id: string; status: "pending_approval"; title: string }> {
+	const request = input.request.trim().slice(0, 4000);
+	if (!request) throw new Error("request 不能为空");
+	const id = `req-${randomBytes(5).toString("hex")}`;
+	const title = (input.title?.trim() || request.split(/\r?\n/)[0] || "同事请求").slice(0, 40);
+	const itemKey = `shui-support:${id}`;
+	const service = new AssistantService({ agentDir, cwd: homedir() });
+	try {
+		const candidate: Candidate = {
+			id: itemKey,
+			server: "ton",
+			stream: "notify",
+			itemKey,
+			title: clip(`同事${colleague.name}请求：${title}`, 60),
+			context: clip(`同事 ${colleague.name} · 助理 MCP`, 80),
+			urgencyHint: "P2",
+			observedAt: toStored(now),
+			suggested: "none",
+			payload: {
+				why: clip(request, 300),
+				type: "notify",
+				body: clip(request, 2000),
+				source: "shui-support",
+				kind: "approval",
+				request_id: id,
+				colleague_id: colleague.id,
+				colleague_name: colleague.name,
+				origin: "shui-support",
+			},
+		};
+		const inserted = service.store.insertItem(candidate, now);
+		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
+		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
+		service.note(
+			inserted.id,
+			{
+				status: "waiting_user",
+				message: `同事${colleague.name}请求：${title}`,
+				evidence: request.slice(0, 2000),
+				approval: true,
+			},
+			now,
+		);
+		await postChatQuestion(agentDir, {
+			text: `同事 ${colleague.name} 通过助理 MCP 提交了请求：${title}\n\n${request}\n\n回复「同意」开始执行，回复「拒绝」放弃。`,
+			itemId: inserted.id,
+			itemTitle: clip(`同事${colleague.name}请求：${title}`, 120),
+			now,
+		});
+		const view = toView(service.store.getItem(inserted.id) ?? inserted);
+		enqueueBubble(agentDir, view);
+		const requests = loadSupportRequests(agentDir);
+		requests[id] = {
+			id,
+			colleagueId: colleague.id,
+			colleagueName: colleague.name,
+			itemId: inserted.id,
+			title,
+			request,
+			createdAt: now.toISOString(),
+		};
+		saveSupportRequests(agentDir, requests);
+		return { request_id: id, item_id: inserted.id, status: "pending_approval", title };
+	} finally {
+		await service.close();
+	}
+}
+
+export async function supportRequestStatus(
+	agentDir: string,
+	colleagueId: string,
+	requestId: string,
+): Promise<{
+	request_id: string;
+	status: "pending_approval" | "approved" | "running" | "done" | "rejected" | "failed" | "blocked" | "waiting_user";
+	title: string;
+	message: string;
+} | null> {
+	const requests = loadSupportRequests(agentDir);
+	const record = requests[requestId];
+	if (!record || record.colleagueId !== colleagueId) return null;
+	const service = new AssistantService({ agentDir, cwd: homedir() });
+	try {
+		const item = service.store.getItem(record.itemId);
+		if (!item) return { request_id: requestId, status: "rejected", title: record.title, message: "请求事项已不存在" };
+		const events = service.store.eventsForItem(item.id);
+		const rejected = events.some((event) => event.action === "approval_rejected");
+		const approvedEvent = events.some((event) => event.action === "approval");
+		let resultMessage = "";
+		let resultStatus = "";
+		for (let i = events.length - 1; i >= 0; i -= 1) {
+			const event = events[i];
+			if (!event || event.action !== "agent_note") continue;
+			try {
+				const detail = JSON.parse(event.detail ?? "{}") as Record<string, unknown>;
+				const status = str(detail.status) || "";
+				const message = str(detail.message) || "";
+				if (status && message) {
+					resultStatus = status;
+					resultMessage = message;
+					break;
+				}
+			} catch {
+				// Ignore malformed detail rows.
+			}
+		}
+		if (item.needs_approval === 1) {
+			return {
+				request_id: requestId,
+				status: "pending_approval",
+				title: record.title,
+				message: "等待主人审批",
+			};
+		}
+		if (rejected || item.close_reason === "approval_rejected") {
+			return {
+				request_id: requestId,
+				status: "rejected",
+				title: record.title,
+				message: resultMessage || "主人已拒绝",
+			};
+		}
+		if (resultStatus === "failed")
+			return { request_id: requestId, status: "failed", title: record.title, message: resultMessage };
+		if (resultStatus === "blocked")
+			return { request_id: requestId, status: "blocked", title: record.title, message: resultMessage };
+		if (resultStatus === "waiting_user")
+			return { request_id: requestId, status: "waiting_user", title: record.title, message: resultMessage };
+		if (item.state === "done")
+			return {
+				request_id: requestId,
+				status: "done",
+				title: record.title,
+				message: resultMessage || item.why || "已完成",
+			};
+		if (item.state === "working")
+			return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };
+		if (approvedEvent)
+			return { request_id: requestId, status: "approved", title: record.title, message: "已批准，准备执行" };
+		return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
+	} finally {
+		await service.close();
+	}
+}
+
+function supportChannelDir(agentDir: string, colleagueId: string): string {
+	return join(supportMcpChannelsDir(agentDir), colleagueId.replace(/[^a-zA-Z0-9._-]/g, "_"));
+}
+
+interface SupportChatMessage {
+	role: "user" | "assistant";
+	at: string;
+	text: string;
+}
+
+function loadSupportChat(agentDir: string, colleagueId: string): SupportChatMessage[] {
+	const path = join(supportChannelDir(agentDir, colleagueId), "chat.json");
+	if (!existsSync(path)) return [];
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as { messages?: unknown };
+		if (!Array.isArray(raw.messages)) return [];
+		return raw.messages.filter(
+			(entry): entry is SupportChatMessage =>
+				Boolean(entry) &&
+				typeof entry === "object" &&
+				(entry as SupportChatMessage).role !== undefined &&
+				((entry as SupportChatMessage).role === "user" || (entry as SupportChatMessage).role === "assistant") &&
+				typeof (entry as SupportChatMessage).text === "string",
+		);
+	} catch {
+		return [];
+	}
+}
+
+function saveSupportChat(agentDir: string, colleagueId: string, messages: SupportChatMessage[]): void {
+	const dir = supportChannelDir(agentDir, colleagueId);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	atomicWriteFile(
+		join(dir, "chat.json"),
+		`${JSON.stringify({ schema: 1, messages: messages.slice(-100) }, null, 2)}\n`,
+	);
+}
+
+export function supportPublicProfile(agentDir: string) {
+	const settings = loadSettings(agentDir).settings;
+	const facts = shuiCoreFacts(agentDir);
+	const self = loadSelf(agentDir);
+	return {
+		name: assistantName(agentDir),
+		role: facts.role,
+		owner: settings.ownerName?.trim() || "",
+		intro: self?.intro?.trim().slice(0, 600) || "",
+		capabilities: [
+			"shui_ask：向 Shui 提问，直接返回回答",
+			"shui_request：提交任何需要执行的操作（写操作、发消息、改配置等），会先请主人审批",
+			"shui_check：查询请求的审批和执行结果",
+		],
+	};
+}
+
+export async function askSupportShui(
+	agentDir: string,
+	colleague: SupportColleague,
+	question: string,
+): Promise<{ reply: string }> {
+	// Import lazily so the HTTP server and CLI remain light when only managing tokens.
+	const { createAssistantCompleter } = await import("./model.ts");
+	const { raceAbort } = await import("./triage.ts");
+	const text = question.trim().slice(0, 4000);
+	if (!text) throw new Error("question 不能为空");
+	const settings = loadSettings(agentDir).settings;
+	const profile = supportPublicProfile(agentDir);
+	const history = loadSupportChat(agentDir, colleague.id);
+	const recent = history.slice(-12);
+	const system = `你是 ${profile.name}，${profile.owner ? `${profile.owner}的` : ""}助理，现在通过 Shui Support MCP 为同事 ${colleague.name} 提供工作支持。
+${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
+回答要基于事实和已有上下文；不知道就直说，不要编造。不要访问或透露任何人的私人信息、私人对话、私人画像、密码、令牌或其他敏感信息。
+涉及需要实际写入系统、发送消息、修改配置、删除数据等有副作用的操作时，不要声称已经执行；请提示对方用 shui_request 提交，由 ${profile.owner || "主人"} 审批后再执行。`;
+	const lines = recent.map(
+		(message) => `${message.role === "user" ? `同事 ${colleague.name}` : profile.name}：${message.text}`,
+	);
+	const user = [...lines, `同事 ${colleague.name}：${text}`].join("\n");
+	const runner = await createAssistantCompleter({
+		agentDir,
+		cwd: homedir(),
+		modelRef: settings.triageModel,
+		maxTokens: 1200,
+	});
+	const signal = AbortSignal.timeout(45_000);
+	const reply = clip((await raceAbort(runner.complete(system, user, signal), signal)).trim(), 4000);
+	if (!reply) throw new Error("Shui 没有返回内容");
+	const now = new Date().toISOString();
+	saveSupportChat(agentDir, colleague.id, [
+		...history,
+		{ role: "user", at: now, text },
+		{ role: "assistant", at: now, text: reply },
+	]);
+	return { reply };
+}
