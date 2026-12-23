@@ -498,7 +498,7 @@ async function runTab(tab) {
 		const badge = window.document.querySelector(".assistant-badge");
 		assert(badge, "settings: assistant badge missing");
 		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
-		assert(window.document.querySelector(".assistant-core")?.textContent?.includes("2026"), "settings: fixed starting facts missing");
+		assert(!window.document.querySelector(".assistant-core"), "settings: fixed starting facts should be hidden");
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");

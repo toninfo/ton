@@ -233,7 +233,6 @@ async function renderSettings(ctx) {
 	const doctorPromise = ton("doctor").catch(() => null);
 	const [
 		loaded,
-		identity,
 		profileStatus,
 		agentInfo,
 		mcp,
@@ -244,7 +243,6 @@ async function renderSettings(ctx) {
 		modelInfo,
 	] = await Promise.all([
 			ton("settings"),
-			ton("identity", "show").catch(() => null),
 			ton("profile", "status").catch(() => null),
 			ton("agents", "--json").catch(() => null),
 			invoke("mcp_config").catch(() => null),
@@ -256,19 +254,6 @@ async function renderSettings(ctx) {
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
-
-	const coreText = typeof identity?.core?.text === "string" ? identity.core.text : "";
-	const gender = coreText.match(/性别[：:]\s*(\S+)/)?.[1] || "—";
-	const joinedYear = coreText.match(/(\d{4})\s*年加入/)?.[1] || "—";
-	const role = coreText.match(/岗位[：:]\s*(\S+)/)?.[1] || "特助";
-	const identityPanel = el(
-		"div.assistant-core",
-		{},
-		el("div.assistant-core-title", { text: "固定起点" }),
-		el("div.assistant-core-row", {}, el("span", { text: "性别" }), el("strong", { text: gender })),
-		el("div.assistant-core-row", {}, el("span", { text: "入职年份" }), el("strong", { text: `${joinedYear} 年` })),
-		el("div.assistant-core-row", {}, el("span", { text: "岗位" }), el("strong", { text: role })),
-	);
 
 	const profileDaily = el("input", { type: "checkbox" });
 	profileDaily.checked = settings.profile?.enabled === true;
@@ -571,7 +556,6 @@ async function renderSettings(ctx) {
 					),
 				),
 			),
-			identityPanel,
 		),
 	);
 	const away = settings.awayNotify ?? {};

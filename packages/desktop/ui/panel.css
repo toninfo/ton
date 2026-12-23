@@ -1618,35 +1618,6 @@ pre {
 .assistant-inline-control input[type="number"] {
 	width: 56px;
 }
-.assistant-core {
-	display: flex;
-	flex: none;
-	flex-direction: column;
-	gap: 8px;
-	width: 180px;
-	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-control);
-	background: rgba(255, 255, 255, 0.025);
-}
-.assistant-core-title {
-	color: var(--muted);
-	font-size: 11px;
-}
-.assistant-core-row {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
-	font-size: 12px;
-}
-.assistant-core-row span {
-	color: var(--muted);
-}
-.assistant-core-row strong {
-	color: var(--text);
-	font-weight: 500;
-}
 .assistant-divider {
 	height: 1px;
 	background: var(--border);
