@@ -419,7 +419,8 @@ describe("assistant outbound mail", () => {
 		expect(prompt).toContain("同事，您好：");
 		expect(prompt).toContain("邮件只提供已核实的事实");
 		expect(prompt).toContain("不要给处理建议、操作步骤、方案或判断");
-		expect(prompt).toContain("Shui (Auto Assistant)");
+		expect(prompt).toContain("邮件落款用你当前的助理名");
+		expect(prompt).not.toContain("女强人");
 		expect(prompt).toContain("--dedupe-key");
 		expect(prompt).toContain("--reply");
 		expect(prompt).toContain("机器或环境资源即将耗尽");

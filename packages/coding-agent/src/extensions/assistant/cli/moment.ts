@@ -171,7 +171,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 			result.replies.length === 0
 				? "还没有留言"
 				: result.replies
-						.map((reply) => `${reply.author === "user" ? "亮哥" : service.settings.assistantName}：${reply.text}`)
+						.map((reply) => `${reply.author === "user" ? "对方" : service.settings.assistantName}：${reply.text}`)
 						.join("\n"),
 		);
 		return 0;

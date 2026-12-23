@@ -1,10 +1,11 @@
 import { renderSelfForPrompt } from "../self.ts";
 import { readPrefs } from "../settings.ts";
+import { renderShuiCore } from "./core.ts";
 import { readIdentity } from "./identity.ts";
 import { loadProfile } from "./store.ts";
 import { PROFILE_SECTION_TITLES, type Profile, type ProfileSection, SUMMARY_MAX } from "./types.ts";
 
-export const IDENTITY_PROMPT_MAX_BYTES = 4096;
+export const IDENTITY_PROMPT_MAX_BYTES = 6144;
 export const PROFILE_PROMPT_MAX_BYTES = 4096;
 
 /** Sections that matter when judging whether to interrupt the user. */
@@ -80,14 +81,21 @@ export interface ShuiContext {
 	profileSource: "profile" | "prefs" | "none";
 }
 
+/** Fixed starting facts + background file + evolving self-model. */
+export function renderShuiPersona(agentDir: string, maxBytes = IDENTITY_PROMPT_MAX_BYTES): string {
+	const core = renderShuiCore(agentDir);
+	const identity = readIdentity(agentDir).text.trim();
+	const self = renderSelfForPrompt(agentDir, Math.max(1000, maxBytes - 1024)).trim();
+	return clipBytes([core, identity, self].filter(Boolean).join("\n\n"), maxBytes);
+}
+
 /** Read the persona once per prompt build; every read is fail-open. */
 export function readShuiContext(
 	agentDir: string,
 	options: { maxProfileBytes?: number; sections?: readonly ProfileSection[] } = {},
 ): ShuiContext {
 	const identity = readIdentity(agentDir);
-	const identityText =
-		renderSelfForPrompt(agentDir, IDENTITY_PROMPT_MAX_BYTES) || clipBytes(identity.text, IDENTITY_PROMPT_MAX_BYTES);
+	const identityText = renderShuiPersona(agentDir);
 	const loaded = loadProfile(agentDir).profile;
 	const maxProfileBytes = options.maxProfileBytes ?? PROFILE_PROMPT_MAX_BYTES;
 	if (loaded && Object.values(loaded.sections).some((items) => items.length > 0)) {

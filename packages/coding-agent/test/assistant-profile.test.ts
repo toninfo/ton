@@ -16,6 +16,7 @@ import {
 	rollbackProfile,
 	runProfileAnalysis,
 } from "../src/extensions/assistant/profile/analyze.ts";
+import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
 import type { EvidenceBundle } from "../src/extensions/assistant/profile/evidence.ts";
 import {
 	DEFAULT_IDENTITY,
@@ -81,6 +82,21 @@ afterEach(() => {
 });
 
 describe("identity", () => {
+	it("keeps fixed core facts in core.md and renders them with the configured name", () => {
+		const dir = tempAgentDir();
+		expect(readShuiCore(dir).default).toBe(true);
+		const core = renderShuiCore(dir);
+		expect(core).toContain("姓名：Shui");
+		expect(core).toContain("性别：女");
+		expect(core).toContain("年龄：18 岁");
+		expect(core).toContain("2026 年加入 ton");
+		expect(core).toContain("岗位：特助");
+		expect(core).toContain("起点特质：天才");
+		expect(core).not.toContain("毒舌");
+		writeFileSync(join(dir, "assistant", "core.md"), "- 性别：女\n- 年龄：18 岁\n- 自定义起点：测试\n");
+		expect(renderShuiCore(dir)).toContain("自定义起点：测试");
+	});
+
 	it("reads the default, saves, resets and caps", () => {
 		const dir = tempAgentDir();
 		const initial = readIdentity(dir);

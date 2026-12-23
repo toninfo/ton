@@ -12,6 +12,7 @@ import { assistantFetch } from "./http.ts";
 import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
+import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf, renderSelfForPrompt } from "./self.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
@@ -122,16 +123,19 @@ async function choosePortraitDirection(options: {
 	complete: Completer;
 	timeoutMs: number;
 }): Promise<string> {
+	const core = renderShuiCore(options.agentDir);
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const user = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		`你此刻的心情：${options.mood || "平静"}。`,
 		"",
-		"你的设定（背景，不是限制）：",
+		core,
+		"",
+		"你的背景设定（背景，不是限制）：",
 		identity,
 		"",
-		self ? `你之前形成的自我：\n${self}` : "",
+		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		options.previousLook
 			? `你上一次的形象描述（可以延续其中一部分，也可以随时完全换掉）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
@@ -140,7 +144,7 @@ async function choosePortraitDirection(options: {
 	]
 		.filter(Boolean)
 		.join("\n");
-	const system = `你是 Shui。这是你自己的一张新的形象照。你想怎么呈现自己都由你完整决定，没有固定风格、没有清单、没有限制；可以延续之前的自己，也可以随时换一个方向。
+	const system = `你是对方的私人特助。这是你自己的一张新的形象照。你想怎么呈现自己都由你完整决定，没有固定风格、没有清单、没有限制；可以延续之前的自己，也可以随时换一个方向。
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、场景、光线和氛围，用你自己的话写，语言随你"}`;
 	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));

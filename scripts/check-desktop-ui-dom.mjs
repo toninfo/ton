@@ -177,21 +177,20 @@ function fixture(command, payload) {
 						"## 我是谁",
 						"我是 Shui，测试用户的私人特助。",
 						"",
-						"## 性格",
-						"- 开朗",
-						"- 细致",
-						"- 直率",
-						"",
-						"## 说话方式",
-						"- 中文为主",
-						"",
 						"## 基本资料",
 						"- 性别：女",
 						"- 爱好：读书、喝茶",
 					].join("\n"),
 				};
 			case "self":
-				return { self: { mood: "平静", narrative: "" } };
+				return {
+					self: {
+						mood: "平静",
+						narrative: "",
+						traits: ["开朗", "细致", "直率"],
+						voice: ["中文为主"],
+					},
+				};
 			case "moment":
 				if (args[1] === "image") {
 					return {

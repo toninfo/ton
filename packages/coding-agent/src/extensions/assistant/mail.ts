@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { resolveEmailPassword } from "../kb/archive/collector-secrets.ts";
 import { type EmailAccountConfig, emailAccounts, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { acquireNamedLock } from "./locks.ts";
+import { loadSettings } from "./settings.ts";
 import { sendSmtpMail, verifySmtpConnection } from "./smtp.ts";
 import type { AssistantStore, OutboundMailRow } from "./store.ts";
 
@@ -350,7 +351,7 @@ export async function sendAssistantMail(
 			user: account.info.user,
 			pass: account.password,
 			from: account.info.user,
-			fromName: account.info.fromName || "Shui (Auto Assistant)",
+			fromName: account.info.fromName || loadSettings(agentDir).settings.assistantName?.trim() || "Assistant",
 			to,
 			cc: ccFinal,
 			bcc,

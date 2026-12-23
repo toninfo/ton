@@ -23,6 +23,7 @@ import { createAssistantCompleter } from "./model.ts";
 import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
+import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
@@ -920,7 +921,7 @@ export function chatHistory(
 	};
 }
 
-export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
+export const CHAT_SYSTEM = `你是对方的私人特助，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
 用你自己的性格和说话方式自然回应；称呼、语气、长短和结构都随语境和你自己，没有固定格式，也不必固定开头。
 你能看到下面的设定、你对对方的了解、你此刻的状态、最近的对话，以及最近在其它编程 Agent（Claude Code / Codex / OpenCode）里的活动摘要。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造；参考其它 Agent 的活动时只依据摘要，不要编造没写的内容。
 
@@ -939,9 +940,15 @@ export const CHAT_SYSTEM = `你是 Shui，对方的私人特助，也是你自�
 const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor、look。";
 
 export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text: string, now: Date): string {
+	let core = "";
 	let identity = "";
 	let self = "";
 	let profile = "";
+	try {
+		core = renderShuiCore(agentDir);
+	} catch {
+		// Core facts are optional context.
+	}
 	try {
 		identity = clipText(readIdentity(agentDir).text.trim(), 2400);
 	} catch {
@@ -960,7 +967,8 @@ export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text:
 	const lines = [
 		`现在是 ${formatLocalIso(now)}。`,
 		"",
-		"你的设定（只是你的背景，不是行为限制）：",
+		...(core ? [core, ""] : []),
+		"你的背景设定（只是背景，不是行为限制）：",
 		identity || "（无）",
 	];
 	if (self) lines.push("", `你之前形成的自我：\n${self}`);
@@ -1189,7 +1197,13 @@ export function spawnDetachedChatTask(agentDir: string, taskId: string): void {
 }
 
 function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string): string {
+	let core = "";
 	let identity = "";
+	try {
+		core = renderShuiCore(agentDir);
+	} catch {
+		// Core facts are optional context.
+	}
 	try {
 		identity = clipText(readIdentity(agentDir).text.trim(), 1600);
 	} catch {
@@ -1202,9 +1216,10 @@ function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string
 		// Agent activity is optional context.
 	}
 	return [
-		"你是 Shui（对方的私人特助）的后台执行代理。对方在 Ton Desk 的「对话」里对 Shui 说了下面这件事，Shui 把它交给你去实际核实或处理。",
+		"你是对方的私人特助的后台执行代理。对方在 Ton Desk 的「对话」里对助理说了下面这件事，助理把它交给你去实际核实或处理。",
 		"",
-		identity ? `Shui 的设定（只是背景，不是行为限制）：\n${identity}\n` : "",
+		core ? `${core}\n` : "",
+		identity ? `助理的背景设定（只是背景，不是行为限制）：\n${identity}\n` : "",
 		`对方刚才说：\n${task.user_text}`,
 		"",
 		`任务说明：\n${task.prompt}`,

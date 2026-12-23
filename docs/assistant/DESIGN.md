@@ -306,7 +306,7 @@ ton assistant doctor [--json]
 
 ### 身份与用户画像
 
-- `identity.md` 是用户手写的人设（Shui 的背景、性格、语气、边界），所有面向 Shui 的 prompt 都注入；仓库内置通用模板，个人文件只在本机。
+- `identity.md` 是最小背景与基本资料（姓名、2026 年加入 ton、岗位、性别、爱好），不再写固定性格/语气；`core.md` 保存不可变起点事实（性别、年龄 18、2026 加入 ton、岗位特助、起点天才），只注入 prompt、不在界面展示；性格、说话方式、爱好、审美和价值观由可演化的 `self.json` 承载，每日 self-review 可更新。
 - `profile.json` 是自动生成的用户画像（关于用户，不是 Shui）：分节事实、置信度、证据、pinned。`profile.md` 是只读渲染，`history/` 保留快照可回滚。
 - 每日触发：tick 在角色门与采集同步之后检查 `profile_due`（enabled、dailyHour、今天未成功、无退避、无锁），只写 request 并 detached spawn `ton assistant profile analyze --auto`；子进程做模型调用，不占 tick 的 120s 预算。
 - 增量只读水位后的微信/KB/记忆/行为证据；全量按会话批次继续，`baseline_cursor` 记录进度，受 `maxCallsPerRun` 限制。
@@ -439,7 +439,7 @@ ton assistant doctor [--json]
 
 - 只读动作（知识库/禅道/Jenkins/CI 查询、git log/status、只读 SQL、SSH 只读排查、curl GET）和可回滚的对外动作直接执行。
 - 助理可自主决定发邮件：当它发现一件事最好由自己提醒/同步给相关人（不限于任务卡点、资源告警、部署影响等），并自行评估低风险（明确的内部同事、只写已核实事实、不给处理建议、称呼友好（不确定名字时用「同事，您好」或「老师，您好」）、语气客气、提醒而非催促、不涉及敏感信息或承诺）时，可直接用 `ton assistant mail send` 发送，无需用户确认；工具按事项/收件人/相似主题和稳定 `dedupe-key` 强制防重复并写入 `outbound_mail` 审计表。收到 duplicate 不得换说法重发。
-  每封助理邮件以 `Shui (Auto Assistant)` 署名并自动抄送发件账号本人（即用户邮箱）；如果用户已在 To/Cc/Bcc 中则不重复添加。发信账号复用 `collectors.json` 的邮箱账号（可选 `smtpHost`/`smtpPort`/`smtpSecure`/`fromName`/`defaultSend`；未配 `smtpHost` 时由 `imap.*` 推导为 `smtp.*`，默认 465 SSL），密码沿用 `collector-secrets.json` / `passwordEnv`。同一收件人 + 相同事项/相同 `dedupe-key`/相似主题或共同标识（IP、单号等）在 `TON_MAIL_DEDUPE_HOURS`（默认 24 小时）内会被工具拒绝并返回已有发送记录。正常邮件回复用 `--reply`（或主题 `Re:` / `回复:`，有原邮件 Message-ID 时加 `--in-reply-to`）标记：会跳过相似主题/同收件人启发式拦截，并写入 `In-Reply-To` / `References` 邮件头；显式相同 `dedupe-key` 仍会拦截。`assistant mail accounts|verify|sent` 用于查看账号、连接自检和审计。
+  每封助理邮件自动抄送发件账号本人（即用户邮箱）；发件显示名优先账号 `fromName`，否则使用当前助理名（`settings.assistantName`），不写死固定落款；如果用户已在 To/Cc/Bcc 中则不重复添加。发信账号复用 `collectors.json` 的邮箱账号（可选 `smtpHost`/`smtpPort`/`smtpSecure`/`fromName`/`defaultSend`；未配 `smtpHost` 时由 `imap.*` 推导为 `smtp.*`，默认 465 SSL），密码沿用 `collector-secrets.json` / `passwordEnv`。同一收件人 + 相同事项/相同 `dedupe-key`/相似主题或共同标识（IP、单号等）在 `TON_MAIL_DEDUPE_HOURS`（默认 24 小时）内会被工具拒绝并返回已有发送记录。正常邮件回复用 `--reply`（或主题 `Re:` / `回复:`，有原邮件 Message-ID 时加 `--in-reply-to`）标记：会跳过相似主题/同收件人启发式拦截，并写入 `In-Reply-To` / `References` 邮件头；显式相同 `dedupe-key` 仍会拦截。`assistant mail accounts|verify|sent` 用于查看账号、连接自检和审计。
 - 高风险邮件/消息（外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务、需要承诺或催促施压、群发等）、删除远端数据、force push、支付、生产库写入/迁移、权限/凭证变更属于高风险：代理必须先停下，写 `agent_note`，带 `status=waiting_user`、`approval=true`、具体命令/目标/影响/回滚方式。
 - 事项进入 `needs_approval=1`，面板和气泡卡片显示「需确认」，提供「确认执行」（两段确认）和「拒绝」。
 - 普通 `waiting_user`（不是高风险审批）进入 `needs_answer=1`，面板和气泡卡片显示「回复」输入框；提交后调用 `answer` 继续处理。

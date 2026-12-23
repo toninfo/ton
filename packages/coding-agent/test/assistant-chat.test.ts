@@ -60,7 +60,8 @@ describe("assistant chat", () => {
 		expect(result.task).toBeUndefined();
 		expect(seenSystem).toBe(CHAT_SYSTEM);
 		expect(seenUser).toContain("对方刚刚说：\n在吗");
-		expect(seenUser).toContain("你的设定");
+		expect(seenUser).toContain("固定起点");
+		expect(seenUser).toContain("年龄：18 岁");
 		expect(seenUser).not.toContain("亮哥");
 		const history = chatHistory(agentDir);
 		expect(history.messages.map((message) => [message.author, message.text])).toEqual([

@@ -240,7 +240,7 @@ function chatDateLabel(at) {
 	return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-function parseAssistantProfile(text) {
+function parseAssistantProfile(text, self) {
 	const sections = new Map();
 	let current = "";
 	for (const raw of String(text || "").split(/\r?\n/)) {
@@ -264,11 +264,17 @@ function parseAssistantProfile(text) {
 		const label = match[1].trim();
 		return label ? [[label, match[2].trim()]] : [];
 	});
+	const selfTraits = Array.isArray(self?.traits)
+		? self.traits.filter((item) => typeof item === "string" && item.trim()).slice(0, 4)
+		: [];
+	const selfVoice = Array.isArray(self?.voice)
+		? self.voice.filter((item) => typeof item === "string" && item.trim()).slice(0, 3)
+		: [];
 	return {
 		role: roleMatch ? roleMatch[1] : "私人特助",
 		intro: who,
-		traits: bullets("性格").slice(0, 4),
-		voice: bullets("说话方式").slice(0, 3),
+		traits: selfTraits.length > 0 ? selfTraits : bullets("性格").slice(0, 4),
+		voice: selfVoice.length > 0 ? selfVoice : bullets("说话方式").slice(0, 3),
 		basic,
 	};
 }
@@ -279,9 +285,15 @@ async function refreshIdentityProfile(force = false) {
 	if (identityLoading) return;
 	identityLoading = true;
 	try {
-		const data = await ton("identity", "show").catch(() => null);
-		if (!data) return;
-		identityProfile = parseAssistantProfile(typeof data.text === "string" ? data.text : "");
+		const [identity, self] = await Promise.all([
+			ton("identity", "show").catch(() => null),
+			ton("self", "show").catch(() => null),
+		]);
+		if (!identity && !self) return;
+		identityProfile = parseAssistantProfile(
+			typeof identity?.text === "string" ? identity.text : "",
+			self?.self && typeof self.self === "object" ? self.self : null,
+		);
 		identityLoadedAt = Date.now();
 		if (chatView) updateProfilePanel(chatView);
 	} finally {

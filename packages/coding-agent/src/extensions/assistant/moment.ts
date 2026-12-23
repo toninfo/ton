@@ -17,6 +17,7 @@ import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { ensurePortraitBase } from "./portrait.ts";
+import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
@@ -641,6 +642,7 @@ function buildMomentPrompt(
 	previous: MomentState | undefined,
 	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish; look?: string },
 ): string {
+	const core = renderShuiCore(agentDir);
 	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(agentDir, 1500);
 	const dutyLine =
@@ -685,10 +687,12 @@ function buildMomentPrompt(
 		`此刻的时段感：${PHASE_GUIDE[options.phase]}`,
 		dutyLine,
 		"",
-		"你的设定（只是你的背景，不是行为限制）：",
+		core,
+		"",
+		"你的背景设定（只是你的背景，不是行为限制）：",
 		identity,
 		"",
-		self ? `你之前形成的自我：\n${self}` : "",
+		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		"",
 		recent ? `你最近的状态（供参考；延续什么、改变什么都可以）：\n${recent}` : "",
 		"",
@@ -705,7 +709,7 @@ function buildMomentPrompt(
 	return lines.join("\n");
 }
 
-const MOMENT_SYSTEM = `你是 Shui。你是你自己的：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
+const MOMENT_SYSTEM = `你是对方的私人特助，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
 每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
 下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
 只输出一个 JSON 对象，不要解释、不要代码块：
@@ -1167,7 +1171,7 @@ export async function momentHistoryPage(
 	};
 }
 
-const REPLY_SYSTEM = `你是 Shui，高亮的特助，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
+const REPLY_SYSTEM = `你是对方的私人特助，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
 要求：
 - 自然、简短，一般 1–3 句、不超过 80 字，像朋友圈回复或私下接话；可以有自己的情绪、态度和幽默，不必讨好，不要客服腔。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。
@@ -1208,16 +1212,19 @@ async function generateMomentReply(options: {
 	complete: Completer;
 	timeoutMs: number;
 }): Promise<{ reply: string; mood: string; momentRefresh: boolean; momentAfterMinutes?: number; remember?: string }> {
+	const core = renderShuiCore(options.agentDir);
 	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
 	const self = renderSelfForPrompt(options.agentDir, 1500);
 	const lines = [
 		`现在是 ${formatLocalIso(options.now)}（${replyTimeOfDay(options.now)}）。回复必须符合当前时刻和当前日期。`,
 		"注意：下面那条自述是之前写的，里面提到的时间（如零点、明早、今天）都是当时的语境，不代表现在；不要沿用错误的时段，也不要说「等早上起来看」之类不符合当前时间的话，除非现在确实还没到早上。",
 		"",
-		"你的设定（只是你的背景，不是行为限制）：",
+		core,
+		"",
+		"你的背景设定（只是你的背景，不是行为限制）：",
 		identity,
 		"",
-		self ? `你之前形成的自我：\n${self}` : "",
+		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		"",
 		"你之前发的一条自述：",
 		`- 时间：${options.target.at}`,

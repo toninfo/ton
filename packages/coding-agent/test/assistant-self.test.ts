@@ -42,8 +42,10 @@ describe("Shui self-model", () => {
 		seed(agentDir);
 		const store = AssistantStore.open(agentDir);
 		try {
-			const complete = async () =>
-				JSON.stringify({
+			let seenUser = "";
+			const complete = async (_system: string, user: string) => {
+				seenUser = user;
+				return JSON.stringify({
 					narrative: "我比昨天更克制。",
 					mood: "有点累但满足",
 					embodiment: "我有自己的身体和情绪。",
@@ -54,8 +56,13 @@ describe("Shui self-model", () => {
 					limits: ["容易把上下文当点名"],
 					reflection: "我学会了先看 thread。",
 				});
+			};
 			const result = await runSelfReview({ agentDir, store, complete, now: new Date("2026-12-10T00:00:00Z") });
 			expect(result.ok).toBe(true);
+			expect(seenUser).toContain("固定起点（不可更改）");
+			expect(seenUser).toContain("年龄：18 岁");
+			expect(seenUser).toContain("2026 年加入 ton");
+			expect(seenUser).toContain("岗位：特助");
 			const self = loadSelf(agentDir);
 			expect(self?.revision).toBe(2);
 			expect(self?.narrative).toBe("我比昨天更克制。");
