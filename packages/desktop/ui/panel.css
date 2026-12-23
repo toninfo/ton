@@ -1583,18 +1583,21 @@ pre {
 	width: 100%;
 }
 .assistant-settings-grid {
-	display: grid;
 	flex: 1;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 10px 32px;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 14px 24px;
 	min-width: 0;
+	margin-top: 0;
 	padding-top: 2px;
 }
-.assistant-settings {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	min-width: 0;
+.assistant-settings-grid .assistant-inline-control input[type="number"] {
+	width: 56px;
+}
+.assistant-settings-grid .field > input[type="number"] {
+	width: 88px;
+}
+.assistant-settings-grid .field > .switch {
+	align-self: flex-start;
 }
 .assistant-row {
 	display: flex;
@@ -1646,6 +1649,7 @@ pre {
 	}
 	.assistant-settings-grid {
 		flex-basis: 100%;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
 .cards.settings textarea {

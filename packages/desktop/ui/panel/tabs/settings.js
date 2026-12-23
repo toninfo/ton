@@ -452,8 +452,6 @@ async function renderSettings(ctx) {
 	agentSelect.addEventListener("change", () =>
 		void ctx.save(null, "工作 Agent 已更新", "settings", "set", `codingAgent=${agentSelect.value}`),
 	);
-	const assistantRow = (label, control) =>
-		el("div.assistant-row", {}, el("span.assistant-row-label", { text: label }), control);
 	const defaultBadge = "assistant-portrait.png";
 	const badgeImg = el("img.assistant-badge", {
 		src: assistantAvatarSrc(defaultBadge),
@@ -518,19 +516,16 @@ async function renderSettings(ctx) {
 			})
 			.catch(() => {});
 	};
-	const assistantSettingsLeft = el(
-		"div.assistant-settings",
+	const assistantSettingsGrid = el(
+		"div.settings-grid.assistant-settings-grid",
 		{},
-		assistantRow("上班", el("label.switch", {}, assistantOn, el("span.switch-track"))),
-		assistantRow("汇报频率（分钟）", assistantTick),
-		assistantRow("工作 Agent", agentSelect),
-	);
-	const assistantSettingsRight = el(
-		"div.assistant-settings",
-		{},
-		assistantRow("自动画像", el("label.switch", {}, profileDaily, el("span.switch-track"))),
-		assistantRow(
+		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
+		field("汇报频率（分钟）", null, assistantTick),
+		field("工作 Agent", null, agentSelect),
+		field("自动画像", null, el("label.switch", {}, profileDaily, el("span.switch-track"))),
+		field(
 			"分析时间",
+			null,
 			el(
 				"div.assistant-inline-control",
 				{},
@@ -539,8 +534,9 @@ async function renderSettings(ctx) {
 				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
 			),
 		),
-		assistantRow(
+		field(
 			"每日复盘",
+			null,
 			el(
 				"div.assistant-inline-control",
 				{},
@@ -554,12 +550,7 @@ async function renderSettings(ctx) {
 		"section.card.card-wide",
 		{},
 		assistantCardHead(renameIdentity),
-		el(
-			"div.assistant-panel",
-			{},
-			badgeWrap,
-			el("div.assistant-settings-grid", {}, assistantSettingsLeft, assistantSettingsRight),
-		),
+		el("div.assistant-panel", {}, badgeWrap, assistantSettingsGrid),
 	);
 	const away = settings.awayNotify ?? {};
 	const awayOn = el("input", { type: "checkbox" });
