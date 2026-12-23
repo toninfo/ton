@@ -138,15 +138,16 @@ async function choosePortraitDirection(options: {
 		"",
 		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		options.previousLook
-			? `你上一次的形象描述（仅作参考，不必延续；如果显得成熟、老气，或与你现在 18 岁、刚入职的年龄身份不符，请直接换掉）：\n${options.previousLook.slice(0, 1500)}`
+			? `你上一次的形象描述（可以延续一部分，也可以完全换掉）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
 		"",
-		"这是你自己的新员工形象照，设置页主肖像是一张类似员工照的干净半身照。发型、服装、配饰、表情可以在适合你年龄和岗位的范围内自由决定，也可以延续或改变；但整体必须符合你 18 岁、2026 年刚入职场、担任私人特助的身份：清爽、年轻、自然、有学生气的新鲜感但不幼稚，不要成熟厚重、老气或精明强干的职业装造型。背景会统一为简洁干净的浅色纯色背景，光线柔和均匀，正面看向镜头。请写出具体方向：发型、妆容、得体的年轻职场半身着装、配饰、自然表情和姿态。",
+		"这是你自己的新形象照，主肖像是半身照，使用深色背景。基础要求只有这些：你是 18 岁、半身照、深色背景。发型、妆容、服装、配饰、表情、姿态、光线、氛围和画面风格全部由你决定，贴合你自主进化出的个性；没有固定风格、清单或固化规则，可以延续也可以彻底改变。请写出具体方向。",
 	]
 		.filter(Boolean)
 		.join("\n");
-	const system = `你是对方的私人特助。这是你自己的一张新的员工形象照（半身照）。形象细节由你决定，但要符合你 18 岁、刚入职场做特助的年龄和身份：清爽、年轻、自然、得体，避免成熟老气的造型。只输出一个 JSON 对象，不要解释、不要代码块：
-{"direction":"给生图模型的完整形象描述：你此刻想呈现的适合 18 岁新人的发型、淡妆、年轻职场半身着装、配饰、表情和姿态，用你自己的话写，语言随你"}`;
+	const system = `你是对方的私人特助。这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
+只输出一个 JSON 对象，不要解释、不要代码块：
+{"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、光线和氛围，用你自己的话写，语言随你"}`;
 	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));
 	const retry = "上一次输出无法解析或缺少 direction。只输出一个 JSON 对象，必须包含 direction。";
 	let lastError = "形象方向生成失败";
@@ -177,15 +178,16 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	return [
-		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person, but ignore the reference image's clothing, hairstyle, makeup, pose and background; render her as a fresh, natural 18-year-old young woman — clearly youthful and age-appropriate, not a mature executive.",
-		"If image 2 is present, it is her previous portrait; keep only her face identity and continuity as the same person, ignoring any mature outfit, styling or framing.",
-		"Employee-photo style half-body portrait: Shui from head down to around the waist/upper torso, centered, facing the camera with a natural, approachable expression; clean plain light neutral background (soft off-white, light gray or very pale blue); soft even studio lighting; realistic photographic look, modest and professional.",
-		"Age-appropriate wardrobe and styling: simple, fresh, youthful smart-casual workwear for an 18-year-old new special assistant (for example a light-colored collared shirt or soft blouse, optionally with a neat fine-knit cardigan or simple vest); light natural makeup, simple youthful hairstyle, minimal understated accessories. Do not style her in heavy long coats, mature dark power suits, formal mature executive wear, heavy makeup, or glamorous/evening fashion.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, lighting and visual style are hers to choose freely.",
+		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
+		"Shui is an 18-year-old woman.",
+		"Half-body portrait.",
+		"Dark background.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow its hairstyle, outfit, accessory and expression choices where they fit this age-appropriate employee half-body photo; keep the same face from Image 1; ignore any part of the direction that asks for full-body framing, a dramatic scene, mature styling or heavy makeup):\n${direction}`
-			: "She chooses her own look within this age-appropriate employee half-body style.",
-		"Create a new half-body employee-style portrait of Shui.",
+			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
+			: "She decides her own look freely for this portrait; follow her own evolving personality without imposing any fixed style.",
+		"Create a new half-body portrait of Shui with a dark background.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
@@ -195,12 +197,13 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	return [
-		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, outfit, accessories, expression, pose, background and visual style are hers to choose freely, but she should clearly look like a fresh, natural 18-year-old young woman rather than a mature executive.",
+		"Image 1 is the face identity reference for Shui. Keep her recognizable as the same person; her hairstyle, outfit, accessories, expression, pose, background and visual style are hers to choose freely.",
+		"Shui is an 18-year-old woman.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow its outfit, hairstyle, accessory and expression choices; if it conflicts with the reference image's clothing or styling, the direction wins — keep the same person from Image 1; keep the styling age-appropriate for an 18-year-old new assistant and ignore mature/heavy business styling):\n${direction}`
-			: "She decides her own look and setting freely for this portrait, with fresh, age-appropriate styling for an 18-year-old new assistant.",
-		"Create a separate portrait of Shui with fresh, youthful, age-appropriate styling; composition, background, pose, expression and visual style are hers to choose.",
+			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
+			: "She decides her own look and setting freely for this portrait.",
+		"Create a separate portrait of Shui following her own direction; composition, background, pose, expression and visual style are all hers to choose.",
 		"No text, letters, captions, watermark, signature, logo, border or frame.",
 	].join("\n\n");
 }
@@ -226,8 +229,7 @@ async function generateOverviewPortrait(options: {
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, mature older woman, heavy makeup, mature business suit, long wool coat, trench coat, executive styling, glamour photography",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
 				extra_body: { image: [options.base], response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs),
@@ -345,8 +347,7 @@ export async function refreshPortrait(
 				tags: ["img2img"],
 				prompt,
 				size: "1024x1024",
-				negative_prompt:
-					"text, letters, words, caption, watermark, signature, logo, border, frame, full-body, cropped head, tight face-only close-up, mature older woman, heavy makeup, mature business suit, long wool coat, trench coat, executive styling, dramatic background, fashion editorial, glamour photography",
+				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",
 				extra_body: { image: images, response_format: "url" },
 			}),
 			signal: AbortSignal.timeout(options.timeoutMs ?? 180_000),
