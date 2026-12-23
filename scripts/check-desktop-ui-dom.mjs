@@ -516,7 +516,7 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,自动画像,画像分析时间,工作 Agent,待办复查,汇报频率",
+				"上班,MCP,自动画像,用户画像分析,工作 Agent,待办复查,汇报频率",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
 		const mcpControl = window.document.querySelector(".assistant-mcp-control");

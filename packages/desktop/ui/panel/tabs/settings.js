@@ -506,9 +506,9 @@ async function renderSettings(ctx) {
 		max: "23",
 		value: String(settings.profile?.dailyHour ?? 4),
 	});
-	profileHour.title = "每天几点开始画像分析（0–23 点）";
+	profileHour.title = "每天几点开始分析用户画像（0–23 点）";
 	profileHour.addEventListener("change", () =>
-		void ctx.save(null, "画像分析时间已更新", "settings", "set", `profile.dailyHour=${Number(profileHour.value) || 4}`),
+		void ctx.save(null, "用户画像分析时间已更新", "settings", "set", `profile.dailyHour=${Number(profileHour.value) || 4}`),
 	);
 	const reviewOn = el("input", { type: "checkbox" });
 	reviewOn.checked = settings.review?.enabled === true;
@@ -797,7 +797,7 @@ async function renderSettings(ctx) {
 		field("MCP", null, mcpControl),
 		field("自动画像", null, el("label.switch", {}, profileDaily, el("span.switch-track"))),
 		field(
-			"画像分析时间",
+			"用户画像分析",
 			null,
 			el(
 				"div.assistant-inline-control",
