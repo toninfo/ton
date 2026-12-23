@@ -166,7 +166,6 @@ export function profileDue(options: {
 	now: Date;
 }): DueResult {
 	const mode: "incremental" | "full" = "incremental";
-	if (!options.settings.profile.enabled) return { due: false, mode, reason: "profile disabled" };
 	const fail = parseFail(options.store);
 	if (fail?.next_at && Date.parse(fail.next_at) > options.now.getTime()) {
 		return { due: false, mode, reason: "backoff" };
@@ -178,8 +177,6 @@ export function profileDue(options: {
 			return { due: false, mode, reason: "already ran today" };
 		}
 	}
-	if (options.now.getHours() < options.settings.profile.dailyHour)
-		return { due: false, mode, reason: "before daily hour" };
 	const spawned = options.store.getCursor(PROFILE_SPAWN_KEY);
 	if (spawned && options.now.getTime() - Date.parse(spawned) < SPAWN_THROTTLE_MS) {
 		return { due: false, mode, reason: "spawned recently" };
@@ -490,7 +487,6 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 }
 
 export interface ProfileStatus {
-	enabled: boolean;
 	running: { pid: number; createdAt: string } | null;
 	last_attempt_at: string | null;
 	last_success_at: string | null;
@@ -524,7 +520,6 @@ export function profileStatus(options: {
 			? Math.max(0, (options.now.getTime() - last.getTime()) / 3_600_000)
 			: null;
 	return {
-		enabled: options.settings.profile.enabled,
 		running: lock ? { pid: lock.pid, createdAt: lock.createdAt } : null,
 		last_attempt_at: state.last_attempt_at ?? null,
 		last_success_at: state.last_success_at ?? null,

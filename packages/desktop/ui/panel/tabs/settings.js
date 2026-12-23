@@ -470,7 +470,6 @@ async function renderSettings(ctx) {
 	const doctorPromise = ton("doctor").catch(() => null);
 	const [
 		loaded,
-		profileStatus,
 		agentInfo,
 		mcp,
 		mcpInfo,
@@ -481,7 +480,6 @@ async function renderSettings(ctx) {
 		supportMcp,
 	] = await Promise.all([
 			ton("settings"),
-			ton("profile", "status").catch(() => null),
 			ton("agents", "--json").catch(() => null),
 			invoke("mcp_config").catch(() => null),
 			invoke("mcp_info", { args: ["info"] }).catch(() => null),
@@ -494,22 +492,6 @@ async function renderSettings(ctx) {
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
 
-	const profileDaily = el("input", { type: "checkbox" });
-	profileDaily.checked = settings.profile?.enabled === true;
-	profileDaily.title = "每天自动做一次增量分析";
-	profileDaily.addEventListener("change", () =>
-		void ctx.save(null, "每日分析已更新", "settings", "set", `profile.enabled=${profileDaily.checked}`),
-	);
-	const profileHour = el("input", {
-		type: "number",
-		min: "0",
-		max: "23",
-		value: String(settings.profile?.dailyHour ?? 4),
-	});
-	profileHour.title = "每天几点开始分析用户画像（0–23 点）";
-	profileHour.addEventListener("change", () =>
-		void ctx.save(null, "用户画像分析时间已更新", "settings", "set", `profile.dailyHour=${Number(profileHour.value) || 4}`),
-	);
 	const reviewOn = el("input", { type: "checkbox" });
 	reviewOn.checked = settings.review?.enabled === true;
 	reviewOn.title = "每天逐条复查现有待办，关闭已完成或已经不需要处理的事项";
@@ -531,71 +513,6 @@ async function renderSettings(ctx) {
 		);
 	reviewOn.addEventListener("change", persistReview);
 	reviewHour.addEventListener("change", persistReview);
-	let profilePoll = 0;
-	let profileStartedAt = 0;
-	const setProfileState = (status) => {
-		const running = Boolean(status?.running);
-		profileIncremental.disabled = running;
-		profileFull.disabled = running;
-		if (running) {
-			profileIncremental.title = "分析中…";
-			profileFull.title = "分析中…";
-			return;
-		}
-		const last = status?.last_success_at
-			? `上次 ${shortTime(status.last_success_at)} · v${status?.revision ?? 0} · ${status?.items ?? 0} 条`
-			: "还没有分析过";
-		profileIncremental.title = `增量分析 · ${last}${status?.last_error ? ` · 上次失败：${status.last_error}` : ""}`;
-		profileFull.title = "全量分析：重新扫描全部会话与知识";
-		if (status) profileDaily.checked = Boolean(status.enabled);
-	};
-	const triggerProfile = (mode, button) => {
-		button.disabled = true;
-		ton("profile", "analyze", "--detach", ...(mode === "full" ? ["--full"] : []))
-			.then(() => {
-				ctx.toast(mode === "full" ? "已开始全量分析" : "已开始增量分析");
-				profileStartedAt = Date.now();
-				setProfileState({ running: true });
-				pollProfile();
-			})
-			.catch((error) => {
-				ctx.toast(`启动失败：${errorText(error)}`);
-				button.disabled = false;
-			});
-	};
-	const profileIncremental = iconButton(
-		"refresh",
-		"增量分析",
-		() => triggerProfile("incremental", profileIncremental),
-		"small.primary",
-	);
-	const profileFull = iconButton("sparkles", "全量分析：重新扫描全部会话与知识", () => {
-		if (!profileFull.classList.contains("armed")) {
-			profileFull.classList.add("armed");
-			profileFull.title = "再点一次确认全量分析";
-			clearTimeout(fullTimer);
-			fullTimer = setTimeout(() => {
-				profileFull.classList.remove("armed");
-				profileFull.title = "全量分析：重新扫描全部会话与知识";
-			}, 3000);
-			return;
-		}
-		clearTimeout(fullTimer);
-		profileFull.classList.remove("armed");
-		triggerProfile("full", profileFull);
-	});
-	let fullTimer = 0;
-	const pollProfile = () => {
-		clearTimeout(profilePoll);
-		profilePoll = setTimeout(async () => {
-			if (!profileIncremental.isConnected || Date.now() - profileStartedAt > 10 * 60_000) return;
-			const status = await ton("profile", "status").catch(() => null);
-			if (!profileIncremental.isConnected) return;
-			setProfileState(status);
-			if (status?.running) pollProfile();
-		}, 3000);
-	};
-	setProfileState(profileStatus);
 
 	const sourceList = el("div", {});
 	const renderSources = (checks, failed) => {
@@ -795,18 +712,6 @@ async function renderSettings(ctx) {
 		{},
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("MCP", null, mcpControl),
-		field("自动画像", null, el("label.switch", {}, profileDaily, el("span.switch-track"))),
-		field(
-			"用户画像分析",
-			null,
-			el(
-				"div.assistant-inline-control",
-				{},
-				profileHour,
-				el("span", { text: "点" }),
-				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
-			),
-		),
 	);
 	const assistantSettingsColumn2 = el(
 		"div.assistant-settings-column",

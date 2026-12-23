@@ -65,7 +65,6 @@ export async function runProfileCommand(
 		});
 		out({ schema: 1, ...status }, () =>
 			[
-				status.enabled ? "每日分析已开启" : "每日分析已关闭",
 				status.running ? `分析中（pid ${status.running.pid}）` : "空闲",
 				status.last_success_at
 					? `上次成功 ${status.last_success_at}（${status.last_mode ?? "-"}）`

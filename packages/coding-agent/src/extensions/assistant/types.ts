@@ -330,11 +330,8 @@ export interface AssistantSettings {
 	 * reject calls that cost almost nothing. 0 means unlimited (token caps apply instead).
 	 */
 	dailyCostLimit: number;
-	/** Daily user-profile analysis (about the user, not Shui's persona). */
+	/** Automatic daily user-profile analysis (about the user, not Shui's persona). */
 	profile: {
-		enabled: boolean;
-		/** Local hour after which a once-per-day run may start. */
-		dailyHour: number;
 		/** Empty uses `triageModel`. */
 		model: string;
 		maxTokens: number;

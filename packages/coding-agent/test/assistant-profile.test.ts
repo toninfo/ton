@@ -64,8 +64,6 @@ function tempAgentDir(): string {
 
 function settingsFor(dir: string): AssistantSettings {
 	const settings = defaultSettings();
-	settings.profile.enabled = true;
-	settings.profile.dailyHour = 0;
 	writeFileSync(join(dir, "assistant", "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
 	return settings;
 }

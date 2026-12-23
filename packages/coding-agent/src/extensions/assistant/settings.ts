@@ -46,8 +46,6 @@ export function defaultSettings(): AssistantSettings {
 		usageLimits: {},
 		dailyCostLimit: 0,
 		profile: {
-			enabled: false,
-			dailyHour: 4,
 			model: "",
 			maxTokens: 3500,
 			analysisTimeoutMs: 300_000,
@@ -71,10 +69,6 @@ export function defaultSettings(): AssistantSettings {
 }
 
 function sanitizeProfile(profile: AssistantSettings["profile"], errors: string[]): void {
-	if (!Number.isInteger(profile.dailyHour) || profile.dailyHour < 0 || profile.dailyHour > 23) {
-		errors.push("profile.dailyHour: expected an integer 0-23");
-		profile.dailyHour = defaultSettings().profile.dailyHour;
-	}
 	for (const key of [
 		"maxTokens",
 		"analysisTimeoutMs",
