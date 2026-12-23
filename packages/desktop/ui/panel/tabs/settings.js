@@ -707,15 +707,11 @@ async function renderSettings(ctx) {
 		),
 		el("label.switch", {}, supportEnabledInput, el("span.switch-track")),
 	);
-	const assistantSettingsColumn1 = el(
-		"div.assistant-settings-column",
+	const assistantSettingsGrid = el(
+		"div.settings-grid.assistant-settings-grid",
 		{},
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("MCP", null, mcpControl),
-	);
-	const assistantSettingsColumn2 = el(
-		"div.assistant-settings-column",
-		{},
 		field("工作 Agent", null, agentSelect),
 		field(
 			"待办复查",
@@ -733,12 +729,6 @@ async function renderSettings(ctx) {
 			null,
 			el("div.assistant-inline-control", {}, assistantTick, el("span", { text: "分钟" })),
 		),
-	);
-	const assistantSettingsGrid = el(
-		"div.settings-grid.assistant-settings-grid",
-		{},
-		assistantSettingsColumn1,
-		assistantSettingsColumn2,
 	);
 	const assistantCard = el(
 		"section.card.card-wide.assistant-card",
