@@ -342,114 +342,111 @@ function buildAssistantMcpSection(ctx, supportMcp) {
 			enabledInput.disabled = false;
 		}
 	});
-	const status = el(
-		"div.assistant-mcp-meta",
-		{},
-		el(`span.dot.${info.running ? "ok" : "off"}`),
-		el("span", { text: info.running ? "运行中" : "未运行" }),
-		el("span.assistant-mcp-sep", { text: "·" }),
-		el("code", { text: info.endpoint || "地址未生成" }),
-	);
 	const rows = colleagues.map((colleague) =>
 		el(
 			"div.assistant-mcp-row",
 			{},
 			el(
-				"div.assistant-mcp-person",
+				"div.assistant-mcp-row-head",
 				{},
-				el("strong", { text: colleague.name }),
-				el("code.assistant-mcp-token", { text: `${colleague.tokenPrefix}…` }),
 				el(
-					"span.assistant-mcp-state",
+					"div.assistant-mcp-name",
 					{},
 					el(`span.dot.${colleague.enabled ? "ok" : "off"}`),
-					el("span", { text: colleague.enabled ? "启用" : "停用" }),
+					el("strong", { text: colleague.name }),
+					el("span.assistant-mcp-state", { text: colleague.enabled ? "启用" : "停用" }),
 				),
-			),
-			el(
-				"div.assistant-mcp-usage",
-				{ title: colleague.note || undefined },
-				`${colleague.lastUsedAt ? `最近 ${shortTime(colleague.lastUsedAt)}` : "未使用"} · 今日 ${colleague.callsToday ?? 0}${colleague.dailyCalls ? `/${colleague.dailyCalls}` : ""}`,
-			),
-			el(
-				"div.assistant-mcp-actions",
-				{},
-				iconButton("pencil", "编辑", () =>
-					openSupportColleagueDialog({
-						colleague,
-						ctx,
-						onDone: () => ctx.navigate("settings"),
+				el(
+					"div.assistant-mcp-actions",
+					{},
+					iconButton("pencil", "编辑", () =>
+						openSupportColleagueDialog({
+							colleague,
+							ctx,
+							onDone: () => ctx.navigate("settings"),
+						}),
+					),
+					iconButton("refresh", "轮换 token", async () => {
+						try {
+							const result = await ton("support-mcp", "rotate", "--id", colleague.id);
+							showSupportTokenDialog(result, ctx);
+						} catch (error) {
+							ctx.toast(`轮换失败：${errorText(error)}`);
+						}
+					}),
+					iconButton("power", colleague.enabled ? "停用" : "启用", async () => {
+						try {
+							await ton("support-mcp", "update", "--id", colleague.id, "--enabled", String(!colleague.enabled));
+							ctx.toast(colleague.enabled ? "已停用" : "已启用");
+							await ctx.navigate("settings");
+						} catch (error) {
+							ctx.toast(`操作失败：${errorText(error)}`);
+						}
+					}),
+					confirmIconButton("trash", "删除", async () => {
+						try {
+							await ton("support-mcp", "remove", "--id", colleague.id);
+							ctx.toast("已删除同事 token");
+							await ctx.navigate("settings");
+						} catch (error) {
+							ctx.toast(`删除失败：${errorText(error)}`);
+						}
 					}),
 				),
-				iconButton("refresh", "轮换 token", async () => {
-					try {
-						const result = await ton("support-mcp", "rotate", "--id", colleague.id);
-						showSupportTokenDialog(result, ctx);
-					} catch (error) {
-						ctx.toast(`轮换失败：${errorText(error)}`);
-					}
-				}),
-				iconButton("power", colleague.enabled ? "停用" : "启用", async () => {
-					try {
-						await ton("support-mcp", "update", "--id", colleague.id, "--enabled", String(!colleague.enabled));
-						ctx.toast(colleague.enabled ? "已停用" : "已启用");
-						await ctx.navigate("settings");
-					} catch (error) {
-						ctx.toast(`操作失败：${errorText(error)}`);
-					}
-				}),
-				confirmIconButton("trash", "删除", async () => {
-					try {
-						await ton("support-mcp", "remove", "--id", colleague.id);
-						ctx.toast("已删除同事 token");
-						await ctx.navigate("settings");
-					} catch (error) {
-						ctx.toast(`删除失败：${errorText(error)}`);
-					}
-				}),
+			),
+			el(
+				"div.assistant-mcp-row-meta",
+				{},
+				el("code.assistant-mcp-token", { text: `${colleague.tokenPrefix}…` }),
+				el(
+					"span.assistant-mcp-usage",
+					{ title: colleague.note || undefined },
+					`${colleague.lastUsedAt ? `最近 ${shortTime(colleague.lastUsedAt)}` : "未使用"} · 今日 ${colleague.callsToday ?? 0}${colleague.dailyCalls ? `/${colleague.dailyCalls}` : ""}`,
+				),
 			),
 		),
 	);
 	return el(
-		"section.assistant-mcp",
+		"aside.assistant-mcp",
 		{},
 		el(
 			"div.assistant-mcp-head",
 			{},
 			el(
-				"div.assistant-mcp-info",
+				"div.assistant-mcp-title",
 				{},
-				el(
-					"div.assistant-mcp-title",
-					{},
-					el("span.field-label", { text: "助理 MCP" }),
-					el("span.card-hint", { text: "给同事使用的 Shui 接口" }),
-				),
-				status,
+				el("span.field-label", { text: "助理 MCP" }),
+				el("span.card-hint", { text: "给同事使用" }),
 			),
 			el(
-				"div.assistant-mcp-head-actions",
+				"label.assistant-mcp-switch",
 				{},
-				el(
-					"label.assistant-mcp-switch",
-					{},
-					el("span", { text: "启用" }),
-					el("label.switch", {}, enabledInput, el("span.switch-track")),
-				),
-				el("button.small", {
-					type: "button",
-					text: "添加同事",
-					onclick: () => openSupportColleagueDialog({ ctx, onDone: () => ctx.navigate("settings") }),
-				}),
+				el("span", { text: "启用" }),
+				el("label.switch", {}, enabledInput, el("span.switch-track")),
 			),
+		),
+		el(
+			"div.assistant-mcp-meta",
+			{},
+			el(`span.dot.${info.running ? "ok" : "off"}`),
+			el("span", { text: info.running ? "运行中" : "未运行" }),
+			el("code", { text: info.endpoint || "地址未生成" }),
+		),
+		el(
+			"div.assistant-mcp-toolbar",
+			{},
+			el("span.card-hint", { text: "写操作先转审批" }),
+			el("button.small", {
+				type: "button",
+				text: "添加同事",
+				onclick: () => openSupportColleagueDialog({ ctx, onDone: () => ctx.navigate("settings") }),
+			}),
 		),
 		rows.length > 0
 			? el("div.assistant-mcp-list", {}, ...rows)
 			: el("div.assistant-mcp-empty", { text: "还没有同事 token" }),
-		el("div.card-hint", { text: "写操作、发消息、改配置会转到对话/气泡等你审批。" }),
 	);
 }
-
 async function renderSettings(ctx) {
 	// Doctor probes every MCP source and can take up to a minute; never block the page on it.
 	const doctorPromise = ton("doctor").catch(() => null);
@@ -748,25 +745,13 @@ async function renderSettings(ctx) {
 		setOwnerName(raw);
 		void ctx.save(null, "称呼已更新", "settings", "set", `ownerName=${raw}`);
 	});
+	const ownerFieldSlot = field("对你的称呼", null, ownerField);
+	ownerFieldSlot.classList.add("wide");
 	const assistantSettingsGrid = el(
 		"div.settings-grid.assistant-settings-grid",
 		{},
-		field("对你的称呼", null, ownerField),
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
-		field("汇报频率（分钟）", null, assistantTick),
-		field("工作 Agent", null, agentSelect),
 		field("自动画像", null, el("label.switch", {}, profileDaily, el("span.switch-track"))),
-		field(
-			"分析时间",
-			null,
-			el(
-				"div.assistant-inline-control",
-				{},
-				profileHour,
-				el("span", { text: "点" }),
-				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
-			),
-		),
 		field(
 			"每日复盘",
 			null,
@@ -778,13 +763,32 @@ async function renderSettings(ctx) {
 				el("label.switch", {}, reviewOn, el("span.switch-track")),
 			),
 		),
+		field("工作 Agent", null, agentSelect),
+		field("汇报频率（分钟）", null, assistantTick),
+		field(
+			"分析时间",
+			null,
+			el(
+				"div.assistant-inline-control",
+				{},
+				profileHour,
+				el("span", { text: "点" }),
+				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
+			),
+		),
+		ownerFieldSlot,
 	);
 	const assistantCard = el(
 		"section.card.card-wide.assistant-card",
 		{},
 		assistantCardHead(renameIdentity),
-		el("div.assistant-panel", {}, badgeWrap, assistantSettingsGrid),
-		buildAssistantMcpSection(ctx, supportMcp),
+		el(
+			"div.assistant-panel",
+			{},
+			badgeWrap,
+			el("div.assistant-settings-column", {}, assistantSettingsGrid),
+			buildAssistantMcpSection(ctx, supportMcp),
+		),
 	);
 	const away = settings.awayNotify ?? {};
 	const awayOn = el("input", { type: "checkbox" });
