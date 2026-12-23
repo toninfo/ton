@@ -95,6 +95,7 @@ describe("mood updates", () => {
 			revision: 1,
 			updated_at: "2026-12-01T00:00:00.000Z",
 			narrative: "我是 Shui。",
+			intro: "",
 			mood: "平静",
 			embodiment: "",
 			hobbies: [],

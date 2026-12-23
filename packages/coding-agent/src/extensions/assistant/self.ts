@@ -18,6 +18,7 @@ export interface SelfModel {
 	revision: number;
 	updated_at: string;
 	narrative: string;
+	intro: string;
 	mood: string;
 	embodiment: string;
 	hobbies: string[];
@@ -41,6 +42,7 @@ function emptySelf(now = new Date()): SelfModel {
 		revision: 1,
 		updated_at: now.toISOString(),
 		narrative: "",
+		intro: "",
 		mood: "平静",
 		embodiment: "",
 		hobbies: [],
@@ -82,6 +84,7 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			revision: typeof raw.revision === "number" ? raw.revision : 1,
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
 			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 2000) : "",
+			intro: typeof raw.intro === "string" ? raw.intro.slice(0, 600) : "",
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 80) : "平静",
 			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 1000) : "",
 			hobbies: normalizeList(raw.hobbies),
@@ -176,6 +179,7 @@ function section(title: string, items: string[]): string[] {
 function isPristineSelf(model: SelfModel): boolean {
 	return (
 		!model.narrative.trim() &&
+		!model.intro.trim() &&
 		model.mood === "平静" &&
 		!model.embodiment.trim() &&
 		model.hobbies.length === 0 &&
@@ -193,6 +197,7 @@ export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES)
 	if (!model || isPristineSelf(model)) return "";
 	const lines: string[] = ["# 我（Shui）的自我"];
 	if (model.narrative.trim()) lines.push(model.narrative.trim(), "");
+	if (model.intro.trim()) lines.push("## 自我介绍", model.intro.trim(), "");
 	if (model.mood.trim()) lines.push(`## 当前心情`, model.mood.trim(), "");
 	if (model.embodiment.trim()) lines.push("## 身体与感受", model.embodiment.trim(), "");
 	lines.push(...section("爱好", model.hobbies));

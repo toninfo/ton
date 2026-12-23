@@ -518,6 +518,38 @@ async function renderSettings(ctx) {
 			})
 			.catch(() => {});
 	};
+	const assistantSettingsLeft = el(
+		"div.assistant-settings",
+		{},
+		assistantRow("上班", el("label.switch", {}, assistantOn, el("span.switch-track"))),
+		assistantRow("汇报频率（分钟）", assistantTick),
+		assistantRow("工作 Agent", agentSelect),
+	);
+	const assistantSettingsRight = el(
+		"div.assistant-settings",
+		{},
+		assistantRow("自动画像", el("label.switch", {}, profileDaily, el("span.switch-track"))),
+		assistantRow(
+			"分析时间",
+			el(
+				"div.assistant-inline-control",
+				{},
+				profileHour,
+				el("span", { text: "点" }),
+				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
+			),
+		),
+		assistantRow(
+			"每日复盘",
+			el(
+				"div.assistant-inline-control",
+				{},
+				reviewHour,
+				el("span", { text: "点" }),
+				el("label.switch", {}, reviewOn, el("span.switch-track")),
+			),
+		),
+	);
 	const assistantCard = el(
 		"section.card.card-wide",
 		{},
@@ -526,36 +558,7 @@ async function renderSettings(ctx) {
 			"div.assistant-panel",
 			{},
 			badgeWrap,
-			el(
-				"div.assistant-settings",
-				{},
-				assistantRow("上班", el("label.switch", {}, assistantOn, el("span.switch-track"))),
-				assistantRow("汇报频率（分钟）", assistantTick),
-				assistantRow("工作 Agent", agentSelect),
-				el("div.assistant-divider"),
-				assistantRow("自动画像", el("label.switch", {}, profileDaily, el("span.switch-track"))),
-				assistantRow(
-					"分析时间",
-					el(
-						"div.assistant-inline-control",
-						{},
-						profileHour,
-						el("span", { text: "点" }),
-						el("div.assistant-icon-row", {}, profileFull, profileIncremental),
-					),
-				),
-				el("div.assistant-divider"),
-				assistantRow(
-					"每日复盘",
-					el(
-						"div.assistant-inline-control",
-						{},
-						reviewHour,
-						el("span", { text: "点" }),
-						el("label.switch", {}, reviewOn, el("span.switch-track")),
-					),
-				),
-			),
+			el("div.assistant-settings-grid", {}, assistantSettingsLeft, assistantSettingsRight),
 		),
 	);
 	const away = settings.awayNotify ?? {};

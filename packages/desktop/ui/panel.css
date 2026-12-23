@@ -1339,7 +1339,7 @@ pre {
 }
 .assistant-panel {
 	display: flex;
-	align-items: stretch;
+	align-items: flex-start;
 	gap: 22px;
 }
 .assistant-badge-wrap {
@@ -1582,13 +1582,19 @@ pre {
 	display: block;
 	width: 100%;
 }
+.assistant-settings-grid {
+	display: grid;
+	flex: 1;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 32px;
+	min-width: 0;
+	padding-top: 2px;
+}
 .assistant-settings {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	flex: none;
-	width: 250px;
-	padding-top: 2px;
+	min-width: 0;
 }
 .assistant-row {
 	display: flex;
@@ -1638,7 +1644,7 @@ pre {
 	.assistant-panel {
 		flex-wrap: wrap;
 	}
-	.assistant-identity {
+	.assistant-settings-grid {
 		flex-basis: 100%;
 	}
 }
@@ -1649,8 +1655,8 @@ pre {
 	.assistant-panel {
 		flex-direction: column;
 	}
-	.assistant-settings {
-		width: 100%;
+	.assistant-settings-grid {
+		grid-template-columns: 1fr;
 	}
 	.assistant-badge {
 		margin: 0 0 12px 0;
@@ -5040,78 +5046,8 @@ button.load-more:hover {
 .chat-profile-intro {
   margin: 0;
   color: var(--text-soft);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.chat-profile-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin: 0;
-  padding: 8px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.chat-profile-fact {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
-}
-
-.chat-profile-fact dt {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.chat-profile-fact dd {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.chat-profile-section h4 {
-  margin: 0 0 4px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.chat-profile-section ul {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chat-profile-section li {
-  position: relative;
-  padding-left: 9px;
-  color: var(--text-soft);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.chat-profile-section li::before {
-  content: "";
-  position: absolute;
-  top: 0.68em;
-  left: 0;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.chat-profile-edit {
-  align-self: flex-start;
-  margin-top: 2px;
-  font-size: 11.5px !important;
+  font-size: 12.5px;
+  line-height: 1.7;
 }
 
 .chat-self-bar {

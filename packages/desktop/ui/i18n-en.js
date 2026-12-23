@@ -521,7 +521,6 @@ export const STATIC_EN = {
   "最近自述": "Recent self updates",
   "今天还没有自述": "No self update today",
   "查看全部自述": "View all self updates",
-  "编辑简介": "Edit profile",
   "性格": "Personality",
   "说话方式": "Speaking style",
   "基本资料": "Basic info",

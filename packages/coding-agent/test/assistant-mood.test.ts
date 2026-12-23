@@ -18,6 +18,7 @@ function setup(mood = "平静") {
 		revision: 3,
 		updated_at: "2026-12-01T00:00:00.000Z",
 		narrative: "我是 Shui。",
+		intro: "",
 		mood,
 		embodiment: "",
 		hobbies: [],

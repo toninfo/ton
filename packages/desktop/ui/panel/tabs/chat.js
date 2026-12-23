@@ -240,6 +240,13 @@ function chatDateLabel(at) {
 	return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
+function firstSentences(text, max = 3) {
+	const clean = String(text || "").replace(/\s+/g, " ").trim();
+	if (!clean) return "";
+	const sentences = clean.match(/[^。！？!?]+[。！？!?]?/g) || [];
+	return sentences.slice(0, max).join("").trim();
+}
+
 function parseAssistantProfile(text, self) {
 	const sections = new Map();
 	let current = "";
@@ -255,33 +262,16 @@ function parseAssistantProfile(text, self) {
 		if (!current) continue;
 		sections.get(current).push(line.replace(/^-\s+|^\d+\.\s+/, "").trim());
 	}
-	const bullets = (heading) => sections.get(heading) || [];
 	const who = (sections.get("我是谁") || []).join(" ").replace(/\s+/g, " ").trim();
 	const roleMatch = who.match(/的(私人特助|特助|助理)/) || who.match(/(私人特助|特助)/);
-	const basic = bullets("基本资料").flatMap((line) => {
-		const match = line.match(/^([^：:]+)[：:]\s*(.*)$/);
-		if (!match) return [];
-		const label = match[1].trim();
-		return label ? [[label, match[2].trim()]] : [];
-	});
-	const selfHobbies = Array.isArray(self?.hobbies)
-		? self.hobbies.filter((item) => typeof item === "string" && item.trim())
-		: [];
-	const identityHobby = basic.find(([label]) => label === "爱好")?.[1] || "";
-	const basicWithoutHobby = basic.filter(([label]) => label !== "爱好");
-	basicWithoutHobby.push(["爱好", selfHobbies.length > 0 ? selfHobbies.join("、") : identityHobby]);
-	const selfTraits = Array.isArray(self?.traits)
-		? self.traits.filter((item) => typeof item === "string" && item.trim()).slice(0, 4)
-		: [];
-	const selfVoice = Array.isArray(self?.voice)
-		? self.voice.filter((item) => typeof item === "string" && item.trim()).slice(0, 3)
-		: [];
+	const selfIntro = typeof self?.intro === "string" ? self.intro.trim() : "";
+	const fallbackIntro =
+		selfIntro ||
+		firstSentences(typeof self?.narrative === "string" ? self.narrative : "") ||
+		who;
 	return {
 		role: roleMatch ? roleMatch[1] : "私人特助",
-		intro: who,
-		traits: selfTraits.length > 0 ? selfTraits : bullets("性格").slice(0, 4),
-		voice: selfVoice.length > 0 ? selfVoice : bullets("说话方式").slice(0, 3),
-		basic: basicWithoutHobby,
+		intro: fallbackIntro,
 	};
 }
 
@@ -310,7 +300,7 @@ async function refreshIdentityProfile(force = false) {
 function updateProfilePanel(view) {
 	if (!view.profilePanel) return;
 	const name = assistantName();
-	const profile = identityProfile || { role: "私人特助", intro: "", traits: [], voice: [], basic: [] };
+	const profile = identityProfile || { role: "私人特助", intro: "" };
 	const portrait = bindAvatarZoom(
 		el("img.chat-profile-avatar", { src: assistantAvatarSrc("assistant-portrait.png"), alt: name }),
 		{ caption: name },
@@ -325,38 +315,6 @@ function updateProfilePanel(view) {
 		),
 		profile.intro ? el("p.chat-profile-intro", { text: profile.intro }) : null,
 	];
-	if (profile.basic.length > 0) {
-		children.push(
-			el(
-				"dl.chat-profile-facts",
-				{},
-				profile.basic.map(([label, value]) =>
-					el(
-						"div.chat-profile-fact",
-						{},
-						el("dt", { text: label }),
-						el("dd", { text: value || "—" }),
-					),
-				),
-			),
-		);
-	}
-	const section = (title, items) =>
-		el(
-			"section.chat-profile-section",
-			{},
-			el("h4", { text: title }),
-			el("ul", {}, items.map((item) => el("li", { text: item }))),
-		);
-	if (profile.traits.length > 0) children.push(section("性格", profile.traits));
-	if (profile.voice.length > 0) children.push(section("说话方式", profile.voice));
-	children.push(
-		el("button.link.chat-profile-edit", {
-			type: "button",
-			text: "编辑简介",
-			onclick: () => void view.ctx.navigate("settings"),
-		}),
-	);
 	view.profilePanel.replaceChildren(...children.filter(Boolean));
 }
 

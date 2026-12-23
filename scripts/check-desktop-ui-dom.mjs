@@ -189,6 +189,7 @@ function fixture(command, payload) {
 					self: {
 						mood: "平静",
 						narrative: "",
+						intro: "喜欢读书喝茶，做事开朗细致。说话以中文为主，先结论后原因。",
 						hobbies: ["读书", "喝茶"],
 						traits: ["开朗", "细致", "直率"],
 						voice: ["中文为主"],
@@ -603,16 +604,12 @@ async function runTab(tab) {
 			assert(window.document.activeElement === chatInput, "chat: quick prompt should focus the composer");
 			const profilePanel = window.document.querySelector(".chat-profile");
 			assert(profilePanel, "chat: assistant profile panel missing");
-			for (const text of ["Shui", "私人特助", "开朗", "性别", "女", "读书、喝茶"]) {
-				assert(profilePanel.textContent?.includes(text), `chat: profile panel missing ${text}`);
-			}
-			const profileEdit = window.document.querySelector(".chat-profile-edit");
-			assert(profileEdit, "chat: profile edit link missing");
-			profileEdit.click();
-			const settingsState = await waitForRender(window, "settings");
-			assert(settingsState.children > 0 && !settingsState.error, "chat: edit profile should open settings");
-			window.document.querySelector('#tabs button[data-tab="chat"]')?.click();
-			await waitForRender(window, "chat");
+			assert(
+				profilePanel.textContent?.includes("喜欢读书喝茶，做事开朗细致。说话以中文为主，先结论后原因。"),
+				"chat: profile panel should show self intro",
+			);
+			assert(!profilePanel.textContent?.includes("性别"), "chat: profile panel should not show gender");
+			assert(!window.document.querySelector(".chat-profile-edit"), "chat: profile edit should be gone");
 			const selfLink = window.document.querySelector(".chat-self-link");
 			assert(selfLink, "chat: view-self link missing");
 			selfLink.click();
@@ -629,9 +626,13 @@ async function runTab(tab) {
 		assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
 		const profilePanel = window.document.querySelector(".chat-profile");
 		assert(profilePanel, "chat: assistant profile panel missing");
-		for (const text of ["Shui", "私人特助", "开朗", "性别", "女", "读书、喝茶"]) {
-			assert(profilePanel.textContent?.includes(text), `chat: profile panel missing ${text}`);
-		}
+		assert(profilePanel.textContent?.includes("Shui"), "chat: profile panel missing assistant name");
+		assert(profilePanel.textContent?.includes("私人特助"), "chat: profile panel missing role");
+		assert(
+			profilePanel.textContent?.includes("喜欢读书喝茶，做事开朗细致。说话以中文为主，先结论后原因。"),
+			"chat: profile panel should show self intro",
+		);
+		assert(!profilePanel.textContent?.includes("性别"), "chat: profile panel should not show gender");
 		if (process.env.TON_DOM_MOMENT === "1") {
 			assert(
 				selfBar.textContent?.includes("放空中") && selfBar.textContent?.includes("在阳台发呆"),

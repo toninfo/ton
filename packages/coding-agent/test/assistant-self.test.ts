@@ -16,6 +16,7 @@ function seed(agentDir: string): void {
 		revision: 1,
 		updated_at: new Date("2026-12-01T00:00:00Z").toISOString(),
 		narrative: "我是 Shui。",
+		intro: "",
 		mood: "平静",
 		embodiment: "",
 		hobbies: [],
@@ -48,6 +49,7 @@ describe("Shui self-model", () => {
 				seenUser = user;
 				return JSON.stringify({
 					narrative: "我比昨天更克制。",
+					intro: "喜欢看展，做事克制。",
 					mood: "有点累但满足",
 					embodiment: "我有自己的身体和情绪。",
 					hobbies: ["看展", "散步"],
@@ -68,6 +70,7 @@ describe("Shui self-model", () => {
 			const self = loadSelf(agentDir);
 			expect(self?.revision).toBe(2);
 			expect(self?.narrative).toBe("我比昨天更克制。");
+			expect(self?.intro).toBe("喜欢看展，做事克制。");
 			expect(self?.mood).toContain("累");
 			expect(self?.embodiment).toContain("身体");
 			expect(self?.hobbies).toEqual(["看展", "散步"]);
@@ -107,6 +110,7 @@ describe("Shui self-model", () => {
 			revision: 1,
 			updated_at: new Date("2026-12-10T00:00:00Z").toISOString(),
 			narrative: "我是 Shui，直接、简短。",
+			intro: "",
 			mood: "平静",
 			embodiment: "",
 			hobbies: [],
