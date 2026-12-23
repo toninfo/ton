@@ -195,6 +195,11 @@ function fixture(command, payload) {
 						voice: ["中文为主"],
 					},
 				};
+			case "portrait":
+				if (args[1] === "loop") {
+					return { schema: 1, data: "data:video/mp4;base64,AAAA", updated_at: "2026-12-18T02:00:00.000Z" };
+				}
+				return {};
 			case "moment":
 				if (args[1] === "image") {
 					return {
@@ -498,11 +503,14 @@ async function runTab(tab) {
 		assert(window.document.getElementById("settings")?.classList.contains("active"), "settings: icon should be active");
 		const badge = window.document.querySelector(".assistant-badge");
 		assert(badge, "settings: assistant badge missing");
+		assert(window.document.querySelector(".assistant-badge-video"), "settings: looping portrait video missing");
+		assert(window.document.querySelector(".avatar-lightbox video") === null, "settings: lightbox should start closed");
 		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
 		assert(!window.document.querySelector(".assistant-core"), "settings: fixed starting facts should be hidden");
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");
+		assert(overlay.querySelector("video.avatar-lightbox-video"), "settings: video lightbox missing");
 		overlay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		assert(!window.document.querySelector(".avatar-lightbox"), "settings: backdrop click should close the lightbox");
 	}

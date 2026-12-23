@@ -7,6 +7,7 @@ import {
 	el,
 	errorText,
 	invoke,
+	openVideoLightbox,
 	resetAssistantAvatar,
 	setAssistantAvatar,
 	setAssistantName,
@@ -233,6 +234,7 @@ async function renderSettings(ctx) {
 	const doctorPromise = ton("doctor").catch(() => null);
 	const [
 		loaded,
+		loop,
 		profileStatus,
 		agentInfo,
 		mcp,
@@ -243,6 +245,7 @@ async function renderSettings(ctx) {
 		modelInfo,
 	] = await Promise.all([
 			ton("settings"),
+			ton("portrait", "loop").catch(() => null),
 			ton("profile", "status").catch(() => null),
 			ton("agents", "--json").catch(() => null),
 			invoke("mcp_config").catch(() => null),
@@ -453,11 +456,41 @@ async function renderSettings(ctx) {
 		void ctx.save(null, "工作 Agent 已更新", "settings", "set", `codingAgent=${agentSelect.value}`),
 	);
 	const defaultBadge = "assistant-portrait.png";
+	const badgeSrc = assistantAvatarSrc(defaultBadge);
+	const badgeLoop = typeof loop?.data === "string" && loop.data ? loop.data : "";
 	const badgeImg = el("img.assistant-badge", {
-		src: assistantAvatarSrc(defaultBadge),
+		src: badgeSrc,
 		alt: `特助 ${assistantName()}`,
 		title: "点击查看大图",
+		...(badgeLoop ? { hidden: true } : {}),
 	});
+	const makeBadgeVideo = (src, poster) => {
+		const video = el("video.assistant-badge.assistant-badge-video", {
+			src,
+			poster,
+			autoplay: true,
+			loop: true,
+			muted: true,
+			playsinline: true,
+			title: "点击查看大图",
+		});
+		video.muted = true;
+		video.loop = true;
+		video.autoplay = true;
+		video.addEventListener("click", () =>
+			openVideoLightbox(video.src, badgeImg.src, badgeImg.alt, { caption: assistantName() }),
+		);
+		return video;
+	};
+	let badgeVideo = badgeLoop ? makeBadgeVideo(badgeLoop, badgeSrc) : null;
+	const showStillBadge = () => {
+		if (badgeVideo) {
+			badgeVideo.remove();
+			badgeVideo = null;
+		}
+		badgeImg.hidden = false;
+	};
+	const closeVideoBadge = showStillBadge;
 	const avatarInput = el("input", { type: "file", accept: "image/*", hidden: true });
 	const avatarRefresh = iconButton("refresh", "更新形象", async (event) => {
 		const button = event.currentTarget;
@@ -466,11 +499,25 @@ async function renderSettings(ctx) {
 		try {
 			await ton("portrait", "refresh");
 			const portrait = await ton("portrait", "data");
+			let nextLoop = null;
 			if (portrait?.data) {
 				setGeneratedPortrait(portrait.data, portrait.overview_data);
 				badgeImg.src = portrait.data;
+				await ton("portrait", "loop-refresh").catch(() => null);
+				nextLoop = await ton("portrait", "loop").catch(() => null);
+				if (nextLoop?.data) {
+					if (!badgeVideo?.isConnected) {
+						badgeVideo = makeBadgeVideo(nextLoop.data, portrait.data);
+						badgeWrap.insertBefore(badgeVideo, badgeImg);
+					} else {
+						badgeVideo.src = nextLoop.data;
+						badgeVideo.poster = portrait.data;
+					}
+					badgeVideo.hidden = false;
+					badgeImg.hidden = true;
+				} else closeVideoBadge();
 			}
-			ctx.toast("形象已更新");
+			ctx.toast(nextLoop?.data ? "形象已更新" : "形象已更新，循环动画暂未生成");
 		} catch (error) {
 			ctx.toast(`更新形象失败：${errorText(error)}`);
 		} finally {
@@ -481,6 +528,7 @@ async function renderSettings(ctx) {
 	const avatarEdit = iconButton("pencil", "更换头像", () => avatarInput.click());
 	const avatarReset = iconButton("undo", "恢复默认头像", () => {
 		resetAssistantAvatar();
+		showStillBadge();
 		badgeImg.src = defaultBadge;
 		avatarReset.hidden = true;
 		void invoke("portrait_reset_base").catch(() => {});
@@ -488,7 +536,14 @@ async function renderSettings(ctx) {
 	});
 	avatarReset.hidden = badgeImg.getAttribute("src") === defaultBadge;
 	const avatarActions = el("div.assistant-avatar-actions", {}, avatarRefresh, avatarEdit, avatarReset);
-	const badgeWrap = el("div.assistant-badge-wrap", {}, badgeImg, avatarActions, avatarInput);
+	const badgeWrap = el(
+		"div.assistant-badge-wrap",
+		{},
+		badgeVideo || badgeImg,
+		...(badgeVideo ? [badgeImg] : []),
+		avatarActions,
+		avatarInput,
+	);
 	bindAvatarZoom(badgeImg, { caption: assistantName() });
 	avatarInput.addEventListener("change", async () => {
 		const file = avatarInput.files?.[0];
@@ -498,6 +553,7 @@ async function renderSettings(ctx) {
 			const source = await readFileDataUrl(file);
 			await openAvatarCropper(source, (dataUrl) => {
 				setAssistantAvatar(dataUrl);
+				showStillBadge();
 				badgeImg.src = dataUrl;
 				avatarReset.hidden = false;
 				void invoke("portrait_set_base", { dataUrl }).catch(() => {});
