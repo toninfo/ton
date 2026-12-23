@@ -507,6 +507,10 @@ async function runTab(tab) {
 		assert(badge, "settings: assistant badge missing");
 		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
 		assert(!window.document.querySelector(".assistant-core"), "settings: fixed starting facts should be hidden");
+		assert(
+			window.document.querySelector(".assistant-card .assistant-mcp"),
+			"settings: assistant MCP section should live inside the assistant card",
+		);
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");

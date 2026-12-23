@@ -6015,34 +6015,126 @@ button.load-more:hover {
   color: var(--accent-soft);
 }
 
-.support-colleagues {
+.assistant-mcp {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.assistant-mcp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+}
+.assistant-mcp-info {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-.support-colleague {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.support-colleague-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+  gap: 5px;
   min-width: 0;
 }
-.support-colleague-actions {
+.assistant-mcp-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.assistant-mcp-meta {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.assistant-mcp-meta code,
+.assistant-mcp-token {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-soft);
+}
+.assistant-mcp-sep {
+  color: var(--text-faint);
+}
+.assistant-mcp-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   flex: none;
+}
+.assistant-mcp-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.assistant-mcp-list {
+  margin-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.045);
+}
+.assistant-mcp-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 34px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+.assistant-mcp-row:last-child {
+  border-bottom: 0;
+}
+.assistant-mcp-person {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.assistant-mcp-person strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.assistant-mcp-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.assistant-mcp-usage {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.assistant-mcp-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.assistant-mcp-empty {
+  margin-top: 10px;
+  padding: 8px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.assistant-mcp > .card-hint {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .assistant-mcp-usage {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .assistant-mcp-actions {
+    margin-left: auto;
+  }
 }
 .support-dialog-overlay {
   position: fixed;
