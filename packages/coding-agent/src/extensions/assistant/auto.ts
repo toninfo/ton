@@ -341,38 +341,23 @@ export async function executeAutoItem(
 					detail: { status: "done", message: recoveredMessage, evidence },
 				});
 				store.setState(item.id, { to: "done", now, actor: "system", reason: "already_recovered" });
-				bubbleNotify(
-					agentDir,
-					settings,
-					item,
-					"recovered",
-					`行啊，早没事了：${item.title}`,
-					"这破失败已经被后面的提交盖过去了，白紧张。",
-					"P3",
-				);
+				bubbleNotify(agentDir, settings, item, "recovered", item.title, recoveredMessage, "P3");
 				await syncChatResult(agentDir, item, "done", recoveredMessage, evidence || undefined, now);
 				appendLesson(agentDir, `跳过 ${item.title}：更新的运行已成功 ${evidence}`);
 				return { ok: true, status: "already-recovered" };
 			}
 			if (assessment.state === "waiting") {
 				const evidence = assessment.run?.url ?? "";
+				const waitingMessage = "已有更新的运行在进行，等结果再决定是否修复。";
 				store.event({
 					now,
 					actor: "system",
 					action: "agent_note",
 					itemId: item.id,
-					detail: { status: "verifying", message: "已有更新的运行在进行，等结果再决定是否修复。", evidence },
+					detail: { status: "verifying", message: waitingMessage, evidence },
 				});
 				store.setState(item.id, { to: "reported", now, actor: "system", reason: "ci_waiting" });
-				bubbleNotify(
-					agentDir,
-					settings,
-					item,
-					"waiting-ci",
-					`催什么，等 CI：${item.title}`,
-					"新提交还在跑，急也没用，出来我再说。",
-					"P3",
-				);
+				bubbleNotify(agentDir, settings, item, "waiting-ci", item.title, waitingMessage, "P3");
 				return { ok: true, status: "waiting-ci" };
 			}
 		}
@@ -389,15 +374,6 @@ export async function executeAutoItem(
 			return { ok: false, status: "workspace-busy" };
 		}
 		try {
-			bubbleNotify(
-				agentDir,
-				settings,
-				item,
-				"started",
-				`啧，又来活了：${item.title}`,
-				"行吧，我看看是谁又在给我找事。别催，等我消息。",
-				"P3",
-			);
 			const answers = store
 				.eventsForItem(item.id)
 				.filter((event) => event.action === "answer")
@@ -516,14 +492,14 @@ export async function executeAutoItem(
 				appendLesson(agentDir, `awaiting ${item.title}：${noteStatus}`);
 				return { ok: true, status: `awaiting-${noteStatus}` };
 			}
-			if (verification?.checked && verification.verdict !== "done") {
+			if (verification?.checked && verification.verdict && verification.verdict !== "done") {
 				bubbleNotify(
 					agentDir,
 					settings,
 					item,
 					"verify-failed",
-					`验收没过：${item.title}`,
-					`别急着收工：${verification.reason ?? verification.verdict}`,
+					item.title,
+					verification.reason ?? verification.verdict,
 					"P2",
 				);
 				return {
@@ -536,12 +512,12 @@ export async function executeAutoItem(
 				const final = terminalNote(lastNote);
 				const finalChat = chatResultFromNote(lastNote);
 				if (final?.status === "done") {
-					bubbleNotify(agentDir, settings, item, "finished", `收工：${item.title}`, final.message, "P3");
+					bubbleNotify(agentDir, settings, item, "finished", item.title, final.message, "P3");
 					if (finalChat) {
 						await syncChatResult(agentDir, item, "done", finalChat.message, finalChat.evidence, new Date());
 					}
 				} else if (final?.status === "failed") {
-					bubbleNotify(agentDir, settings, item, "failed", `翻车了，自己看：${item.title}`, final.message, "P2");
+					bubbleNotify(agentDir, settings, item, "failed", item.title, final.message, "P2");
 					if (finalChat) {
 						await syncChatResult(agentDir, item, "failed", finalChat.message, finalChat.evidence, new Date());
 					}
@@ -550,15 +526,7 @@ export async function executeAutoItem(
 					const noResultAt = new Date();
 					wrapperNote(store, item, "blocked", noResult, noResultAt);
 					await syncChatResult(agentDir, item, "blocked", noResult, undefined, noResultAt);
-					bubbleNotify(
-						agentDir,
-						settings,
-						item,
-						"finished",
-						`收工：${item.title}`,
-						"本地能干的我都干完了，剩下的自己看动态。",
-						"P3",
-					);
+					bubbleNotify(agentDir, settings, item, "finished", item.title, noResult, "P3");
 				}
 				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
 			} else {
@@ -566,15 +534,7 @@ export async function executeAutoItem(
 				const failedAt = new Date();
 				wrapperNote(store, item, "failed", failed, failedAt);
 				await syncChatResult(agentDir, item, "failed", failed, undefined, failedAt);
-				bubbleNotify(
-					agentDir,
-					settings,
-					item,
-					"failed",
-					`翻车了，自己看：${item.title}`,
-					`啧，搞砸了：${result.status}${result.error ? ` · ${result.error.slice(-160)}` : ""}`,
-					"P2",
-				);
+				bubbleNotify(agentDir, settings, item, "failed", item.title, failed, "P2");
 				appendLesson(agentDir, `failed ${item.title}：${result.status}`);
 			}
 			return result;
