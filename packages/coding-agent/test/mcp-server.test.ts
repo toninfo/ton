@@ -42,7 +42,7 @@ describe("ton mcp server", () => {
 		expect(init.serverInfo.name).toBe("ton");
 		const list = responses[1]?.result as { tools: Array<{ name: string }> };
 		const names = list.tools.map((tool) => tool.name);
-		expect(names).toHaveLength(29);
+		expect(names).toHaveLength(31);
 		for (const expected of [
 			"agent_sessions_recent",
 			"agent_memory_status",
@@ -55,9 +55,38 @@ describe("ton mcp server", () => {
 			"wechat_archive_search",
 			"ton_assistant_items",
 			"resolve_colleague",
+			"shui_chat",
+			"shui_history",
 		]) {
 			expect(names).toContain(expected);
 		}
+	});
+
+	it("reads the owner Shui chat history via the local MCP tool", async () => {
+		const agentDir = tempAgentDir();
+		const responses = await runSession(
+			[
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "shui_history", arguments: { limit: 10 } },
+				},
+				{
+					jsonrpc: "2.0",
+					id: 2,
+					method: "tools/call",
+					params: { name: "shui_chat", arguments: { message: "" } },
+				},
+			],
+			agentDir,
+		);
+		const byId = new Map(responses.map((response) => [response.id, response]));
+		const history = JSON.parse(
+			((byId.get(1)?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}") as string,
+		);
+		expect(history).toMatchObject({ schema: 1, messages: [], total: 0 });
+		expect((byId.get(2)?.result as { isError?: boolean }).isError).toBe(true);
 	});
 
 	it("writes memories and lists tasks", async () => {

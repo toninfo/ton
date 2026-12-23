@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { answerChatQuestion, chatHistory, pendingChatQuestion, sendChatMessage } from "../assistant/chat.ts";
 import { loadAgentsConfig } from "../kb/agents/config.ts";
 import { readRecentAgentSessions } from "../kb/agents/recent.ts";
 import { listAgentSources } from "../kb/agents/sources.ts";
@@ -516,6 +517,71 @@ export function createMcpTools(): McpTool[] {
 				since: new Date(since * 1000).toISOString(),
 				sources: { mail: { enabled: true, fresh: result.fresh, count: result.items.length, items: result.items } },
 			});
+		},
+	});
+
+	// ---- 主人和 Shui 的本地对话（stdio owner 通道） ----
+	tools.push({
+		name: "shui_chat",
+		description:
+			"Talk to the owner's local Shui assistant in the same conversation as Ton Desk. " +
+			"Send one message and get Shui's reply; if she starts a background task, returns its task info. " +
+			"Use when the owner asks to ask/tell/check something with Shui.",
+		inputSchema: objectSchema({ message: { type: "string" } }, ["message"]),
+		async handler(args, ctx) {
+			const message = str(args, "message")?.trim();
+			if (!message) return text("message 不能为空", true);
+			if (process.env.TON_AUTO_ITEM?.trim()) {
+				return text("后台自动任务不能以用户身份发送对话消息", true);
+			}
+			const now = new Date();
+			const { AssistantService } = await import("../assistant/service.ts");
+			const service = new AssistantService({ agentDir: ctx.agentDir, cwd: ctx.cwd });
+			await service.reconcileChatQuestions(now);
+			const question = pendingChatQuestion(ctx.agentDir, (itemId) => {
+				try {
+					const item = service.requireItem(itemId);
+					return item.needs_answer === 1 && item.state !== "done" && item.state !== "deleted";
+				} catch {
+					return false;
+				}
+			});
+			if (question?.ref_item_id) {
+				service.answer(question.ref_item_id, message, now);
+				const answered = await answerChatQuestion({
+					agentDir: ctx.agentDir,
+					questionMessageId: question.id,
+					itemId: question.ref_item_id,
+					itemTitle: question.ref_title ?? "",
+					text: message,
+					now,
+				});
+				return json({
+					schema: 1,
+					ok: true,
+					routed: "item_answer",
+					item_id: question.ref_item_id,
+					...answered,
+				});
+			}
+			const result = await sendChatMessage({
+				agentDir: ctx.agentDir,
+				cwd: ctx.cwd,
+				text: message,
+				now,
+				triageModel: service.settings.triageModel,
+			});
+			return json({ schema: 1, ...result });
+		},
+	});
+	tools.push({
+		name: "shui_history",
+		description: "Read recent messages from the owner's local Shui conversation.",
+		inputSchema: objectSchema({ limit: { type: "number" } }),
+		async handler(args, ctx) {
+			const limit = Math.min(200, Math.max(1, Math.floor(num(args, "limit", 20) ?? 20)));
+			const history = chatHistory(ctx.agentDir, { limit, now: new Date() });
+			return json(history);
 		},
 	});
 
