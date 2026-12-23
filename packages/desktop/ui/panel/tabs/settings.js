@@ -346,9 +346,8 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 	nameInput.focus();
 }
 
-function buildSupportManagerContent(ctx, info, assistantWorking, refresh) {
+function buildSupportManagerContent(ctx, info, refresh) {
 	const colleagues = Array.isArray(info.colleagues) ? info.colleagues : [];
-	const serviceText = !assistantWorking ? "未上班，已禁用" : info.running ? "运行中" : "未运行";
 	const rows = colleagues.map((colleague) =>
 		el(
 			"div.assistant-mcp-row",
@@ -413,13 +412,6 @@ function buildSupportManagerContent(ctx, info, assistantWorking, refresh) {
 		"div.assistant-mcp",
 		{},
 		el(
-			"div.assistant-mcp-meta",
-			{},
-			el(`span.dot.${assistantWorking && info.running ? "ok" : "off"}`),
-			el("span", { text: serviceText }),
-			el("code", { text: info.endpoint || "地址未生成" }),
-		),
-		el(
 			"div.assistant-mcp-toolbar",
 			{},
 			iconButton("plus", "添加 access token", () =>
@@ -439,6 +431,7 @@ function buildSupportManagerContent(ctx, info, assistantWorking, refresh) {
 function openAssistantMcpDialog(ctx, initialSupport, assistantWorking) {
 	let info = initialSupport ?? {};
 	const body = el("div.support-mcp-manager", {});
+	const meta = el("span.assistant-mcp-meta");
 	const overlay = el(
 		"div.support-dialog-overlay",
 		{},
@@ -448,7 +441,7 @@ function openAssistantMcpDialog(ctx, initialSupport, assistantWorking) {
 			el(
 				"div.support-dialog-head",
 				{},
-				el("h3", { text: "助理 MCP" }),
+				el("div.support-dialog-title", {}, el("h3", { text: "助理 MCP" }), meta),
 				iconButton("x", "关闭", () => overlay.remove()),
 			),
 			body,
@@ -456,7 +449,14 @@ function openAssistantMcpDialog(ctx, initialSupport, assistantWorking) {
 	);
 	const render = async (reload = true) => {
 		if (reload) info = (await ton("support-mcp", "show").catch(() => null)) ?? info;
-		body.replaceChildren(buildSupportManagerContent(ctx, info ?? {}, assistantWorking, () => render()));
+		const current = info ?? {};
+		const serviceText = !assistantWorking ? "未上班，已禁用" : current.running ? "运行中" : "未运行";
+		meta.replaceChildren(
+			el(`span.dot.${assistantWorking && current.running ? "ok" : "off"}`),
+			el("span", { text: serviceText }),
+			el("code", { text: current.endpoint || "地址未生成" }),
+		);
+		body.replaceChildren(buildSupportManagerContent(ctx, current, () => render()));
 	};
 	overlay.addEventListener("click", (event) => {
 		if (event.target === overlay) overlay.remove();

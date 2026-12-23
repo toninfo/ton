@@ -6081,7 +6081,6 @@ button.load-more:hover {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px 8px;
-  margin-top: 8px;
 }
 .assistant-mcp-list {
   margin-top: 8px;
@@ -6182,6 +6181,16 @@ button.load-more:hover {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+}
+.support-dialog-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.support-dialog-title .assistant-mcp-meta {
+  margin-top: 0;
 }
 .support-dialog-head h3 {
   margin: 0;

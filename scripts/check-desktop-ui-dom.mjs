@@ -530,6 +530,11 @@ async function runTab(tab) {
 		const mcpManager = window.document.querySelector(".support-mcp-manager");
 		assert(mcpManager, "settings: clicking the MCP icon should open the token manager dialog");
 		assert(!mcpManager.textContent?.includes("写操作先转审批"), "settings: approval hint text should be removed");
+		assert(
+			mcpManager.closest(".support-dialog")?.querySelector(".support-dialog-head .assistant-mcp-meta code")?.textContent ===
+				"http://127.0.0.1:8787/mcp",
+			"settings: MCP status and endpoint should sit in the dialog title row",
+		);
 		const addTokenButton = mcpManager.querySelector('button[aria-label="添加 access token"]');
 		assert(addTokenButton, "settings: add access token icon button missing");
 		assert(!addTokenButton.textContent?.trim(), "settings: add access token button should be icon-only");
