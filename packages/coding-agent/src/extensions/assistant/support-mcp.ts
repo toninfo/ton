@@ -72,6 +72,39 @@ function supportMcpChannelsDir(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "channels");
 }
 
+/** 助理「上班」总开关关闭时，对外 MCP 自动禁用且不可启用。 */
+export function assistantIsWorking(agentDir: string): boolean {
+	try {
+		return loadSettings(agentDir).settings.enabled !== false;
+	} catch {
+		return true;
+	}
+}
+
+export function stopSupportMcpProcess(agentDir: string): boolean {
+	const path = supportMcpPidPath(agentDir);
+	if (!existsSync(path)) return false;
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
+		const pid = typeof raw.pid === "number" ? raw.pid : 0;
+		if (pid > 0) {
+			try {
+				process.kill(pid, "SIGTERM");
+			} catch {
+				// Already exited.
+			}
+		}
+		try {
+			atomicWriteFile(path, "");
+		} catch {
+			// Best effort.
+		}
+		return pid > 0;
+	} catch {
+		return false;
+	}
+}
+
 function defaultSupportMcpConfig(): SupportMcpConfig {
 	return { schema: 1, enabled: false, host: "0.0.0.0", port: 8787, colleagues: [] };
 }
@@ -239,6 +272,9 @@ export function setSupportMcpServer(
 	patch: { enabled?: boolean; host?: string; port?: number },
 ): ReturnType<typeof publicSupportMcpConfig> {
 	const config = loadSupportMcpConfig(agentDir);
+	if (patch.enabled === true && !assistantIsWorking(agentDir)) {
+		throw new Error("助理未上班，不能启用助理 MCP");
+	}
 	if (patch.enabled !== undefined) config.enabled = patch.enabled;
 	if (patch.host !== undefined) {
 		const host = patch.host.trim();
@@ -287,9 +323,10 @@ export function authenticateSupportToken(
 	agentDir: string,
 	token: string,
 	options: { count?: boolean } = {},
-): { ok: true; colleague: SupportColleague } | { ok: false; reason: "invalid" | "limit" } {
+): { ok: true; colleague: SupportColleague } | { ok: false; reason: "invalid" | "limit" | "off" } {
 	const raw = token.trim();
 	if (!raw) return { ok: false, reason: "invalid" };
+	if (!assistantIsWorking(agentDir)) return { ok: false, reason: "off" };
 	const config = loadSupportMcpConfig(agentDir);
 	const digest = Buffer.from(hashToken(raw), "hex");
 	for (const colleague of config.colleagues) {

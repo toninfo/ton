@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { chatHistory } from "../src/extensions/assistant/chat.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
+import { updateSettings } from "../src/extensions/assistant/settings.ts";
 import {
 	addSupportColleague,
 	authenticateSupportToken,
@@ -69,6 +70,17 @@ describe("support-mcp tokens", () => {
 		expect(removeSupportColleague(dir, added.colleague.id)).toBe(true);
 		expect(loadSupportMcpConfig(dir).colleagues).toHaveLength(0);
 		expect(authenticateSupportToken(dir, rotated.token).ok).toBe(false);
+	});
+
+	it("is disabled and cannot be enabled while the assistant is off duty", () => {
+		const dir = setup();
+		const added = addSupportColleague(dir, { name: "赵六" });
+		setSupportMcpServer(dir, { enabled: true });
+		expect(authenticateSupportToken(dir, added.token).ok).toBe(true);
+		updateSettings(dir, { enabled: false });
+		expect(authenticateSupportToken(dir, added.token)).toEqual({ ok: false, reason: "off" });
+		setSupportMcpServer(dir, { enabled: false });
+		expect(() => setSupportMcpServer(dir, { enabled: true })).toThrow("助理未上班");
 	});
 });
 

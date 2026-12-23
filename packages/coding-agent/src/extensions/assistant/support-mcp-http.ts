@@ -211,7 +211,8 @@ export async function startSupportMcpServer(agentDir: string): Promise<SupportMc
 		}
 		const auth = authenticateSupportToken(agentDir, match[1], { count: false });
 		if (!auth.ok) {
-			sendJson(response, 401, { error: "unauthorized" });
+			if (auth.reason === "off") sendJson(response, 503, { error: "assistant is off duty" });
+			else sendJson(response, 401, { error: "unauthorized" });
 			return;
 		}
 		let rawBody: string;

@@ -321,27 +321,10 @@ function openSupportColleagueDialog({ colleague, ctx, onDone }) {
 	nameInput.focus();
 }
 
-function buildAssistantMcpSection(ctx, supportMcp) {
+function buildAssistantMcpSection(ctx, supportMcp, assistantWorking) {
 	const info = supportMcp ?? {};
 	const colleagues = Array.isArray(info.colleagues) ? info.colleagues : [];
-	const enabledInput = el("input", { type: "checkbox" });
-	enabledInput.checked = info.enabled === true;
-	enabledInput.addEventListener("change", async () => {
-		const next = enabledInput.checked;
-		enabledInput.disabled = true;
-		try {
-			await ton("support-mcp", "set", "--enabled", String(next));
-			if (next) await ton("support-mcp", "start");
-			else await ton("support-mcp", "stop");
-			ctx.toast(next ? "助理 MCP 已开启" : "助理 MCP 已关闭");
-			await ctx.navigate("settings");
-		} catch (error) {
-			enabledInput.checked = !next;
-			ctx.toast(`操作失败：${errorText(error)}`);
-		} finally {
-			enabledInput.disabled = false;
-		}
-	});
+	const serviceText = !assistantWorking ? "未上班，已禁用" : info.running ? "运行中" : "未运行";
 	const rows = colleagues.map((colleague) =>
 		el(
 			"div.assistant-mcp-row",
@@ -418,18 +401,12 @@ function buildAssistantMcpSection(ctx, supportMcp) {
 				el("span.field-label", { text: "助理 MCP" }),
 				el("span.card-hint", { text: "给同事使用" }),
 			),
-			el(
-				"label.assistant-mcp-switch",
-				{},
-				el("span", { text: "启用" }),
-				el("label.switch", {}, enabledInput, el("span.switch-track")),
-			),
 		),
 		el(
 			"div.assistant-mcp-meta",
 			{},
-			el(`span.dot.${info.running ? "ok" : "off"}`),
-			el("span", { text: info.running ? "运行中" : "未运行" }),
+			el(`span.dot.${assistantWorking && info.running ? "ok" : "off"}`),
+			el("span", { text: serviceText }),
 			el("code", { text: info.endpoint || "地址未生成" }),
 		),
 		el(
@@ -635,23 +612,56 @@ async function renderSettings(ctx) {
 	});
 	const assistantOn = el("input", { type: "checkbox" });
 	assistantOn.checked = settings.enabled !== false;
+	const supportEnabledInput = el("input", { type: "checkbox" });
+	supportEnabledInput.checked = assistantOn.checked && supportMcp?.enabled === true;
+	supportEnabledInput.disabled = !assistantOn.checked;
+	supportEnabledInput.title = assistantOn.checked ? "启用助理 MCP" : "先开启上班";
+	supportEnabledInput.addEventListener("change", async () => {
+		if (!assistantOn.checked) {
+			supportEnabledInput.checked = false;
+			return;
+		}
+		const next = supportEnabledInput.checked;
+		supportEnabledInput.disabled = true;
+		try {
+			await ton("support-mcp", "set", "--enabled", String(next));
+			if (next) await ton("support-mcp", "start");
+			else await ton("support-mcp", "stop");
+			ctx.toast(next ? "助理 MCP 已开启" : "助理 MCP 已关闭");
+			await ctx.navigate("settings");
+		} catch (error) {
+			supportEnabledInput.checked = !next;
+			ctx.toast(`操作失败：${errorText(error)}`);
+		} finally {
+			supportEnabledInput.disabled = !assistantOn.checked;
+		}
+	});
 	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
 	assistantTick.value = String(settings.tickMinutes ?? 15);
 	let assistantTimer;
-	const persistAssistant = () => {
+	const persistAssistant = async () => {
 		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
-		void ctx.save(
+		const working = assistantOn.checked;
+		supportEnabledInput.disabled = !working;
+		supportEnabledInput.title = working ? "启用助理 MCP" : "先开启上班";
+		if (!working) supportEnabledInput.checked = false;
+		await ctx.save(
 			null,
 			`${assistantName()} 设置已保存`,
 			"settings",
 			"set",
-			`enabled=${assistantOn.checked}`,
+			`enabled=${working}`,
 			`tickMinutes=${minutes}`,
 		);
+		if (!working) {
+			await ton("support-mcp", "set", "--enabled", "false").catch(() => null);
+			await ton("support-mcp", "stop").catch(() => null);
+			await ctx.navigate("settings");
+		}
 	};
 	const queueAssistant = () => {
 		clearTimeout(assistantTimer);
-		assistantTimer = setTimeout(persistAssistant, 150);
+		assistantTimer = setTimeout(() => void persistAssistant(), 150);
 	};
 	assistantOn.addEventListener("change", queueAssistant);
 	assistantTick.addEventListener("change", queueAssistant);
@@ -745,12 +755,11 @@ async function renderSettings(ctx) {
 		setOwnerName(raw);
 		void ctx.save(null, "称呼已更新", "settings", "set", `ownerName=${raw}`);
 	});
-	const ownerFieldSlot = field("对你的称呼", null, ownerField);
-	ownerFieldSlot.classList.add("wide");
 	const assistantSettingsGrid = el(
 		"div.settings-grid.assistant-settings-grid",
 		{},
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
+		field("MCP", null, el("label.switch", {}, supportEnabledInput, el("span.switch-track"))),
 		field("自动画像", null, el("label.switch", {}, profileDaily, el("span.switch-track"))),
 		field(
 			"每日复盘",
@@ -776,7 +785,7 @@ async function renderSettings(ctx) {
 				el("div.assistant-icon-row", {}, profileFull, profileIncremental),
 			),
 		),
-		ownerFieldSlot,
+		field("对你的称呼", null, ownerField),
 	);
 	const assistantCard = el(
 		"section.card.card-wide.assistant-card",
@@ -787,7 +796,7 @@ async function renderSettings(ctx) {
 			{},
 			badgeWrap,
 			el("div.assistant-settings-column", {}, assistantSettingsGrid),
-			buildAssistantMcpSection(ctx, supportMcp),
+			buildAssistantMcpSection(ctx, supportMcp, assistantOn.checked),
 		),
 	);
 	const away = settings.awayNotify ?? {};

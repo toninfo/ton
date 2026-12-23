@@ -511,6 +511,13 @@ async function runTab(tab) {
 			window.document.querySelector(".assistant-card .assistant-mcp"),
 			"settings: assistant MCP section should live inside the assistant card",
 		);
+		const assistantFieldLabels = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].map(
+			(node) => node.textContent,
+		);
+		assert(
+			assistantFieldLabels[0] === "上班" && assistantFieldLabels[1] === "MCP",
+			"settings: 上班 and MCP switches should be the first two assistant fields",
+		);
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");

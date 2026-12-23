@@ -12,6 +12,7 @@ import { readIdentity, resetIdentity, writeIdentity } from "../profile/identity.
 import { renameAssistant } from "../profile/rename.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs } from "../settings.ts";
+import { setSupportMcpServer, stopSupportMcpProcess } from "../support-mcp.ts";
 import { isRecord } from "../util.ts";
 import { parse, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -127,6 +128,14 @@ export async function runSettingsCommand(
 	if (pairs.length === 0) throw new AssistantError(`Usage: ${APP_NAME} assistant settings set key=value ...`);
 	const patch = settingsPatch(pairs, defaultSettings() as unknown as Record<string, unknown>);
 	updateSettings(service.agentDir, patch);
+	if (patch.enabled === false) {
+		try {
+			setSupportMcpServer(service.agentDir, { enabled: false });
+			stopSupportMcpProcess(service.agentDir);
+		} catch {
+			// Auto-disabling colleague access is best-effort; settings.json is already saved.
+		}
+	}
 	const loaded = loadSettings(service.agentDir);
 	out(
 		{ schema: 1, ok: true, path: loaded.path, errors: loaded.errors, settings: loaded.settings },
