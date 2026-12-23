@@ -6,7 +6,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant daemon run|start|stop|status [--json]   (常驻 tick 循环；桌面会自动回退)
   ${APP_NAME} assistant maintenance [--force] [--json]   (清理/optimize/checkpoint/VACUUM)
   ${APP_NAME} assistant mail accounts | verify [--account <name|email>] | sent [--limit <n>] [--json]
-  ${APP_NAME} assistant mail send --to <a,b> [--cc <a,b>] --subject <text> --body <text> [--item <id>] [--dedupe-key <key>] [--reason <why safe>] [--account <name>] [--json]
+  ${APP_NAME} assistant mail send --to <a,b> [--cc <a,b>] --subject <text> --body <text> [--item <id>] [--dedupe-key <key>] [--reply] [--in-reply-to <message-id>] [--reason <why safe>] [--account <name>] [--json]
   ${APP_NAME} assistant inbox [--json] [--history [--limit <n>] [--offset <n>]]
   ${APP_NAME} assistant activity [--limit <n>] [--before <event_id>] [--json]
   ${APP_NAME} assistant flow <id> [--limit <n>] [--json]   同一任务的通知时间线

@@ -27,6 +27,7 @@ export interface SmtpSendInput extends SmtpConfig {
 	bcc?: string[];
 	subject: string;
 	text: string;
+	inReplyTo?: string;
 }
 
 class SmtpReader {
@@ -176,6 +177,9 @@ function buildMessage(input: SmtpSendInput): { message: string; messageId: strin
 		`Subject: ${encodeHeader(input.subject)}`,
 		`Date: ${new Date().toUTCString()}`,
 		`Message-ID: ${messageId}`,
+		...(input.inReplyTo
+			? [`In-Reply-To: ${cleanHeader(input.inReplyTo)}`, `References: ${cleanHeader(input.inReplyTo)}`]
+			: []),
 		"MIME-Version: 1.0",
 		'Content-Type: text/plain; charset="UTF-8"',
 		"Content-Transfer-Encoding: base64",

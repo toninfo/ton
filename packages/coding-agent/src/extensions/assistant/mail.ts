@@ -36,6 +36,8 @@ export interface SendAssistantMailInput {
 	itemId?: string;
 	dedupeKey?: string;
 	reason?: string;
+	reply?: boolean;
+	inReplyTo?: string;
 }
 
 export interface SendAssistantMailResult {
@@ -51,6 +53,8 @@ export interface SendAssistantMailResult {
 	subject?: string;
 	dedupeKey?: string;
 	cooldownHours?: number;
+	reply?: boolean;
+	inReplyTo?: string;
 }
 
 const MAX_RECIPIENTS = 20;
@@ -241,6 +245,14 @@ function dedupeHours(): number {
 	return Number.isFinite(raw) && raw > 0 ? raw : 24;
 }
 
+function normalizeInReplyTo(value: string): string {
+	const cleaned = value.replace(/[\r\n]+/g, " ").trim();
+	if (!cleaned || /\s/.test(cleaned) || !/@/.test(cleaned) || cleaned.length > 500) {
+		throw new Error("In-Reply-To 需要是原邮件的 Message-ID");
+	}
+	return cleaned.startsWith("<") && cleaned.endsWith(">") ? cleaned : `<${cleaned}>`;
+}
+
 function findDuplicate(
 	rows: OutboundMailRow[],
 	context: {
@@ -249,12 +261,14 @@ function findDuplicate(
 		subject: string;
 		body: string;
 		dedupeKey: string;
+		reply?: boolean;
 	},
 ): OutboundMailRow | undefined {
 	const recipientSet = new Set(context.recipients);
 	const subjectText = `${context.subject}\n${context.body}`;
 	for (const row of rows) {
 		if (row.dedupe_key === context.dedupeKey) return row;
+		if (context.reply) continue;
 		const rowRecipients = [...parseJsonList(row.to_addrs), ...parseJsonList(row.cc_addrs)];
 		const overlap = rowRecipients.some((address) => recipientSet.has(address.toLowerCase()));
 		if (!overlap) continue;
@@ -289,11 +303,18 @@ export async function sendAssistantMail(
 	const present = new Set([...to, ...cc, ...bcc].map((address) => address.toLowerCase()));
 	if (autoCc && !present.has(autoCc)) ccFinal.push(autoCc);
 	const normalizedSubject = normalizeSubject(subject);
+	const inReplyTo = input.inReplyTo?.trim() ? normalizeInReplyTo(input.inReplyTo) : undefined;
+	const replySubject = /^\s*(?:re|回复|答复)\s*[:：]/i.test(subject);
+	const isReply = Boolean(input.reply || inReplyTo || replySubject);
 	const dedupeKey = input.dedupeKey?.trim()
 		? `k:${input.dedupeKey.trim().toLowerCase().slice(0, 160)}`
-		: input.itemId
-			? `item:${input.itemId}:${to.join(",")}`
-			: `rcpt:${to.join(",")}:subj:${normalizedSubject.slice(0, 120)}`;
+		: isReply
+			? inReplyTo
+				? `reply:${inReplyTo}:${to.join(",")}`
+				: `reply:${to.join(",")}:subj:${normalizedSubject.slice(0, 120)}:${now.toISOString()}`
+			: input.itemId
+				? `item:${input.itemId}:${to.join(",")}`
+				: `rcpt:${to.join(",")}:subj:${normalizedSubject.slice(0, 120)}`;
 	const lock = await acquireNamedLock(agentDir, "mail-send", { account: account.info.name }, 15_000, 120_000);
 	if (!lock) throw new Error("另一封邮件正在发送，请稍后再试");
 	try {
@@ -305,6 +326,7 @@ export async function sendAssistantMail(
 			subject,
 			body,
 			dedupeKey,
+			reply: isReply,
 		});
 		if (duplicate) {
 			return {
@@ -334,6 +356,7 @@ export async function sendAssistantMail(
 			bcc,
 			subject,
 			text: body,
+			...(inReplyTo ? { inReplyTo } : {}),
 		});
 		const bodySha256 = createHash("sha256").update(body).digest("hex");
 		store.transaction(() => {
@@ -366,6 +389,8 @@ export async function sendAssistantMail(
 						subject,
 						dedupe_key: dedupeKey,
 						message_id: sent.messageId,
+						...(isReply ? { reply: true } : {}),
+						...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
 						reason: input.reason?.trim() || undefined,
 					},
 				});
@@ -381,6 +406,8 @@ export async function sendAssistantMail(
 			subject,
 			dedupeKey,
 			cooldownHours: cooldown,
+			...(isReply ? { reply: true } : {}),
+			...(inReplyTo ? { inReplyTo } : {}),
 		};
 	} finally {
 		lock.release();

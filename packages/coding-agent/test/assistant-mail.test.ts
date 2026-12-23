@@ -313,6 +313,79 @@ describe("assistant outbound mail", () => {
 		expect(sameHost.duplicate).toBe(true);
 	});
 
+	it("allows normal email replies without breaking duplicate reminders", async () => {
+		const { port, mails } = await fakeSmtp();
+		const dir = tempAgentDir(port);
+		process.env.TON_SMTP_ALLOW_PLAINTEXT = "1";
+		cleanup.push(() => {
+			delete process.env.TON_SMTP_ALLOW_PLAINTEXT;
+		});
+		const store = AssistantStore.open(dir);
+		cleanup.push(() => store.close());
+		const sent = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "提醒：接口确认待回复",
+				body: "你好，接口确认还等你回复，方便时看一下。",
+				reason: "内部提醒",
+			},
+			NOW,
+		);
+		expect(sent.ok).toBe(true);
+
+		const reply = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "Re: 提醒：接口确认待回复",
+				body: "补充一下具体数据：共 309 条，分布在 5 家企业。",
+				reply: true,
+				inReplyTo: "<orig-123@example.test>",
+				reason: "正常邮件回复",
+			},
+			new Date(NOW.getTime() + 3600_000),
+		);
+		expect(reply.ok).toBe(true);
+		expect(reply.reply).toBe(true);
+		expect(reply.inReplyTo).toBe("<orig-123@example.test>");
+		expect(mails).toHaveLength(2);
+		expect(mails[1]!.data).toContain("In-Reply-To: <orig-123@example.test>");
+		expect(mails[1]!.data).toContain("References: <orig-123@example.test>");
+
+		const sameReply = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "Re: 提醒：接口确认待回复",
+				body: "同一封回复重新发送",
+				reply: true,
+				inReplyTo: "<orig-123@example.test>",
+			},
+			new Date(NOW.getTime() + 2 * 3600_000),
+		);
+		expect(sameReply.ok).toBe(false);
+		expect(sameReply.duplicate).toBe(true);
+		expect(mails).toHaveLength(2);
+
+		const prefixedReply = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "回复：接口确认待回复",
+				body: "另一封正常回复。",
+				reason: "正常邮件回复",
+			},
+			new Date(NOW.getTime() + 3 * 3600_000),
+		);
+		expect(prefixedReply.ok).toBe(true);
+		expect(mails).toHaveLength(3);
+	});
+
 	it("prompts the assistant to self-assess low-risk mail and phrase reminders politely", () => {
 		const item: ItemRow = {
 			id: "item-123456",
@@ -348,6 +421,7 @@ describe("assistant outbound mail", () => {
 		expect(prompt).toContain("不要给处理建议、操作步骤、方案或判断");
 		expect(prompt).toContain("Shui (Auto Assistant)");
 		expect(prompt).toContain("--dedupe-key");
+		expect(prompt).toContain("--reply");
 		expect(prompt).toContain("机器或环境资源即将耗尽");
 		expect(prompt).toContain("若返回 duplicate");
 		expect(SYSTEM_PROMPT).toContain("低风险内部提醒邮件");
