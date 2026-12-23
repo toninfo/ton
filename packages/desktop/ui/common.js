@@ -102,7 +102,11 @@ export async function refreshSelfAvatar(force = false) {
 		const changed = image !== generatedSelfAvatar || JSON.stringify(moments) !== previous;
 		if (image) generatedSelfAvatar = image;
 		if (image) {
-			for (const img of document.querySelectorAll("img.assistant-self-avatar")) img.src = image;
+			// The large profile card resolves its own high-resolution image; thumbnail refreshes
+			// must not overwrite it with the 256px avatar copy.
+			for (const img of document.querySelectorAll("img.assistant-self-avatar:not(.chat-profile-avatar)")) {
+				img.src = image;
+			}
 		}
 		if (changed) {
 			window.dispatchEvent(new CustomEvent("ton-self-avatar-updated", { detail: selfMoment }));

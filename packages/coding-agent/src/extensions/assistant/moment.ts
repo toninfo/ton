@@ -247,10 +247,10 @@ function normalizePhase(value: unknown): MomentPhase | undefined {
 		: undefined;
 }
 
-const MOMENT_THUMB_WIDTH = 144;
-const MOMENT_THUMB_BYTES = 40_000;
+const MOMENT_THUMB_WIDTH = 256;
+const MOMENT_THUMB_BYTES = 80_000;
 const MOMENT_LARGE_WIDTH = 1024;
-const MOMENT_LARGE_BYTES = 500_000;
+const MOMENT_LARGE_BYTES = 1_000_000;
 
 function momentIdFor(at: string, narrative: string): string {
 	const parsed = Date.parse(at);
@@ -307,7 +307,7 @@ export async function ensureMomentThumb(agentDir: string, id: string, bytes?: Bu
 			maxWidth: MOMENT_THUMB_WIDTH,
 			maxHeight: MOMENT_THUMB_WIDTH,
 			maxBytes: MOMENT_THUMB_BYTES,
-			jpegQuality: 78,
+			jpegQuality: 85,
 		});
 		if (!resized?.data) return null;
 		const ext = resized.mimeType === "image/png" ? "png" : "jpg";
@@ -355,7 +355,7 @@ export async function ensureMomentLarge(agentDir: string, id: string, bytes?: Bu
 			maxWidth: MOMENT_LARGE_WIDTH,
 			maxHeight: MOMENT_LARGE_WIDTH,
 			maxBytes: MOMENT_LARGE_BYTES,
-			jpegQuality: 85,
+			jpegQuality: 92,
 		});
 		if (!resized?.data) return null;
 		const ext = resized.mimeType === "image/png" ? "png" : "jpg";
