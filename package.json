@@ -85,6 +85,7 @@
 	"version": "0.0.3",
 	"overrides": {
 		"protobufjs": "7.6.6",
+		"domutils": "4.1.2",
 		"ws": "8.23.1",
 		"node-forge": "1.4.4",
 		"@anthropic-ai/sdk": {
