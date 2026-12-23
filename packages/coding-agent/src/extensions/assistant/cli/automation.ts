@@ -178,9 +178,12 @@ export async function runNotifyCommand(rest: string[], service: AssistantService
 	service.store.updateItem(item.id, { why: clip(body, 300), reported_at: toStored(now) });
 	service.store.setState(item.id, { to: "reported", now, actor: "system", reason: "notify" });
 	const view = toView(service.store.getItem(item.id) ?? item);
-	// `--bubble` writes a queue file the desktop presents; the item stays clickable.
+	// `--bubble` writes a queue file the desktop presents; the item stays clickable. Marking it
+	// notified here keeps the next tick from presenting the same card a second time.
 	if (parsed.values.has("bubble") && service.settings.enabled) {
 		enqueueBubble(service.agentDir, view);
+		service.store.updateItem(item.id, { notified_at: toStored(now) });
+		service.store.event({ now, actor: "system", action: "notified", itemId: item.id, detail: { bubble: true } });
 	}
 	const held = service.settings.enabled === false ? "assistant disabled" : undefined;
 	const result = { id: item.id, title: item.title, why: clip(body, 300), state: "reported", held };

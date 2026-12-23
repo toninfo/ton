@@ -74,7 +74,7 @@ import {
 	type TickOutput,
 } from "./types.ts";
 import { isRecord, str } from "./util.ts";
-import { parsePayload, toView } from "./view.ts";
+import { isFlowUpdateItem, parsePayload, toView } from "./view.ts";
 
 export interface ServiceOptions {
 	agentDir: string;
@@ -235,9 +235,7 @@ export class AssistantService {
 		const all = this.store.listByStates(INBOX_STATES);
 		// Notifications with a task ref are flow updates: they belong on the bubble card, not as
 		// separate inbox rows. Standalone notifications (no ref) stay in the inbox.
-		const isFlowUpdate = (item: ItemRow) =>
-			item.server === "ton" && item.stream === "notify" && Boolean(str(parsePayload(item).ref));
-		const visible = all.filter((item) => !isFlowUpdate(item));
+		const visible = all.filter((item) => !isFlowUpdateItem(item));
 		const items = visible
 			.map((item) => ({ ...toView(item), resolvable: resolvable.has(item.server) }))
 			.filter(

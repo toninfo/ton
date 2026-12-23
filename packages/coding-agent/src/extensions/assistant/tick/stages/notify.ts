@@ -6,6 +6,7 @@
 
 import { inQuietHours, MINUTE, toStored, ulid } from "../../../time.ts";
 import type { ItemRow } from "../../types.ts";
+import { isNotifyItem } from "../../view.ts";
 import type { TickContext } from "../context.ts";
 import { remindedRecently, repeatKeyOf, urgencyRank } from "../policy.ts";
 
@@ -18,6 +19,10 @@ export function runNotify(ctx: TickContext): { batchItems: ItemRow[]; held: stri
 	{
 		const due = store
 			.listByStates(["reported"])
+			// Notify CLI rows are one-shot notices: once delivered (immediate --bubble or one tick),
+			// they stay in the inbox until handled instead of resurfacing on the cooldown cycle.
+			// Flow updates (notify rows with a `ref`) are part of the task card, never standalone cards.
+			.filter((item) => !isNotifyItem(item) || item.notified_at === null)
 			.filter((item) => force || !remindedRecently(item, settings, now))
 			.sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency));
 		const lastNotified = store.lastNotifiedAt();

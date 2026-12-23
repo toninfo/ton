@@ -21,7 +21,7 @@ import { MEMORY_SERVER, resolveMemoryWriter } from "./sources/memory.ts";
 import { AssistantStore } from "./store.ts";
 import type { AssistantSettings, ItemRow } from "./types.ts";
 import { isRecord } from "./util.ts";
-import { parsePayload } from "./view.ts";
+import { isFlowUpdateItem, parsePayload } from "./view.ts";
 
 export type ReviewVerdict = "done" | "obsolete" | "keep" | "needs_user";
 
@@ -235,6 +235,18 @@ async function reviewOne(
 	return { item, ...parsed, model: true };
 }
 
+/**
+ * Items eligible for daily review: visible inbox rows not reviewed in the last cooldown window,
+ * oldest first. Flow updates are hidden rows attached to a task card, so they are skipped here.
+ */
+export function reviewCandidates(store: AssistantStore, recent: ReadonlySet<string>, limit: number): ItemRow[] {
+	return store
+		.listByStates(["new", "reported", "later", "ignored"])
+		.filter((item) => !isFlowUpdateItem(item) && !recent.has(item.id))
+		.sort((a, b) => a.first_seen_at.localeCompare(b.first_seen_at))
+		.slice(0, Math.max(1, limit));
+}
+
 /** Run the daily review synchronously; the tick only spawns a detached child. */
 export async function runReview(agentDir: string, options: ReviewOptions = {}): Promise<ReviewResult> {
 	const settings = loadSettings(agentDir).settings;
@@ -261,11 +273,7 @@ export async function runReview(agentDir: string, options: ReviewOptions = {}): 
 					.all(toStored(new Date(now.getTime() - REVIEW_COOLDOWN_MS))) as Array<{ item_id: string }>
 			).map((row) => row.item_id),
 		);
-		const candidates = store
-			.listByStates(["new", "reported", "later", "ignored"])
-			.filter((item) => !recent.has(item.id))
-			.sort((a, b) => a.first_seen_at.localeCompare(b.first_seen_at))
-			.slice(0, Math.max(1, options.limit ?? settings.review.maxItems));
+		const candidates = reviewCandidates(store, recent, options.limit ?? settings.review.maxItems);
 		const items: ReviewVerdictResult[] = [];
 		for (const item of candidates) {
 			try {
@@ -309,7 +317,8 @@ export function maybeRequestReview(options: {
 	if (!settings.review.enabled || now.getHours() < settings.review.hour) return false;
 	const today = localDay(now);
 	if (store.getCursor("review_date") === today) return false;
-	if (store.listByStates(["new", "reported", "later", "ignored"]).length === 0) return false;
+	if (!store.listByStates(["new", "reported", "later", "ignored"]).some((item) => !isFlowUpdateItem(item)))
+		return false;
 	store.setCursor("review_date", today, now);
 	const [command, ...prefix] = tonCommand();
 	const child = spawn(command, [...prefix, "assistant", "review", "--auto", "--json"], {

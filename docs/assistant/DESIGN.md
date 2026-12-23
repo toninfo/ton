@@ -224,7 +224,7 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 | `tickMinutes` | 15 | 桌面端定时周期，实际加 0–5 分钟抖动 |
 | `quietHours` | 23:00–07:30 | 静默时段，P0 例外 |
 | `dailyCap` | 200 | 每天最多推送的事项数，0 表示不封顶，P0 不计入 |
-| `cooldownHours` | 24 | 同一 item 已报未处置，24h 内不再重复弹 |
+| `cooldownHours` | 24 | 同一 item 已报未处置，24h 内不再重复弹（`ton/notify` 一次性通知不受此规则重复提醒） |
 | `minGapMinutes` | 15 | 两次气泡最小间隔，期间的批次合并 |
 | `snoozeHours` | 2 | 「知道了」 |
 | `muteDays` | 3 | 「别再说了」 |
@@ -431,7 +431,7 @@ ton assistant doctor [--json]
 
 `ton assistant flow <item> --limit <n> --json` 返回同一 `ref` 的最近通知历史（`entries[]`：id/title/body/kind/ts）、固定 `flow_title` 以及当前任务的 `needs_approval/needs_answer`。气泡在流程卡首次出现和重新打开时拉取这份历史，关闭只 ack 当前通知，历史仍能从命令取回。
 
-`ton assistant notify` 的 payload 带 `ref`（关联任务）和 `kind`（progress / approval / question / done）。气泡端按 `ref` 合并为一张流程卡，时间线追加消息；审批/回复按钮直接作用于 `ref` 指向的任务，而不是通知本身。
+`ton assistant notify` 的 payload 带 `ref`（关联任务）和 `kind`（progress / approval / question / done）。气泡端按 `ref` 合并为一张流程卡，时间线追加消息；审批/回复按钮直接作用于 `ref` 指向的任务，而不是通知本身。带 `ref` 的流程更新不是独立待办行：不计入待办数/未读，不再进入气泡冷却队列，也不参与每日复查（只随所属任务卡展示）。
 
 ### 自动处理边界与高风险审批
 
@@ -454,7 +454,7 @@ ton assistant doctor [--json]
 
 ### note
 
-`ton assistant notify --title <text> --body <text> [--key <id>] [--source <text>] [--ref <text>] [--untrusted] [--bubble]`：往待办插入一条 `ton/notify` 系统条目，下一次 `tick` 按普通 `reported` 条目参与气泡策略；`--key` 幂等，`--untrusted` 会把 P0/P1 降为 P2。`--bubble` 同时向 `assistant/bubbles/` 投一个 JSON 文件，桌面轮询后立刻用同一个气泡卡片展示（自动任务的关键节点用这个，不等下一轮 tick）；卡片按钮仍对该真实条目生效。供定时 prompt、脚本或其他本地流程使用；内容由调用方决定，ton 不写死通知文案。
+`ton assistant notify --title <text> --body <text> [--key <id>] [--source <text>] [--ref <text>] [--untrusted] [--bubble]`：往待办插入一条 `ton/notify` 系统条目，属于一次性通知，最多送达一次：`--bubble` 在助理上班时向 `assistant/bubbles/` 投一个 JSON 文件（桌面轮询后立刻用同一个气泡卡片展示，不等下一轮 tick），并立即写 `notified_at` 与 `notified` 事件；未用 `--bubble`（或上班关闭时创建）的条目由下一轮 `tick` 气泡一次并写 `notified_at`。已送达过的通知留在收件箱直到用户处理，但不会在 `cooldownHours` 或 `--force` 时再次气泡；`--key` 幂等，`--untrusted` 会把 P0/P1 降为 P2；卡片按钮仍对该真实条目生效。供定时 prompt、脚本或其他本地流程使用；内容由调用方决定，ton 不写死通知文案。
 
 `ton assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>]`：编码代理结束工作时回写一条结果，写 `agent_note` 事件（`actor: "agent"`），复制该事项最新 `auto_handle` 的 `run_id`。
 

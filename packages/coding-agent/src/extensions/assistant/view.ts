@@ -40,6 +40,16 @@ export function streamLabel(stream: string): string {
 	return STREAM_LABELS[stream] ?? stream;
 }
 
+/** `ton assistant notify` rows are one-shot notifications, not recurring inbox findings. */
+export function isNotifyItem(item: Pick<ItemRow, "server" | "stream">): boolean {
+	return item.server === "ton" && item.stream === "notify";
+}
+
+/** Notify rows carrying a `ref` are updates for a task flow card, not standalone inbox rows. */
+export function isFlowUpdateItem(item: ItemRow): boolean {
+	return isNotifyItem(item) && Boolean(str(parsePayload(item).ref));
+}
+
 /** Card label for the item's origin: the server, or the stream when it says more. */
 export function sourceLabel(server: string, stream: string, payload: Record<string, unknown>): string {
 	if (payload.origin === "zentao") return "禅道";

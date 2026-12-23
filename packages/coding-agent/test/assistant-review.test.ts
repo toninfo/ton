@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseReview, reviewPrompt } from "../src/extensions/assistant/review.ts";
+import { parseReview, reviewCandidates, reviewPrompt } from "../src/extensions/assistant/review.ts";
 import { defaultSettings } from "../src/extensions/assistant/settings.ts";
-import type { ItemRow } from "../src/extensions/assistant/types.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+import type { Candidate, ItemRow } from "../src/extensions/assistant/types.ts";
 
 describe("daily review", () => {
 	it("parses a verdict even when the model wraps it in text", () => {
@@ -31,5 +35,46 @@ describe("daily review", () => {
 		expect(prompt).toContain("OpenAPI 限免次数已达上限");
 		expect(prompt).toContain("/tmp/mail.md");
 		expect(prompt).toContain("没有证据就判 keep 或 needs_user");
+	});
+
+	it("skips hidden flow updates and recently reviewed items", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-review-"));
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-23T10:00:00Z");
+			const make = (key: string, over: Partial<Candidate> = {}): Candidate => ({
+				id: `c-${key}`,
+				server: "ton",
+				stream: "notify",
+				itemKey: key,
+				title: key,
+				context: "",
+				urgencyHint: "P3",
+				observedAt: now.toISOString(),
+				suggested: "none",
+				payload: {},
+				...over,
+			});
+			const flow = store.insertItem(
+				make("flow", { payload: { why: "进度", body: "进度", ref: "itm_task", source: "auto" } }),
+				now,
+			);
+			const task = store.insertItem(
+				make("task", { server: "demo", stream: "chat", payload: { why: "待确认" } }),
+				now,
+			);
+			const notice = store.insertItem(
+				make("notice", { payload: { why: "到家提醒", body: "到家提醒", source: "lamp-gate" } }),
+				now,
+			);
+			for (const item of [flow, task, notice]) {
+				store.setState(item.id, { to: "reported", now, actor: "system" });
+			}
+			expect(reviewCandidates(store, new Set([task.id]), 10).map((item) => item.id)).toEqual([notice.id]);
+		} finally {
+			store.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

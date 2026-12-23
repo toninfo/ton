@@ -4,7 +4,7 @@
  * generic data-source contract (docs/assistant/CONTRACT.md).
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,6 +13,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { runAction, terminalArgs } from "../src/extensions/assistant/actions.ts";
 import type { CodingAgentInfo } from "../src/extensions/assistant/agents.ts";
+import { getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
 import { runAssistantCommand } from "../src/extensions/assistant/cli.ts";
 import { type McpCaller, McpToolError, type McpToolInfo } from "../src/extensions/assistant/mcp.ts";
 import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
@@ -800,6 +801,54 @@ describe("tick policy", () => {
 		expect(notified()).toBe(1);
 	});
 
+	it("delivers notify items once while normal items still repeat after cooldown", async () => {
+		const notifyHarness = tickHarness();
+		const notice = notifyHarness.store.insertItem(
+			cand("notice", {
+				server: "ton",
+				stream: "notify",
+				payload: {
+					why: "夜间迭代完成",
+					body: "夜间迭代完成",
+					source: "self-iteration",
+					kind: "notice",
+					ref: "abc1234",
+				},
+			}),
+			NOW,
+		);
+		notifyHarness.store.setState(notice.id, { to: "reported", now: NOW, actor: "system", reason: "notify" });
+		const first = await notifyHarness.tick();
+		expect(first.batch?.items.map((item) => item.id)).toEqual([notice.id]);
+		expect(notifyHarness.store.getItem(notice.id)?.notified_at).not.toBeNull();
+		const immediate = await notifyHarness.tick({ now: at(1 / 60) });
+		expect(immediate.batch).toBeNull();
+		const afterCooldown = await notifyHarness.tick({ now: at(25), force: true });
+		expect(afterCooldown.batch).toBeNull();
+
+		const normalHarness = tickHarness();
+		const normal = normalHarness.store.insertItem(cand("normal"), NOW);
+		normalHarness.store.setState(normal.id, { to: "reported", now: NOW, actor: "system", reason: "triage" });
+		expect((await normalHarness.tick()).batch?.items.map((item) => item.id)).toEqual([normal.id]);
+		expect((await normalHarness.tick({ now: at(25) })).batch?.items.map((item) => item.id)).toEqual([normal.id]);
+	});
+
+	it("does not repeat a notify item already delivered through --bubble", async () => {
+		const harness = tickHarness();
+		const notice = harness.store.insertItem(
+			cand("bubbled", {
+				server: "ton",
+				stream: "notify",
+				payload: { why: "已即时弹出", body: "已即时弹出", source: "auto", kind: "progress", ref: "itm_task" },
+			}),
+			NOW,
+		);
+		harness.store.setState(notice.id, { to: "reported", now: NOW, actor: "system", reason: "notify" });
+		harness.store.updateItem(notice.id, { notified_at: NOW.toISOString() });
+		expect((await harness.tick({ now: at(1 / 60) })).batch).toBeNull();
+		expect((await harness.tick({ now: at(25) })).batch).toBeNull();
+	});
+
 	it("treats dailyCap 0 as unlimited", async () => {
 		const harness = tickHarness({ settings: { dailyCap: 1, minGapMinutes: 0 } });
 		await harness.tick({ snapshots: [snap("demo", [cand("a")])] });
@@ -1261,6 +1310,51 @@ describe("cli", () => {
 		expect(harness.store.counts().pending).toBe(2);
 		expect(harness.store.visibleCounts().pending).toBe(1);
 		expect(harness.store.visibleCounts().open).toBe(1);
+	});
+
+	it("marks a --bubble notify item delivered and queues one bubble file", async () => {
+		const agentDir = tempAgentDir();
+		const run = cliOptions(agentDir);
+		const code = await runAssistantCommand(
+			[
+				"notify",
+				"--title",
+				"夜间迭代",
+				"--body",
+				"本轮完成",
+				"--urgency",
+				"P3",
+				"--key",
+				"night-1",
+				"--source",
+				"self-iteration",
+				"--ref",
+				"abc1234",
+				"--bubble",
+				"--json",
+			],
+			run.options,
+		);
+		expect(code).toBe(EXIT_OK);
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = store.findByKey("ton", "notify", "user:night-1");
+		expect(item?.notified_at).not.toBeNull();
+		expect(store.eventsForItem(item!.id).some((event) => event.action === "notified")).toBe(true);
+		const files = existsSync(getBubbleDir(agentDir))
+			? readdirSync(getBubbleDir(agentDir)).filter((name) => name.endsWith(".json"))
+			: [];
+		expect(files).toHaveLength(1);
+
+		const offDir = tempAgentDir({ enabled: false });
+		await runAssistantCommand(
+			["notify", "--title", "未上班", "--body", "之后送达", "--key", "night-off", "--bubble", "--json"],
+			cliOptions(offDir).options,
+		);
+		const offStore = AssistantStore.open(offDir);
+		stores.push(offStore);
+		expect(offStore.findByKey("ton", "notify", "user:night-off")?.notified_at).toBeNull();
+		expect(existsSync(getBubbleDir(offDir)) ? readdirSync(getBubbleDir(offDir)).length : 0).toBe(0);
 	});
 
 	it("reports an unknown item as skipped instead of failing the call", async () => {
