@@ -24,7 +24,15 @@ const TABS = [
 const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
 const TOP_TABS = ["overview", "chat", "workbench"];
 /** Per-process mutable state so the chat tab test can simulate a background message arriving. */
-const fixtureState = { chatQuestion: false, chatUnread: false, chatTasks: false, chatReadCalls: 0, closePanelCalls: 0, momentLikes: 0 };
+const fixtureState = {
+	chatQuestion: false,
+	chatUnread: false,
+	chatTasks: false,
+	chatReadCalls: 0,
+	closePanelCalls: 0,
+	momentLikes: 0,
+	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
+};
 
 function chatFixtureMessages() {
 	return [
@@ -203,8 +211,8 @@ function fixture(command, payload) {
 						host: "0.0.0.0",
 						port: 8787,
 						endpoint: "http://127.0.0.1:8787/mcp",
-						running: true,
-						pid: 1234,
+						running: fixtureState.supportRunning,
+						pid: fixtureState.supportRunning ? 1234 : null,
 						colleagues: [],
 					};
 				}
@@ -552,6 +560,17 @@ async function runTab(tab) {
 		const addTokenButton = mcpManager.querySelector('button[aria-label="添加 access token"]');
 		assert(addTokenButton, "settings: add access token icon button missing");
 		assert(!addTokenButton.textContent?.trim(), "settings: add access token button should be icon-only");
+		if (fixtureState.supportRunning) {
+			assert(
+				!mcpManager.querySelector('button[aria-label="启动助理 MCP"]'),
+				"settings: running MCP should not show a start button",
+			);
+		} else {
+			assert(
+				mcpManager.querySelector('button[aria-label="启动助理 MCP"]'),
+				"settings: stopped MCP should offer a start button",
+			);
+		}
 		mcpManager.closest(".support-dialog-overlay")?.remove();
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
@@ -1046,6 +1065,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_MOMENT: "1" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "settings"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_MCP_STOPPED: "1" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--bubble"], { stdio: "inherit" });
 console.log(

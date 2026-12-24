@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	assistantDaemonAlive,
+	assistantDaemonLogPath,
 	assistantDaemonPath,
 	readAssistantDaemonStatus,
 	runAssistantDaemon,
@@ -106,6 +107,38 @@ describe("assistant daemon", () => {
 		const saved = readAssistantDaemonStatus(dir);
 		expect(saved?.runs).toBe(1);
 		expect(saved?.note).toBe("stopped");
+	});
+
+	it("reconciles the colleague support MCP server and logs starts once", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		writeFreshMoment(dir, now);
+		const controller = new AbortController();
+		const service = fakeService(dir, async (_trigger, tickNow) => ({
+			finished_at: tickNow.toISOString(),
+			exit_code: 0,
+			reason: "没有新候选",
+			degraded: [],
+			decision: "silent",
+		}));
+		let reconciles = 0;
+		await runAssistantDaemon(dir, dir, {
+			service,
+			immediate: true,
+			signal: controller.signal,
+			sleep: async () => {
+				controller.abort();
+			},
+			now: () => now,
+			supportMcp: async () => {
+				reconciles += 1;
+				return { state: "started", pid: 4321 };
+			},
+		});
+		expect(reconciles).toBeGreaterThanOrEqual(1);
+		const log = readFileSync(assistantDaemonLogPath(dir), "utf8");
+		expect(log).toContain("support-mcp started pid=4321");
+		expect(log.split("support-mcp started pid=4321").length - 1).toBe(1);
 	});
 });
 

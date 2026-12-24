@@ -13,6 +13,7 @@ import { acquireNamedLock } from "./locks.ts";
 import { momentDue, refreshMoment } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
+import { reconcileSupportMcpProcess, type SupportMcpReconcileResult } from "./support-mcp-process.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const LOCK_MAX_AGE_MS = 30 * DAY_MS;
@@ -146,6 +147,8 @@ export interface DaemonOptions {
 	/** Run one tick immediately instead of waiting a full interval first. */
 	immediate?: boolean;
 	now?: () => Date;
+	/** Tests inject the colleague MCP reconciliation step. */
+	supportMcp?: (agentDir: string) => Promise<SupportMcpReconcileResult>;
 }
 
 export async function runAssistantDaemon(
@@ -216,7 +219,30 @@ export async function runAssistantDaemon(
 	}, 30_000);
 	heartbeatTimer.unref();
 
+	// The detached colleague MCP server cannot survive a reboot or crash on its own. Heal it on
+	// startup and after each tick; only state changes are logged so a broken port does not spam.
+	let supportMcpState = "";
+	const reconcileSupportMcp = options.supportMcp ?? ((dir: string) => reconcileSupportMcpProcess(dir));
+	async function syncSupportMcp(): Promise<void> {
+		try {
+			const result = await reconcileSupportMcp(agentDir);
+			const note = result.state === "failed" ? `failed:${result.error ?? ""}` : result.state;
+			if (note === supportMcpState) return;
+			supportMcpState = note;
+			if (result.state === "started") appendLog(agentDir, `support-mcp started pid=${result.pid ?? "?"}`);
+			else if (result.state === "stopped") appendLog(agentDir, "support-mcp stopped");
+			else if (result.state === "failed") appendLog(agentDir, `support-mcp failed: ${result.error ?? "unknown"}`);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (`error:${message}` !== supportMcpState) {
+				supportMcpState = `error:${message}`;
+				appendLog(agentDir, `support-mcp error: ${message}`);
+			}
+		}
+	}
+
 	try {
+		await syncSupportMcp();
 		if (options.immediate) {
 			await tickOnce();
 		}
@@ -293,6 +319,7 @@ export async function runAssistantDaemon(
 				appendLog(agentDir, `moment error: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		await syncSupportMcp();
 		status.updatedAt = clock().toISOString();
 		writeStatus(agentDir, status);
 	}

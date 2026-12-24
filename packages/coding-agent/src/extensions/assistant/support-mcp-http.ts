@@ -7,6 +7,7 @@ import {
 	authenticateSupportToken,
 	createSupportRequest,
 	loadSupportMcpConfig,
+	SUPPORT_MCP_API_VERSION,
 	type SupportColleague,
 	supportEndpoint,
 	supportPublicProfile,
@@ -191,6 +192,8 @@ export async function startSupportMcpServer(agentDir: string): Promise<SupportMc
 			sendJson(response, 200, {
 				ok: true,
 				name: "shui-support",
+				api: SUPPORT_MCP_API_VERSION,
+				pid: process.pid,
 				endpoint: supportEndpoint(config),
 			});
 			return;

@@ -42,6 +42,9 @@ export interface SupportMcpConfig {
 	colleagues: SupportColleague[];
 }
 
+/** Bumped when the detached server needs a restart to pick up new request handling. */
+export const SUPPORT_MCP_API_VERSION = 2;
+
 export interface SupportRequestRecord {
 	id: string;
 	colleagueId: string;
@@ -78,30 +81,6 @@ export function assistantIsWorking(agentDir: string): boolean {
 		return loadSettings(agentDir).settings.enabled !== false;
 	} catch {
 		return true;
-	}
-}
-
-export function stopSupportMcpProcess(agentDir: string): boolean {
-	const path = supportMcpPidPath(agentDir);
-	if (!existsSync(path)) return false;
-	try {
-		const raw = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
-		const pid = typeof raw.pid === "number" ? raw.pid : 0;
-		if (pid > 0) {
-			try {
-				process.kill(pid, "SIGTERM");
-			} catch {
-				// Already exited.
-			}
-		}
-		try {
-			atomicWriteFile(path, "");
-		} catch {
-			// Best effort.
-		}
-		return pid > 0;
-	} catch {
-		return false;
 	}
 }
 
@@ -328,6 +307,7 @@ export function authenticateSupportToken(
 	if (!raw) return { ok: false, reason: "invalid" };
 	if (!assistantIsWorking(agentDir)) return { ok: false, reason: "off" };
 	const config = loadSupportMcpConfig(agentDir);
+	if (!config.enabled) return { ok: false, reason: "off" };
 	const digest = Buffer.from(hashToken(raw), "hex");
 	for (const colleague of config.colleagues) {
 		if (!colleague.enabled || !colleague.tokenHash) continue;
@@ -438,7 +418,19 @@ export async function createSupportRequest(
 			now,
 		});
 		const view = toView(service.store.getItem(inserted.id) ?? inserted);
-		enqueueBubble(agentDir, view);
+		// Present the approval card immediately when the assistant is on duty and mark it delivered,
+		// so the next tick's notify policy does not queue the same card a second time.
+		if (service.settings.enabled) {
+			enqueueBubble(agentDir, view);
+			service.store.updateItem(inserted.id, { notified_at: toStored(now) });
+			service.store.event({
+				now,
+				actor: "system",
+				action: "notified",
+				itemId: inserted.id,
+				detail: { bubble: true },
+			});
+		}
 		const requests = loadSupportRequests(agentDir);
 		requests[id] = {
 			id,

@@ -433,6 +433,10 @@ ton assistant doctor [--json]
 
 `ton assistant notify` 的 payload 带 `ref`（关联任务）和 `kind`（progress / approval / question / done）。气泡端按 `ref` 合并为一张流程卡，时间线追加消息；审批/回复按钮直接作用于 `ref` 指向的任务，而不是通知本身。带 `ref` 的流程更新不是独立待办行：不计入待办数/未读，不再进入气泡冷却队列，也不参与每日复查（只随所属任务卡展示）。
 
+### 同事助理 MCP
+
+`ton assistant support-mcp` 管理同事 token（`~/.ton/agent/assistant/support-mcp.json`，只存 SHA-256 哈希；明文只显示一次）和独立的 HTTP MCP 服务（`/mcp` 需要 Bearer token，`/health` 返回 `{ok,name:"shui-support"}`）。同事通过 `shui_ask` 提问、`shui_request` 提交需要执行的操作、`shui_check` 查询进度；`shui_request` 会生成一条 `ton/notify`（`source=shui-support`）审批事项，发到主人对话并立刻弹一次气泡，同时写 `notified_at` 与 `notified` 事件，所以下一轮 tick 不会重复弹；卡片来源显示「同事请求」。助理上班开关关闭或 `support-mcp.json` 的 `enabled=false` 时 token 一律拒绝（503）。守护进程启动时和每轮 tick 后都会对账：配置要求启用且助理在岗时，若 `/health` 不回答就重启 detached 服务（pid 文件可能被重启后的其他进程复用，不单独采信）；配置关闭或助理不在岗时停掉仍在运行的本机服务。设置页的 MCP 管理窗在已启用但未运行时提供启动按钮。
+
 ### 自动处理边界与高风险审批
 
 - 只读动作（知识库/禅道/Jenkins/CI 查询、git log/status、只读 SQL、SSH 只读排查、curl GET）和可回滚的对外动作直接执行。

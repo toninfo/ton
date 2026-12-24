@@ -1,7 +1,3 @@
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
-import { tonCommand } from "../../../utils/ton-command.ts";
-import { atomicWriteFile } from "../fs-atomic.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import {
 	addSupportColleague,
@@ -12,50 +8,38 @@ import {
 	setSupportMcpServer,
 	supportEndpoint,
 	supportMcpClientConfig,
-	supportMcpLogPath,
-	supportMcpPidPath,
 	updateSupportColleague,
 } from "../support-mcp.ts";
 import { serveSupportMcp } from "../support-mcp-http.ts";
+import {
+	checkSupportMcpHealth,
+	clearSupportMcpPid,
+	readSupportMcpPid,
+	reconcileSupportMcpProcess,
+	supportMcpProcessAlive,
+	supportMcpProcessStatus,
+} from "../support-mcp-process.ts";
 import { parse, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
-interface PidFile {
-	pid: number;
-	startedAt: string;
-}
-
-function readPidFile(agentDir: string): PidFile | undefined {
-	const path = supportMcpPidPath(agentDir);
-	if (!existsSync(path)) return undefined;
-	try {
-		const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<PidFile>;
-		return typeof raw.pid === "number" ? { pid: raw.pid, startedAt: raw.startedAt ?? "" } : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function alive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
 function serverStatus(agentDir: string) {
 	const config = loadSupportMcpConfig(agentDir);
-	const pidFile = readPidFile(agentDir);
-	const running = Boolean(pidFile && alive(pidFile.pid));
+	const proc = supportMcpProcessStatus(agentDir);
 	return {
-		running,
-		pid: running ? (pidFile?.pid ?? null) : null,
-		started_at: running ? (pidFile?.startedAt ?? null) : null,
+		running: proc.running,
+		pid: proc.pid,
+		started_at: proc.started_at,
 		...publicSupportMcpConfig(agentDir, config),
 	};
+}
+
+/** A pid file can point at a recycled process after a reboot; confirm the server answers. */
+async function verifiedServerStatus(agentDir: string) {
+	const status = serverStatus(agentDir);
+	if (!status.running) return status;
+	const config = loadSupportMcpConfig(agentDir);
+	if (await checkSupportMcpHealth(config)) return status;
+	return { ...status, running: false, pid: null, started_at: null };
 }
 
 function parseBool(value: string | undefined, flag: string): boolean | undefined {
@@ -77,46 +61,29 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function startServer(agentDir: string, out: CommandOutput): Promise<number> {
-	const status = serverStatus(agentDir);
-	if (!status.enabled) throw new AssistantError("助理 MCP 未启用，请先开启");
-	if (status.running) {
-		out({ ...status, schema: 1, ok: true, already: true }, () => `助理 MCP 已在运行（pid ${status.pid}）`);
-		return 0;
-	}
-	const [command, ...prefix] = tonCommand();
-	if (!command) throw new AssistantError("找不到 ton CLI 入口");
-	const logPath = supportMcpLogPath(agentDir);
-	const logFd = openSync(logPath, "a", 0o600);
-	let child: ReturnType<typeof spawn>;
-	try {
-		child = spawn(command, [...prefix, "assistant", "support-mcp", "serve"], {
-			detached: true,
-			windowsHide: true,
-			stdio: ["ignore", logFd, logFd],
-			env: { ...process.env, TON_CODING_AGENT_DIR: agentDir },
-		});
-		child.unref();
-	} finally {
-		closeSync(logFd);
-	}
-	if (!child.pid) throw new AssistantError("助理 MCP 启动失败");
-	atomicWriteFile(
-		supportMcpPidPath(agentDir),
-		`${JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }, null, 2)}\n`,
-	);
-	await sleep(250);
-	if (!alive(child.pid)) {
-		throw new AssistantError(`助理 MCP 启动失败，查看日志：${logPath}`);
+	const config = loadSupportMcpConfig(agentDir);
+	if (!config.enabled) throw new AssistantError("助理 MCP 未启用，请先开启");
+	const result = await reconcileSupportMcpProcess(agentDir);
+	if (result.state === "off-duty") throw new AssistantError("助理未上班，不能启动助理 MCP");
+	if (result.state === "failed")
+		throw new AssistantError(`助理 MCP 启动失败${result.error ? `：${result.error}` : ""}`);
+	if (result.state === "disabled") throw new AssistantError("助理 MCP 未启用，请先开启");
+	if (result.state !== "running" && result.state !== "started") {
+		throw new AssistantError(`助理 MCP 状态异常：${result.state}`);
 	}
 	const next = serverStatus(agentDir);
+	if (result.state === "running") {
+		out({ ...next, schema: 1, ok: true, already: true }, () => `助理 MCP 已在运行（pid ${next.pid}）`);
+		return 0;
+	}
 	out({ ...next, schema: 1, ok: true }, () => `助理 MCP 已启动：${next.endpoint}`);
 	return 0;
 }
 
 async function stopServer(agentDir: string, out: CommandOutput): Promise<number> {
-	const pidFile = readPidFile(agentDir);
-	if (!pidFile || !alive(pidFile.pid)) {
-		if (existsSync(supportMcpPidPath(agentDir))) atomicWriteFile(supportMcpPidPath(agentDir), "");
+	const pidFile = readSupportMcpPid(agentDir);
+	if (!pidFile || !supportMcpProcessAlive(pidFile.pid)) {
+		clearSupportMcpPid(agentDir);
 		out({ schema: 1, ok: true, running: false }, () => "助理 MCP 未在运行");
 		return 0;
 	}
@@ -125,19 +92,15 @@ async function stopServer(agentDir: string, out: CommandOutput): Promise<number>
 	} catch {
 		// Already exited.
 	}
-	for (let i = 0; i < 20 && alive(pidFile.pid); i += 1) await sleep(100);
-	if (alive(pidFile.pid)) {
+	for (let i = 0; i < 20 && supportMcpProcessAlive(pidFile.pid); i += 1) await sleep(100);
+	if (supportMcpProcessAlive(pidFile.pid)) {
 		try {
 			process.kill(pidFile.pid, "SIGKILL");
 		} catch {
 			// Already exited.
 		}
 	}
-	try {
-		atomicWriteFile(supportMcpPidPath(agentDir), "");
-	} catch {
-		// Best effort.
-	}
+	clearSupportMcpPid(agentDir);
 	out({ schema: 1, ok: true, running: false }, () => "助理 MCP 已停止");
 	return 0;
 }
@@ -159,7 +122,7 @@ export async function runSupportMcpCommand(
 	});
 	const [action = "show"] = parsed.positionals;
 	if (action === "show" || action === "status") {
-		const status = serverStatus(service.agentDir);
+		const status = await verifiedServerStatus(service.agentDir);
 		out(status, () => {
 			const lines = [
 				`助理 MCP：${status.enabled ? "已启用" : "未启用"} · ${status.running ? `运行中（pid ${status.pid}）` : "未运行"}`,

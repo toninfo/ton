@@ -12,7 +12,8 @@ import { readIdentity, resetIdentity, writeIdentity } from "../profile/identity.
 import { renameAssistant } from "../profile/rename.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { appendPref, defaultSettings, loadSettings, updateSettings, writePrefs } from "../settings.ts";
-import { setSupportMcpServer, stopSupportMcpProcess } from "../support-mcp.ts";
+import { setSupportMcpServer } from "../support-mcp.ts";
+import { stopSupportMcpProcess } from "../support-mcp-process.ts";
 import { isRecord } from "../util.ts";
 import { parse, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";

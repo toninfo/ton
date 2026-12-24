@@ -10,6 +10,7 @@ const NOTIFY_LABELS: Record<string, string> = {
 	auto: "ton助理",
 	schedule: "定时任务",
 	collector: "采集器",
+	"shui-support": "同事请求",
 	"desktop-test": "测试",
 	notify: "通知",
 };

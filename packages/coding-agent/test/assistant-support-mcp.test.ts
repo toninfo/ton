@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
 import { chatHistory } from "../src/extensions/assistant/chat.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
-import { updateSettings } from "../src/extensions/assistant/settings.ts";
+import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import {
 	addSupportColleague,
 	authenticateSupportToken,
@@ -13,11 +15,21 @@ import {
 	loadSupportMcpConfig,
 	removeSupportColleague,
 	rotateSupportColleagueToken,
+	SUPPORT_MCP_API_VERSION,
 	setSupportMcpServer,
 	supportRequestStatus,
 	updateSupportColleague,
 } from "../src/extensions/assistant/support-mcp.ts";
 import { startSupportMcpServer } from "../src/extensions/assistant/support-mcp-http.ts";
+import {
+	checkSupportMcpHealth,
+	reconcileSupportMcpProcess,
+	startSupportMcpProcess,
+	supportMcpHealthUrl,
+} from "../src/extensions/assistant/support-mcp-process.ts";
+import { runTick } from "../src/extensions/assistant/tick.ts";
+import type { Completer } from "../src/extensions/assistant/triage.ts";
+import { toView } from "../src/extensions/assistant/view.ts";
 
 const dirs: string[] = [];
 
@@ -46,6 +58,7 @@ async function freePort(): Promise<number> {
 describe("support-mcp tokens", () => {
 	it("adds, authenticates, limits, rotates, updates and removes colleagues", () => {
 		const dir = setup();
+		setSupportMcpServer(dir, { enabled: true });
 		const added = addSupportColleague(dir, { name: "张三", note: "测试", dailyCalls: 2 });
 		expect(added.token).toMatch(/^shui_/);
 		expect(added.colleague).toMatchObject({ name: "张三", note: "测试", dailyCalls: 2, hasToken: true });
@@ -77,10 +90,103 @@ describe("support-mcp tokens", () => {
 		const added = addSupportColleague(dir, { name: "赵六" });
 		setSupportMcpServer(dir, { enabled: true });
 		expect(authenticateSupportToken(dir, added.token).ok).toBe(true);
+		setSupportMcpServer(dir, { enabled: false });
+		expect(authenticateSupportToken(dir, added.token)).toEqual({ ok: false, reason: "off" });
+		setSupportMcpServer(dir, { enabled: true });
 		updateSettings(dir, { enabled: false });
 		expect(authenticateSupportToken(dir, added.token)).toEqual({ ok: false, reason: "off" });
 		setSupportMcpServer(dir, { enabled: false });
 		expect(() => setSupportMcpServer(dir, { enabled: true })).toThrow("助理未上班");
+	});
+});
+
+describe("support-mcp process reconciliation", () => {
+	const healthyProbe = async () => ({ api: SUPPORT_MCP_API_VERSION, pid: null });
+	it("reports disabled and off-duty without spawning", async () => {
+		const dir = setup();
+		let started = 0;
+		const start = async () => {
+			started += 1;
+			return { pid: 111 };
+		};
+		expect(await reconcileSupportMcpProcess(dir, { probe: async () => null, start })).toEqual({
+			state: "disabled",
+		});
+		setSupportMcpServer(dir, { enabled: true });
+		updateSettings(dir, { enabled: false });
+		expect(await reconcileSupportMcpProcess(dir, { probe: async () => null, start })).toEqual({
+			state: "off-duty",
+		});
+		expect(started).toBe(0);
+	});
+
+	it("keeps a healthy server, starts a missing one, and reports failures", async () => {
+		const dir = setup();
+		setSupportMcpServer(dir, { enabled: true });
+		let starts = 0;
+		const running = await reconcileSupportMcpProcess(dir, {
+			probe: healthyProbe,
+			start: async () => {
+				starts += 1;
+				return { pid: 222 };
+			},
+		});
+		expect(running.state).toBe("running");
+		expect(starts).toBe(0);
+
+		const started = await reconcileSupportMcpProcess(dir, {
+			probe: async () => null,
+			start: async () => {
+				starts += 1;
+				return { pid: 333 };
+			},
+		});
+		expect(started).toEqual({ state: "started", pid: 333 });
+		expect(starts).toBe(1);
+
+		const failed = await reconcileSupportMcpProcess(dir, {
+			probe: async () => null,
+			start: async () => {
+				throw new Error("port busy");
+			},
+		});
+		expect(failed).toEqual({ state: "failed", error: "port busy" });
+	});
+
+	it("replaces a server reported under an older API version", async () => {
+		const dir = setup();
+		setSupportMcpServer(dir, { enabled: true });
+		let starts = 0;
+		const result = await reconcileSupportMcpProcess(dir, {
+			probe: async () => ({ api: 1, pid: null }),
+			start: async () => {
+				starts += 1;
+				return { pid: 444 };
+			},
+		});
+		expect(result).toEqual({ state: "started", pid: 444 });
+		expect(starts).toBe(1);
+	});
+
+	it("checks the live health endpoint", async () => {
+		const dir = setup();
+		const port = await freePort();
+		setSupportMcpServer(dir, { enabled: true, host: "127.0.0.1", port });
+		const config = loadSupportMcpConfig(dir);
+		expect(supportMcpHealthUrl({ ...config, host: "0.0.0.0" })).toBe(`http://127.0.0.1:${port}/health`);
+		expect(supportMcpHealthUrl({ ...config, host: "::" })).toBe(`http://[::1]:${port}/health`);
+		expect(await checkSupportMcpHealth(config, 300)).toBe(false);
+		const handle = await startSupportMcpServer(dir);
+		try {
+			expect(await checkSupportMcpHealth(config)).toBe(true);
+		} finally {
+			await handle.close();
+		}
+	});
+
+	it("refuses to spawn a disabled support MCP server", async () => {
+		const dir = setup();
+		await expect(startSupportMcpProcess(dir)).rejects.toThrow("助理 MCP 未启用");
 	});
 });
 
@@ -142,5 +248,51 @@ describe("support-mcp requests", () => {
 			await service.close();
 		}
 		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("rejected");
+	});
+
+	it("queues one approval bubble and does not re-notify it on the next tick", async () => {
+		const dir = setup();
+		updateSettings(dir, { enabled: true, quietHours: { start: "00:00", end: "00:00" }, minGapMinutes: 0 });
+		addSupportColleague(dir, { name: "钱七" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const now = new Date("2026-12-25T10:00:00+08:00");
+		const created = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "重启测试服务", request: "请重启测试环境" },
+			now,
+		);
+		const bubbleFiles = (): number =>
+			existsSync(getBubbleDir(dir))
+				? readdirSync(getBubbleDir(dir)).filter((name) => name.endsWith(".json")).length
+				: 0;
+		expect(bubbleFiles()).toBe(1);
+		const store = AssistantStore.open(dir);
+		try {
+			const item = store.getItem(created.item_id);
+			expect(item?.notified_at).not.toBeNull();
+			expect(store.eventsForItem(created.item_id).some((event) => event.action === "notified")).toBe(true);
+			expect(toView(item!)).toMatchObject({ source_label: "同事请求", needs_approval: true, simple: true });
+
+			const settings = loadSettings(dir).settings;
+			const never: Completer = async () => {
+				throw new Error("model should not be called");
+			};
+			const output = await runTick({
+				agentDir: dir,
+				store,
+				settings,
+				now: new Date(now.getTime() + 60_000),
+				trigger: "test",
+				probe: async () => [],
+				snapshots: [],
+				completer: async () => never,
+				mockTriage: "accept_all",
+			});
+			expect(output.batch).toBeNull();
+			expect(bubbleFiles()).toBe(1);
+		} finally {
+			store.close();
+		}
 	});
 });

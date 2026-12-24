@@ -346,7 +346,7 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 	nameInput.focus();
 }
 
-function buildSupportManagerContent(ctx, info, refresh) {
+function buildSupportManagerContent(ctx, info, refresh, assistantWorking = true) {
 	const colleagues = Array.isArray(info.colleagues) ? info.colleagues : [];
 	const rows = colleagues.map((colleague) =>
 		el(
@@ -408,20 +408,33 @@ function buildSupportManagerContent(ctx, info, refresh) {
 			),
 		),
 	);
+	const toolbar = [];
+	if (assistantWorking && info.enabled && !info.running) {
+		toolbar.push(
+			iconButton("power", "启动助理 MCP", async () => {
+				try {
+					await ton("support-mcp", "start");
+					ctx.toast("助理 MCP 已启动");
+					await refresh();
+				} catch (error) {
+					ctx.toast(`启动失败：${errorText(error)}`);
+				}
+			}),
+		);
+	}
+	toolbar.push(
+		iconButton("plus", "添加 access token", () =>
+			openSupportColleagueDialog({
+				ctx,
+				onDone: refresh,
+				onCreated: (result) => showSupportTokenDialog(result, { onClose: refresh }),
+			}),
+		),
+	);
 	return el(
 		"div.assistant-mcp",
 		{},
-		el(
-			"div.assistant-mcp-toolbar",
-			{},
-			iconButton("plus", "添加 access token", () =>
-				openSupportColleagueDialog({
-					ctx,
-					onDone: refresh,
-					onCreated: (result) => showSupportTokenDialog(result, { onClose: refresh }),
-				}),
-			),
-		),
+		el("div.assistant-mcp-toolbar", {}, ...toolbar),
 		rows.length > 0
 			? el("div.assistant-mcp-list", {}, ...rows)
 			: el("div.assistant-mcp-empty", { text: "还没有 access token" }),
@@ -456,7 +469,7 @@ function openAssistantMcpDialog(ctx, initialSupport, assistantWorking) {
 			el("span", { text: serviceText }),
 			el("code", { text: current.endpoint || "地址未生成" }),
 		);
-		body.replaceChildren(buildSupportManagerContent(ctx, current, () => render()));
+		body.replaceChildren(buildSupportManagerContent(ctx, current, () => render(), assistantWorking));
 	};
 	overlay.addEventListener("click", (event) => {
 		if (event.target === overlay) overlay.remove();
