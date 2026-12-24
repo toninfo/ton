@@ -427,6 +427,16 @@ function analyzeGrep(args: readonly ShellToken[], cwd: string | undefined): stri
 	return "CIFS 安全拦截：递归 grep 指向 CIFS 挂载或父目录；请改查具体配置文件（如 conf.d/xxx.conf）或 docker exec nginx nginx -T；必须递归时加 --exclude-dir=preupdate --exclude-dir=remote --exclude-dir=files --exclude-dir=jy_files 与 -I。";
 }
 
+/** Remote scan commands that must carry a remote timeout so client disconnects do not leave orphans. */
+const REMOTE_SCAN_COMMAND =
+	/(^|[;&|()\s])(find|grep|egrep|fgrep|rg|clamscan|clamdscan|du|tree|tar|zip|rsync)(?=$|[;&|()\s"'])/;
+
+function sshDestinationHost(destination: string): string {
+	const withoutUser = destination.includes("@") ? destination.slice(destination.lastIndexOf("@") + 1) : destination;
+	const colon = withoutUser.indexOf(":");
+	return colon > 0 && !withoutUser.includes("::") ? withoutUser.slice(0, colon) : withoutUser;
+}
+
 function analyzeSsh(tokens: readonly ShellToken[], cwd: string | undefined, depth: number): string | undefined {
 	let i = 0;
 	let noExec = false;
@@ -450,15 +460,32 @@ function analyzeSsh(tokens: readonly ShellToken[], cwd: string | undefined, dept
 		i += 1;
 	}
 	if (noExec || i >= tokens.length) return undefined;
+	const host = sshDestinationHost(tokens[i].value);
+	const cifsHost = Object.keys(CIFS_MOUNTS).includes(host);
 	const remoteTokens = tokens.slice(i + 1);
-	if (remoteTokens.length === 0) {
+	// OpenSSH accepts `ssh host -- command` (gcloud compute ssh emits this form).
+	let commandTokens = remoteTokens;
+	if (commandTokens[0]?.value === "--") commandTokens = commandTokens.slice(1);
+	if (commandTokens.length === 0) {
 		return "CIFS 安全拦截：SSH 必须带远端 timeout，例如 ssh host 'timeout -k 5 20 ...'。";
 	}
-	const remoteSegments = tokenizeShell(remoteTokens.map((token) => token.value).join(" "));
+	const remoteText = commandTokens.map((token) => token.value).join(" ");
+	const remoteSegments = tokenizeShell(remoteText);
 	const firstRemote = remoteSegments[0] ?? [];
 	const remote = parseTimeout(firstRemote);
 	if (!remote) {
-		return "CIFS 安全拦截：SSH 命令缺少远端 timeout；请写成 ssh host 'timeout -k 5 20 ...'，不要只靠本地超时。";
+		// Non-CIFS hosts may run bounded non-scan commands (deploy scripts, scp internals, gcloud).
+		// CIFS hosts and remote scans still require the explicit remote timeout.
+		if (cifsHost || REMOTE_SCAN_COMMAND.test(remoteText)) {
+			return "CIFS 安全拦截：SSH 命令缺少远端 timeout；请写成 ssh host 'timeout -k 5 20 ...'，不要只靠本地超时。";
+		}
+		if (depth < 4) {
+			for (const segment of remoteSegments) {
+				const segmentReason = analyzeTokens(segment, cwd, depth + 1);
+				if (segmentReason) return segmentReason;
+			}
+		}
+		return undefined;
 	}
 	if (depth < 4) {
 		const reason = analyzeTokens(remote.commandTokens, cwd, depth + 1);

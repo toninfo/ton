@@ -63,15 +63,26 @@ describe("CIFS safety guard", () => {
 		expect(reviewPrompt(item(), defaultSettings(), "- 旧记录")).toContain(CIFS_REDLINE);
 	});
 
-	it("requires a remote timeout on SSH commands", () => {
+	it("requires a remote timeout on CIFS hosts and remote scans", () => {
 		blocked("ssh root@192.168.1.8 'uptime'", undefined, /远端 timeout/);
 		blocked("ssh root@192.168.1.8", undefined, /远端 timeout/);
 		blocked("ssh -o BatchMode=yes root@192.168.1.8 'ps -ef'", undefined, /远端 timeout/);
 		blocked("timeout 10 ssh root@192.168.1.8 'uptime'", undefined, /远端 timeout/);
+		blocked("ssh root@192.168.1.8 -- uptime", undefined, /远端 timeout/);
+		blocked("ssh 2.4 'grep -rn foo /tmp/x'", undefined, /远端 timeout/);
+		blocked("ssh -T root@gcp-host -- grep -rn foo /tmp/x", undefined, /远端 timeout/);
 		allowed("ssh root@192.168.1.8 'timeout -k 5 20 uptime'");
+		allowed("ssh root@192.168.1.8 -- timeout -k 5 20 uptime");
 		allowed("ssh -T -o BatchMode=yes root@192.168.1.8 'timeout -k 5 20 bash -lc \"hostname; date\"'");
 		allowed("ssh -V");
 		allowed("ssh -G root@192.168.1.8");
+	});
+
+	it("allows non-scan deploy commands on non-CIFS hosts", () => {
+		allowed('ssh 2.4 "pwsh -NoProfile -ExecutionPolicy Bypass -File C:/Users/Silen/ton-deploy-windows.ps1"');
+		allowed("ssh -T -o BatchMode=yes silen@compute.host -- mkdir -p /tmp/ton-web");
+		allowed("ssh -T root@gcp-host -- timeout -k 5 60 mkdir -p /tmp/ton-web");
+		blocked("ssh 2.4 'find / -name x'", undefined, /远端 timeout/);
 	});
 
 	it("blocks find / without -xdev or a CIFS prune", () => {
