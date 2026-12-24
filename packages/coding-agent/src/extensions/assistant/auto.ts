@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
@@ -137,6 +138,7 @@ export function autoTaskPrompt(
 		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>'`,
 		"只有确实完成且有证据才用 done；需要用户或外部配合用 blocked/waiting_user；等待 CI/部署用 verifying；失败但可重试用 failed。",
 	);
+	lines.push("", CIFS_REDLINE);
 	if (item.server === "ton-memory" || (isRecord(payload.refs) && typeof payload.refs.memory_id === "string")) {
 		lines.push(
 			"这是 ton 的任务（memory）：成功完成后还要用 `ton assistant ack <item> --state done` 关闭并回写任务，确认 memory 里的任务变成 done。",

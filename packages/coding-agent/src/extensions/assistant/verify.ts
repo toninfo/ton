@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -164,6 +165,7 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 			"",
 			"判断是否真的完成：必须有可复核的证据（测试/构建、commit、CI、禅道回写、文件或数据结果）。",
 			"证据缺失、与日志矛盾、或只有口头声明，判 blocked/needs_user，不要勉强 done。",
+			CIFS_REDLINE,
 			'只输出一个 JSON 对象，不要 Markdown：{"verdict":"done|blocked|needs_user","reason":"...","evidence":"..."}',
 		]
 			.filter(Boolean)

@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { toStored } from "../time.ts";
@@ -148,6 +149,7 @@ export function reviewPrompt(item: ItemRow, settings: AssistantSettings, notes: 
 		"- needs_user：需要用户本人决定，不要替用户做价值判断。",
 		"必须有可复核的证据：引用消息日期、文件、commit、CI、禅道/任务状态或数据库结果。",
 		"没有证据就判 keep 或 needs_user，不要猜。",
+		CIFS_REDLINE,
 		'只输出一个 JSON 对象，不要 Markdown：{"verdict":"done|obsolete|keep|needs_user","confidence":0.0,"reason":"...","evidence":"..."}',
 	]
 		.filter(Boolean)
