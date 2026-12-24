@@ -1097,8 +1097,11 @@ describe("assistant service", () => {
 		const [launched] = launches;
 		expect(launched.command).toBe("xfce4-terminal");
 		expect(launched.args.slice(0, 3)).toEqual(["-x", "bash", "-lc"]);
-		expect(launched.args[3].startsWith(`trap '' HUP INT TERM; cd '${AGENT_CWD}' || exit 1; `)).toBe(true);
+		const guardShell = join(agentDir, "assistant", "guards", "shell", "bash");
+		expect(launched.args[3]).toContain(`export SHELL='${guardShell}'; `);
+		expect(launched.args[3]).toContain(`trap '' HUP INT TERM; cd '${AGENT_CWD}' || exit 1; `);
 		expect(launched.args[4]).toBe("claude");
+		expect(launched.args).toContain(join(agentDir, "assistant", "guards", "claude-settings.json"));
 		expect(launched.args.slice(5, 8)).toEqual(["-p", "--permission-mode", "auto"]);
 		const allowed = String(launched.args.find((arg) => arg.startsWith("--allowedTools=")));
 		expect(allowed).toContain("mcp__zentao__put_bugs_bugID_resolve");
