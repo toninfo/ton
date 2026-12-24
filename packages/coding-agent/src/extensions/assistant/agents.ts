@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
+import { prepareExternalAgentGuard } from "./external-guards.ts";
 
 export type CodingAgentId = "claude" | "codex" | "ton" | "opencode" | "cursor";
 export type CodingAgentChoice = "auto" | CodingAgentId;
@@ -133,6 +134,8 @@ export function codingAgentLabel(choice: CodingAgentChoice, options: ResolveOpti
 export interface AgentInvocation {
 	file: string;
 	args: string[];
+	/** Extra environment for the one-shot agent process (scoped CIFS guards). */
+	env?: Record<string, string>;
 }
 
 export interface InvocationOptions {
@@ -141,11 +144,18 @@ export interface InvocationOptions {
 	allowedTools?: readonly string[];
 	/** Headless auto task: request machine-readable output so token usage can be recorded. */
 	usageJson?: boolean;
+	/** Assistant data directory; when set, external agents get a scoped CIFS shell guard. */
+	agentDir?: string;
 }
 
 /** Build a one-shot, unattended invocation for the configured agent. */
 export function agentInvocation(id: CodingAgentId, prompt: string, options: InvocationOptions = {}): AgentInvocation {
 	const env = options.env ?? process.env;
+	const guard = options.agentDir && id !== "ton" ? prepareExternalAgentGuard(id, options.agentDir, env) : undefined;
+	const guardArgs = guard?.args ?? [];
+	const guardEnv = guard?.env;
+	const withEnv = <T extends AgentInvocation>(invocation: T): T =>
+		guardEnv ? { ...invocation, env: guardEnv } : invocation;
 	switch (id) {
 		case "claude": {
 			const args = ["-p", "--permission-mode", "auto", "--no-session-persistence"];
@@ -153,33 +163,34 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 			if (options.allowedTools && options.allowedTools.length > 0) {
 				args.push(`--allowedTools=${options.allowedTools.join(",")}`);
 			}
-			args.push(prompt);
-			return { file: BINARIES.claude, args };
+			args.push(...guardArgs, prompt);
+			return withEnv({ file: BINARIES.claude, args });
 		}
 		case "codex":
-			return {
+			return withEnv({
 				file: BINARIES.codex,
 				args: [
 					"-a",
 					"never",
 					"-s",
 					"workspace-write",
+					...guardArgs,
 					"exec",
 					"--skip-git-repo-check",
 					...(options.usageJson ? ["--json"] : []),
 					prompt,
 				],
-			};
+			});
 		case "opencode":
-			return {
+			return withEnv({
 				file: BINARIES.opencode,
-				args: ["run", "--auto", ...(options.usageJson ? ["--format", "json"] : []), prompt],
-			};
+				args: ["run", "--auto", ...guardArgs, ...(options.usageJson ? ["--format", "json"] : []), prompt],
+			});
 		case "cursor":
-			return {
+			return withEnv({
 				file: BINARIES.cursor,
-				args: ["-p", "--force", ...(options.usageJson ? ["--output-format", "json"] : []), prompt],
-			};
+				args: ["-p", "--force", ...guardArgs, ...(options.usageJson ? ["--output-format", "json"] : []), prompt],
+			});
 		case "ton": {
 			const [file, ...prefix] = tonCommand(env);
 			return { file, args: [...prefix, "-p", "--no-session", "--no-approve", prompt] };

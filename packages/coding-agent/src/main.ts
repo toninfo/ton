@@ -63,6 +63,7 @@ import { SettingsManager } from "./core/settings-manager.ts";
 import { printTimings, resetTimings, time } from "./core/timings.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
 import { loadAssistantCommand } from "./extensions/assistant/cli.lazy.ts";
+import { runShellGuardCommand } from "./extensions/assistant/shell-guard.ts";
 import { loadCollectorCommand } from "./extensions/collector/cli.lazy.ts";
 import { loadFleetCommand } from "./extensions/fleet/cli.lazy.ts";
 import { builtInExtensions } from "./extensions/index.ts";
@@ -664,6 +665,11 @@ export async function main(args: string[], options?: MainOptions) {
 	if (args[0] === "mirror") {
 		const { runMirrorCommand } = await loadMirrorCommand();
 		process.exitCode = await runMirrorCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (args[0] === "guard-shell") {
+		process.exitCode = await runShellGuardCommand(args.slice(1));
 		return;
 	}
 

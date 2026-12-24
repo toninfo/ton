@@ -433,7 +433,8 @@ export async function executeAutoItem(
 				}
 			}
 			const prompt = autoTaskPrompt(item, settings, context, answers, persona, approval);
-			const invocation = agent.id === "ton" ? undefined : agentInvocation(agent.id, prompt, { usageJson: true });
+			const invocation =
+				agent.id === "ton" ? undefined : agentInvocation(agent.id, prompt, { usageJson: true, agentDir });
 			const logPath = getAutoLogPath(agentDir, item.id);
 			let logOffset = 0;
 			try {
@@ -448,7 +449,7 @@ export async function executeAutoItem(
 				prompt,
 				timeoutSeconds: 1800,
 				logPath,
-				env: { TON_AUTO_ITEM: item.id },
+				env: { TON_AUTO_ITEM: item.id, ...invocation?.env },
 				...(invocation
 					? { command: { file: invocation.file, args: invocation.args, promptMode: "arg" as const } }
 					: {}),

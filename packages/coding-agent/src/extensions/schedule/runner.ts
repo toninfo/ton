@@ -67,6 +67,7 @@ interface JobInvocation {
 	args: string[];
 	/** Written to stdin; absent when the prompt is already part of the arguments. */
 	stdin?: string;
+	env?: Record<string, string>;
 }
 
 function tonInvocation(job: Job, prompt: string): JobInvocation {
@@ -80,8 +81,8 @@ function workAgentInvocation(job: Job, agentDir: string, prompt: string): JobInv
 		throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
 	}
 	if (agent.id === "ton") return tonInvocation(job, prompt);
-	const invocation = agentInvocation(agent.id, prompt);
-	return { file: invocation.file, args: invocation.args };
+	const invocation = agentInvocation(agent.id, prompt, { agentDir });
+	return { file: invocation.file, args: invocation.args, env: invocation.env };
 }
 
 const AUTO_ROUTE_TIMEOUT_MS = 30_000;
@@ -330,7 +331,7 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 				stdio: ["pipe", "pipe", "pipe"],
 				windowsHide: true,
 				detached: process.platform !== "win32",
-				env: { ...process.env, TON_CODING_AGENT_DIR: agentDir, TON_SCHEDULE_JOB_ID: job.id },
+				env: { ...process.env, ...invocation.env, TON_CODING_AGENT_DIR: agentDir, TON_SCHEDULE_JOB_ID: job.id },
 			});
 			if (child.pid) store.updateRun(runId, { pid: child.pid });
 			child.stdout?.on("data", (chunk: Buffer) => {

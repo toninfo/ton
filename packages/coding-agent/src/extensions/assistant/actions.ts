@@ -57,7 +57,7 @@ export interface ActionContext {
 	/** Zentao UI base derived from the zentao MCP server config, when one is enabled. */
 	zentaoBase?: string;
 	/** Replaces process spawning in tests. */
-	launch?: (command: string, args: string[]) => void;
+	launch?: (command: string, args: string[], env?: Record<string, string>) => void;
 	/** Replaces coding-agent detection in tests so the result does not depend on the host PATH. */
 	agents?: CodingAgentInfo[];
 	/** Starts the detached generic auto runner; service.act wires the real one. */
@@ -194,8 +194,12 @@ function zentaoUrl(base: string | undefined, payload: Record<string, unknown>): 
 	return `${root}/${type}-view-${id}.html`;
 }
 
-function launchDetached(command: string, args: string[]): void {
-	spawn(command, args, { stdio: "ignore", detached: true })
+function launchDetached(command: string, args: string[], extraEnv?: Record<string, string>): void {
+	spawn(command, args, {
+		stdio: "ignore",
+		detached: true,
+		env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+	})
 		.on("error", () => {})
 		.unref();
 }
@@ -482,7 +486,11 @@ export async function runAction(
 							`mcp__${item.server}__put_bugs_bugID_resolve`,
 						]
 					: undefined;
-			const invocation = agentInvocation(agent.id, prompt, { env, allowedTools });
+			const invocation = agentInvocation(agent.id, prompt, {
+				env,
+				allowedTools,
+				agentDir: context.agentDir,
+			});
 			const coder = invocation.file;
 			const coderArgs = invocation.args;
 			const label = agent.label;
@@ -502,19 +510,26 @@ export async function runAction(
 					: `if [ "$ec" -eq 0 ]; then ${noteRun} assistant note ${shellJoin([item.id])} --wrapper --status done --message '编码代理会话结束（exit 0）' >/dev/null 2>&1; elif [ "$ec" -ge 128 ]; then ${noteRun} assistant note ${shellJoin([item.id])} --wrapper --status failed --message "编码代理被中断（exit $ec：129 为终端关闭，130 为 Ctrl-C）" >/dev/null 2>&1; else ${noteRun} assistant note ${shellJoin([item.id])} --wrapper --status failed --message "编码代理异常退出（exit $ec）" >/dev/null 2>&1; fi; `;
 			const verify =
 				platform === "win32" ? "" : `nohup ${noteRun} assistant verify ${shellJoin([item.id])} >/dev/null 2>&1 & `;
+			// Existing terminal servers do not inherit our spawn env, so export the scoped guard
+			// variables inside the shell command itself before starting the coding agent.
+			const guardExports = invocation.env
+				? Object.entries(invocation.env)
+						.map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
+						.join("")
+				: "";
 			const command =
 				platform === "win32"
 					? [coder, ...coderArgs]
 					: [
 							"bash",
 							"-lc",
-							`trap '' HUP INT TERM; cd ${shellQuote(AGENT_CWD)} || exit 1; ${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}exit $ec`,
+							`${guardExports}trap '' HUP INT TERM; cd ${shellQuote(AGENT_CWD)} || exit 1; ${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}exit $ec`,
 							coder,
 							...coderArgs,
 						];
 			if (platform === "win32") {
 				// A detached console process gets its own window; no cmd.exe, so the prompt is never re-parsed.
-				launch(command[0], command.slice(1));
+				launch(command[0], command.slice(1), invocation.env);
 				return record({ ok: true, action, result: "launched", message: `已在新窗口打开 ${label}`, text: prompt });
 			}
 			if (platform === "darwin") {
@@ -527,7 +542,7 @@ export async function runAction(
 				});
 			}
 			const terminal = context.settings.terminal || env.TERMINAL || "xfce4-terminal";
-			launch(terminal, terminalArgs(terminal, command));
+			launch(terminal, terminalArgs(terminal, command), invocation.env);
 			return record({
 				ok: true,
 				action,

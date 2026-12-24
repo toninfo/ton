@@ -1387,12 +1387,17 @@ export async function runChatTask(options: ChatTaskRunOptions): Promise<ChatTask
 	let result: AutoTaskResult;
 	try {
 		let command: { file: string; args: string[] } | undefined;
+		let commandEnv: Record<string, string> | undefined;
 		if (task.executor === "work") {
 			const choice = loadSettings(options.agentDir).settings.codingAgent;
 			const agent = (options.resolveAgent ?? resolveCodingAgent)(choice);
 			if (!agent.info.available) throw new Error(`配置的工作 Agent「${agent.label}」不可用`);
 			agentLabel = agent.label;
-			if (agent.id !== "ton") command = agentInvocation(agent.id, prompt);
+			if (agent.id !== "ton") {
+				const invocation = agentInvocation(agent.id, prompt, { agentDir: options.agentDir });
+				command = { file: invocation.file, args: invocation.args };
+				commandEnv = invocation.env;
+			}
 		}
 		const run = options.run ?? runAutoTask;
 		result = await run({
@@ -1402,6 +1407,7 @@ export async function runChatTask(options: ChatTaskRunOptions): Promise<ChatTask
 			prompt,
 			timeoutSeconds: options.timeoutSeconds ?? CHAT_TASK_TIMEOUT_SECONDS,
 			logPath,
+			...(commandEnv ? { env: commandEnv } : {}),
 			...(command ? { command: { ...command, promptMode: "arg" as const } } : {}),
 		});
 	} catch (error) {

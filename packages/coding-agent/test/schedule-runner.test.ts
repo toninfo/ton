@@ -62,7 +62,7 @@ describe("schedule runner", () => {
 		const binDir = join(dir, "bin");
 		mkdirSync(binDir, { recursive: true });
 		const claude = join(binDir, "claude");
-		writeFileSync(claude, "#!/bin/sh\nprintf 'agent:%s\\n' \"$5\"\n", { mode: 0o755 });
+		writeFileSync(claude, "#!/bin/sh\nfor last do :; done\nprintf 'agent:%s\\n' \"$last\"\n", { mode: 0o755 });
 		chmodSync(claude, 0o755);
 		process.env.PATH = `${binDir}:${originalPath}`;
 		mkdirSync(join(dir, "assistant"), { recursive: true });
@@ -87,7 +87,7 @@ describe("schedule runner", () => {
 		const binDir = join(dir, "bin");
 		mkdirSync(binDir, { recursive: true });
 		const claude = join(binDir, "claude");
-		writeFileSync(claude, "#!/bin/sh\nprintf 'agent:%s\\n' \"$5\"\n", { mode: 0o755 });
+		writeFileSync(claude, "#!/bin/sh\nfor last do :; done\nprintf 'agent:%s\\n' \"$last\"\n", { mode: 0o755 });
 		chmodSync(claude, 0o755);
 		process.env.PATH = `${binDir}:${originalPath}`;
 		const fakeTon = join(dir, "fake-ton");
