@@ -118,6 +118,7 @@ button, input, textarea { font: inherit; color: inherit; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 
 .composer { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+html.keyboard-open .composer { padding-bottom: 8px; }
 .composer textarea { flex: 1; resize: none; max-height: 120px; min-height: 42px; border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; background: var(--panel); line-height: 1.4; outline: none; }
 .composer textarea:focus { border-color: var(--accent); }
 .composer button { flex: 0 0 auto; height: 42px; padding: 0 17px; border: 0; border-radius: 21px; background: var(--accent); color: var(--accent-ink); font-weight: 650; }

@@ -530,6 +530,12 @@ function wireEvents() {
   });
   const input = $("input");
   input.addEventListener("input", resizeInput);
+  input.addEventListener("focus", () => {
+    document.documentElement.classList.add("keyboard-open");
+  });
+  input.addEventListener("blur", () => {
+    document.documentElement.classList.remove("keyboard-open");
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
