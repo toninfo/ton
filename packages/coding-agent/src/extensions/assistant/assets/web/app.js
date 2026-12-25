@@ -290,15 +290,29 @@ function renderMessages(options = {}) {
       const row = document.createElement("div");
       row.className = `msg-row ${message.author === "user" ? "user" : "shui"}${message.local ? " local" : ""}`;
       row.dataset.id = message.id;
+      const col = document.createElement("div");
+      col.className = "msg-col";
+      const head = document.createElement("div");
+      head.className = "msg-head";
       if (message.author !== "user") {
         const avatar = document.createElement("img");
         avatar.className = "msg-avatar";
         avatar.src = "/icon-192.png";
         avatar.alt = "";
-        row.append(avatar);
+        head.append(avatar);
+        const name = document.createElement("span");
+        name.className = "msg-name";
+        name.textContent = state.name || "Shui";
+        head.append(name);
       }
-      const col = document.createElement("div");
-      col.className = "msg-col";
+      const label = timeLabel(message.at, previousAt);
+      if (label) {
+        const meta = document.createElement("span");
+        meta.className = "msg-meta";
+        meta.textContent = label;
+        head.append(meta);
+      }
+      if (head.childNodes.length > 0) col.append(head);
       const bubble = document.createElement("div");
       bubble.className = "bubble";
       bubble.replaceChildren(renderMarkdown(message.text));
@@ -323,13 +337,6 @@ function renderMessages(options = {}) {
         reject.addEventListener("click", () => void sendText("拒绝"));
         quick.append(approve, reject);
         col.append(quick);
-      }
-      const label = timeLabel(message.at, previousAt);
-      if (label) {
-        const meta = document.createElement("div");
-        meta.className = "msg-meta";
-        meta.textContent = label;
-        col.append(meta);
       }
       row.append(col);
       container.append(row);
