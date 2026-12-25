@@ -9,6 +9,7 @@ import { kbRecentDocs } from "../../kb/recent.ts";
 import type { KbRoot } from "../../kb/types.ts";
 import { loadJudgeConfig } from "../../kb/wechat/judge-config.ts";
 import { HOUR } from "../../time.ts";
+import { loadInternalEmailDomains, parseEmailMeta } from "../email-meta.ts";
 import type { Candidate, ScopeEntry, SourceSnapshot } from "../types.ts";
 import { clip } from "../util.ts";
 
@@ -42,7 +43,8 @@ function channelOf(root: KbRoot): string {
 /** Probe the native index: no configured roots is `skipped`, an unreadable index is a failure. */
 export function probeKb(agentDir: string, now: Date): SourceSnapshot {
 	const started = Date.now();
-	const result = kbRecentDocs(agentDir, now.getTime() - LOOKBACK_MS, MAX_SCAN);
+	const internalEmailDomains = loadInternalEmailDomains(agentDir);
+	const result = kbRecentDocs(agentDir, now.getTime() - LOOKBACK_MS, MAX_SCAN, { snippetChars: 1600 });
 	if (result.reason === "no_roots") {
 		return {
 			server: KB_SERVER,
@@ -88,25 +90,44 @@ export function probeKb(agentDir: string, now: Date): SourceSnapshot {
 		}
 		const entry = channels.get(channelOf(root));
 		if (!entry) continue;
+		const channel = channelOf(root);
+		const email = channel === "email" ? parseEmailMeta(doc.snippet ?? "", internalEmailDomains) : undefined;
 		kept += 1;
+		const payload: Candidate["payload"] = {
+			channel,
+			path: doc.path,
+			root_id: doc.rootId,
+			root_type: root.type ?? "local",
+			root_path: root.path,
+			mtime_ms: doc.mtimeMs,
+		};
+		if (email) {
+			payload.email = email;
+			payload.doc = { from: email.from || email.fromEmail, automated: !email.human };
+		}
 		entry.candidates.push({
 			id: "",
 			server: KB_SERVER,
-			stream: channelOf(root),
+			stream: channel,
 			itemKey: `${doc.rootId}:${doc.path}`,
-			title: clip(doc.title || basename(doc.path), 80),
-			context: "",
-			urgencyHint: "P3",
+			title: clip(email?.subject || doc.title || basename(doc.path), 80),
+			context: email
+				? clip(
+						[
+							`发件人：${email.from || email.fromEmail || "未知"}`,
+							email.to ? `收件人：${email.to}` : "",
+							`主题：${email.subject || doc.title}`,
+							email.body ? `\n${email.body}` : "",
+						]
+							.filter(Boolean)
+							.join("\n"),
+						1600,
+					)
+				: "",
+			urgencyHint: email?.protected ? "P2" : "P3",
 			observedAt: new Date(doc.mtimeMs).toISOString(),
-			suggested: "open",
-			payload: {
-				channel: channelOf(root),
-				path: doc.path,
-				root_id: doc.rootId,
-				root_type: root.type ?? "local",
-				root_path: root.path,
-				mtime_ms: doc.mtimeMs,
-			},
+			suggested: email?.protected ? "draft_reply" : "open",
+			payload,
 		});
 	}
 

@@ -7,6 +7,7 @@
  */
 
 import { formatLocalIso, parseTime, relativeZh } from "../time.ts";
+import { emailSummaryLines } from "./email-meta.ts";
 import { shuiSystem } from "./profile/prompt.ts";
 import { SUGGESTED, type Suggested, URGENCIES, type Urgency } from "./types.ts";
 import { clip, isRecord, str } from "./util.ts";
@@ -67,7 +68,7 @@ const SYSTEM_TEMPLATE = `你是特助:{{NAME}}，是用户本人的特助。判�
 - due_at/remind 表示有截止要求：按给出的本地截止时间陈述紧迫性，不要编造，也不要把 UTC 原文照抄。
 - priority 是来源给出的参考优先级，可以调整但要有理由。
 - 宁少勿多：不确定就不报。
-- 尊重「用户偏好」里的每一条。
+- 尊重「用户偏好」里的每一条，但「邮件类默认降级」只适用于营销、自动通知、订阅或重复通知类邮件。明确来自同事/内部发件人、正文提出具体问题或请求（需要回复、确认或处理）的邮件，不得因为泛化的「邮件类默认降级」偏好或经验而静默；此类邮件至少 report=true：有可回复正文时选 suggested="draft_reply"、handle="draft"（生成待用户确认的草稿），否则选 suggested="open"、handle="none"。
 - title 不超过 40 字。why 用一句话说明为什么现在找用户（截止、谁在等），不超过 60 字；
   不要写「今天新建 / 昨天 / X 分钟前 / X 小时前 / 刚刚」这类相对时间；why 可能在几天后仍被展示，一律用具体日期或时刻。
 - suggested 取值：draft_reply（需要回复消息）、open（需要打开来源处理）、none。
@@ -109,12 +110,13 @@ function summarize(candidate: TriageCandidate): string {
 	const parts: string[] = [];
 	const reply = isRecord(payload.reply) ? payload.reply : undefined;
 	if (reply) parts.push(...replyLines(reply));
-	if (isRecord(payload.doc)) {
+	if (isRecord(payload.doc) && !isRecord(payload.email)) {
 		const doc = payload.doc;
 		parts.push(
 			`文档${str(doc.from) ? `：${clip(str(doc.from), 60)}` : ""}${doc.automated === true ? "（自动通知）" : ""}`,
 		);
 	}
+	if (isRecord(payload.email)) parts.push(...emailSummaryLines(payload));
 	for (const [key, label] of [
 		["origin", "来源"],
 		["writer", "生成者"],

@@ -328,6 +328,10 @@ describe("merge", () => {
 		expect(seedRemindersFromPrefs(profile, "", new Date())).toBe(0);
 		deriveReminderItems(profile, [{ server: "wechat", stream: "chat" }], [], new Date("2026-12-02T04:00:00"));
 		expect(profile.sections.reminders.some((item) => item.text.includes("wechat/chat"))).toBe(true);
+		deriveReminderItems(profile, [{ server: "ton-kb", stream: "email" }], [], new Date("2026-12-02T04:00:00"));
+		const emailRule = profile.sections.reminders.find((item) => item.text.includes("ton-kb/email"));
+		expect(emailRule?.text).toContain("同事");
+		expect(emailRule?.text).toContain("不得静默");
 	});
 });
 

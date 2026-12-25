@@ -338,7 +338,13 @@ export function deriveReminderItems(
 	};
 	let added = 0;
 	for (const signal of signals) {
-		added += add(`「${signal.server}/${signal.stream}」类提醒默认降级（近期多次静音或删除）`);
+		if (signal.server === "ton-kb" && signal.stream === "email") {
+			added += add(
+				"「ton-kb/email」类提醒默认降级（近期多次静音或删除）；但明确来自同事、正文提出具体请求的邮件不得静默，至少提示或保留待确认草稿",
+			);
+		} else {
+			added += add(`「${signal.server}/${signal.stream}」类提醒默认降级（近期多次静音或删除）`);
+		}
 	}
 	for (const rule of suppressions) {
 		if (rule.repo) added += add(`${rule.repo} 的 CI 失败默认不提醒`);

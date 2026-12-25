@@ -700,6 +700,83 @@ describe("ton-kb source", () => {
 		expect(probeKb(dir, NOW).candidates).toHaveLength(0);
 	});
 
+	it("parses colleague email sender, body and request metadata", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-kb-"));
+		dirs.push(dir);
+		const archive = mkdtempSync(join(tmpdir(), "ton-kb-mail-"));
+		dirs.push(archive);
+		mkdirSync(join(dir, "kb"), { recursive: true });
+		writeFileSync(
+			join(dir, "kb", "config.json"),
+			JSON.stringify({
+				roots: [{ id: "archive-email", path: archive, glob: ["**/*.md"], exclude: [], type: "email" }],
+			}),
+			"utf8",
+		);
+		writeFileSync(
+			join(dir, "kb", "collectors.json"),
+			JSON.stringify({ email: [{ user: "me@example.internal" }] }),
+			"utf8",
+		);
+		const db = new DatabaseSync(join(dir, "kb", "index.sqlite"));
+		db.exec("CREATE TABLE docs (path TEXT PRIMARY KEY, root_id TEXT, mtime_ms REAL, hash TEXT, title TEXT)");
+		db.exec("CREATE TABLE chunks (path TEXT, seq INTEGER, text TEXT)");
+		const path = join(archive, "dingtalk/INBOX/mail-test.md");
+		const snippet = [
+			"---",
+			'subject: "测试邮件：需要确认配置"',
+			'from: "colleague@example.internal"',
+			'to: "me@example.internal"',
+			'date: "2026-12-24T07:53:44.000Z"',
+			"---",
+			"",
+			"高老师，你好：",
+			"你好，我在测试系统里遇到一个问题，需要确认配置。",
+			"麻烦帮忙确认一下，谢谢！",
+		].join("\n");
+		db.prepare("INSERT INTO docs(path, root_id, mtime_ms, hash, title) VALUES (?, ?, ?, ?, ?)").run(
+			path,
+			"archive-email",
+			NOW.getTime(),
+			"h1",
+			"测试邮件：需要确认配置",
+		);
+		db.prepare("INSERT INTO chunks(path, seq, text) VALUES (?, 0, ?)").run(path, snippet);
+		const promoPath = join(archive, "gmail/INBOX/promo.md");
+		db.prepare("INSERT INTO docs(path, root_id, mtime_ms, hash, title) VALUES (?, ?, ?, ?, ?)").run(
+			promoPath,
+			"archive-email",
+			NOW.getTime() - 1000,
+			"h2",
+			"Teamily AI newsletter",
+		);
+		db.prepare("INSERT INTO chunks(path, seq, text) VALUES (?, 0, ?)").run(
+			promoPath,
+			'---\nsubject: "Agentic Email"\nfrom: "Teamily AI" <notify@mail.teamily.ai>\n---\n\nUnlock new features today',
+		);
+		db.close();
+		const snapshot = probeKb(dir, NOW);
+		const email = snapshot.candidates.find(
+			(candidate) => candidate.stream === "email" && candidate.title.includes("测试邮件"),
+		);
+		expect(email).toBeTruthy();
+		expect(email?.title).toBe("测试邮件：需要确认配置");
+		expect(email?.urgencyHint).toBe("P2");
+		expect(email?.suggested).toBe("draft_reply");
+		expect(email?.payload.email).toMatchObject({
+			fromEmail: "colleague@example.internal",
+			human: true,
+			internal: true,
+			request: true,
+			protected: true,
+		});
+		expect(email?.payload.doc).toMatchObject({ from: "colleague@example.internal", automated: false });
+		expect(email?.context).toContain("麻烦帮忙确认");
+		const promo = snapshot.candidates.find((candidate) => candidate.title === "Agentic Email");
+		expect(promo?.payload.email).toMatchObject({ human: false, automated: true, protected: false });
+		expect(promo?.urgencyHint).toBe("P3");
+	});
+
 	it("leaves GitHub Actions failure mail to the mail source", () => {
 		const dir = mkdtempSync(join(tmpdir(), "ton-kb-"));
 		dirs.push(dir);
@@ -1565,6 +1642,75 @@ describe("cli", () => {
 			now: at(24 * 8),
 		});
 		expect(itemAt(harness.store, "demo", "chat", "later").state).toBe("reported");
+	});
+
+	it("does not downrank human colleague emails from a downgraded email stream", async () => {
+		const harness = tickHarness();
+		for (let index = 0; index < 4; index++) {
+			const item = harness.store.insertItem(
+				cand(`noise${index}`, { server: "ton-kb", stream: "email", itemKey: `noise${index}` }),
+				NOW,
+			);
+			harness.store.event({
+				now: NOW,
+				actor: "system",
+				action: "notified",
+				itemId: item.id,
+				detail: { batch: "b" },
+			});
+			harness.store.setState(item.id, { to: "muted", now: NOW, actor: "user", until: at(72), action: "ack" });
+		}
+		const colleague = cand("colleague", {
+			server: "ton-kb",
+			stream: "email",
+			payload: { email: { human: true, internal: true, request: false, protected: false } },
+		});
+		await harness.tick({ snapshots: [snap("ton-kb", [colleague])] });
+		expect(itemAt(harness.store, "ton-kb", "email", "colleague").state).toBe("reported");
+	});
+
+	it("rescues a rejected colleague request email into a pending draft", async () => {
+		const harness = tickHarness({
+			realTriage: true,
+			completer: async () => '{"report":false,"reason":"邮件类默认降级","items":[]}',
+		});
+		const colleague = cand("mail", {
+			server: "ton-kb",
+			stream: "email",
+			title: "测试邮件：需要确认配置",
+			context: "发件人：colleague@example.internal\n麻烦帮忙确认一下",
+			urgencyHint: "P2",
+			suggested: "draft_reply",
+			payload: {
+				email: {
+					subject: "测试邮件：需要确认配置",
+					from: "colleague@example.internal",
+					fromEmail: "colleague@example.internal",
+					human: true,
+					internal: true,
+					request: true,
+					protected: true,
+					body: "麻烦帮忙确认一下",
+				},
+				doc: { from: "colleague@example.internal", automated: false },
+			},
+		});
+		const marketing = cand("promo", {
+			server: "ton-kb",
+			stream: "email",
+			payload: {
+				email: { human: false, internal: false, request: false, protected: false, automated: true },
+			},
+		});
+		await harness.tick({ snapshots: [snap("ton-kb", [colleague, marketing])] });
+		const rescued = itemAt(harness.store, "ton-kb", "email", "mail");
+		expect(rescued.state).toBe("reported");
+		expect(rescued.auto_kind).toBe("draft");
+		expect(rescued.suggested).toBe("draft_reply");
+		expect(rescued.urgency).toBe("P2");
+		expect(rescued.why).toContain("待你确认");
+		expect(harness.store.eventsForItem(rescued.id).some((event) => event.action === "triage_accept")).toBe(true);
+		expect(itemAt(harness.store, "ton-kb", "email", "promo").state).toBe("ignored");
 	});
 
 	it("keeps triage-rejected items in the inbox as ignored", async () => {

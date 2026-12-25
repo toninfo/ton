@@ -69,10 +69,22 @@ export function kbRecentDocs(
 		).filter((row) => !excluded.has(row.rootId));
 		const snippetChars = options.snippetChars ?? 0;
 		if (snippetChars > 0 && rows.length > 0) {
-			const query = db.prepare("SELECT text FROM chunks WHERE path = ? AND seq = 0");
-			for (const row of rows) {
-				const chunk = query.get(row.path) as { text: string } | undefined;
-				row.snippet = (chunk?.text ?? "").slice(0, snippetChars);
+			let query: ReturnType<DatabaseSync["prepare"]> | undefined;
+			try {
+				query = db.prepare("SELECT text FROM chunks WHERE path = ? AND seq = 0");
+			} catch {
+				// Older or partial indexes may not have a chunks table; snippets are optional.
+				query = undefined;
+			}
+			if (query) {
+				for (const row of rows) {
+					try {
+						const chunk = query.get(row.path) as { text: string } | undefined;
+						if (chunk?.text) row.snippet = chunk.text.slice(0, snippetChars);
+					} catch {
+						// A missing chunk is fine; the candidate still carries its title/path.
+					}
+				}
 			}
 		}
 		const count = head?.n ?? rows.length;

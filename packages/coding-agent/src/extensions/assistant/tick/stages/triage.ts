@@ -5,10 +5,12 @@
 
 import { toStored } from "../../../time.ts";
 import { isDraftCandidate } from "../../draft.ts";
+import { isProtectedColleagueEmailPayload } from "../../email-meta.ts";
 import { renderExperienceForPrompt } from "../../experience.ts";
 import { readProfilePromptOrPrefs, readShuiContext } from "../../profile/prompt.ts";
 import { runTriage, type TriageDecision } from "../../triage.ts";
 import type { ItemRow } from "../../types.ts";
+import { clip, isRecord, str } from "../../util.ts";
 import { parsePayload } from "../../view.ts";
 import type { TickContext } from "../context.ts";
 import { acceptAll, bumpStreak, TRIAGE_FAIL_KEY, triageCandidate, urgencyRank } from "../policy.ts";
@@ -46,6 +48,39 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 			ctx.errorText = `triage: ${error instanceof Error ? error.message : String(error)}`;
 		}
 	}
+	const rescueProtectedEmail = (item: ItemRow, candidateId: string): void => {
+		const payload = parsePayload(item);
+		const email = isRecord(payload.email) ? payload.email : {};
+		const title = clip(str(email.subject) || item.title, 80);
+		const why = "同事邮件提出具体请求；未按邮件类默认降级静默，保留待你确认";
+		store.event({
+			now,
+			actor: "system",
+			action: "triage_accept",
+			itemId: item.id,
+			runId,
+			detail: {
+				...(candidateId ? { candidate_id: candidateId } : {}),
+				urgency: "P2",
+				title,
+				why,
+				suggested: "draft_reply",
+				handle: "draft",
+				rescued: "colleague_email",
+			},
+		});
+		store.updateItem(item.id, {
+			title,
+			why,
+			auto_kind: "draft",
+			urgency: "P2",
+			suggested: "draft_reply",
+			reported_at: toStored(now),
+		});
+		store.setState(item.id, { to: "reported", now, actor: "system", reason: "email_guard", runId });
+		ctx.reason = ctx.reason || "同事邮件待你确认";
+	};
+
 	store.transaction(() => {
 		if (decision) {
 			store.deleteCursor(TRIAGE_FAIL_KEY);
@@ -53,16 +88,24 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 			const byCandidate = new Map(decision.items.map((entry) => [entry.candidate_id, entry]));
 			candidates.forEach((candidate, index) => {
 				const item = triageQueue[index];
+				const payload = parsePayload(item);
+				const protectedEmail = isProtectedColleagueEmailPayload(payload);
 				const verdict = byCandidate.get(candidate.id);
-				store.event({
-					now,
-					actor: "model",
-					action: verdict ? "triage_accept" : "triage_reject",
-					itemId: item.id,
-					runId,
-					detail: verdict ? { ...verdict } : { reason: decision.reason },
-				});
 				if (!verdict) {
+					// A colleague email asking for something concrete must not disappear because of a
+					// blanket email-stream downrank preference; keep a pending draft for confirmation.
+					if (protectedEmail) {
+						rescueProtectedEmail(item, candidate.id);
+						return;
+					}
+					store.event({
+						now,
+						actor: "model",
+						action: "triage_reject",
+						itemId: item.id,
+						runId,
+						detail: { reason: decision.reason },
+					});
 					// Triage decides what to interrupt with, not whether the item exists. Keep it open
 					// in the inbox as ignored (no bubble) so the user can still see and handle it.
 					// When nothing was reported, the overall reason explains why these were skipped.
@@ -73,19 +116,34 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 					store.setState(item.id, { to: "ignored", now, actor: "model", reason: "triage", runId });
 					return;
 				}
+				store.event({
+					now,
+					actor: "model",
+					action: "triage_accept",
+					itemId: item.id,
+					runId,
+					detail: { ...verdict },
+				});
 				// Relative phrases ("今天新建的任务") go stale within a day; drop the leading form.
-				const why = verdict.why.replace(/^(今天|昨天|刚刚)新建的?任务?[，,]\s*/, "") || verdict.why;
+				let why = verdict.why.replace(/^(今天|昨天|刚刚)新建的?任务?[，,]\s*/, "") || verdict.why;
 				// `draft` is only meaningful when there is a conversation or an email to answer.
 				// Triage sometimes assigns it to a plain task; storing that guarantees a failed
 				// auto-draft on the next tick, so downgrade it here.
-				const handle =
-					verdict.handle === "draft" && !isDraftCandidate(parsePayload(item)) ? "none" : verdict.handle;
+				let handle = verdict.handle === "draft" && !isDraftCandidate(payload) ? "none" : verdict.handle;
+				let suggested = verdict.suggested;
+				if (protectedEmail && isDraftCandidate(payload)) {
+					handle = "draft";
+					suggested = "draft_reply";
+					if (/降级|不主动|不打扰|静默|无正文/.test(why)) {
+						why = "同事邮件提出具体请求，待你确认是否回复";
+					}
+				}
 				store.updateItem(item.id, {
 					title: verdict.title,
 					why,
 					auto_kind: handle === "none" ? null : handle,
 					urgency: verdict.urgency,
-					suggested: verdict.suggested,
+					suggested,
 					reported_at: toStored(now),
 				});
 				store.setState(item.id, { to: "reported", now, actor: "model", runId });
@@ -106,11 +164,15 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 				},
 			});
 			ctx.reason = "模型判断失败，紧急事项按原文展示";
-			for (const item of triageQueue) {
-				if (urgencyRank(item.urgency) > 1) continue;
+			triageQueue.forEach((item, index) => {
+				if (isProtectedColleagueEmailPayload(parsePayload(item))) {
+					rescueProtectedEmail(item, `c${index + 1}`);
+					return;
+				}
+				if (urgencyRank(item.urgency) > 1) return;
 				store.updateItem(item.id, { why: FALLBACK_WHY, reported_at: toStored(now) });
 				store.setState(item.id, { to: "reported", now, actor: "system", reason: "fallback", runId });
-			}
+			});
 		}
 	});
 }

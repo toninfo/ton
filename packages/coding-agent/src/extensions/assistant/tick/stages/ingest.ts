@@ -7,6 +7,7 @@
 
 import { DAY, inQuietHours, toStored } from "../../../time.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "../../downrank.ts";
+import { isColleagueEmailPayload } from "../../email-meta.ts";
 import { mergeCandidates, SYSTEM_SERVER, SYSTEM_STREAM, sortCandidates } from "../../sources/index.ts";
 import type { ItemRow, ResolveWriter, SourceSnapshot } from "../../types.ts";
 import { ACTIVE_STATES as ACTIVE, CLOSED_STATES as CLOSED, OPEN_STATES as OPEN } from "../../types.ts";
@@ -78,7 +79,7 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 			}
 			const item = store.insertItem(candidate, now, runId);
 			const downrank = downranked.get(streamKey(candidate.server, candidate.stream));
-			if (downrank && candidate.urgencyHint !== "P0") {
+			if (downrank && candidate.urgencyHint !== "P0" && !isColleagueEmailPayload(candidate.payload)) {
 				store.updateItem(item.id, {
 					why: String(candidate.payload.why ?? "") || "该来源近期被多次静默或删除，已自动降级",
 				});
