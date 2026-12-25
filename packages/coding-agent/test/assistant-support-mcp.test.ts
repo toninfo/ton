@@ -357,6 +357,38 @@ describe("support-mcp requests", () => {
 		expect(limited.total).toBe(2);
 	});
 
+	it("hides traces for removed tokens while keeping files on disk", async () => {
+		const dir = setup();
+		const added = addSupportColleague(dir, { name: "临时同事" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "删前请求", request: "删前请求内容" },
+			new Date("2026-12-25T11:00:00Z"),
+		);
+		const channelDir = join(dir, "assistant", "channels", colleague.id);
+		mkdirSync(channelDir, { recursive: true });
+		writeFileSync(
+			join(channelDir, "chat.json"),
+			JSON.stringify({
+				schema: 1,
+				messages: [
+					{ role: "user", at: "2026-12-25T11:01:00Z", text: "删前提问" },
+					{ role: "assistant", at: "2026-12-25T11:01:01Z", text: "删前回答" },
+				],
+			}),
+		);
+		expect((await supportTraces(dir)).entries).toHaveLength(2);
+
+		expect(removeSupportColleague(dir, added.colleague.id)).toBe(true);
+		const after = await supportTraces(dir);
+		expect(after.entries).toHaveLength(0);
+		expect(after.total).toBe(0);
+		expect(existsSync(join(channelDir, "chat.json"))).toBe(true);
+		expect(existsSync(join(dir, "assistant", "support-mcp-requests.json"))).toBe(true);
+	});
+
 	it("queues one approval bubble and does not re-notify it on the next tick", async () => {
 		const dir = setup();
 		updateSettings(dir, { enabled: true, quietHours: { start: "00:00", end: "00:00" }, minGapMinutes: 0 });

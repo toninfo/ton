@@ -561,9 +561,10 @@ export async function supportTraces(
 	const requests = loadSupportRequests(agentDir);
 	const config = loadSupportMcpConfig(agentDir);
 	const names = new Map<string, string>();
-	for (const colleague of config.colleagues) names.set(colleague.id, colleague.name);
-	for (const record of Object.values(requests)) {
-		if (!names.has(record.colleagueId)) names.set(record.colleagueId, record.colleagueName);
+	const configured = new Set<string>();
+	for (const colleague of config.colleagues) {
+		names.set(colleague.id, colleague.name);
+		configured.add(colleague.id);
 	}
 	const colleagueId = options.colleagueId?.trim() || undefined;
 	const entries: SupportTraceEntry[] = [];
@@ -579,6 +580,8 @@ export async function supportTraces(
 			dirs = [];
 		}
 		for (const dir of dirs) {
+			// Removed tokens are hidden from the UI; their files stay on disk (and return if re-added).
+			if (!configured.has(dir)) continue;
 			if (colleagueId && dir !== colleagueId) continue;
 			const messages = loadSupportChat(agentDir, dir);
 			const colleagueName = names.get(dir) ?? dir;
@@ -625,7 +628,7 @@ export async function supportTraces(
 	}
 
 	const requestRecords = Object.values(requests).filter(
-		(record) => !colleagueId || record.colleagueId === colleagueId,
+		(record) => configured.has(record.colleagueId) && (!colleagueId || record.colleagueId === colleagueId),
 	);
 	if (requestRecords.length > 0) {
 		const service = new AssistantService({ agentDir, cwd: homedir() });
