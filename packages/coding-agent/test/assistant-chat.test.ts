@@ -17,6 +17,7 @@ import {
 	pendingChatQuestion,
 	postChatQuestion,
 	postItemResult,
+	postShuiNotice,
 	readArchivedChatMessages,
 	reconcileOpenQuestions,
 	resolveItemQuestions,
@@ -38,6 +39,16 @@ function setup() {
 }
 
 describe("assistant chat", () => {
+	it("appends a Shui-authored away notice without calling the model", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		const message = await postShuiNotice(agentDir, { text: "你离开电脑时有 1 条新提醒", now });
+		expect(message).toMatchObject({ author: "shui", text: "你离开电脑时有 1 条新提醒" });
+		const history = chatHistory(agentDir, { now });
+		expect(history.messages).toHaveLength(1);
+		expect(history.messages[0]).toMatchObject({ author: "shui", text: "你离开电脑时有 1 条新提醒" });
+	});
+
 	it("answers directly with Shui's context and stores both turns", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 18, 10, 0);

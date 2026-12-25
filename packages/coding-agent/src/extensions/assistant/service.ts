@@ -1521,7 +1521,6 @@ export class AssistantService {
 				tickMinutes: this.settings.tickMinutes,
 				maxCardsPerWindow: this.settings.maxCardsPerWindow,
 				...this.settings.desktop,
-				awayNotify: this.settings.awayNotify,
 			},
 		};
 	}

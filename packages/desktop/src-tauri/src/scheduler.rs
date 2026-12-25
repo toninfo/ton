@@ -311,10 +311,10 @@ async fn apply_tick(app: &AppHandle, code: i32, json: &Value) -> RoundOutcome {
     .unwrap_or_default();
     // Has P0 → show anyway, except on a locked screen where nobody can see it.
     let urgent = items.iter().any(|item| item["urgency"] == "P0");
-    // Locked or idle means the user is away; forward through the configured channel even when a P0
-    // bubble is still shown (it stays in the inbox for when they return).
+    // Locked or idle means the user is away; tell Shui so she posts the batch to the direct chat,
+    // which the mobile PWA pushes to the phone. A P0 bubble still shows when the screen is visible.
     if suppression.locked || suppression.idle {
-        let _ = away::send(&items, &config).await;
+        let _ = away::notify_assistant(app, &items).await;
     }
     if let Some(reason) = suppression.reason() {
         if !urgent || suppression.locked {

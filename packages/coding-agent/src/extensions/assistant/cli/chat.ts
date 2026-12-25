@@ -10,6 +10,7 @@ import {
 	markChatRead,
 	pendingChatQuestion,
 	postChatQuestion,
+	postShuiNotice,
 	readArchivedChatMessages,
 	runChatTask,
 	searchChatMessages,
@@ -78,6 +79,14 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			now,
 		});
 		out({ schema: 1, ok: true, item_id: result.item.id, message }, () => `已把问题发到对话（${result.item.title}）`);
+		return 0;
+	}
+	if (action === "notice") {
+		const message = text(parsed, "text")?.trim();
+		if (!message) throw new Error("--text 不能为空");
+		const now = parseNow(parsed);
+		const result = await postShuiNotice(service.agentDir, { text: message, now });
+		out({ schema: 1, ok: true, message: result }, () => `${name}：${result.text}`);
 		return 0;
 	}
 	if (action === "send") {

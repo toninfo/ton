@@ -311,13 +311,6 @@ export interface AssistantSettings {
 		enabled: boolean;
 		paths: string[];
 	};
-	/** Command-based notification when the user is away (locked or idle). */
-	awayNotify: {
-		enabled: boolean;
-		/** Shell command; receives TON_* env vars and a JSON payload on stdin. */
-		command: string;
-		minUrgency: Urgency;
-	};
 	/**
 	 * Per-model daily token caps keyed by `provider/model` (the key usage stats group by).
 	 * Absent uses the built-in default (recent daily average ×2); 0 means unlimited and overrides

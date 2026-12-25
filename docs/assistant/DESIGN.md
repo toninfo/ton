@@ -236,13 +236,12 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 
 静默时段处理：非 P0 候选入库后保持 `new`，不在静默时段调模型；早上第一轮再进入 triage。P0 不受静默时段限制，当轮照常判断与推送。
 
-### 离机通知
+### 离机提醒
 
 - 触发：桌面端发现 `locked`（锁屏）或 `idle`（超过 `desktop.idleMinutes` 没输入）。全屏但人在电脑前不触发；暂停不产生批次，自然不会发。
-- 配置：`settings.awayNotify` —— `enabled`、`command`、`minUrgency`（默认 P1）。没有内置渠道，命令经 `sh -lc` 执行。
-- 输入：`TON_TITLE` / `TON_BODY` / `TON_TEXT` / `TON_URGENCY` / `TON_COUNT` / `TON_ITEMS_JSON` 环境变量，同一份 JSON 也写到 stdin。条目内容只进环境变量和 stdin，不拼进命令行。
-- 语义：只影响“人不在电脑前”这一种情况；气泡仍照常走锁定/空闲抑制。命令失败只记桌面日志，不阻塞 tick。
-- 限制：通知由桌面端发出；ton 没运行时不会发（这是本地进程，不是独立守护进程）。
+- 行为：不再执行用户配置的命令，也不再有离机通知设置项。桌面端把本批 items 格式化后调用 `ton assistant chat notice --text ...`，由 Shui 在直接对话里发一条消息。
+- 手机端：已配对的 iPhone PWA 通过现有聊天 Web Push 收到锁屏通知；不需要单独的推送配置。
+- 语义：气泡锁定/空闲抑制不变；消息发送失败只记桌面日志，不阻塞 tick。
 
 ### 自动降级
 

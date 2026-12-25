@@ -1,4 +1,4 @@
-// Settings tab: assistant, models, away notifications, MCP and desktop options.
+// Settings tab: assistant, models, MCP and desktop options.
 
 import {
 	assistantAvatarSrc,
@@ -923,84 +923,6 @@ async function renderSettings(ctx) {
 		assistantCardHead(renameIdentity),
 		el("div.assistant-panel", {}, badgeWrap, assistantSettingsGrid),
 	);
-	const away = settings.awayNotify ?? {};
-	const awayOn = el("input", { type: "checkbox" });
-	awayOn.checked = away.enabled === true;
-	const awaySwitch = el("label.switch", {}, awayOn, el("span.switch-track"));
-	const awayCommand = el("input", {
-		type: "text",
-		spellcheck: "false",
-		placeholder: "例如：openclaw message send ... --message \"$TON_TEXT\"",
-	});
-	awayCommand.value = away.command ?? "";
-	const awayUrgency = el(
-		"select",
-		{},
-		...["P0", "P1", "P2"].map((level) => el("option", { value: level }, level)),
-	);
-	awayUrgency.value = away.minUrgency ?? "P1";
-	const persistAway = (button) =>
-		ctx.save(
-			button,
-			"已保存",
-			"settings",
-			"set",
-			`awayNotify.enabled=${awayOn.checked}`,
-			`awayNotify.command=${awayCommand.value}`,
-			`awayNotify.minUrgency=${awayUrgency.value}`,
-		);
-	const awaySave = iconButton("save", "保存", (event) => void persistAway(event.currentTarget), "primary");
-	awayOn.addEventListener("change", () => void persistAway(null));
-	awayUrgency.addEventListener("change", () => void persistAway(null));
-	awayCommand.addEventListener("blur", () => void persistAway(awaySave));
-	const awayCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("moon", "离机通知"),
-		el("div.card-hint", {
-			text: "锁屏或离开电脑时，把提醒交给命令发到手机。命令经 sh -lc 执行，正文在 TON_TEXT，JSON 在 stdin。",
-		}),
-		el(
-			"div.settings-grid.away-grid",
-			{},
-			field("启用", null, el("span.switch-row", {}, awaySwitch)),
-			field("最低级别", null, awayUrgency),
-			field("命令", null, awayCommand),
-		),
-		el(
-			"div.card-foot",
-			{},
-			awaySave,
-			iconButton("message", "测试气泡", async (event) => {
-				event.currentTarget.disabled = true;
-				try {
-					await invoke("notify_test");
-					ctx.toast("已发送测试提醒，可在待办里删除");
-				} catch (error) {
-					ctx.toast(`失败：${errorText(error)}`);
-				} finally {
-					event.currentTarget.disabled = false;
-				}
-			}),
-			iconButton("moon", "测试离机", async (event) => {
-				event.currentTarget.disabled = true;
-				try {
-					const result = await invoke("away_test");
-					ctx.toast(
-						!result.configured
-							? "离机通知未启用或命令为空"
-							: result.sent
-								? "离机通知命令已执行"
-								: "未发送（检查开关、最低级别和命令）",
-					);
-				} catch (error) {
-					ctx.toast(`失败：${errorText(error)}`);
-				} finally {
-					event.currentTarget.disabled = false;
-				}
-			}),
-		),
-	);
 	const autostartBox = el("input", { type: "checkbox" });
 	autostartBox.checked = autostartOn === true;
 	const autostartSwitch = el("label.switch", {}, autostartBox, el("span.switch-track"));
@@ -1394,7 +1316,6 @@ async function renderSettings(ctx) {
 			assistantCard,
 			modelCard,
 			usageLimitCard,
-			awayCard,
 			desktopCard,
 			contractCard,
 			mcpCard,

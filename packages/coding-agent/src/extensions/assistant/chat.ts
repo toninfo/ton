@@ -519,6 +519,21 @@ export async function postChatQuestion(
 	return message;
 }
 
+/** Append a one-way message authored by Shui (e.g. an away-hours reminder batch). */
+export async function postShuiNotice(agentDir: string, options: { text: string; now?: Date }): Promise<ChatMessage> {
+	const text = clipText(options.text.trim(), CHAT_MAX_REPLY);
+	if (!text) throw new Error("消息不能为空");
+	const now = options.now ?? new Date();
+	const message: ChatMessage = {
+		id: newChatId("cm", now),
+		at: now.toISOString(),
+		author: "shui",
+		text,
+	};
+	await appendMessages(agentDir, [message]);
+	return message;
+}
+
 /**
  * The question a user's next chat message should answer (the latest unanswered one still waiting).
  * Answered questions are skipped so older pending questions stay reachable after a newer reply.

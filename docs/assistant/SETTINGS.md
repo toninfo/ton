@@ -40,9 +40,6 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `desktop.suppressLocked` | `true` |
 | `logWatch.enabled` | `true` |
 | `logWatch.paths` | `["~/.ton/agent/ton-desktop.log"]` |
-| `awayNotify.enabled` | `false` |
-| `awayNotify.command` | `""` |
-| `awayNotify.minUrgency` | `"P1"` |
 | `usageLimits` | `{}` |
 | `dailyCostLimit` | `0` |
 | `profile.model` | `""` |

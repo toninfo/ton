@@ -521,24 +521,6 @@ pub async fn notify_test(app: AppHandle) -> Result<Value, String> {
     }
 }
 
-/// Run the configured away-notification command with a synthetic item.
-#[tauri::command]
-pub async fn away_test(app: AppHandle) -> Result<Value, String> {
-    let shared = app.state::<Shared>();
-    let config = shared.config();
-    let item = json!({
-        "title": "ton 离机通知测试",
-        "why": "看到这条说明离机通知命令可以执行。",
-        "urgency": "P1",
-        "source_label": "测试",
-    });
-    let sent = crate::away::send(&[item], &config).await;
-    Ok(json!({
-        "sent": sent,
-        "configured": config.away_notify_enabled && !config.away_notify_command.trim().is_empty(),
-    }))
-}
-
 /// `ton mirror status --json`: role, lease and last sync for the collector page.
 #[tauri::command]
 pub async fn mirror_status(app: AppHandle) -> Result<Value, String> {

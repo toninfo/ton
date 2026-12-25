@@ -41,7 +41,6 @@ export function defaultSettings(): AssistantSettings {
 		agentTimeoutHours: 2,
 		desktop: { idleMinutes: 10, suppressFullscreen: true, suppressLocked: true },
 		logWatch: { enabled: true, paths: ["~/.ton/agent/ton-desktop.log"] },
-		awayNotify: { enabled: false, command: "", minUrgency: "P1" },
 		/** `provider/model` → daily token cap; absent uses the built-in default, 0 means unlimited. */
 		usageLimits: {},
 		dailyCostLimit: 0,
