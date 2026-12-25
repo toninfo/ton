@@ -54,11 +54,11 @@ interface StaticAsset {
 }
 
 const STATIC_ASSETS: Record<string, StaticAsset> = {
-	"/": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
-	"/index.html": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
-	"/app.js": { file: "app.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
-	"/markdown.js": { file: "markdown.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
-	"/app.css": { file: "app.css", type: "text/css; charset=utf-8", cache: "no-cache" },
+	"/": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-store" },
+	"/index.html": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-store" },
+	"/app.js": { file: "app.js", type: "text/javascript; charset=utf-8", cache: "no-store" },
+	"/markdown.js": { file: "markdown.js", type: "text/javascript; charset=utf-8", cache: "no-store" },
+	"/app.css": { file: "app.css", type: "text/css; charset=utf-8", cache: "no-store" },
 	"/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
 	"/manifest.webmanifest": {
 		file: "manifest.webmanifest",

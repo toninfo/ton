@@ -28,6 +28,7 @@ const state = {
   profileReplyBusy: false,
   profileLikeBusy: false,
   profileReplyWatch: null,
+  wakeLock: null,
 };
 
 function timeLabel(iso, previousIso) {
@@ -108,8 +109,10 @@ function showPair(message = "") {
   state.events?.close();
   state.events = null;
   stopProfilePolling();
+  void releaseWakeLock();
   state.view = "pair";
-  $("profile-view").hidden = true;
+  const profileView = $("profile-view");
+  if (profileView) profileView.hidden = true;
   $("chat-view").hidden = true;
   $("pair-view").hidden = false;
   const error = $("pair-error");
@@ -123,10 +126,12 @@ function showChat() {
   stopProfilePolling();
   state.view = "chat";
   $("pair-view").hidden = true;
-  $("profile-view").hidden = true;
+  const profileView = $("profile-view");
+  if (profileView) profileView.hidden = true;
   $("chat-view").hidden = false;
   document.title = state.name || "Shui";
   $("chat-name").textContent = state.name || "Shui";
+  void acquireWakeLock();
 }
 
 function setConn(text) {
@@ -502,8 +507,10 @@ function startProfilePolling() {
 }
 
 function showProfile() {
+  if (!$("profile-view") || !$("profile-content")) return;
   const els = ensureProfileDom();
   state.view = "profile";
+  void acquireWakeLock();
   state.profileError = "";
   state.profileReplyOpen = false;
   els.form.hidden = true;
@@ -525,9 +532,37 @@ function hideProfile() {
   stopProfilePolling();
   state.view = "chat";
   state.profileEls?.input.blur();
-  $("profile-view").hidden = true;
+  const profileView = $("profile-view");
+  if (profileView) profileView.hidden = true;
   $("chat-view").hidden = false;
   document.title = state.name || "Shui";
+  void acquireWakeLock();
+}
+
+async function acquireWakeLock() {
+  if (!("wakeLock" in navigator)) return;
+  if (document.visibilityState !== "visible") return;
+  if (state.view !== "chat" && state.view !== "profile") return;
+  if (state.wakeLock && !state.wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    state.wakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (state.wakeLock === lock) state.wakeLock = null;
+    });
+  } catch {
+    state.wakeLock = null;
+  }
+}
+
+async function releaseWakeLock() {
+  const lock = state.wakeLock;
+  state.wakeLock = null;
+  try {
+    await lock?.release?.();
+  } catch {
+    // Already released.
+  }
 }
 
 function isStandalone() {
@@ -1021,22 +1056,35 @@ function wireEvents() {
     if (event.target.closest("#refresh-btn") || event.target.closest("#chat-avatar")) return;
     jumpToLatest(true);
   });
-  $("chat-avatar").addEventListener("click", showProfile);
-  $("chat-avatar").addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    showProfile();
+  const chatAvatar = $("chat-avatar");
+  if (chatAvatar) {
+    chatAvatar.addEventListener("click", showProfile);
+    chatAvatar.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      showProfile();
+    });
+  }
+  $("profile-back")?.addEventListener("click", hideProfile);
+  document.addEventListener("pointerdown", () => {
+    if (document.visibilityState === "visible") void acquireWakeLock();
   });
-  $("profile-back").addEventListener("click", hideProfile);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !state.booted) return;
-    if (state.view === "profile") void loadProfile({ silent: true });
-    else if (state.view === "chat") void loadHistory();
-  });
-  window.addEventListener("focus", () => {
+    if (document.visibilityState !== "visible") {
+      void releaseWakeLock();
+      return;
+    }
+    void acquireWakeLock();
     if (!state.booted) return;
     if (state.view === "profile") void loadProfile({ silent: true });
     else if (state.view === "chat") void loadHistory();
   });
+  window.addEventListener("focus", () => {
+    void acquireWakeLock();
+    if (!state.booted) return;
+    if (state.view === "profile") void loadProfile({ silent: true });
+    else if (state.view === "chat") void loadHistory();
+  });
+  window.addEventListener("pagehide", () => void releaseWakeLock());
 }
 
