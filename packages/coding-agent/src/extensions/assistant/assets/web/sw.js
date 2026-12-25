@@ -24,7 +24,7 @@ self.addEventListener("push", (event) => {
   } catch {
     data = {};
   }
-  const title = typeof data.title === "string" && data.title ? data.title : "Shui";
+  const title = typeof data.title === "string" && data.title ? data.title : "新消息";
   const body = typeof data.body === "string" && data.body ? data.body : "有新消息";
   const options = {
     body,
