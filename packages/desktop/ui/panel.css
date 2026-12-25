@@ -1587,38 +1587,38 @@ pre {
 	display: block;
 	width: 100%;
 }
-.settings-grid.assistant-settings-grid {
+.cards.settings .settings-grid.assistant-settings-grid {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 10px 48px;
 	min-width: 0;
 	margin-top: 0;
 	padding-top: 2px;
 }
-.settings-grid.assistant-settings-grid .field {
+.cards.settings .settings-grid.assistant-settings-grid .field {
 	flex-direction: row;
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
 	min-height: 30px;
 }
-.settings-grid.assistant-settings-grid .field .field-label {
+.cards.settings .settings-grid.assistant-settings-grid .field .field-label {
 	flex: none;
 	color: var(--text-soft);
 	white-space: nowrap;
 }
-.settings-grid.assistant-settings-grid .field > input[type="text"] {
+.cards.settings .settings-grid.assistant-settings-grid .field > input[type="text"] {
 	width: 132px;
 }
-.settings-grid.assistant-settings-grid .field > select {
+.cards.settings .settings-grid.assistant-settings-grid .field > select {
 	width: 132px;
 }
-.settings-grid.assistant-settings-grid .assistant-inline-control input[type="number"] {
+.cards.settings .settings-grid.assistant-settings-grid .assistant-inline-control input[type="number"] {
 	width: 56px;
 }
-.settings-grid.assistant-settings-grid .field > input[type="number"] {
+.cards.settings .settings-grid.assistant-settings-grid .field > input[type="number"] {
 	width: 88px;
 }
-.settings-grid.assistant-settings-grid .field > .switch {
+.cards.settings .settings-grid.assistant-settings-grid .field > .switch {
 	align-self: center;
 }
 .assistant-mcp-control {
@@ -1684,7 +1684,7 @@ pre {
 	.assistant-panel {
 		grid-template-columns: 1fr;
 	}
-	.settings-grid.assistant-settings-grid {
+	.cards.settings .settings-grid.assistant-settings-grid {
 		grid-template-columns: 1fr;
 	}
 	.assistant-badge {
