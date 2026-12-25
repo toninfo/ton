@@ -22,12 +22,13 @@ const state = {
   profile: null,
   profileError: "",
   profileLoading: false,
+  profileLoadingMore: false,
   profileTimer: null,
   profileEls: null,
-  profileReplyOpen: false,
-  profileReplyBusy: false,
-  profileLikeBusy: false,
-  profileReplyWatch: null,
+  profileReplyOpenId: null,
+  profileReplyBusy: {},
+  profileLikeBusy: {},
+  profileReplyWatches: {},
   wakeLock: null,
 };
 
@@ -145,78 +146,83 @@ function h(tag, className = "", text) {
   return node;
 }
 
-function updateProfileLike(likes) {
-  const els = state.profileEls;
-  if (!els) return;
+function updateProfileLike(refs, likes) {
+  if (!refs) return;
   const count = Math.max(0, Math.min(9999, Math.trunc(Number(likes) || 0)));
-  els.likeCount.textContent = count > 0 ? String(count) : "";
-  els.likeBtn.classList.toggle("liked", count > 0);
-  els.likeBtn.setAttribute("aria-pressed", count > 0 ? "true" : "false");
-  els.likeBtn.title = count > 0 ? `已喜欢 ${count} 次` : "喜欢";
-  els.likeBtn.setAttribute("aria-label", count > 0 ? `喜欢，已点 ${count} 次` : "喜欢");
+  refs.likeCount.textContent = count > 0 ? String(count) : "";
+  refs.likeBtn.classList.toggle("liked", count > 0);
+  refs.likeBtn.setAttribute("aria-pressed", count > 0 ? "true" : "false");
+  refs.likeBtn.title = count > 0 ? `已喜欢 ${count} 次` : "喜欢";
+  refs.likeBtn.setAttribute("aria-label", count > 0 ? `喜欢，已点 ${count} 次` : "喜欢");
 }
 
 function profileWatchPending(moment) {
-  const watch = state.profileReplyWatch;
-  if (!watch || !moment || watch.momentId !== moment.id) return false;
+  const watch = state.profileReplyWatches[moment.id];
+  if (!watch) return false;
   if (Date.now() - watch.startedAt > 180000) {
-    state.profileReplyWatch = null;
+    delete state.profileReplyWatches[moment.id];
     return false;
   }
   const replies = Array.isArray(moment.replies) ? moment.replies : [];
   if (watch.userReplyId) {
     const index = replies.findIndex((reply) => reply.id === watch.userReplyId);
     if (index >= 0 && replies.slice(index + 1).some((reply) => reply.author === "shui")) {
-      state.profileReplyWatch = null;
+      delete state.profileReplyWatches[moment.id];
       return false;
     }
   } else if (replies.at(-1)?.author === "shui") {
-    state.profileReplyWatch = null;
+    delete state.profileReplyWatches[moment.id];
     return false;
   }
   if (!moment.pending && Date.now() - watch.startedAt > 10000) {
-    state.profileReplyWatch = null;
+    delete state.profileReplyWatches[moment.id];
     return false;
   }
   return true;
 }
 
-async function submitProfileReply(text) {
+function updateProfileReplyForms() {
   const els = state.profileEls;
-  const moment = state.profile?.moment;
+  if (!els) return;
+  for (const refs of els.momentRefs.values()) {
+    const open = state.profileReplyOpenId === refs.id;
+    refs.form.hidden = !open;
+    refs.replyToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    refs.replyToggle.disabled = Boolean(state.profileReplyBusy[refs.id]);
+  }
+}
+
+async function submitProfileReply(momentId, text) {
+  const els = state.profileEls;
+  const moment = state.profile?.moments?.find((entry) => entry.id === momentId);
   const message = text.trim();
-  if (!els || !moment || state.profileReplyBusy || !message) return;
-  const momentId = moment.id;
-  state.profileReplyBusy = true;
-  els.send.disabled = true;
-  els.replyToggle.disabled = true;
+  if (!els || !moment || state.profileReplyBusy[momentId] || !message) return;
+  const refs = els.momentRefs.get(momentId);
+  state.profileReplyBusy[momentId] = true;
+  if (refs) {
+    refs.send.disabled = true;
+    refs.replyToggle.disabled = true;
+  }
   try {
     const data = await api("/api/profile/moment/reply", {
       method: "POST",
       body: { id: momentId, text: message },
     });
-    if (state.profile?.moment?.id === momentId) {
-      const replies = Array.isArray(state.profile.moment.replies) ? state.profile.moment.replies : [];
+    const current = state.profile?.moments?.find((entry) => entry.id === momentId);
+    if (current) {
+      const replies = Array.isArray(current.replies) ? current.replies : [];
       if (data?.reply && !replies.some((reply) => reply.id === data.reply.id)) {
-        state.profile.moment.replies = [...replies, data.reply];
+        current.replies = [...replies, data.reply];
       }
-      state.profileReplyWatch = {
-        momentId,
-        userReplyId: data?.reply?.id || "",
-        startedAt: Date.now(),
-      };
     }
-    els.input.value = "";
-    state.profileReplyOpen = false;
-    els.form.hidden = true;
-    els.replyToggle.setAttribute("aria-expanded", "false");
+    state.profileReplyWatches[momentId] = {
+      userReplyId: data?.reply?.id || "",
+      startedAt: Date.now(),
+    };
+    if (state.profileReplyOpenId === momentId) state.profileReplyOpenId = null;
+    if (refs) refs.input.value = "";
+    updateProfileReplyForms();
     renderProfile();
-    const scroller = $("profile-scroll");
-    if (typeof scroller.scrollTo === "function") {
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-    } else {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
     toast(`已发送，等 ${state.name || "Shui"} 回你…`);
     setTimeout(() => {
       if (state.view === "profile") void loadProfile({ silent: true });
@@ -228,45 +234,39 @@ async function submitProfileReply(text) {
     }
     toast(error.message || "回复失败");
   } finally {
-    state.profileReplyBusy = false;
-    els.replyToggle.disabled = false;
-    els.send.disabled = els.input.value.trim().length === 0;
+    state.profileReplyBusy[momentId] = false;
+    if (refs) {
+      refs.replyToggle.disabled = false;
+      refs.send.disabled = refs.input.value.trim().length === 0;
+    }
+    updateProfileReplyForms();
   }
 }
 
-function ensureProfileDom() {
-  if (state.profileEls) return state.profileEls;
-  const content = $("profile-content");
-  const loading = h("div", "profile-loading", "加载中…");
-  const error = h("div", "profile-loading");
-  error.hidden = true;
-  const main = h("div", "profile-content");
-  main.hidden = true;
-  const hero = h("img", "profile-hero");
-  hero.alt = state.name || "Shui";
-  hero.addEventListener("error", () => {
-    if (!hero.src.endsWith("/icon-512.png")) hero.src = "/icon-512.png";
+function createMomentNode(moment) {
+  const refs = { id: moment.id };
+  const node = h("article", "profile-moment");
+  node.dataset.momentId = moment.id;
+  const head = h("div", "profile-moment-head");
+  const thumb = h("img", "profile-moment-thumb");
+  thumb.alt = "";
+  thumb.loading = "lazy";
+  thumb.addEventListener("error", () => {
+    thumb.hidden = true;
   });
-  const identity = h("div", "profile-identity");
-  const name = h("h2", "profile-name");
-  const role = h("span", "profile-role");
-  identity.append(name, role);
-  const intro = h("p", "profile-intro");
-  const divider = h("div", "profile-divider");
-  const moment = h("section", "profile-moment");
-  const momentHead = h("div", "profile-moment-head");
+  const meta = h("div", "profile-moment-meta");
   const mood = h("span", "profile-moment-mood");
   const time = h("span", "profile-moment-time");
-  momentHead.append(mood, time);
+  meta.append(mood, time);
+  head.append(thumb, meta);
   const narrative = h("div", "profile-moment-body");
   const replies = h("div", "profile-replies");
   const typing = h("div", "profile-typing");
-  const typingLabel = h("span", "");
+  const typingLabel = h("span");
   const dots = h("span", "profile-typing-dots");
   for (let i = 0; i < 3; i += 1) dots.append(h("i"));
   typing.append(typingLabel, dots);
   typing.hidden = true;
-  const emptyMoment = h("div", "profile-moment-empty", "还没有自述");
   const actions = h("div", "profile-actions");
   const likeBtn = h("button", "profile-action-btn profile-like");
   likeBtn.type = "button";
@@ -291,23 +291,38 @@ function ensureProfileDom() {
   send.type = "submit";
   send.disabled = true;
   form.append(input, send);
-  moment.append(momentHead, narrative, replies, typing, actions, form);
-  main.append(hero, identity, intro, divider, moment, emptyMoment);
-  content.replaceChildren(loading, error, main);
+  node.append(head, narrative, replies, typing, actions, form);
+  Object.assign(refs, {
+    node,
+    thumb,
+    mood,
+    time,
+    narrative,
+    replies,
+    typing,
+    typingLabel,
+    likeBtn,
+    likeCount,
+    replyToggle,
+    form,
+    input,
+    send,
+    narrativeKey: "",
+    repliesKey: "",
+    imageUrl: "",
+  });
   likeBtn.addEventListener("click", async () => {
-    const current = state.profile?.moment;
-    if (!current || state.profileLikeBusy) return;
-    state.profileLikeBusy = true;
+    const current = state.profile?.moments?.find((entry) => entry.id === refs.id);
+    if (!current || state.profileLikeBusy[refs.id]) return;
+    state.profileLikeBusy[refs.id] = true;
     likeBtn.disabled = true;
     try {
       const data = await api("/api/profile/moment/like", {
         method: "POST",
-        body: { id: current.id },
+        body: { id: refs.id },
       });
-      if (state.profile?.moment?.id === current.id) {
-        state.profile.moment.likes = Number(data?.likes ?? (Number(current.likes) || 0) + 1);
-        updateProfileLike(state.profile.moment.likes);
-      }
+      current.likes = Number(data?.likes ?? (Number(current.likes) || 0) + 1);
+      updateProfileLike(refs, current.likes);
     } catch (error) {
       if (error.unauthorized) {
         showPair();
@@ -315,29 +330,124 @@ function ensureProfileDom() {
       }
       toast(error.message || "点赞失败");
     } finally {
-      state.profileLikeBusy = false;
+      state.profileLikeBusy[refs.id] = false;
       likeBtn.disabled = false;
     }
   });
   replyToggle.addEventListener("click", () => {
-    state.profileReplyOpen = !state.profileReplyOpen;
-    form.hidden = !state.profileReplyOpen;
-    replyToggle.setAttribute("aria-expanded", state.profileReplyOpen ? "true" : "false");
-    if (state.profileReplyOpen) {
+    const opening = state.profileReplyOpenId !== refs.id;
+    state.profileReplyOpenId = opening ? refs.id : null;
+    updateProfileReplyForms();
+    if (opening) {
       input.focus();
-      setTimeout(() => input.scrollIntoView({ block: "nearest", behavior: "smooth" }), 120);
+      setTimeout(() => {
+        try {
+          input.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        } catch {
+          // Older WebKit may not support smooth scrolling here.
+        }
+      }, 120);
     } else {
       input.blur();
     }
   });
   input.addEventListener("input", () => {
-    send.disabled = state.profileReplyBusy || input.value.trim().length === 0;
+    send.disabled = Boolean(state.profileReplyBusy[refs.id]) || input.value.trim().length === 0;
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void submitProfileReply(input.value);
+    void submitProfileReply(refs.id, input.value);
   });
-  const els = {
+  return refs;
+}
+
+function updateMomentNode(refs, moment, name) {
+  if (moment.image_url) {
+    if (refs.imageUrl !== moment.image_url) {
+      refs.imageUrl = moment.image_url;
+      refs.thumb.src = moment.image_url;
+    }
+    refs.thumb.hidden = false;
+  } else {
+    refs.thumb.hidden = true;
+  }
+  refs.mood.textContent = moment.mood || "";
+  refs.mood.hidden = !moment.mood;
+  refs.time.textContent = timeLabel(moment.at);
+  const text = String(moment.narrative || "").trim();
+  const narrativeKey = `${moment.id}:${text}`;
+  if (refs.narrativeKey !== narrativeKey) {
+    refs.narrativeKey = narrativeKey;
+    const paragraphs = text
+      .split(/\n+/)
+      .map((paragraph) => paragraph.trim())
+      .filter(Boolean);
+    refs.narrative.replaceChildren(
+      ...(paragraphs.length > 0
+        ? paragraphs.map((paragraph) => h("p", "", paragraph))
+        : [h("p", "profile-moment-empty", "这一刻没有留下文字")]),
+    );
+  }
+  const replies = Array.isArray(moment.replies) ? moment.replies : [];
+  const pending = Boolean(moment.pending) || profileWatchPending(moment);
+  const repliesKey = `${replies.map((reply) => `${reply.id}:${reply.author}:${reply.text}`).join("|")}|${pending}`;
+  if (refs.repliesKey !== repliesKey) {
+    refs.repliesKey = repliesKey;
+    refs.replies.replaceChildren(
+      ...replies.map((reply) => {
+        const row = h("div", `profile-reply${reply.author === "user" ? " user" : ""}`);
+        const head = h("div", "profile-reply-head");
+        head.append(
+          h("strong", "", reply.author === "user" ? "我" : name),
+          h("span", "profile-reply-time", timeLabel(reply.at)),
+        );
+        row.append(head, h("div", "profile-reply-text", reply.text));
+        return row;
+      }),
+    );
+  }
+  refs.replies.hidden = replies.length === 0;
+  refs.typing.hidden = !pending;
+  refs.typingLabel.textContent = `${name} 正在输入…`;
+  updateProfileLike(refs, moment.likes || 0);
+  const busy = Boolean(state.profileReplyBusy[moment.id]);
+  refs.replyToggle.disabled = busy;
+  const open = state.profileReplyOpenId === moment.id;
+  refs.replyToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  refs.form.hidden = !open;
+  refs.send.disabled = busy || refs.input.value.trim().length === 0;
+}
+
+function ensureProfileDom() {
+  if (state.profileEls) return state.profileEls;
+  const content = $("profile-content");
+  const loading = h("div", "profile-loading", "加载中…");
+  const error = h("div", "profile-loading");
+  error.hidden = true;
+  const main = h("div", "profile-content");
+  main.hidden = true;
+  const hero = h("img", "profile-hero");
+  hero.alt = state.name || "Shui";
+  hero.addEventListener("error", () => {
+    if (!hero.src.endsWith("/icon-512.png")) hero.src = "/icon-512.png";
+  });
+  const identity = h("div", "profile-identity");
+  const name = h("h2", "profile-name");
+  const role = h("span", "profile-role");
+  identity.append(name, role);
+  const intro = h("p", "profile-intro");
+  const divider = h("div", "profile-divider");
+  const emptyMoment = h("div", "profile-moment-empty", "还没有自述");
+  const momentsList = h("div", "profile-moments");
+  const loadMore = h("button", "profile-moments-more", "加载更早的自述");
+  loadMore.type = "button";
+  loadMore.hidden = true;
+  loadMore.addEventListener("click", () => {
+    void loadMoreMoments();
+  });
+  main.append(hero, identity, intro, divider, emptyMoment, momentsList, loadMore);
+  content.replaceChildren(loading, error, main);
+  state.profileEls = {
     content,
     loading,
     error,
@@ -347,27 +457,13 @@ function ensureProfileDom() {
     role,
     intro,
     divider,
-    moment,
-    mood,
-    time,
-    narrative,
-    replies,
-    typing,
-    typingLabel,
     emptyMoment,
-    actions,
-    likeBtn,
-    likeCount,
-    replyToggle,
-    form,
-    input,
-    send,
+    momentsList,
+    loadMore,
+    momentRefs: new Map(),
     imageUrl: "",
-    narrativeKey: "",
-    repliesKey: "",
   };
-  state.profileEls = els;
-  return els;
+  return state.profileEls;
 }
 
 function renderProfile() {
@@ -400,62 +496,74 @@ function renderProfile() {
   }
   if (!els.hero.getAttribute("src")) els.hero.src = "/icon-512.png";
   els.hero.alt = name;
-  els.input.placeholder = `回复 ${name}…`;
-  els.input.setAttribute("aria-label", `回复 ${name}`);
-  els.replyToggle.setAttribute("aria-expanded", state.profileReplyOpen ? "true" : "false");
-  els.form.hidden = !state.profileReplyOpen;
-  els.likeBtn.disabled = state.profileLikeBusy;
-  const moment = profile.moment;
-  if (!moment) {
-    els.divider.hidden = true;
-    els.moment.hidden = true;
-    els.emptyMoment.hidden = false;
-    return;
+  const moments = Array.isArray(profile.moments) ? profile.moments : [];
+  const ids = new Set(moments.map((moment) => moment.id));
+  for (const [id, refs] of els.momentRefs) {
+    if (!ids.has(id)) {
+      refs.node.remove();
+      els.momentRefs.delete(id);
+    }
   }
-  els.divider.hidden = false;
-  els.emptyMoment.hidden = true;
-  els.moment.hidden = false;
-  els.mood.textContent = moment.mood || "";
-  els.mood.hidden = !moment.mood;
-  els.time.textContent = timeLabel(moment.at);
-  const text = String(moment.narrative || "").trim();
-  const narrativeKey = `${moment.id}:${text}`;
-  if (els.narrativeKey !== narrativeKey) {
-    els.narrativeKey = narrativeKey;
-    const paragraphs = text
-      .split(/\n+/)
-      .map((paragraph) => paragraph.trim())
-      .filter(Boolean);
-    els.narrative.replaceChildren(
-      ...(paragraphs.length > 0
-        ? paragraphs.map((paragraph) => h("p", "", paragraph))
-        : [h("p", "profile-moment-empty", "这一刻没有留下文字")]),
+  const nodes = [];
+  for (const moment of moments) {
+    let refs = els.momentRefs.get(moment.id);
+    if (!refs) {
+      refs = createMomentNode(moment);
+      els.momentRefs.set(moment.id, refs);
+    }
+    updateMomentNode(refs, moment, name);
+    nodes.push(refs.node);
+  }
+  const currentNodes = [...els.momentsList.children];
+  if (currentNodes.length !== nodes.length || nodes.some((node, index) => currentNodes[index] !== node)) {
+    els.momentsList.replaceChildren(...nodes);
+  }
+  els.emptyMoment.hidden = moments.length > 0;
+  els.momentsList.hidden = moments.length === 0;
+  els.loadMore.hidden = !profile.moments_has_more || moments.length === 0;
+  els.loadMore.disabled = false;
+  els.loadMore.textContent = "加载更早的自述";
+}
+
+const PROFILE_MOMENT_PAGE_SIZE = 5;
+
+async function loadMoreMoments() {
+  if (state.profileLoading || state.profileLoadingMore || !state.profile) return;
+  const offset = Array.isArray(state.profile.moments) ? state.profile.moments.length : 0;
+  if (!state.profile.moments_has_more) return;
+  state.profileLoadingMore = true;
+  const els = state.profileEls;
+  if (els) {
+    els.loadMore.disabled = true;
+    els.loadMore.textContent = "加载中…";
+  }
+  try {
+    const data = await api(
+      `/api/profile/moments?offset=${offset}&limit=${PROFILE_MOMENT_PAGE_SIZE}`,
     );
+    if (state.view === "profile" && state.profile) {
+      const existing = Array.isArray(state.profile.moments) ? state.profile.moments : [];
+      const known = new Set(existing.map((moment) => moment.id));
+      const fresh = Array.isArray(data?.items) ? data.items : [];
+      const appended = fresh.filter((moment) => !known.has(moment.id));
+      state.profile.moments = [...existing, ...appended];
+      state.profile.moments_total = Number(data?.total ?? state.profile.moments_total ?? 0);
+      state.profile.moments_has_more = Boolean(data?.has_more);
+      renderProfile();
+    }
+  } catch (error) {
+    if (error.unauthorized) {
+      showPair();
+      return;
+    }
+    toast(error.message || "加载失败");
+  } finally {
+    state.profileLoadingMore = false;
+    if (state.profileEls) {
+      state.profileEls.loadMore.disabled = false;
+      state.profileEls.loadMore.textContent = "加载更早的自述";
+    }
   }
-  const replies = Array.isArray(moment.replies) ? moment.replies : [];
-  const pending = Boolean(moment.pending) || profileWatchPending(moment);
-  const repliesKey = `${replies.map((reply) => `${reply.id}:${reply.author}:${reply.text}`).join("|")}|${pending}`;
-  if (els.repliesKey !== repliesKey) {
-    els.repliesKey = repliesKey;
-    els.replies.replaceChildren(
-      ...replies.map((reply) => {
-        const row = h("div", `profile-reply${reply.author === "user" ? " user" : ""}`);
-        const head = h("div", "profile-reply-head");
-        head.append(
-          h("strong", "", reply.author === "user" ? "我" : name),
-          h("span", "profile-reply-time", timeLabel(reply.at)),
-        );
-        row.append(head, h("div", "profile-reply-text", reply.text));
-        return row;
-      }),
-    );
-  }
-  els.replies.hidden = replies.length === 0;
-  els.typing.hidden = !pending;
-  els.typingLabel.textContent = `${name} 正在输入…`;
-  updateProfileLike(moment.likes || 0);
-  els.replyToggle.disabled = state.profileReplyBusy;
-  els.send.disabled = state.profileReplyBusy || els.input.value.trim().length === 0;
 }
 
 async function loadProfile(options = {}) {
@@ -466,12 +574,18 @@ async function loadProfile(options = {}) {
     renderProfile();
   }
   try {
-    const data = await api("/api/profile");
+    const loaded = Array.isArray(state.profile?.moments) ? state.profile.moments.length : 0;
+    const limit = Math.max(PROFILE_MOMENT_PAGE_SIZE, Math.min(100, loaded || PROFILE_MOMENT_PAGE_SIZE));
+    const data = await api(`/api/profile?limit=${limit}`);
     if (state.view === "profile" || options.force) {
+      if (Array.isArray(data?.moments) && loaded > data.moments.length) {
+        const freshIds = new Set(data.moments.map((moment) => moment.id));
+        const extras = (state.profile?.moments || []).filter((moment) => !freshIds.has(moment.id));
+        data.moments = [...data.moments, ...extras];
+      }
       state.profile = data;
       state.profileError = "";
       if (data?.name) state.name = data.name;
-      if (state.profileReplyWatch) profileWatchPending(data?.moment);
       const title = data?.name || state.name || "Shui";
       if ($("profile-title")) $("profile-title").textContent = title;
       document.title = title;
@@ -510,11 +624,10 @@ function showProfile() {
   if (!$("profile-view") || !$("profile-content")) return;
   const els = ensureProfileDom();
   state.view = "profile";
-  void acquireWakeLock();
   state.profileError = "";
-  state.profileReplyOpen = false;
-  els.form.hidden = true;
-  els.replyToggle.setAttribute("aria-expanded", "false");
+  state.profileReplyOpenId = null;
+  updateProfileReplyForms();
+  void acquireWakeLock();
   $("pair-view").hidden = true;
   $("chat-view").hidden = true;
   $("profile-view").hidden = false;
@@ -531,7 +644,9 @@ function hideProfile() {
   if (state.view !== "profile") return;
   stopProfilePolling();
   state.view = "chat";
-  state.profileEls?.input.blur();
+  state.profileReplyOpenId = null;
+  updateProfileReplyForms();
+  for (const refs of state.profileEls?.momentRefs?.values?.() || []) refs.input.blur();
   const profileView = $("profile-view");
   if (profileView) profileView.hidden = true;
   $("chat-view").hidden = false;

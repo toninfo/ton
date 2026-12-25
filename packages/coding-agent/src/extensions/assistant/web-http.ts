@@ -14,7 +14,15 @@ import { getPackageDir } from "../../config.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { type ChatMessage, chatHistory, loadChatMessages, markChatRead, sendChatMessage } from "./chat.ts";
 import { isPrivateIPv4 } from "./lan.ts";
-import { appendMomentReply, likeMoment, momentHistoryPage, momentImagePath } from "./moment.ts";
+import {
+	appendMomentReply,
+	likeMoment,
+	loadMomentState,
+	momentHistoryPage,
+	momentImageDataUrl,
+	momentImagePath,
+	momentThumbDataUrl,
+} from "./moment.ts";
 import { portraitImagePath, portraitOverviewImagePath } from "./portrait.ts";
 import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
@@ -248,6 +256,39 @@ function fileVersion(path: string | undefined): string {
 	}
 }
 
+function profileMomentView(
+	item: Awaited<ReturnType<typeof momentHistoryPage>>["items"][number],
+): Record<string, unknown> {
+	return {
+		id: item.id,
+		at: item.at,
+		duty: item.duty,
+		activity: item.activity,
+		mood: item.mood,
+		narrative: item.narrative,
+		is_current: item.is_current,
+		image_url: item.image ? `/api/profile/moment-image?id=${encodeURIComponent(item.id)}` : null,
+		replies: item.replies ?? [],
+		likes: item.likes ?? 0,
+		pending: Boolean(item.pending),
+	};
+}
+
+async function profileMomentsPage(agentDir: string, limit: number, offset: number) {
+	try {
+		const page = await momentHistoryPage(agentDir, { limit, offset });
+		return {
+			moments: page.items.map(profileMomentView),
+			total: page.total,
+			limit: page.limit,
+			offset: page.offset,
+			hasMore: page.has_more,
+		};
+	} catch {
+		return { moments: [], total: 0, limit, offset, hasMore: false };
+	}
+}
+
 function spawnMomentReplyProcess(agentDir: string, momentId: string): void {
 	const [command, ...prefix] = tonCommand();
 	if (!command) throw new Error("cannot locate the ton CLI entry");
@@ -441,32 +482,61 @@ export async function startWebServer(
 			if (!device) return;
 			const card = profileCard(agentDir);
 			const imageFile = profileImageFile(agentDir);
-			let moment: Record<string, unknown> | null = null;
-			try {
-				const page = await momentHistoryPage(agentDir, { limit: 1 });
-				const item = page.items[0];
-				if (item) {
-					moment = {
-						id: item.id,
-						at: item.at,
-						duty: item.duty,
-						activity: item.activity,
-						mood: item.mood,
-						narrative: item.narrative,
-						is_current: item.is_current,
-						replies: item.replies ?? [],
-						likes: item.likes ?? 0,
-						pending: Boolean(item.pending),
-					};
-				}
-			} catch {
-				moment = null;
-			}
+			const limitRaw = Number(url.searchParams.get("limit") ?? "5");
+			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 5;
+			const page = await profileMomentsPage(agentDir, limit, 0);
 			sendJson(response, 200, {
 				ok: true,
 				...card,
 				image_url: imageFile ? `/api/profile/image?v=${encodeURIComponent(fileVersion(imageFile))}` : null,
-				moment,
+				moments: page.moments,
+				moment: page.moments[0] ?? null,
+				moments_total: page.total,
+				moments_limit: page.limit,
+				moments_offset: page.offset,
+				moments_has_more: page.hasMore,
+			});
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/profile/moments") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			const limitRaw = Number(url.searchParams.get("limit") ?? "5");
+			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 5;
+			const offsetRaw = Number(url.searchParams.get("offset") ?? "0");
+			const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
+			const page = await profileMomentsPage(agentDir, limit, offset);
+			sendJson(response, 200, {
+				ok: true,
+				items: page.moments,
+				total: page.total,
+				limit: page.limit,
+				offset: page.offset,
+				has_more: page.hasMore,
+			});
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/profile/moment-image") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			const id = url.searchParams.get("id")?.trim() ?? "";
+			if (!id) {
+				sendText(response, 404, "not found", { "Cache-Control": "no-store" });
+				return;
+			}
+			let dataUrl = momentThumbDataUrl(agentDir, id);
+			if (!dataUrl) {
+				const state = loadMomentState(agentDir);
+				if (state?.id && state.id === id) dataUrl = momentImageDataUrl(agentDir);
+			}
+			const match = dataUrl ? /^data:([^;,]+);base64,([\s\S]+)$/.exec(dataUrl) : null;
+			if (!match?.[1] || !match[2]) {
+				sendText(response, 404, "not found", { "Cache-Control": "no-store" });
+				return;
+			}
+			sendBytes(response, 200, Buffer.from(match[2], "base64"), {
+				"Content-Type": match[1],
+				"Cache-Control": "private, max-age=300",
 			});
 			return;
 		}

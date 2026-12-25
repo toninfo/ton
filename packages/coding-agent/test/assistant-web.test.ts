@@ -363,6 +363,17 @@ describe("LAN web profile and moment API", () => {
 				mood: "平静",
 				narrative: "第一段。\n\n第二段。",
 				scene: "office",
+				history: [
+					{
+						id: "m-old",
+						at: "2026-12-24T08:00:00.000Z",
+						duty: "on",
+						activity: "旧时刻",
+						mood: "安静",
+						narrative: "更早的一条自述。",
+						scene: "office",
+					},
+				],
 			}),
 		);
 		writeFileSync(
@@ -401,21 +412,66 @@ describe("LAN web profile and moment API", () => {
 				role: string;
 				intro: string;
 				image_url: string;
-				moment: { id: string; mood: string; narrative: string; likes: number; replies: unknown[] };
+				moments: Array<{
+					id: string;
+					mood: string;
+					narrative: string;
+					likes: number;
+					replies: unknown[];
+					image_url: string | null;
+				}>;
+				moments_total: number;
+				moments_has_more: boolean;
 			};
 			expect(payload).toMatchObject({
 				ok: true,
 				name: "Shui",
 				role: "特助",
 				intro: "测试简介",
-				moment: { id: "m-test", mood: "平静", narrative: "第一段。\n\n第二段。", likes: 0, replies: [] },
+				moments_total: 2,
+				moments_has_more: false,
 			});
+			expect(payload.moments).toHaveLength(2);
+			expect(payload.moments[0]).toMatchObject({
+				id: "m-test",
+				mood: "平静",
+				narrative: "第一段。\n\n第二段。",
+				likes: 0,
+				replies: [],
+			});
+			expect(payload.moments[1]).toMatchObject({ id: "m-old", narrative: "更早的一条自述。" });
 			expect(payload.image_url).toContain("/api/profile/image?v=");
 
 			const image = await request(server.port, { path: payload.image_url, headers: { Cookie: cookie } });
 			expect(image.status).toBe(200);
 			expect(image.headers["content-type"]).toBe("image/png");
 			expect(image.body.length).toBeGreaterThan(0);
+			const momentImage = await request(server.port, {
+				path: payload.moments[0]!.image_url!,
+				headers: { Cookie: cookie },
+			});
+			expect(momentImage.status).toBe(200);
+			expect(momentImage.headers["content-type"]).toMatch(/^image\//);
+
+			const firstPage = await request(server.port, {
+				path: "/api/profile?limit=1",
+				headers: { Cookie: cookie },
+			});
+			expect(JSON.parse(firstPage.body.toString())).toMatchObject({
+				moments: [{ id: "m-test" }],
+				moments_total: 2,
+				moments_has_more: true,
+			});
+			const olderPage = await request(server.port, {
+				path: "/api/profile/moments?offset=1&limit=1",
+				headers: { Cookie: cookie },
+			});
+			expect(JSON.parse(olderPage.body.toString())).toMatchObject({
+				items: [{ id: "m-old" }],
+				total: 2,
+				offset: 1,
+				has_more: false,
+			});
 
 			const liked = await request(server.port, {
 				path: "/api/profile/moment/like",
@@ -441,8 +497,13 @@ describe("LAN web profile and moment API", () => {
 			expect(spawned).toEqual(["m-test"]);
 
 			const after = await request(server.port, { path: "/api/profile", headers: { Cookie: cookie } });
-			expect(JSON.parse(after.body.toString())).toMatchObject({
-				moment: { likes: 1, replies: [{ author: "user", text: "今天辛苦了" }] },
+			const afterPayload = JSON.parse(after.body.toString()) as {
+				moments: Array<{ id: string; likes: number; replies: unknown[] }>;
+			};
+			expect(afterPayload.moments[0]).toMatchObject({
+				id: "m-test",
+				likes: 1,
+				replies: [{ author: "user", text: "今天辛苦了" }],
 			});
 
 			const empty = await request(server.port, {

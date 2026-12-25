@@ -174,3 +174,12 @@ html.keyboard-open .composer { padding-bottom: 8px; }
 .profile-reply-form input:focus { border-color: var(--accent); }
 .profile-reply-form button { flex: none; height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 650; }
 .profile-reply-form button:disabled { opacity: 0.45; }
+
+.profile-moments { display: flex; flex-direction: column; }
+.profile-moment { padding: 12px 0; border-top: 1px solid var(--border); }
+.profile-moment:first-child { padding-top: 2px; border-top: 0; }
+.profile-moment-head { align-items: center; flex-wrap: nowrap; gap: 9px; min-height: 0; }
+.profile-moment-thumb { width: 42px; height: 42px; flex: none; border-radius: 12px; object-fit: cover; background: var(--panel-2); box-shadow: var(--shadow); }
+.profile-moment-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.profile-moments-more { align-self: center; border: 0; background: transparent; color: var(--accent); padding: 10px 14px; font-size: 13px; font-weight: 600; }
+.profile-moments-more:disabled { opacity: 0.55; }
