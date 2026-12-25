@@ -46,11 +46,17 @@
         <button id="search-close" class="icon-btn" type="button" aria-label="关闭搜索">×</button>
       </div>
       <div id="banner" class="banner" hidden></div>
+      <button id="pending-bar" class="pending-bar" type="button" hidden></button>
       <div class="messages-shell">
         <main id="messages" class="messages" aria-live="polite"></main>
         <button id="jump-latest" class="jump-latest" type="button" hidden>↓ 最新消息</button>
       </div>
       <div id="typing" class="typing" hidden><span></span><span></span><span></span></div>
+      <div id="retry-bar" class="retry-bar" hidden>
+        <span>发送失败</span>
+        <button id="retry-send" type="button">重试</button>
+        <button id="retry-close" type="button" aria-label="关闭">×</button>
+      </div>
       <div id="pending-files" class="pending-files" hidden></div>
       <form id="composer" class="composer">
         <input id="file-input" type="file" multiple hidden>
@@ -71,6 +77,20 @@
         <div id="profile-content" class="profile-content"></div>
       </div>
     </section>
+
+    <div id="image-viewer" class="image-viewer" hidden>
+      <div class="image-viewer-head">
+        <span id="viewer-title"></span>
+        <button id="viewer-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="image-viewer-body">
+        <img id="viewer-image" alt="">
+      </div>
+      <div class="image-viewer-foot">
+        <button id="viewer-save" type="button">保存</button>
+        <a id="viewer-download" hidden></a>
+      </div>
+    </div>
 
     <div id="toast" class="toast" hidden></div>
   </div>

@@ -35,7 +35,186 @@ const state = {
   search: { open: false, query: "", results: [], total: 0, loading: false, error: "" },
   presenceSent: null,
   presenceTimer: null,
+  failedSend: null,
+  viewer: null,
 };
+
+const DRAFT_KEY = "ton-web-chat-draft";
+let draftTimer = null;
+let lastLongPressAt = 0;
+
+function saveDraft() {
+  const input = $("input");
+  if (!input) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => saveDraftNow(), 120);
+}
+
+function saveDraftNow() {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  const input = $("input");
+  if (!input) return;
+  try {
+    if (input.value.trim()) localStorage.setItem(DRAFT_KEY, input.value);
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Draft storage is optional.
+  }
+}
+
+function restoreDraft() {
+  const input = $("input");
+  if (!input || input.value) return;
+  try {
+    const value = localStorage.getItem(DRAFT_KEY);
+    if (!value) return;
+    input.value = value;
+    resizeInput();
+  } catch {
+    // Draft storage is optional.
+  }
+}
+
+function clearDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Draft storage is optional.
+  }
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to the legacy copy path.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function pendingQuestions() {
+  return state.messages.filter(
+    (message) =>
+      message &&
+      message.author === "shui" &&
+      message.kind === "question" &&
+      !message.answered_at &&
+      !message.resolved_at &&
+      !message.local,
+  );
+}
+
+function updatePendingBar() {
+  const bar = $("pending-bar");
+  if (!bar) return;
+  if (state.search.open) {
+    bar.hidden = true;
+    return;
+  }
+  const questions = pendingQuestions().length;
+  const tasks = Array.isArray(state.tasks) ? state.tasks.length : 0;
+  const total = questions + tasks;
+  if (total === 0) {
+    bar.hidden = true;
+    bar.textContent = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.textContent = `待处理 ${total}`;
+}
+
+function scrollToMessage(id) {
+  const container = $("messages");
+  if (!container) return false;
+  const row = [...container.querySelectorAll(".msg-row")].find((node) => node.dataset.id === id);
+  if (!row) return false;
+  const cRect = container.getBoundingClientRect();
+  const rRect = row.getBoundingClientRect();
+  const top = container.scrollTop + (rRect.top - cRect.top) - container.clientHeight / 2 + rRect.height / 2;
+  if (typeof container.scrollTo === "function") {
+    container.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  } else {
+    container.scrollTop = Math.max(0, top);
+  }
+  state.pendingNew = 0;
+  row.classList.remove("row-focus");
+  void row.offsetWidth;
+  row.classList.add("row-focus");
+  setTimeout(() => row.classList.remove("row-focus"), 1500);
+  updateJumpButton();
+  return true;
+}
+
+function updateRetryBar() {
+  const bar = $("retry-bar");
+  if (!bar) return;
+  bar.hidden = !state.failedSend;
+}
+
+function openImageViewer(url, name) {
+  if (!url) return;
+  state.viewer = { url, name: name || "图片" };
+  $("viewer-image").src = url;
+  $("viewer-image").alt = state.viewer.name;
+  $("viewer-title").textContent = state.viewer.name;
+  const download = $("viewer-download");
+  if (download) {
+    download.href = url;
+    download.download = state.viewer.name;
+  }
+  $("image-viewer").hidden = false;
+}
+
+function closeImageViewer() {
+  state.viewer = null;
+  const viewer = $("image-viewer");
+  if (viewer) viewer.hidden = true;
+  const image = $("viewer-image");
+  if (image) image.removeAttribute("src");
+}
+
+async function saveViewerImage() {
+  const viewer = state.viewer;
+  if (!viewer) return;
+  try {
+    const response = await fetch(viewer.url, { credentials: "same-origin" });
+    if (!response.ok) throw new Error(`保存失败（${response.status}）`);
+    const blob = await response.blob();
+    const file = new File([blob], viewer.name, { type: blob.type || "application/octet-stream" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: viewer.name });
+        return;
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+      }
+    }
+  } catch {
+    // Fall through to a normal download.
+  }
+  const download = $("viewer-download");
+  if (download) download.click();
+}
 
 function timeLabel(iso, previousIso) {
   const date = new Date(iso);
@@ -925,17 +1104,18 @@ function renderMessageAttachments(attachments) {
     if (!attachment || typeof attachment.id !== "string" || !attachment.id) continue;
     const url = attachmentUrl(attachment);
     if (attachment.kind === "image") {
-      const link = document.createElement("a");
-      link.href = url;
-      link.target = "_blank";
-      link.rel = "noopener";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "msg-image-btn";
+      button.setAttribute("aria-label", attachment.name || "查看图片");
       const image = document.createElement("img");
       image.className = "msg-image";
       image.loading = "lazy";
       image.src = url;
       image.alt = attachment.name || "图片";
-      link.append(image);
-      box.append(link);
+      button.append(image);
+      button.addEventListener("click", () => openImageViewer(url, attachment.name || "图片"));
+      box.append(button);
     } else {
       const link = document.createElement("a");
       link.className = "msg-file";
@@ -1023,6 +1203,47 @@ function buildMessageRow(message, previousAt) {
     col.append(quick);
   }
   row.append(col);
+  const copyable = (typeof message.text === "string" ? message.text.trim() : "") || "";
+  if (copyable) {
+    let pressTimer = null;
+    let pressStart = null;
+    const cancelPress = () => {
+      if (pressTimer) clearTimeout(pressTimer);
+      pressTimer = null;
+      pressStart = null;
+    };
+    row.addEventListener(
+      "touchstart",
+      (event) => {
+        if (event.touches.length !== 1) return;
+        const target = event.target;
+        if (target && typeof target.closest === "function" && target.closest("button, a, input, textarea")) return;
+        const touch = event.touches[0];
+        if (!touch) return;
+        pressStart = { x: touch.clientX, y: touch.clientY };
+        pressTimer = setTimeout(async () => {
+          pressTimer = null;
+          pressStart = null;
+          lastLongPressAt = Date.now();
+          const ok = await copyText(copyable);
+          toast(ok ? "已复制" : "复制失败");
+        }, 520);
+      },
+      { passive: true },
+    );
+    row.addEventListener(
+      "touchmove",
+      (event) => {
+        if (!pressTimer || !pressStart) return;
+        const touch = event.touches[0];
+        if (!touch) return;
+        if (Math.hypot(touch.clientX - pressStart.x, touch.clientY - pressStart.y) > 10) cancelPress();
+      },
+      { passive: true },
+    );
+    row.addEventListener("touchend", cancelPress, { passive: true });
+    row.addEventListener("touchcancel", cancelPress, { passive: true });
+  }
   return row;
 }
 
@@ -1083,6 +1304,7 @@ function renderMessages(options = {}) {
   const container = $("messages");
   if (state.search.open) {
     renderSearchResults(container);
+    updatePendingBar();
     requestAnimationFrame(updateJumpButton);
     return;
   }
@@ -1134,6 +1356,7 @@ function renderMessages(options = {}) {
   } else {
     container.scrollTop = previousScrollTop;
   }
+  updatePendingBar();
   requestAnimationFrame(updateJumpButton);
 }
 
@@ -1361,10 +1584,18 @@ function renderPendingFiles() {
         status.textContent = "上传中…";
         chip.append(status);
       } else if (item.status === "error") {
-        const status = document.createElement("span");
-        status.className = "pending-status";
-        status.textContent = "失败";
-        chip.append(status);
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "pending-retry";
+        retry.textContent = "重试";
+        retry.addEventListener("click", () => {
+          if (!item.file || state.sending) return;
+          item.status = "uploading";
+          item.error = "";
+          renderPendingFiles();
+          void uploadAttachment(item, item.file);
+        });
+        chip.append(retry);
       }
       const remove = document.createElement("button");
       remove.type = "button";
@@ -1395,14 +1626,16 @@ function clearUploads() {
 }
 
 async function uploadAttachment(item, file) {
+  const uploadFile = file || item.file;
+  if (!uploadFile) return;
   try {
     const response = await fetch(
-      `/api/uploads?name=${encodeURIComponent(file.name || "file")}&type=${encodeURIComponent(file.type || "")}`,
+      `/api/uploads?name=${encodeURIComponent(uploadFile.name || "file")}&type=${encodeURIComponent(uploadFile.type || "")}`,
       {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/octet-stream" },
-        body: file,
+        body: uploadFile,
       },
     );
     let data = {};
@@ -1456,6 +1689,7 @@ function addFiles(fileList) {
       kind: isImage ? "image" : "file",
       status: "uploading",
       attachment: null,
+      file,
       previewUrl: isImage ? URL.createObjectURL(file) : "",
       error: "",
     };
@@ -1481,6 +1715,8 @@ async function sendText(rawText) {
     .map((item) => item.attachment);
   if (!text && attachments.length === 0) return;
   if (state.search.open) closeSearch();
+  state.failedSend = null;
+  updateRetryBar();
   const input = $("input");
   state.sending = true;
   const localId = `local-${Date.now()}`;
@@ -1497,22 +1733,37 @@ async function sendText(rawText) {
   ];
   renderMessages({ forceBottom: true });
   input.value = "";
+  clearDraft();
   resizeInput();
   $("typing").hidden = false;
+  let delivered = false;
   try {
     await api("/api/messages", {
       method: "POST",
       body: { text, attachments: attachments.map((attachment) => ({ id: attachment.id })) },
     });
+    delivered = true;
+    state.failedSend = null;
+    updateRetryBar();
     clearUploads();
+    clearDraft();
     await loadHistory({ forceBottom: true });
   } catch (error) {
     if (error.unauthorized) {
       showPair();
       return;
     }
-    if (!input.value && text) input.value = text;
-    toast(error.message || "发送失败");
+    if (!delivered) {
+      state.failedSend = { text };
+      updateRetryBar();
+      if (!input.value && text) {
+        input.value = text;
+        saveDraftNow();
+      }
+      toast(error.message || "发送失败");
+    } else {
+      toast(error.message || "加载失败");
+    }
     await loadHistory({ forceBottom: true });
   } finally {
     state.sending = false;
@@ -1528,6 +1779,8 @@ async function boot() {
     state.name = me.name || state.name;
     state.device = me.device || null;
     showChat();
+    restoreDraft();
+    resizeInput();
     setConn("连接中…");
     await loadHistory();
     connectEvents();
@@ -1597,6 +1850,7 @@ function bindSwipeNavigation() {
       const gesture = start;
       start = null;
       if (!touch || gesture.view !== state.view) return;
+      if (Date.now() - lastLongPressAt < 350) return;
       const dx = touch.clientX - gesture.x;
       const dy = touch.clientY - gesture.y;
       if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
@@ -1636,7 +1890,10 @@ function wireEvents() {
     void sendText($("input").value);
   });
   const input = $("input");
-  input.addEventListener("input", resizeInput);
+  input.addEventListener("input", () => {
+    resizeInput();
+    saveDraft();
+  });
   input.addEventListener("focus", () => {
     document.documentElement.classList.add("keyboard-open");
   });
@@ -1682,6 +1939,34 @@ function wireEvents() {
     addFiles(event.target.files);
     event.target.value = "";
   });
+  $("retry-send")?.addEventListener("click", () => {
+    if (!state.failedSend) return;
+    const text = state.failedSend.text || "";
+    void sendText(text);
+  });
+  $("retry-close")?.addEventListener("click", () => {
+    state.failedSend = null;
+    updateRetryBar();
+  });
+  $("pending-bar")?.addEventListener("click", () => {
+    const questions = pendingQuestions();
+    if (state.search.open) closeSearch();
+    if (questions.length > 0) {
+      const target = questions[questions.length - 1];
+      requestAnimationFrame(() => {
+        if (!scrollToMessage(target.id)) jumpToLatest(true);
+      });
+    } else if (state.tasks.length > 0) {
+      requestAnimationFrame(() => jumpToLatest(true));
+    }
+  });
+  $("viewer-close")?.addEventListener("click", closeImageViewer);
+  $("viewer-save")?.addEventListener("click", () => void saveViewerImage());
+  $("image-viewer")?.addEventListener("click", (event) => {
+    if (event.target === $("image-viewer") || event.target.closest?.(".image-viewer-body")) {
+      closeImageViewer();
+    }
+  });
   $("jump-latest").addEventListener("click", () => jumpToLatest(true));
   $("messages").addEventListener(
     "scroll",
@@ -1717,6 +2002,7 @@ function wireEvents() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") {
+      saveDraftNow();
       void releaseWakeLock();
       void syncPresence();
       return;
@@ -1735,6 +2021,7 @@ function wireEvents() {
     else if (state.view === "chat") void loadHistory();
   });
   window.addEventListener("pagehide", () => {
+    saveDraftNow();
     if (state.presenceSent) sendPresenceBeacon(false);
     state.presenceSent = null;
     void releaseWakeLock();
