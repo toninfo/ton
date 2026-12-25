@@ -33,7 +33,7 @@
 
     <section id="chat-view" class="chat-view" hidden>
       <header class="topbar">
-        <img class="avatar" src="/icon-192.png" alt="">
+        <img id="chat-avatar" class="avatar avatar-button" src="/icon-192.png" alt="" role="button" tabindex="0" aria-label="查看助理介绍">
         <div class="topbar-text">
           <h1 id="chat-name">Shui</h1>
           <span id="conn-state">连接中…</span>
@@ -50,6 +50,18 @@
         <textarea id="input" rows="1" maxlength="2000" placeholder="和 Shui 说点什么…" enterkeyhint="send"></textarea>
         <button id="send-btn" type="submit" aria-label="发送">发送</button>
       </form>
+    </section>
+
+    <section id="profile-view" class="profile-view" hidden>
+      <header class="topbar">
+        <button id="profile-back" class="icon-btn" type="button" aria-label="返回">←</button>
+        <div class="topbar-text">
+          <h1 id="profile-title">Shui</h1>
+        </div>
+      </header>
+      <div id="profile-scroll" class="profile-scroll">
+        <div id="profile-content" class="profile-content"></div>
+      </div>
     </section>
 
     <div id="toast" class="toast" hidden></div>

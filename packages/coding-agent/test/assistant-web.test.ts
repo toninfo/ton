@@ -341,6 +341,123 @@ describe("Web Push delivery watcher", () => {
 	});
 });
 
+describe("LAN web profile and moment API", () => {
+	const hasOpenSsl = spawnSync("openssl", ["version"], { stdio: "ignore" }).status === 0;
+	it.skipIf(!hasOpenSsl)("serves assistant profile, image, likes and replies", async () => {
+		const dir = tempDir("shui-web-profile-");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ assistantName: "Shui" }));
+		writeFileSync(join(dir, "assistant", "identity.md"), "# Shui\n\n## 我是谁\n我是 Shui，用户的特助。\n");
+		writeFileSync(
+			join(dir, "assistant", "self.json"),
+			JSON.stringify({ schema: 1, intro: "测试简介", narrative: "一段话。" }),
+		);
+		writeFileSync(
+			join(dir, "assistant", "moment.json"),
+			JSON.stringify({
+				schema: 1,
+				id: "m-test",
+				updated_at: "2026-12-25T08:00:00.000Z",
+				duty: "on",
+				activity: "在窗边",
+				mood: "平静",
+				narrative: "第一段。\n\n第二段。",
+				scene: "office",
+			}),
+		);
+		writeFileSync(
+			join(dir, "assistant", "portrait-moment.png"),
+			Buffer.from(
+				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+				"base64",
+			),
+		);
+		setWebServerConfig(dir, { enabled: true, port: 8788, bootstrapPort: 8780 });
+		const { code } = createPairingCode(dir);
+		const spawned: string[] = [];
+		const server = await startWebServer(dir, {
+			host: "127.0.0.1",
+			port: 0,
+			bootstrapPort: 0,
+			watchIntervalMs: 60_000,
+			spawnMomentReply: (_agentDir, momentId) => spawned.push(momentId),
+		});
+		try {
+			const unauth = await request(server.port, { path: "/api/profile" });
+			expect(unauth.status).toBe(401);
+			const pair = await request(server.port, {
+				path: "/api/pair",
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ code, name: "iPhone" }),
+			});
+			const cookie = cookieFrom(pair.headers);
+
+			const profile = await request(server.port, { path: "/api/profile", headers: { Cookie: cookie } });
+			expect(profile.status).toBe(200);
+			const payload = JSON.parse(profile.body.toString()) as {
+				ok: boolean;
+				name: string;
+				role: string;
+				intro: string;
+				image_url: string;
+				moment: { id: string; mood: string; narrative: string; likes: number; replies: unknown[] };
+			};
+			expect(payload).toMatchObject({
+				ok: true,
+				name: "Shui",
+				role: "特助",
+				intro: "测试简介",
+				moment: { id: "m-test", mood: "平静", narrative: "第一段。\n\n第二段。", likes: 0, replies: [] },
+			});
+			expect(payload.image_url).toContain("/api/profile/image?v=");
+
+			const image = await request(server.port, { path: payload.image_url, headers: { Cookie: cookie } });
+			expect(image.status).toBe(200);
+			expect(image.headers["content-type"]).toBe("image/png");
+			expect(image.body.length).toBeGreaterThan(0);
+
+			const liked = await request(server.port, {
+				path: "/api/profile/moment/like",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ id: "m-test" }),
+			});
+			expect(liked.status).toBe(200);
+			expect(JSON.parse(liked.body.toString())).toMatchObject({ ok: true, id: "m-test", likes: 1 });
+
+			const replied = await request(server.port, {
+				path: "/api/profile/moment/reply",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ id: "m-test", text: "今天辛苦了" }),
+			});
+			expect(replied.status).toBe(200);
+			expect(JSON.parse(replied.body.toString())).toMatchObject({
+				ok: true,
+				moment_id: "m-test",
+				reply: { author: "user", text: "今天辛苦了" },
+			});
+			expect(spawned).toEqual(["m-test"]);
+
+			const after = await request(server.port, { path: "/api/profile", headers: { Cookie: cookie } });
+			expect(JSON.parse(after.body.toString())).toMatchObject({
+				moment: { likes: 1, replies: [{ author: "user", text: "今天辛苦了" }] },
+			});
+
+			const empty = await request(server.port, {
+				path: "/api/profile/moment/reply",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ id: "m-test", text: "  " }),
+			});
+			expect(empty.status).toBe(400);
+		} finally {
+			await server.close();
+		}
+	});
+});
+
 describe("LAN web server", () => {
 	const hasOpenSsl = spawnSync("openssl", ["version"], { stdio: "ignore" }).status === 0;
 	it.skipIf(!hasOpenSsl)("serves the PWA, pairs, authenticates and sends chat", async () => {

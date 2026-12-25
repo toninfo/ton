@@ -243,6 +243,10 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 - 手机端：已配对的 iPhone PWA 通过现有聊天 Web Push 收到锁屏通知；不需要单独的推送配置。
 - 语义：气泡锁定/空闲抑制不变；消息发送失败只记桌面日志，不阻塞 tick。
 
+### 手机端助理介绍与最新自述
+
+点击手机端顶栏头像或消息头像打开助理介绍页：展示当前形象、姓名、岗位和 `self.intro` 简介，下方是最新一条自述，支持与 PC 端相同的点赞（可重复）和留言回复（后台生成 Shui 的回复）。接口为 `/api/profile`、`/api/profile/image`、`/api/profile/moment/like`、`/api/profile/moment/reply`，`WEB_API_VERSION` 已升到 2，守护进程会自动重启旧版 Web 服务。
+
 ### 自动降级
 
 用户不需要点「判断错了」；同一个来源反复被静默或删除时，ton 自己降低它的打扰级别：

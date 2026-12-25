@@ -53,7 +53,7 @@ export interface PairingRecord {
 }
 
 export const WEB_SESSION_COOKIE = "shui_web_session";
-export const WEB_API_VERSION = 1;
+export const WEB_API_VERSION = 2;
 const PAIRING_TTL_MS = 10 * 60_000;
 const SESSION_MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

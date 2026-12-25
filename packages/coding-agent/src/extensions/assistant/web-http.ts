@@ -4,15 +4,21 @@
  * - Plain HTTP bootstrap server that only serves the local CA profile and setup instructions.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { getPackageDir } from "../../config.ts";
+import { tonCommand } from "../../utils/ton-command.ts";
 import { type ChatMessage, chatHistory, loadChatMessages, markChatRead, sendChatMessage } from "./chat.ts";
 import { isPrivateIPv4 } from "./lan.ts";
-import { assistantName } from "./profile/core.ts";
+import { appendMomentReply, likeMoment, momentHistoryPage, momentImagePath } from "./moment.ts";
+import { portraitImagePath, portraitOverviewImagePath } from "./portrait.ts";
+import { assistantName, shuiCoreFacts } from "./profile/core.ts";
+import { readIdentity } from "./profile/identity.ts";
+import { loadSelf } from "./self.ts";
 import { loadSettings } from "./settings.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import {
@@ -80,6 +86,7 @@ export interface WebServerOptions {
 	watchIntervalMs?: number;
 	sendChat?: typeof sendChatMessage;
 	sendPush?: typeof sendWebPush;
+	spawnMomentReply?: (agentDir: string, momentId: string) => void;
 	now?: () => Date;
 }
 
@@ -185,6 +192,74 @@ function resolveWebAsset(file: string): string | undefined {
 	return undefined;
 }
 
+function firstSentences(text: string, max = 3): string {
+	const clean = String(text || "")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (!clean) return "";
+	const sentences = clean.match(/[^。！？!?]+[。！？!?]?/g) || [];
+	return sentences.slice(0, max).join("").trim();
+}
+
+function identityWho(identityText: string): string {
+	const lines: string[] = [];
+	let section = "";
+	for (const raw of identityText.split(/\r?\n/)) {
+		const line = raw.trim();
+		const heading = /^##\s+(.+?)\s*$/.exec(line);
+		if (heading) {
+			section = heading[1] ?? "";
+			continue;
+		}
+		if (!line || section !== "我是谁") continue;
+		const cleaned = line.replace(/^-\s+|^\d+\.\s+/, "").trim();
+		if (cleaned) lines.push(cleaned);
+	}
+	return lines.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function profileCard(agentDir: string): { name: string; role: string; intro: string } {
+	const facts = shuiCoreFacts(agentDir);
+	const self = loadSelf(agentDir);
+	const who = identityWho(readIdentity(agentDir).text);
+	const roleMatch = who.match(/的(私人特助|特助|助理)/) || who.match(/(私人特助|特助)/);
+	const intro = self?.intro?.trim() || firstSentences(self?.narrative ?? "") || who;
+	return {
+		name: assistantName(agentDir),
+		role: roleMatch?.[1] || facts.role || "特助",
+		intro,
+	};
+}
+
+function profileImageFile(agentDir: string): string | undefined {
+	for (const path of [momentImagePath(agentDir), portraitOverviewImagePath(agentDir), portraitImagePath(agentDir)]) {
+		if (existsSync(path)) return path;
+	}
+	return undefined;
+}
+
+function fileVersion(path: string | undefined): string {
+	if (!path) return "";
+	try {
+		const stat = statSync(path);
+		return `${Math.round(stat.mtimeMs)}-${stat.size}`;
+	} catch {
+		return "";
+	}
+}
+
+function spawnMomentReplyProcess(agentDir: string, momentId: string): void {
+	const [command, ...prefix] = tonCommand();
+	if (!command) throw new Error("cannot locate the ton CLI entry");
+	const child = spawn(command, [...prefix, "assistant", "moment", "reply-shui", "--id", momentId, "--json"], {
+		detached: true,
+		windowsHide: true,
+		stdio: "ignore",
+		env: { ...process.env, TON_CODING_AGENT_DIR: agentDir },
+	});
+	child.unref();
+}
+
 function escapeHtml(value: string): string {
 	return value
 		.replaceAll("&", "&amp;")
@@ -245,6 +320,7 @@ export async function startWebServer(
 	const now = options.now ?? (() => new Date());
 	const sendChat = options.sendChat ?? sendChatMessage;
 	const sendPush = options.sendPush ?? sendWebPush;
+	const spawnMomentReply = options.spawnMomentReply ?? spawnMomentReplyProcess;
 	const watchIntervalMs = Math.max(100, options.watchIntervalMs ?? 700);
 	const sseClients = new Set<ServerResponse>();
 	const pairAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -358,6 +434,128 @@ export async function startWebServer(
 				working: assistantIsWorking(agentDir),
 				api: WEB_API_VERSION,
 			});
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/profile") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			const card = profileCard(agentDir);
+			const imageFile = profileImageFile(agentDir);
+			let moment: Record<string, unknown> | null = null;
+			try {
+				const page = await momentHistoryPage(agentDir, { limit: 1 });
+				const item = page.items[0];
+				if (item) {
+					moment = {
+						id: item.id,
+						at: item.at,
+						duty: item.duty,
+						activity: item.activity,
+						mood: item.mood,
+						narrative: item.narrative,
+						is_current: item.is_current,
+						replies: item.replies ?? [],
+						likes: item.likes ?? 0,
+						pending: Boolean(item.pending),
+					};
+				}
+			} catch {
+				moment = null;
+			}
+			sendJson(response, 200, {
+				ok: true,
+				...card,
+				image_url: imageFile ? `/api/profile/image?v=${encodeURIComponent(fileVersion(imageFile))}` : null,
+				moment,
+			});
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/profile/image") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			const imageFile = profileImageFile(agentDir);
+			if (!imageFile) {
+				sendText(response, 404, "not found", { "Cache-Control": "no-store" });
+				return;
+			}
+			sendBytes(response, 200, readFileSync(imageFile), {
+				"Content-Type": "image/png",
+				"Cache-Control": "no-store",
+			});
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/profile/moment/like") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const momentId = str(body.id).trim();
+			if (!momentId) {
+				sendJson(response, 400, { ok: false, error: "缺少自述 id" });
+				return;
+			}
+			try {
+				const likes = await likeMoment(agentDir, momentId);
+				sendJson(response, 200, { ok: true, id: momentId, likes });
+			} catch (error) {
+				sendJson(response, 400, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/profile/moment/reply") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const momentId = str(body.id).trim();
+			const textValue = str(body.text).trim();
+			if (!momentId) {
+				sendJson(response, 400, { ok: false, error: "缺少自述 id" });
+				return;
+			}
+			if (!textValue) {
+				sendJson(response, 400, { ok: false, error: "回复不能为空" });
+				return;
+			}
+			if ([...textValue].length > 1000) {
+				sendJson(response, 400, { ok: false, error: "回复太长" });
+				return;
+			}
+			try {
+				const reply = await appendMomentReply(agentDir, momentId, "user", textValue, now());
+				try {
+					spawnMomentReply(agentDir, momentId);
+				} catch (error) {
+					console.error(`[web] moment reply spawn failed: ${error instanceof Error ? error.message : error}`);
+				}
+				sendJson(response, 200, { ok: true, moment_id: momentId, reply });
+			} catch (error) {
+				sendJson(response, 400, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 			return;
 		}
 		if (request.method === "GET" && pathname === "/api/history") {
