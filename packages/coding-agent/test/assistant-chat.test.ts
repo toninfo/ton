@@ -25,6 +25,7 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
+import { chatAttachmentFilePath, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
 
 const dirs: string[] = [];
 
@@ -81,6 +82,57 @@ describe("assistant chat", () => {
 		]);
 		expect(history.tasks).toEqual([]);
 		expect(history.pending).toBe(false);
+	});
+
+	it("stores chat attachments and includes their paths in the prompt and task", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 25, 10, 0);
+		const image = saveChatAttachment(agentDir, {
+			name: "截图.png",
+			mime: "image/png",
+			data: Buffer.from([1, 2, 3]),
+			deviceId: "dev-1",
+		});
+		const file = saveChatAttachment(agentDir, {
+			name: "日志.txt",
+			mime: "text/plain",
+			data: Buffer.from("hello"),
+			deviceId: "dev-1",
+		});
+		let seenUser = "";
+		const result = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "看下这些附件",
+			attachments: [image, file],
+			now,
+			triageModel: "deepseek-flash",
+			complete: async (_system, user) => {
+				seenUser = user;
+				return JSON.stringify({ reply: "我交给后台看看", task: "检查附件内容", executor: "ton" });
+			},
+			spawnTask: () => {},
+		});
+		expect(seenUser).toContain("截图.png");
+		expect(seenUser).toContain("日志.txt");
+		expect(seenUser).toContain(chatAttachmentFilePath(agentDir, image.id)!);
+		expect(result.user.attachments).toEqual([image, file]);
+		expect(chatHistory(agentDir).messages.find((message) => message.id === result.user.id)?.attachments).toEqual([
+			image,
+			file,
+		]);
+
+		const onlyFiles = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "",
+			attachments: [image],
+			now: new Date(now.getTime() + 1000),
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ reply: "收到图片", task: "", executor: "ton" }),
+		});
+		expect(onlyFiles.user.text).toBe("");
+		expect(onlyFiles.user.attachments?.[0]?.id).toBe(image.id);
 	});
 
 	it("hands a diagnostic request to Ton Agent and appends its result to the chat", async () => {

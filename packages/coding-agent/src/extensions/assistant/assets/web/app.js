@@ -30,6 +30,11 @@ const state = {
   profileLikeBusy: {},
   profileReplyWatches: {},
   wakeLock: null,
+  uploads: [],
+  uploadCounter: 0,
+  search: { open: false, query: "", results: [], total: 0, loading: false, error: "" },
+  presenceSent: null,
+  presenceTimer: null,
 };
 
 function timeLabel(iso, previousIso) {
@@ -111,6 +116,10 @@ function showPair(message = "") {
   state.events = null;
   stopProfilePolling();
   void releaseWakeLock();
+  if (state.booted || state.presenceSent) sendPresenceBeacon(false);
+  state.booted = false;
+  state.presenceSent = null;
+  setAppBadgeCount(0);
   state.view = "pair";
   const profileView = $("profile-view");
   if (profileView) profileView.hidden = true;
@@ -137,6 +146,56 @@ function showChat() {
 
 function setConn(text) {
   $("conn-state").textContent = text;
+}
+
+function setAppBadgeCount(count) {
+  const value = Math.max(0, Math.trunc(Number(count) || 0));
+  try {
+    if (value > 0 && typeof navigator.setAppBadge === "function") {
+      void navigator.setAppBadge(value).catch(() => {});
+    } else if (typeof navigator.clearAppBadge === "function") {
+      void navigator.clearAppBadge().catch(() => {});
+    } else if (typeof navigator.setAppBadge === "function") {
+      void navigator.setAppBadge(0).catch(() => {});
+    }
+  } catch {
+    // Badging API is optional.
+  }
+}
+
+function presenceActive() {
+  return state.booted && state.view === "chat" && document.visibilityState === "visible";
+}
+
+function sendPresenceBeacon(active) {
+  state.presenceSent = active;
+  try {
+    void fetch("/api/presence", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active }),
+    }).catch(() => {});
+  } catch {
+    // Presence is best-effort.
+  }
+}
+
+async function syncPresence(force = false) {
+  const active = presenceActive();
+  if (!force && state.presenceSent === active) return;
+  if (!active) {
+    sendPresenceBeacon(false);
+    return;
+  }
+  state.presenceSent = true;
+  try {
+    await api("/api/presence", { method: "POST", body: { active: true } });
+  } catch (error) {
+    state.presenceSent = null;
+    if (error.unauthorized) showPair();
+  }
 }
 
 function h(tag, className = "", text) {
@@ -625,6 +684,7 @@ function showProfile() {
   state.profileError = "";
   state.profileReplyOpenId = null;
   updateProfileReplyForms();
+  void syncPresence();
   void acquireWakeLock();
   $("pair-view").hidden = true;
   $("chat-view").hidden = true;
@@ -649,6 +709,7 @@ function hideProfile() {
   if (profileView) profileView.hidden = true;
   $("chat-view").hidden = false;
   document.title = state.name || "Shui";
+  void syncPresence();
   void acquireWakeLock();
 }
 
@@ -816,7 +877,7 @@ function isNearBottom(threshold = NEAR_BOTTOM_PX) {
 function updateJumpButton() {
   const button = $("jump-latest");
   if (!button) return;
-  const show = state.messages.length > 0 && !isNearBottom();
+  const show = !state.search.open && state.messages.length > 0 && !isNearBottom();
   button.hidden = !show;
   if (show) {
     button.textContent = state.pendingNew > 0 ? `↓ ${state.pendingNew} 条新消息` : "↓ 最新消息";
@@ -844,8 +905,187 @@ function scrollToBottom(force = false) {
   }
 }
 
+function formatFileSize(bytes) {
+  const size = Number(bytes);
+  if (!Number.isFinite(size) || size <= 0) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function attachmentUrl(attachment) {
+  return `/api/attachments/${encodeURIComponent(attachment.id)}`;
+}
+
+function renderMessageAttachments(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return null;
+  const box = document.createElement("div");
+  box.className = "msg-attachments";
+  for (const attachment of attachments) {
+    if (!attachment || typeof attachment.id !== "string" || !attachment.id) continue;
+    const url = attachmentUrl(attachment);
+    if (attachment.kind === "image") {
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      const image = document.createElement("img");
+      image.className = "msg-image";
+      image.loading = "lazy";
+      image.src = url;
+      image.alt = attachment.name || "图片";
+      link.append(image);
+      box.append(link);
+    } else {
+      const link = document.createElement("a");
+      link.className = "msg-file";
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.download = attachment.name || "file";
+      const icon = document.createElement("span");
+      icon.className = "msg-file-icon";
+      icon.textContent = "附件";
+      const name = document.createElement("span");
+      name.className = "msg-file-name";
+      name.textContent = attachment.name || "文件";
+      const size = document.createElement("span");
+      size.className = "msg-file-size";
+      size.textContent = formatFileSize(attachment.size);
+      link.append(icon, name, size);
+      box.append(link);
+    }
+  }
+  return box.childNodes.length > 0 ? box : null;
+}
+
+function buildMessageRow(message, previousAt) {
+  const row = document.createElement("div");
+  row.className = `msg-row ${message.author === "user" ? "user" : "shui"}${message.local ? " local" : ""}`;
+  row.dataset.id = message.id;
+  const col = document.createElement("div");
+  col.className = "msg-col";
+  const head = document.createElement("div");
+  head.className = "msg-head";
+  if (message.author !== "user") {
+    const avatar = document.createElement("img");
+    avatar.className = "msg-avatar";
+    avatar.src = "/icon-192.png";
+    avatar.alt = "";
+    avatar.setAttribute("role", "button");
+    avatar.setAttribute("aria-label", "查看助理介绍");
+    avatar.addEventListener("click", showProfile);
+    head.append(avatar);
+    const name = document.createElement("span");
+    name.className = "msg-name";
+    name.textContent = state.name || "Shui";
+    head.append(name);
+  }
+  const label = timeLabel(message.at, previousAt);
+  if (label) {
+    const meta = document.createElement("span");
+    meta.className = "msg-meta";
+    meta.textContent = label;
+    head.append(meta);
+  }
+  if (head.childNodes.length > 0) col.append(head);
+  const text = typeof message.text === "string" ? message.text : "";
+  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+  if (text || attachments.length === 0) {
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.replaceChildren(renderMarkdown(text));
+    col.append(bubble);
+  }
+  const attachmentBox = renderMessageAttachments(attachments);
+  if (attachmentBox) col.append(attachmentBox);
+  const pendingQuestion =
+    message.author === "shui" &&
+    message.kind === "question" &&
+    !message.answered_at &&
+    !message.resolved_at &&
+    !message.local;
+  const approvalQuestion =
+    pendingQuestion && (message.approval === true || /回复[「『"']?同意/.test(message.text || ""));
+  if (approvalQuestion) {
+    const quick = document.createElement("div");
+    quick.className = "msg-quick";
+    const approve = document.createElement("button");
+    approve.type = "button";
+    approve.className = "approve";
+    approve.textContent = "同意";
+    approve.addEventListener("click", () => void sendText("同意"));
+    const reject = document.createElement("button");
+    reject.type = "button";
+    reject.textContent = "拒绝";
+    reject.addEventListener("click", () => void sendText("拒绝"));
+    quick.append(approve, reject);
+    col.append(quick);
+  }
+  row.append(col);
+  return row;
+}
+
+function renderSearchResults(container) {
+  container.replaceChildren();
+  const search = state.search;
+  const query = search.query.trim();
+  if (!query) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "输入关键词搜索对话";
+    container.append(empty);
+    return;
+  }
+  if (search.loading) {
+    const summary = document.createElement("div");
+    summary.className = "search-summary";
+    summary.textContent = "搜索中…";
+    container.append(summary);
+    return;
+  }
+  if (search.error) {
+    const summary = document.createElement("div");
+    summary.className = "search-summary";
+    summary.textContent = `搜索失败：${search.error}`;
+    container.append(summary);
+    return;
+  }
+  const summary = document.createElement("div");
+  summary.className = "search-summary";
+  summary.textContent = `找到 ${search.total} 条`;
+  container.append(summary);
+  if (search.results.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "没有找到相关消息";
+    container.append(empty);
+    return;
+  }
+  let lastDay = "";
+  let previousAt = "";
+  for (const message of search.results) {
+    const day = dayKey(message.at);
+    if (day && day !== lastDay) {
+      const sep = document.createElement("div");
+      sep.className = "day-sep";
+      sep.textContent = dayLabel(message.at);
+      container.append(sep);
+      lastDay = day;
+      previousAt = "";
+    }
+    container.append(buildMessageRow(message, previousAt));
+    previousAt = message.at;
+  }
+}
+
 function renderMessages(options = {}) {
   const container = $("messages");
+  if (state.search.open) {
+    renderSearchResults(container);
+    requestAnimationFrame(updateJumpButton);
+    return;
+  }
   const previousScrollHeight = container.scrollHeight;
   const previousScrollTop = container.scrollTop;
   const wasNearBottom = previousScrollHeight - previousScrollTop - container.clientHeight < 180;
@@ -877,64 +1117,7 @@ function renderMessages(options = {}) {
         lastDay = day;
         previousAt = "";
       }
-      const row = document.createElement("div");
-      row.className = `msg-row ${message.author === "user" ? "user" : "shui"}${message.local ? " local" : ""}`;
-      row.dataset.id = message.id;
-      const col = document.createElement("div");
-      col.className = "msg-col";
-      const head = document.createElement("div");
-      head.className = "msg-head";
-      if (message.author !== "user") {
-        const avatar = document.createElement("img");
-        avatar.className = "msg-avatar";
-        avatar.src = "/icon-192.png";
-        avatar.alt = "";
-        avatar.setAttribute("role", "button");
-        avatar.setAttribute("aria-label", "查看助理介绍");
-        avatar.addEventListener("click", showProfile);
-        head.append(avatar);
-        const name = document.createElement("span");
-        name.className = "msg-name";
-        name.textContent = state.name || "Shui";
-        head.append(name);
-      }
-      const label = timeLabel(message.at, previousAt);
-      if (label) {
-        const meta = document.createElement("span");
-        meta.className = "msg-meta";
-        meta.textContent = label;
-        head.append(meta);
-      }
-      if (head.childNodes.length > 0) col.append(head);
-      const bubble = document.createElement("div");
-      bubble.className = "bubble";
-      bubble.replaceChildren(renderMarkdown(message.text));
-      col.append(bubble);
-      const pendingQuestion =
-        message.author === "shui" &&
-        message.kind === "question" &&
-        !message.answered_at &&
-        !message.resolved_at &&
-        !message.local;
-      const approvalQuestion =
-        pendingQuestion && (message.approval === true || /回复[「『"']?同意/.test(message.text || ""));
-      if (approvalQuestion) {
-        const quick = document.createElement("div");
-        quick.className = "msg-quick";
-        const approve = document.createElement("button");
-        approve.type = "button";
-        approve.className = "approve";
-        approve.textContent = "同意";
-        approve.addEventListener("click", () => void sendText("同意"));
-        const reject = document.createElement("button");
-        reject.type = "button";
-        reject.textContent = "拒绝";
-        reject.addEventListener("click", () => void sendText("拒绝"));
-        quick.append(approve, reject);
-        col.append(quick);
-      }
-      row.append(col);
-      container.append(row);
+      container.append(buildMessageRow(message, previousAt));
       previousAt = message.at;
     }
   }
@@ -961,6 +1144,82 @@ function scheduleHistoryReload() {
   }, 120);
 }
 
+function openSearch() {
+  state.search.open = true;
+  state.search.query = "";
+  state.search.results = [];
+  state.search.total = 0;
+  state.search.loading = false;
+  state.search.error = "";
+  const bar = $("search-bar");
+  if (bar) bar.hidden = false;
+  const input = $("search-input");
+  if (input) {
+    input.value = "";
+    input.focus();
+  }
+  renderMessages();
+  const container = $("messages");
+  if (container) container.scrollTop = 0;
+  updateJumpButton();
+}
+
+function closeSearch() {
+  state.search.open = false;
+  state.search.query = "";
+  state.search.results = [];
+  state.search.total = 0;
+  state.search.loading = false;
+  state.search.error = "";
+  const bar = $("search-bar");
+  if (bar) bar.hidden = true;
+  const input = $("search-input");
+  if (input) {
+    input.value = "";
+    input.blur();
+  }
+  renderMessages();
+  requestAnimationFrame(() => {
+    const container = $("messages");
+    if (container) container.scrollTop = container.scrollHeight;
+    updateJumpButton();
+  });
+}
+
+async function runSearch(rawQuery) {
+  const query = String(rawQuery || "").trim();
+  state.search.query = query;
+  state.search.error = "";
+  if (!query) {
+    state.search.results = [];
+    state.search.total = 0;
+    state.search.loading = false;
+    renderMessages();
+    return;
+  }
+  state.search.loading = true;
+  state.search.results = [];
+  state.search.total = 0;
+  renderMessages();
+  try {
+    const data = await api(`/api/search?query=${encodeURIComponent(query)}&limit=100`);
+    if (state.search.query !== query) return;
+    state.search.results = Array.isArray(data.messages) ? data.messages : [];
+    state.search.total = Number.isFinite(Number(data.total)) ? Number(data.total) : state.search.results.length;
+  } catch (error) {
+    if (error.unauthorized) {
+      showPair();
+      return;
+    }
+    if (state.search.query === query) state.search.error = error.message || "搜索失败";
+  } finally {
+    if (state.search.query === query) {
+      state.search.loading = false;
+      renderMessages();
+    }
+  }
+}
+
 async function markRead() {
   if (document.visibilityState !== "visible") return;
   const now = Date.now();
@@ -968,6 +1227,8 @@ async function markRead() {
   state.lastReadAt = now;
   try {
     await api("/api/read", { method: "POST" });
+    state.unreadCount = 0;
+    setAppBadgeCount(0);
   } catch {
     state.lastReadAt = 0;
   }
@@ -1002,6 +1263,10 @@ async function loadHistory(options = {}) {
     state.hasMore = data.has_more === true;
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
     state.working = data.working !== false;
+    if (!options.before) {
+      state.unreadCount = Number.isFinite(Number(data.unread_count)) ? Number(data.unread_count) : 0;
+      setAppBadgeCount(state.unreadCount);
+    }
     $("chat-name").textContent = state.name;
     document.title = state.name;
     renderMessages({
@@ -1050,32 +1315,203 @@ function sendMessageSocket() {
   connectEvents();
 }
 
+function updateSendState() {
+  const input = $("input");
+  const button = $("send-btn");
+  if (!input || !button) return;
+  const ready = state.uploads.filter((item) => item.status === "ready" && item.attachment).length;
+  const busy = state.uploads.some((item) => item.status === "uploading" || item.status === "error");
+  button.disabled = state.sending || busy || (input.value.trim().length === 0 && ready === 0);
+}
+
 function resizeInput() {
   const input = $("input");
   input.style.height = "auto";
   input.style.height = `${Math.min(120, input.scrollHeight)}px`;
-  $("send-btn").disabled = state.sending || input.value.trim().length === 0;
+  updateSendState();
+}
+
+function renderPendingFiles() {
+  const box = $("pending-files");
+  if (!box) return;
+  box.hidden = state.uploads.length === 0;
+  box.replaceChildren(
+    ...state.uploads.map((item) => {
+      const chip = document.createElement("div");
+      chip.className = `pending-file${item.status === "error" ? " error" : ""}`;
+      if (item.previewUrl) {
+        const image = document.createElement("img");
+        image.className = "pending-thumb";
+        image.src = item.previewUrl;
+        image.alt = "";
+        chip.append(image);
+      } else {
+        const icon = document.createElement("span");
+        icon.className = "pending-icon";
+        icon.textContent = "附件";
+        chip.append(icon);
+      }
+      const name = document.createElement("span");
+      name.className = "pending-name";
+      name.textContent = item.name;
+      chip.append(name);
+      if (item.status === "uploading") {
+        const status = document.createElement("span");
+        status.className = "pending-status";
+        status.textContent = "上传中…";
+        chip.append(status);
+      } else if (item.status === "error") {
+        const status = document.createElement("span");
+        status.className = "pending-status";
+        status.textContent = "失败";
+        chip.append(status);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "pending-remove";
+      remove.setAttribute("aria-label", "移除附件");
+      remove.textContent = "×";
+      remove.addEventListener("click", () => removeUpload(item));
+      chip.append(remove);
+      return chip;
+    }),
+  );
+  updateSendState();
+}
+
+function removeUpload(item) {
+  const index = state.uploads.indexOf(item);
+  if (index >= 0) state.uploads.splice(index, 1);
+  if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  renderPendingFiles();
+}
+
+function clearUploads() {
+  for (const item of state.uploads) {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  }
+  state.uploads = [];
+  renderPendingFiles();
+}
+
+async function uploadAttachment(item, file) {
+  try {
+    const response = await fetch(
+      `/api/uploads?name=${encodeURIComponent(file.name || "file")}&type=${encodeURIComponent(file.type || "")}`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    );
+    let data = {};
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+    if (response.status === 401) {
+      showPair();
+      return;
+    }
+    if (!response.ok) throw new Error(data.error || `上传失败（${response.status}）`);
+    if (!state.uploads.includes(item)) return;
+    item.attachment = data.attachment;
+    item.kind = data.attachment?.kind || item.kind;
+    item.status = "ready";
+  } catch (error) {
+    if (!state.uploads.includes(item)) return;
+    item.status = "error";
+    item.error = error.message || "上传失败";
+  }
+  if (state.uploads.includes(item)) renderPendingFiles();
+}
+
+function addFiles(fileList) {
+  if (state.sending) {
+    toast("正在发送");
+    return;
+  }
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    if (state.uploads.length >= 8) {
+      toast("最多 8 个附件");
+      break;
+    }
+    if (!file || file.size === 0) {
+      toast("文件为空");
+      continue;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      toast("文件太大");
+      continue;
+    }
+    const isImage = (file.type || "").startsWith("image/");
+    const item = {
+      localId: `up-${Date.now()}-${(state.uploadCounter += 1)}`,
+      name: file.name || "file",
+      size: file.size,
+      type: file.type || "",
+      kind: isImage ? "image" : "file",
+      status: "uploading",
+      attachment: null,
+      previewUrl: isImage ? URL.createObjectURL(file) : "",
+      error: "",
+    };
+    state.uploads.push(item);
+    void uploadAttachment(item, file);
+  }
+  renderPendingFiles();
 }
 
 async function sendText(rawText) {
   const text = rawText.trim();
-  if (!text || state.sending) return;
+  if (state.sending) return;
+  if (state.uploads.some((item) => item.status === "uploading")) {
+    toast("附件还在上传");
+    return;
+  }
+  if (state.uploads.some((item) => item.status === "error")) {
+    toast("有附件上传失败");
+    return;
+  }
+  const attachments = state.uploads
+    .filter((item) => item.status === "ready" && item.attachment)
+    .map((item) => item.attachment);
+  if (!text && attachments.length === 0) return;
+  if (state.search.open) closeSearch();
   const input = $("input");
   state.sending = true;
   const localId = `local-${Date.now()}`;
-  state.messages = [...state.messages, { id: localId, at: new Date().toISOString(), author: "user", text, local: true }];
+  state.messages = [
+    ...state.messages,
+    {
+      id: localId,
+      at: new Date().toISOString(),
+      author: "user",
+      text,
+      local: true,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    },
+  ];
   renderMessages({ forceBottom: true });
   input.value = "";
   resizeInput();
   $("typing").hidden = false;
   try {
-    await api("/api/messages", { method: "POST", body: { text } });
+    await api("/api/messages", {
+      method: "POST",
+      body: { text, attachments: attachments.map((attachment) => ({ id: attachment.id })) },
+    });
+    clearUploads();
     await loadHistory({ forceBottom: true });
   } catch (error) {
     if (error.unauthorized) {
       showPair();
       return;
     }
+    if (!input.value && text) input.value = text;
     toast(error.message || "发送失败");
     await loadHistory({ forceBottom: true });
   } finally {
@@ -1100,6 +1536,11 @@ async function boot() {
       void syncPushSubscription(false).then(() => updateBanner());
     }
     state.booted = true;
+    if (state.presenceTimer) clearInterval(state.presenceTimer);
+    state.presenceTimer = setInterval(() => {
+      if (presenceActive()) void syncPresence(true);
+    }, 30000);
+    void syncPresence(true);
   } catch (error) {
     if (error.unauthorized) {
       showPair();
@@ -1156,6 +1597,35 @@ function wireEvents() {
     void loadHistory();
     sendMessageSocket();
   });
+  $("search-btn")?.addEventListener("click", () => {
+    if (state.search.open) closeSearch();
+    else openSearch();
+  });
+  $("search-close")?.addEventListener("click", closeSearch);
+  $("search-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void runSearch(event.target.value);
+      event.target.blur();
+    } else if (event.key === "Escape") {
+      closeSearch();
+    }
+  });
+  $("search-input")?.addEventListener("input", (event) => {
+    if (!event.target.value.trim() && state.search.query) {
+      state.search.query = "";
+      state.search.results = [];
+      state.search.total = 0;
+      state.search.loading = false;
+      state.search.error = "";
+      renderMessages();
+    }
+  });
+  $("attach-btn")?.addEventListener("click", () => $("file-input")?.click());
+  $("file-input")?.addEventListener("change", (event) => {
+    addFiles(event.target.files);
+    event.target.value = "";
+  });
   $("jump-latest").addEventListener("click", () => jumpToLatest(true));
   $("messages").addEventListener(
     "scroll",
@@ -1166,7 +1636,13 @@ function wireEvents() {
     { passive: true },
   );
   document.querySelector("#chat-view .topbar")?.addEventListener("click", (event) => {
-    if (event.target.closest("#refresh-btn") || event.target.closest("#chat-avatar")) return;
+    if (
+      event.target.closest("#refresh-btn") ||
+      event.target.closest("#search-btn") ||
+      event.target.closest("#chat-avatar")
+    ) {
+      return;
+    }
     jumpToLatest(true);
   });
   const chatAvatar = $("chat-avatar");
@@ -1185,19 +1661,26 @@ function wireEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") {
       void releaseWakeLock();
+      void syncPresence();
       return;
     }
     void acquireWakeLock();
+    void syncPresence();
     if (!state.booted) return;
     if (state.view === "profile") void loadProfile({ silent: true });
     else if (state.view === "chat") void loadHistory();
   });
   window.addEventListener("focus", () => {
     void acquireWakeLock();
+    void syncPresence();
     if (!state.booted) return;
     if (state.view === "profile") void loadProfile({ silent: true });
     else if (state.view === "chat") void loadHistory();
   });
-  window.addEventListener("pagehide", () => void releaseWakeLock());
+  window.addEventListener("pagehide", () => {
+    if (state.presenceSent) sendPresenceBeacon(false);
+    state.presenceSent = null;
+    void releaseWakeLock();
+  });
 }
 

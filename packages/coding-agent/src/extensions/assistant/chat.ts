@@ -17,6 +17,7 @@ import { type AutoTaskResult, runAutoTask } from "../auto-task.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
 import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
+import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { createAssistantCompleter } from "./model.ts";
@@ -86,6 +87,8 @@ export interface ChatMessage {
 	support_request_id?: string;
 	/** A yes/no approval question that can be answered with 同意 / 拒绝. */
 	approval?: boolean;
+	/** Images or files attached to this message. */
+	attachments?: ChatAttachment[];
 }
 
 export interface ChatTask {
@@ -141,6 +144,7 @@ export interface ChatSendOptions {
 	agentDir: string;
 	cwd?: string;
 	text: string;
+	attachments?: ChatAttachment[];
 	now?: Date;
 	triageModel: string;
 	timeoutMs?: number;
@@ -233,7 +237,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const at = typeof raw.at === "string" ? raw.at : "";
 	const author: ChatAuthor | undefined = raw.author === "user" ? "user" : raw.author === "shui" ? "shui" : undefined;
 	const text = typeof raw.text === "string" ? raw.text.slice(0, 8000) : "";
-	if (!id || !author || !text) return undefined;
+	const attachments = parseChatAttachments(raw.attachments);
+	if (!id || !author || (!text && !attachments?.length)) return undefined;
 	const kind: ChatMessageKind =
 		raw.kind === "task_ack" ||
 		raw.kind === "task_result" ||
@@ -281,6 +286,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(resultStatus ? { result_status: resultStatus } : {}),
 		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
 		...(approval ? { approval: true } : {}),
+		...(attachments ? { attachments } : {}),
 	};
 }
 
@@ -988,6 +994,7 @@ const CHAT_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。现在
 - executor：轻量只读检查、一两条命令、查状态/日志/资料选 "ton"（Ton Agent）；需要完整编码工具链、改代码/多文件、跑测试构建、复杂多步排查或修复选 "work"（Work Agent）。对方明确指定了用哪个就按对方说的。
 - 高风险动作（重启/停止生产服务、改生产配置、删除数据、force push、对外发送消息、权限或凭证变更等）不要擅自执行：在 task 里告诉后台代理先停下核实，并把需要对方确认的内容带回来；只有对方在本对话里明确确认后才继续。
 - look：只用于对方明确要求改变你的衣着、发型、眼镜、整体造型或形象照片时。写清楚对方的要求（风格、颜色、单品、配饰、发型、是否戴眼镜、场景等）；reply 先自然回应一句，不要假装已经换好，后台更新完成后会有结果回到对话。如果只是普通聊天，look 留空；只是换装时 task 也留空。
+- 对方发来图片或文件时，附件已保存在本机；需要查看内容或处理就交给后台（task 里写清要做什么，系统会自动附上附件路径），只是确认或无需查看就正常回应，不要假装已经看过内容。
 - 不要编造后台结果；任务结果会由后台代理回到这个对话里。`;
 
 export function chatSystemPrompt(agentDir: string): string {
@@ -1066,9 +1073,7 @@ export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text:
 		"",
 		recent.length > 0
 			? `最近的对话（按时间顺序）：\n${recent
-					.map(
-						(message) => `- ${message.author === "user" ? "对方" : "你"}：${oneLine(message.text).slice(0, 700)}`,
-					)
+					.map((message) => `- ${message.author === "user" ? "对方" : "你"}：${messageSummary(message, 700)}`)
 					.join("\n")}`
 			: "这是你们这次对话的开始。",
 		"",
@@ -1125,16 +1130,37 @@ async function generateChatTurn(options: {
 	throw new Error(lastError);
 }
 
+function attachmentSummary(message: ChatMessage): string {
+	const attachments = message.attachments ?? [];
+	if (attachments.length === 0) return "";
+	return `[附件：${attachments.map((a) => a.name).join("、")}]`;
+}
+
+function messageSummary(message: ChatMessage, max = 500): string {
+	const text = oneLine(message.text).slice(0, max);
+	const files = attachmentSummary(message);
+	return [text, files].filter(Boolean).join(" ");
+}
+
 function taskContext(messages: ChatMessage[]): string[] {
 	return messages.slice(-8).map((message) => {
-		return `- ${message.author === "user" ? "对方" : "你"}：${oneLine(message.text).slice(0, 500)}`;
+		return `- ${message.author === "user" ? "对方" : "你"}：${messageSummary(message)}`;
 	});
 }
 
 /** Send one message; answer directly or hand a task to Ton/Work Agent in the background. */
 export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSendResult> {
 	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
-	if (!text) throw new Error("消息不能为空");
+	const attachments = parseChatAttachments(options.attachments) ?? [];
+	if (!text && attachments.length === 0) throw new Error("消息不能为空");
+	const attachmentLines = attachments
+		.map((attachment) => {
+			const path = chatAttachmentFilePath(options.agentDir, attachment.id);
+			return `- ${attachment.kind === "image" ? "图片" : "文件"}「${attachment.name}」（${attachment.mime}，${attachment.size} 字节）${path ? `：${path}` : ""}`;
+		})
+		.filter(Boolean);
+	const attachmentBlock = attachmentLines.length ? `对方发来的附件：\n${attachmentLines.join("\n")}` : "";
+	const promptText = [text, attachmentBlock].filter(Boolean).join("\n\n");
 	const now = options.now ?? new Date();
 	const history = loadChatMessages(options.agentDir);
 	let complete = options.complete;
@@ -1150,7 +1176,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	const turn = await generateChatTurn({
 		agentDir: options.agentDir,
 		history,
-		text,
+		text: promptText,
 		now,
 		complete,
 		timeoutMs: options.timeoutMs ?? CHAT_TIMEOUT_MS,
@@ -1161,6 +1187,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		at: stamp,
 		author: "user",
 		text,
+		...(attachments.length > 0 ? { attachments } : {}),
 	};
 	let taskRecord: ChatTask | undefined;
 	let replyMessage: ChatMessage;
@@ -1168,6 +1195,12 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		const taskId = newChatId("ct", now);
 		const kind: "task" | "look" = turn.look ? "look" : "task";
 		const executor: ChatTaskExecutor = kind === "look" ? "ton" : turn.executor;
+		const taskPrompt =
+			kind === "look"
+				? turn.look
+				: [turn.task, attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : ""]
+						.join("")
+						.trim();
 		taskRecord = {
 			schema: 1,
 			id: taskId,
@@ -1176,8 +1209,8 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 			status: "queued",
 			executor,
 			cwd: options.cwd?.trim() || homedir(),
-			user_text: text,
-			prompt: kind === "look" ? turn.look : turn.task,
+			user_text: text || (attachments.length > 0 ? `[附件：${attachments.map((a) => a.name).join("、")}]` : ""),
+			prompt: taskPrompt,
 			context: taskContext(history),
 		};
 		saveChatTask(options.agentDir, taskRecord);

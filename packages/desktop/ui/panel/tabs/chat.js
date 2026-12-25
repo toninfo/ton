@@ -600,8 +600,28 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	}
-	const bubble = isUser ? el("div.chat-bubble", { text: message.text }) : el("div.chat-bubble.md");
-	if (!isUser) bubble.append(renderMarkdown(message.text));
+	const text = typeof message.text === "string" ? message.text : "";
+	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+	const bubble = text || attachments.length === 0
+		? isUser
+			? el("div.chat-bubble", { text })
+			: el("div.chat-bubble.md")
+		: null;
+	if (bubble && !isUser) bubble.append(renderMarkdown(text));
+	const attachmentNodes =
+		attachments.length > 0
+			? el(
+					"div.chat-attachments",
+					{},
+					...attachments.map((attachment) =>
+						el(
+							"span.chat-attachment",
+							{ title: attachment.name || "" },
+							`${attachment.kind === "image" ? "图片" : "文件"} · ${attachment.name || "附件"}`,
+						),
+					),
+				)
+			: null;
 	const timeLabel = messageTimeLabel(message.at);
 	const time = timeLabel
 		? el("span.chat-time", { title: shortTime(message.at), datetime: message.at || undefined, text: timeLabel })
@@ -629,6 +649,7 @@ function messageRow(view, message, tasksById, name) {
 		"div.chat-body",
 		{},
 		bubble,
+		attachmentNodes,
 		approvalActions,
 		meta.length > 0 || time ? el("div.chat-meta", {}, ...meta, time) : null,
 	);

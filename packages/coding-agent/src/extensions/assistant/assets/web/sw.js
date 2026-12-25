@@ -17,6 +17,27 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+async function applyBadge(raw) {
+  const value = Math.max(0, Math.trunc(Number(raw) || 0));
+  try {
+    if (self.registration && typeof self.registration.setAppBadge === "function") {
+      if (value > 0) await self.registration.setAppBadge(value);
+      else if (typeof self.registration.clearAppBadge === "function") await self.registration.clearAppBadge();
+      return;
+    }
+  } catch {
+    // Badging API is optional.
+  }
+  try {
+    if (self.navigator && typeof self.navigator.setAppBadge === "function") {
+      if (value > 0) await self.navigator.setAppBadge(value);
+      else if (typeof self.navigator.clearAppBadge === "function") await self.navigator.clearAppBadge();
+    }
+  } catch {
+    // Badging API is optional.
+  }
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -34,7 +55,12 @@ self.addEventListener("push", (event) => {
     renotify: true,
     data: { url: typeof data.url === "string" ? data.url : "/" },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      if (typeof data.badge === "number" && Number.isFinite(data.badge)) await applyBadge(data.badge);
+      await self.registration.showNotification(title, options);
+    })(),
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

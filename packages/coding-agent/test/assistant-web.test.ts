@@ -23,6 +23,7 @@ import {
 	pairWebDevice,
 	publicWebConfig,
 	removeWebDevice,
+	sessionCookie,
 	setWebServerConfig,
 	updateDevicePushSubscriptions,
 	webBootstrapUrls,
@@ -335,6 +336,193 @@ describe("Web Push delivery watcher", () => {
 				tag: "shui-cm-new",
 				data: { messageId: "cm-new" },
 			});
+			expect(typeof (pushed[0] as { badge?: unknown }).badge).toBe("number");
+
+			const cookie = sessionCookie(paired.token).split(";")[0] ?? "";
+			const present = await request(server.port, {
+				path: "/api/presence",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ active: true }),
+			});
+			expect(present.status).toBe(200);
+			writeFileSync(
+				join(dir, "assistant", "chat.json"),
+				JSON.stringify({
+					schema: 1,
+					messages: [
+						{ id: "cm-old", at: "2026-12-25T08:00:00.000Z", author: "shui", text: "旧消息" },
+						{ id: "cm-new", at: "2026-12-25T08:01:00.000Z", author: "shui", text: "新消息到了" },
+						{ id: "cm-new-2", at: "2026-12-25T08:02:00.000Z", author: "shui", text: "前台不推送" },
+					],
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 350));
+			expect(pushed).toHaveLength(1);
+
+			const away = await request(server.port, {
+				path: "/api/presence",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ active: false }),
+			});
+			expect(away.status).toBe(200);
+			writeFileSync(
+				join(dir, "assistant", "chat.json"),
+				JSON.stringify({
+					schema: 1,
+					messages: [
+						{ id: "cm-old", at: "2026-12-25T08:00:00.000Z", author: "shui", text: "旧消息" },
+						{ id: "cm-new", at: "2026-12-25T08:01:00.000Z", author: "shui", text: "新消息到了" },
+						{ id: "cm-new-2", at: "2026-12-25T08:02:00.000Z", author: "shui", text: "前台不推送" },
+						{ id: "cm-new-3", at: "2026-12-25T08:03:00.000Z", author: "shui", text: "离开后推送" },
+					],
+				}),
+			);
+			for (let i = 0; i < 30 && pushed.length < 2; i += 1) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			expect(pushed).toHaveLength(2);
+			expect(pushed[1]).toMatchObject({
+				title: "Ton",
+				body: "离开后推送",
+				tag: "shui-cm-new-3",
+				data: { messageId: "cm-new-3" },
+			});
+		} finally {
+			await server.close();
+		}
+	});
+});
+
+describe("LAN web search and attachments", () => {
+	const hasOpenSsl = spawnSync("openssl", ["version"], { stdio: "ignore" }).status === 0;
+	it.skipIf(!hasOpenSsl)("searches chat and accepts image/file attachments", async () => {
+		const dir = tempDir("shui-web-attach-");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ assistantName: "Shui" }));
+		writeFileSync(
+			join(dir, "assistant", "chat.json"),
+			JSON.stringify({
+				schema: 1,
+				messages: [
+					{ id: "cm-1", at: "2026-12-25T08:00:00.000Z", author: "user", text: "上次聊过部署脚本" },
+					{ id: "cm-2", at: "2026-12-25T08:01:00.000Z", author: "shui", text: "部署脚本已经好了" },
+				],
+			}),
+		);
+		setWebServerConfig(dir, { enabled: true, port: 8788, bootstrapPort: 8780 });
+		const { code } = createPairingCode(dir);
+		const sent: Array<{ text: string; attachments?: Array<{ id: string; name: string; mime: string }> }> = [];
+		const fakeSendChat = (async (options: {
+			text: string;
+			attachments?: Array<{ id: string; name: string; mime: string }>;
+		}) => {
+			sent.push({ text: options.text, attachments: options.attachments });
+			return {
+				ok: true,
+				user: { id: "cm-user", at: new Date().toISOString(), author: "user", text: options.text },
+				reply: { id: "cm-shui", at: new Date().toISOString(), author: "shui", text: "收到" },
+			};
+		}) as unknown as typeof import("../src/extensions/assistant/chat.ts").sendChatMessage;
+		const server = await startWebServer(dir, {
+			host: "127.0.0.1",
+			port: 0,
+			bootstrapPort: 0,
+			watchIntervalMs: 60_000,
+			sendChat: fakeSendChat,
+		});
+		try {
+			const pair = await request(server.port, {
+				path: "/api/pair",
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ code, name: "iPhone" }),
+			});
+			const cookie = cookieFrom(pair.headers);
+
+			const search = await request(server.port, {
+				path: `/api/search?query=${encodeURIComponent("部署")}`,
+				headers: { Cookie: cookie },
+			});
+			expect(search.status).toBe(200);
+			const found = JSON.parse(search.body.toString()) as { total: number; messages: Array<{ id: string }> };
+			expect(found.total).toBe(2);
+			expect(found.messages.map((message) => message.id)).toEqual(["cm-1", "cm-2"]);
+
+			const imageUpl = await request(server.port, {
+				path: `/api/uploads?name=${encodeURIComponent("截图.png")}&type=${encodeURIComponent("image/png")}`,
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/octet-stream" },
+				body: "fake-image-bytes",
+			});
+			expect(imageUpl.status).toBe(200);
+			const image = (
+				JSON.parse(imageUpl.body.toString()) as { attachment: { id: string; name: string; kind: string } }
+			).attachment;
+			expect(image).toMatchObject({ name: "截图.png", kind: "image", mime: "image/png" });
+			expect(image.id).toMatch(/^att-[a-f0-9]{16}$/);
+
+			const fileUpl = await request(server.port, {
+				path: `/api/uploads?name=${encodeURIComponent("日志.txt")}&type=${encodeURIComponent("text/plain")}`,
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/octet-stream" },
+				body: "hello-file",
+			});
+			expect(fileUpl.status).toBe(200);
+			const file = (
+				JSON.parse(fileUpl.body.toString()) as { attachment: { id: string; name: string; kind: string } }
+			).attachment;
+			expect(file).toMatchObject({ name: "日志.txt", kind: "file", mime: "text/plain" });
+
+			const noAuth = await request(server.port, { path: `/api/attachments/${image.id}` });
+			expect(noAuth.status).toBe(401);
+			const imageGet = await request(server.port, {
+				path: `/api/attachments/${image.id}`,
+				headers: { Cookie: cookie },
+			});
+			expect(imageGet.status).toBe(200);
+			expect(imageGet.headers["content-type"]).toBe("image/png");
+			expect(String(imageGet.headers["content-disposition"])).toContain("inline");
+			expect(imageGet.body.toString()).toBe("fake-image-bytes");
+			const fileGet = await request(server.port, {
+				path: `/api/attachments/${file.id}`,
+				headers: { Cookie: cookie },
+			});
+			expect(fileGet.status).toBe(200);
+			expect(String(fileGet.headers["content-disposition"])).toContain("attachment");
+
+			const message = await request(server.port, {
+				path: "/api/messages",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "看下附件", attachments: [{ id: image.id }, { id: file.id }] }),
+			});
+			expect(message.status).toBe(200);
+			expect(sent.at(-1)).toMatchObject({
+				text: "看下附件",
+				attachments: [
+					{ id: image.id, name: "截图.png", mime: "image/png" },
+					{ id: file.id, name: "日志.txt", mime: "text/plain" },
+				],
+			});
+
+			const onlyAttachment = await request(server.port, {
+				path: "/api/messages",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "", attachments: [{ id: file.id }] }),
+			});
+			expect(onlyAttachment.status).toBe(200);
+			expect(sent.at(-1)).toMatchObject({ text: "", attachments: [{ id: file.id }] });
+
+			const badAttachment = await request(server.port, {
+				path: "/api/messages",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "x", attachments: [{ id: "att-0000000000000000" }] }),
+			});
+			expect(badAttachment.status).toBe(400);
 		} finally {
 			await server.close();
 		}

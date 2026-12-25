@@ -183,3 +183,27 @@ html.keyboard-open .composer { padding-bottom: 8px; }
 .profile-moment-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .profile-moments-more { align-self: center; border: 0; background: transparent; color: var(--accent); padding: 10px 14px; font-size: 13px; font-weight: 600; }
 .profile-moments-more:disabled { opacity: 0.55; }
+
+.search-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.search-bar input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--bg); color: var(--text); padding: 8px 12px; font-size: 15px; outline: none; }
+.search-bar input:focus { border-color: var(--accent); }
+.search-bar .icon-btn { width: 32px; height: 32px; font-size: 18px; }
+.search-summary { align-self: flex-start; padding: 4px 2px 2px; color: var(--muted); font-size: 12px; }
+
+.pending-files { flex: 0 0 auto; display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px 0; background: var(--bg); -webkit-overflow-scrolling: touch; }
+.pending-file { position: relative; display: flex; align-items: center; gap: 6px; flex: none; max-width: 220px; padding: 6px 26px 6px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 12px; }
+.pending-thumb { width: 30px; height: 30px; flex: none; border-radius: 8px; object-fit: cover; background: var(--panel-2); }
+.pending-icon { flex: none; padding: 2px 5px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 10px; }
+.pending-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pending-status { flex: none; color: var(--muted); font-size: 10.5px; }
+.pending-remove { position: absolute; right: 3px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
+.attach-btn { flex: none; width: 38px; height: 42px; border: 0; border-radius: 21px; background: var(--panel); color: var(--muted); font-size: 22px; line-height: 1; }
+.attach-btn:active { background: var(--panel-2); }
+.composer textarea { min-width: 0; }
+
+.msg-attachments { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+.msg-image { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; object-fit: contain; background: var(--panel-2); box-shadow: var(--shadow); }
+.msg-file { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); text-decoration: none; font-size: 13px; }
+.msg-file-icon { flex: none; padding: 2px 5px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 10px; }
+.msg-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-file-size { flex: none; color: var(--muted); font-size: 11px; }

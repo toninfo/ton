@@ -12,7 +12,22 @@ import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { getPackageDir } from "../../config.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
-import { type ChatMessage, chatHistory, loadChatMessages, markChatRead, sendChatMessage } from "./chat.ts";
+import {
+	type ChatMessage,
+	chatHistory,
+	chatUnread,
+	loadChatMessages,
+	markChatRead,
+	searchChatMessages,
+	sendChatMessage,
+} from "./chat.ts";
+import {
+	CHAT_ATTACHMENT_MAX_BYTES,
+	CHAT_ATTACHMENT_MAX_COUNT,
+	loadChatAttachment,
+	openChatAttachment,
+	saveChatAttachment,
+} from "./chat-files.ts";
 import { isPrivateIPv4 } from "./lan.ts";
 import {
 	appendMomentReply,
@@ -29,6 +44,7 @@ import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { loadSettings } from "./settings.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
+import { isRecord } from "./util.ts";
 import {
 	authenticateWebToken,
 	clearSessionCookie,
@@ -83,7 +99,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 	"Referrer-Policy": "no-referrer",
 	"X-Frame-Options": "DENY",
 	"Content-Security-Policy":
-		"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+		"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
 };
 
 export interface WebServerOptions {
@@ -167,17 +183,21 @@ function requestIsJson(request: IncomingMessage): boolean {
 	return type === "application/json";
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readRawBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
 	const chunks: Buffer[] = [];
 	let total = 0;
 	for await (const chunk of request) {
 		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 		total += buffer.length;
-		if (total > MAX_BODY_BYTES) throw new Error("request too large");
+		if (total > maxBytes) throw new Error("request too large");
 		chunks.push(buffer);
 	}
-	if (total === 0) return {};
-	const raw = Buffer.concat(chunks).toString("utf8");
+	return Buffer.concat(chunks);
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+	const raw = (await readRawBody(request, MAX_BODY_BYTES)).toString("utf8");
+	if (!raw) return {};
 	return JSON.parse(raw) as unknown;
 }
 
@@ -365,6 +385,8 @@ export async function startWebServer(
 	const watchIntervalMs = Math.max(100, options.watchIntervalMs ?? 700);
 	const sseClients = new Set<ServerResponse>();
 	const pairAttempts = new Map<string, { count: number; resetAt: number }>();
+	const presence = new Map<string, number>();
+	const PRESENCE_TTL_MS = 75_000;
 
 	const currentAssistantName = () => assistantName(agentDir);
 
@@ -628,6 +650,98 @@ export async function startWebServer(
 			}
 			return;
 		}
+		if (request.method === "GET" && pathname === "/api/search") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			const query = str(url.searchParams.get("query")).trim();
+			if (!query) {
+				sendJson(response, 400, { ok: false, error: "搜索内容不能为空" });
+				return;
+			}
+			if ([...query].length > 100) {
+				sendJson(response, 400, { ok: false, error: "搜索内容太长" });
+				return;
+			}
+			const limitRaw = Number(url.searchParams.get("limit") ?? "100");
+			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 100;
+			const result = searchChatMessages(agentDir, { query, limit });
+			sendJson(response, 200, { ok: true, ...result });
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/presence") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const active = body.active === true;
+			if (active) presence.set(device.id, now().getTime() + PRESENCE_TTL_MS);
+			else presence.delete(device.id);
+			sendJson(response, 200, { ok: true, active });
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/uploads") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			let raw: Buffer;
+			try {
+				raw = await readRawBody(request, CHAT_ATTACHMENT_MAX_BYTES);
+			} catch {
+				sendJson(response, 413, { ok: false, error: "文件太大" });
+				return;
+			}
+			if (raw.length === 0) {
+				sendJson(response, 400, { ok: false, error: "文件为空" });
+				return;
+			}
+			const name = str(url.searchParams.get("name")).trim() || "file";
+			const mime = str(url.searchParams.get("type"));
+			try {
+				const attachment = saveChatAttachment(agentDir, {
+					name,
+					mime,
+					data: raw,
+					deviceId: device.id,
+				});
+				sendJson(response, 200, { ok: true, attachment });
+			} catch (error) {
+				sendJson(response, 400, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			return;
+		}
+		if (request.method === "GET" && pathname.startsWith("/api/attachments/")) {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			let id = "";
+			try {
+				id = decodeURIComponent(pathname.slice("/api/attachments/".length));
+			} catch {
+				id = "";
+			}
+			const opened = openChatAttachment(agentDir, id, { deviceId: device.id });
+			if (!opened) {
+				sendText(response, 404, "not found", { "Cache-Control": "no-store" });
+				return;
+			}
+			const disposition = opened.attachment.kind === "image" ? "inline" : "attachment";
+			sendBytes(response, 200, readFileSync(opened.filePath), {
+				"Content-Type": opened.attachment.mime,
+				"Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(opened.attachment.name)}`,
+				"Cache-Control": "private, max-age=3600",
+			});
+			return;
+		}
 		if (request.method === "GET" && pathname === "/api/history") {
 			const device = requireDevice(request, response);
 			if (!device) return;
@@ -663,7 +777,22 @@ export async function startWebServer(
 				return;
 			}
 			const text = str(body.text).trim();
-			if (!text) {
+			const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+			if (rawAttachments.length > CHAT_ATTACHMENT_MAX_COUNT) {
+				sendJson(response, 400, { ok: false, error: "附件太多" });
+				return;
+			}
+			const attachments = [];
+			for (const entry of rawAttachments) {
+				const id = typeof entry === "string" ? entry.trim() : isRecord(entry) ? str(entry.id).trim() : "";
+				const attachment = id ? loadChatAttachment(agentDir, id, { deviceId: device.id }) : undefined;
+				if (!attachment) {
+					sendJson(response, 400, { ok: false, error: "附件不存在" });
+					return;
+				}
+				attachments.push(attachment);
+			}
+			if (!text && attachments.length === 0) {
 				sendJson(response, 400, { ok: false, error: "消息不能为空" });
 				return;
 			}
@@ -677,6 +806,7 @@ export async function startWebServer(
 					agentDir,
 					cwd: homedir(),
 					text,
+					attachments,
 					now: now(),
 					triageModel: settings.triageModel,
 				});
@@ -811,6 +941,7 @@ export async function startWebServer(
 			const configNow = loadWebConfig(agentDir);
 			configNow.devices = configNow.devices.filter((entry) => entry.id !== device.id);
 			saveWebConfig(agentDir, configNow);
+			presence.delete(device.id);
 			sendJson(response, 200, { ok: true }, { "Set-Cookie": clearSessionCookie() });
 			return;
 		}
@@ -921,14 +1052,21 @@ export async function startWebServer(
 		const latest = messages.at(-1);
 		if (!latest) return;
 		const configNow = loadWebConfig(agentDir);
+		const attachment = latest.attachments?.[0];
+		const body =
+			latest.text.replace(/\s+/g, " ").trim().slice(0, 180) ||
+			(attachment ? `发来${attachment.kind === "image" ? "图片" : "文件"}：${attachment.name}` : "有新消息");
 		const payload = {
 			title: "Ton",
-			body: latest.text.replace(/\s+/g, " ").trim().slice(0, 180) || "有新消息",
+			body,
 			tag: `shui-${latest.id}`,
 			url: "/",
+			badge: chatUnread(agentDir).count,
 			data: { messageId: latest.id, kind: latest.kind ?? "reply" },
 		};
+		const stamp = now().getTime();
 		for (const device of configNow.devices) {
+			if ((presence.get(device.id) ?? 0) > stamp) continue;
 			for (const subscription of device.pushSubscriptions) {
 				const result: WebPushResult = await sendPush(subscription, payload, vapid, configNow.vapidSubject);
 				if (result.gone) removePushEndpointEverywhere(agentDir, subscription.endpoint);
