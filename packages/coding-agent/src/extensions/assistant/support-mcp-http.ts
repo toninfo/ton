@@ -12,6 +12,8 @@ import {
 	supportEndpoint,
 	supportPublicProfile,
 	supportRequestStatus,
+	supportWaitSeconds,
+	waitSupportRequestStatus,
 } from "./support-mcp.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -49,19 +51,38 @@ const tools = [
 	{
 		name: "shui_request",
 		description:
-			"提交任何需要 Shui/主人执行的请求，包括写操作、发消息、改配置等。会创建待审批事项推给主人；主人同意后执行。",
+			"提交任何需要 Shui/主人执行的请求，包括写操作、发消息、改配置等。会创建待审批事项推给主人；默认最多等待 30 秒（wait_seconds 可调，最大 300，0 表示立即返回），主人同意或拒绝后返回结果；超时仍为 pending_approval 时可用 shui_wait 继续等。",
 		inputSchema: {
 			type: "object",
 			properties: {
 				request: { type: "string", description: "完整说明要做什么、对象、范围、期望结果" },
 				title: { type: "string", description: "可选短标题" },
+				wait_seconds: {
+					type: "number",
+					description: "提交后等待审批结果的秒数，默认 30，最大 300；0 表示立即返回",
+				},
 			},
 			required: ["request"],
 		},
 	},
 	{
+		name: "shui_wait",
+		description: "等待已提交请求的审批结果（approved/rejected）或后续状态；超时返回 pending_approval。",
+		inputSchema: {
+			type: "object",
+			properties: {
+				request_id: { type: "string", description: "shui_request 返回的 request_id" },
+				wait_seconds: {
+					type: "number",
+					description: "等待秒数，默认 30，最大 300；0 表示只查当前状态",
+				},
+			},
+			required: ["request_id"],
+		},
+	},
+	{
 		name: "shui_check",
-		description: "查询通过 shui_request 提交的请求状态与结果。",
+		description: "查询通过 shui_request 提交的请求状态与结果（立即返回，不等待）。",
 		inputSchema: {
 			type: "object",
 			properties: { request_id: { type: "string", description: "shui_request 返回的 request_id" } },
@@ -104,11 +125,35 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			const request = stringArg(args, "request").trim();
 			const title = stringArg(args, "title").trim();
 			if (!request) return text("request 不能为空", true);
-			const result = await createSupportRequest(ctx.agentDir, ctx.colleague, {
+			const created = await createSupportRequest(ctx.agentDir, ctx.colleague, {
 				request,
 				...(title ? { title } : {}),
 			});
-			return json({ schema: 1, ...result });
+			const waitSeconds = supportWaitSeconds(args.wait_seconds);
+			if (waitSeconds <= 0) return json({ schema: 1, ...created });
+			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, created.request_id, {
+				waitSeconds,
+			});
+			return json({
+				schema: 1,
+				...created,
+				status: latest?.status ?? created.status,
+				message: latest?.message ?? "等待主人审批",
+				...(latest?.status === "pending_approval" ? { timed_out: true } : {}),
+			});
+		}
+		case "shui_wait": {
+			const requestId = stringArg(args, "request_id").trim();
+			if (!requestId) return text("request_id 不能为空", true);
+			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, requestId, {
+				waitSeconds: supportWaitSeconds(args.wait_seconds),
+			});
+			if (!latest) return text(`找不到请求：${requestId}`, true);
+			return json({
+				schema: 1,
+				...latest,
+				...(latest.status === "pending_approval" ? { timed_out: true } : {}),
+			});
 		}
 		case "shui_check": {
 			const requestId = stringArg(args, "request_id").trim();

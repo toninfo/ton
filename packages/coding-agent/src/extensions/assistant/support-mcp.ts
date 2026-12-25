@@ -44,7 +44,7 @@ export interface SupportMcpConfig {
 }
 
 /** Bumped when the detached server needs a restart to pick up new request handling. */
-export const SUPPORT_MCP_API_VERSION = 2;
+export const SUPPORT_MCP_API_VERSION = 3;
 
 export interface SupportRequestRecord {
 	id: string;
@@ -519,6 +519,41 @@ export async function supportRequestStatus(
 	}
 }
 
+export const SUPPORT_WAIT_DEFAULT_SECONDS = 30;
+export const SUPPORT_WAIT_MAX_SECONDS = 300;
+
+/** Clamp `wait_seconds` from an MCP call; absent/invalid falls back to the default. */
+export function supportWaitSeconds(value: unknown): number {
+	if (value === undefined || value === null || value === "") return SUPPORT_WAIT_DEFAULT_SECONDS;
+	const n = Number(value);
+	if (!Number.isFinite(n)) return SUPPORT_WAIT_DEFAULT_SECONDS;
+	return Math.min(SUPPORT_WAIT_MAX_SECONDS, Math.max(0, Math.floor(n)));
+}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Poll until the request leaves pending_approval or the wait window ends. */
+export async function waitSupportRequestStatus(
+	agentDir: string,
+	colleagueId: string,
+	requestId: string,
+	options: { waitSeconds?: number; pollMs?: number } = {},
+): Promise<Awaited<ReturnType<typeof supportRequestStatus>>> {
+	const seconds = options.waitSeconds ?? SUPPORT_WAIT_DEFAULT_SECONDS;
+	const pollMs = Math.max(100, options.pollMs ?? 500);
+	let current = await supportRequestStatus(agentDir, colleagueId, requestId);
+	if (!current || current.status !== "pending_approval" || seconds <= 0) return current;
+	const deadline = Date.now() + seconds * 1000;
+	while (Date.now() < deadline) {
+		await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
+		current = await supportRequestStatus(agentDir, colleagueId, requestId);
+		if (!current || current.status !== "pending_approval") return current;
+	}
+	return current;
+}
+
 function supportChannelDir(agentDir: string, colleagueId: string): string {
 	return join(supportMcpChannelsDir(agentDir), colleagueId.replace(/[^a-zA-Z0-9._-]/g, "_"));
 }
@@ -566,7 +601,8 @@ export function supportPublicProfile(agentDir: string) {
 		intro: self?.intro?.trim().slice(0, 600) || "",
 		capabilities: [
 			"shui_ask：向 Shui 提问，直接返回回答",
-			"shui_request：提交任何需要执行的操作（写操作、发消息、改配置等），会先请主人审批",
+			"shui_request：提交任何需要执行的操作（写操作、发消息、改配置等），会先请主人审批；可用 wait_seconds 等待审批结果（默认 30 秒）",
+			"shui_wait：继续等待已提交请求的审批或执行状态",
 			"shui_check：查询请求的审批和执行结果",
 		],
 	};

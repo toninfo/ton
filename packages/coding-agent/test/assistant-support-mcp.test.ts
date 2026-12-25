@@ -18,7 +18,9 @@ import {
 	SUPPORT_MCP_API_VERSION,
 	setSupportMcpServer,
 	supportRequestStatus,
+	supportWaitSeconds,
 	updateSupportColleague,
+	waitSupportRequestStatus,
 } from "../src/extensions/assistant/support-mcp.ts";
 import { startSupportMcpServer } from "../src/extensions/assistant/support-mcp-http.ts";
 import {
@@ -215,7 +217,7 @@ describe("support-mcp HTTP server", () => {
 			expect(init.result?.protocolVersion).toBe("2025-06-18");
 			const listed = await call("tools/list", {}, 2);
 			const names = ((listed.result?.tools ?? []) as Array<{ name: string }>).map((tool) => tool.name);
-			expect(names).toEqual(["shui_profile", "shui_ask", "shui_request", "shui_check"]);
+			expect(names).toEqual(["shui_profile", "shui_ask", "shui_request", "shui_wait", "shui_check"]);
 			const profile = await call("tools/call", { name: "shui_profile", arguments: {} }, 3);
 			const content = (profile.result?.content ?? []) as Array<{ text: string }>;
 			expect(JSON.parse(content[0]?.text ?? "{}")).toMatchObject({ role: "特助" });
@@ -293,6 +295,89 @@ describe("support-mcp requests", () => {
 			expect(bubbleFiles()).toBe(1);
 		} finally {
 			store.close();
+		}
+	});
+});
+
+describe("support-mcp request waits", () => {
+	it("clamps wait seconds and returns immediately for zero", async () => {
+		expect(supportWaitSeconds(undefined)).toBe(30);
+		expect(supportWaitSeconds(0)).toBe(0);
+		expect(supportWaitSeconds(9999)).toBe(300);
+		expect(supportWaitSeconds(-5)).toBe(0);
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, { request: "测试超时立即返回", title: "立即返回" });
+		const started = Date.now();
+		const status = await waitSupportRequestStatus(dir, colleague.id, created.request_id, { waitSeconds: 0 });
+		expect(status?.status).toBe("pending_approval");
+		expect(Date.now() - started).toBeLessThan(1500);
+	});
+
+	it("resolves when the request is rejected while waiting", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试2" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, { request: "等拒绝", title: "等待拒绝" });
+		const waiting = waitSupportRequestStatus(dir, colleague.id, created.request_id, {
+			waitSeconds: 3,
+			pollMs: 100,
+		});
+		const service = new AssistantService({ agentDir: dir, cwd: dir });
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 180));
+			await service.reject(created.item_id, "测试拒绝", new Date(), "user");
+		} finally {
+			await service.close();
+		}
+		const status = await waiting;
+		expect(status?.status).toBe("rejected");
+		expect(status?.message).toContain("测试拒绝");
+	});
+
+	it("shui_request wait_seconds and shui_wait work over HTTP", async () => {
+		const dir = setup();
+		const port = await freePort();
+		setSupportMcpServer(dir, { enabled: true, host: "127.0.0.1", port });
+		const added = addSupportColleague(dir, { name: "等待测试3" });
+		const handle = await startSupportMcpServer(dir);
+		try {
+			const endpoint = `http://127.0.0.1:${port}/mcp`;
+			const call = async (name: string, args: Record<string, unknown>, id: number) => {
+				const response = await fetch(endpoint, {
+					method: "POST",
+					headers: { Authorization: `Bearer ${added.token}`, "Content-Type": "application/json" },
+					body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
+				});
+				expect(response.status).toBe(200);
+				const body = (await response.json()) as { result?: { content?: Array<{ text: string }> } };
+				return JSON.parse(body.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+			};
+			const requestPromise = call("shui_request", { request: "等审批", title: "HTTP 等待", wait_seconds: 3 }, 1);
+			const service = new AssistantService({ agentDir: dir, cwd: dir });
+			let itemId = "";
+			try {
+				// Give the request a moment to create the item, then reject it.
+				for (let i = 0; i < 20 && !itemId; i += 1) {
+					await new Promise((resolve) => setTimeout(resolve, 50));
+					const event = service.store
+						.listByStates(["reported", "new"])
+						.find((item) => item.title.includes("HTTP 等待"));
+					if (event) itemId = event.id;
+				}
+				expect(itemId).toBeTruthy();
+				await service.reject(itemId, "HTTP 测试拒绝", new Date(), "user");
+			} finally {
+				await service.close();
+			}
+			const waited = await requestPromise;
+			expect(waited).toMatchObject({ status: "rejected", title: "HTTP 等待" });
+			expect(waited.timed_out).toBeUndefined();
+			const checked = await call("shui_wait", { request_id: waited.request_id, wait_seconds: 5 }, 2);
+			expect(checked).toMatchObject({ status: "rejected" });
+		} finally {
+			await handle.close();
 		}
 	});
 });
