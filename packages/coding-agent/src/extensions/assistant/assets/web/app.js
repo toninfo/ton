@@ -215,7 +215,7 @@ async function deleteMessageById(messageId) {
     if (state.quote?.id === messageId) clearQuote();
     state.messages = state.messages.filter((message) => message.id !== messageId);
     state.search.results = state.search.results.filter((message) => message.id !== messageId);
-    await loadHistory({ forceBottom: true });
+    await loadHistory({ forceBottom: true, forceRender: true });
     if (state.search.open && state.search.query) await runSearch(state.search.query);
   } catch (error) {
     if (error.unauthorized) {
