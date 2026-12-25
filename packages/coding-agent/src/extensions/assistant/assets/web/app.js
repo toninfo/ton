@@ -1,3 +1,5 @@
+import { renderMarkdown } from "/markdown.js";
+
 const $ = (id) => document.getElementById(id);
 const state = {
   name: "Shui",
@@ -16,10 +18,6 @@ const state = {
   bannerDismissed: false,
   pushBusy: false,
 };
-
-function escapeText(value) {
-  return typeof value === "string" ? value : "";
-}
 
 function timeLabel(iso, previousIso) {
   const date = new Date(iso);
@@ -303,7 +301,7 @@ function renderMessages(options = {}) {
       col.className = "msg-col";
       const bubble = document.createElement("div");
       bubble.className = "bubble";
-      bubble.textContent = escapeText(message.text);
+      bubble.replaceChildren(renderMarkdown(message.text));
       col.append(bubble);
       const pendingQuestion =
         message.author === "shui" &&

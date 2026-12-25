@@ -71,7 +71,32 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg-avatar { width: 26px; height: 26px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; margin-bottom: 2px; }
 .msg-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .msg-row.user .msg-col { align-items: flex-end; }
-.bubble { padding: 10px 13px; border-radius: 17px; font-size: 15.5px; line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; box-shadow: var(--shadow); }
+.bubble { padding: 10px 13px; border-radius: 17px; font-size: 15.5px; line-height: 1.48; overflow-wrap: anywhere; word-break: break-word; box-shadow: var(--shadow); }
+.bubble > :first-child { margin-top: 0; }
+.bubble > :last-child { margin-bottom: 0; }
+.bubble p { margin: 0 0 8px; }
+.bubble h1, .bubble h2, .bubble h3, .bubble h4, .bubble h5, .bubble h6 { margin: 10px 0 5px; font-weight: 650; line-height: 1.3; }
+.bubble h1 { font-size: 19px; }
+.bubble h2 { font-size: 17px; }
+.bubble h3 { font-size: 16px; }
+.bubble h4, .bubble h5, .bubble h6 { font-size: 15px; }
+.bubble ul, .bubble ol { margin: 4px 0 8px; padding-left: 20px; }
+.bubble li { margin: 2px 0; }
+.bubble blockquote { margin: 6px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--accent); color: var(--muted); }
+.bubble hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+.bubble a { color: var(--accent); text-decoration: underline; }
+.msg-row.user .bubble a { color: #fff; }
+.bubble code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+.msg-row.user .bubble code { background: rgba(255, 255, 255, 0.18); }
+.bubble pre { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: #1e2126; color: #e8e8e8; overflow-x: auto; white-space: pre; max-width: 100%; -webkit-overflow-scrolling: touch; }
+.bubble pre code { background: transparent; color: inherit; padding: 0; font-size: 12.5px; }
+.bubble .md-table-wrap { overflow-x: auto; margin: 8px 0; max-width: 100%; -webkit-overflow-scrolling: touch; }
+.bubble table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.bubble th, .bubble td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+.bubble th { background: var(--panel-2); font-weight: 600; }
+.bubble .md-align-center { text-align: center; }
+.bubble .md-align-right { text-align: right; }
+.bubble .md-align-left { text-align: left; }
 .msg-row.shui .bubble { background: var(--bubble-shui); border-bottom-left-radius: 6px; }
 .msg-row.user .bubble { background: var(--bubble-user); color: var(--bubble-user-ink); border-bottom-right-radius: 6px; }
 .msg-row.local .bubble { opacity: 0.7; }

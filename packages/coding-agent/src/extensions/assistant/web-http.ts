@@ -50,6 +50,7 @@ const STATIC_ASSETS: Record<string, StaticAsset> = {
 	"/": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
 	"/index.html": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
 	"/app.js": { file: "app.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+	"/markdown.js": { file: "markdown.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
 	"/app.css": { file: "app.css", type: "text/css; charset=utf-8", cache: "no-cache" },
 	"/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
 	"/manifest.webmanifest": {

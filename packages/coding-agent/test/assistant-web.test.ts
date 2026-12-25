@@ -357,6 +357,9 @@ describe("LAN web server", () => {
 			expect(manifest.headers["content-type"]).toContain("application/manifest+json");
 			const index = await request(server.port, { path: "/" });
 			expect(index.body.toString()).toContain("apple-mobile-web-app-capable");
+			const markdown = await request(server.port, { path: "/markdown.js" });
+			expect(markdown.status).toBe(200);
+			expect(markdown.body.toString()).toContain("export function renderMarkdown");
 			const sw = await request(server.port, { path: "/sw.js" });
 			expect(sw.body.toString()).toContain("showNotification");
 
