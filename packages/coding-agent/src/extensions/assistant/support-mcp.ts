@@ -411,6 +411,7 @@ export async function createSupportRequest(
 			itemTitle: clip(`同事${colleague.name}请求：${title}`, 120),
 			now,
 			supportRequestId: id,
+			approval: true,
 		});
 		const view = toView(service.store.getItem(inserted.id) ?? inserted);
 		// Present the approval card immediately when the assistant is on duty and mark it delivered,

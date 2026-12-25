@@ -29,6 +29,7 @@ const fixtureState = {
 	chatUnread: false,
 	chatTasks: false,
 	chatReadCalls: 0,
+	chatSent: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
@@ -71,10 +72,11 @@ function chatFixtureMessages() {
 						id: "c4",
 						at: "2026-12-18T02:02:00.000Z",
 						author: "shui",
-						text: "要改哪个分支？",
+						text: "要批准重启服务吗？\n\n回复「同意」开始执行，回复「拒绝」放弃。",
 						kind: "question",
 						ref_item_id: "itm_q1",
 						ref_title: "修复构建",
+						approval: true,
 					},
 				]
 			: []),
@@ -110,6 +112,7 @@ function fixture(command, payload) {
 				}
 				if (args[1] === "unread") return { schema: 1, count: 0, unread: false };
 				if (args[1] === "send") {
+					fixtureState.chatSent.push(String(args[args.indexOf("--text") + 1] ?? ""));
 					return {
 						schema: 1,
 						ok: true,
@@ -919,6 +922,12 @@ async function runTab(tab) {
 			);
 		assert(openQuestion(), "chat: new question should appear in the open chat");
 		assert(openQuestion()?.textContent?.includes("待回复"), "chat: open question should show awaiting reply");
+		const approvalRow = window.document.querySelector('[data-message-id="c4"]');
+		const approvalButtons = [...(approvalRow?.querySelectorAll(".chat-question-action") ?? [])];
+		assert(
+			approvalButtons.map((node) => node.textContent).join(",") === "同意,拒绝",
+			"chat: pending approval question should show quick agree/reject buttons",
+		);
 		const readDeadline = Date.now() + 3000;
 		while (Date.now() < readDeadline && fixtureState.chatReadCalls <= readsBeforeQuestion) await sleep(10);
 		assert(
@@ -1028,6 +1037,19 @@ async function runTab(tab) {
 			"chat: load-earlier should prepend archived messages",
 		);
 		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide once history is complete");
+		const lateApprovalButtons = [
+			...window.document.querySelectorAll('[data-message-id="c4"] .chat-question-action'),
+		];
+		assert(lateApprovalButtons.length === 2, "chat: approval buttons should still be visible");
+		lateApprovalButtons[0].click();
+		const sendDeadline = Date.now() + 3000;
+		while (
+			Date.now() < sendDeadline &&
+			(!fixtureState.chatSent.includes("同意") || window.document.querySelector(".chat-typing-row"))
+		) {
+			await sleep(10);
+		}
+		assert(fixtureState.chatSent.includes("同意"), "chat: quick approval button should send 同意");
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");

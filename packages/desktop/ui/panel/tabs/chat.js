@@ -505,6 +505,17 @@ function pendingQuestionList(messages) {
 	);
 }
 
+function isApprovalQuestion(message) {
+	return Boolean(
+		message &&
+			message.author !== "user" &&
+			message.kind === "question" &&
+			!message.answered_at &&
+			!message.resolved_at &&
+			(message.approval === true || /回复[「『"']?同意/.test(message.text || "")),
+	);
+}
+
 function scrollToMessage(view, messageId) {
 	const node = [...view.list.querySelectorAll("[data-message-id]")].find(
 		(entry) => entry.dataset.messageId === messageId,
@@ -533,7 +544,7 @@ function updateContextBar(view) {
 	view.tasksLabel.textContent = `${taskCount} 个任务正在执行`;
 }
 
-function messageRow(message, tasksById, name) {
+function messageRow(view, message, tasksById, name) {
 	const isUser = message.author === "user";
 	const activeTask = message.task_id ? tasksById.get(message.task_id) : null;
 	const meta = [];
@@ -595,10 +606,30 @@ function messageRow(message, tasksById, name) {
 	const time = timeLabel
 		? el("span.chat-time", { title: shortTime(message.at), datetime: message.at || undefined, text: timeLabel })
 		: null;
+	const approval = isApprovalQuestion(message);
+	const approvalActions = approval
+		? el(
+				"div.chat-question-actions",
+				{},
+				el("button.chat-question-action.approve", {
+					type: "button",
+					text: "同意",
+					disabled: view.sending ? true : undefined,
+					onclick: () => void submitChatMessage(view, view.ctx, "同意"),
+				}),
+				el("button.chat-question-action", {
+					type: "button",
+					text: "拒绝",
+					disabled: view.sending ? true : undefined,
+					onclick: () => void submitChatMessage(view, view.ctx, "拒绝"),
+				}),
+			)
+		: null;
 	const body = el(
 		"div.chat-body",
 		{},
 		bubble,
+		approvalActions,
 		meta.length > 0 || time ? el("div.chat-meta", {}, ...meta, time) : null,
 	);
 	return el(
@@ -646,7 +677,7 @@ function renderChatMessages(view) {
 				);
 				lastDay = key;
 			}
-			nodes.push(messageRow(message, tasksById, name));
+			nodes.push(messageRow(view, message, tasksById, name));
 		}
 		view.list.replaceChildren(...nodes);
 		updateContextBar(view);
@@ -700,7 +731,7 @@ function renderChatMessages(view) {
 			);
 			lastDay = key;
 		}
-		nodes.push(messageRow(message, tasksById, name));
+		nodes.push(messageRow(view, message, tasksById, name));
 	}
 	if (view.pending) {
 		nodes.push(
@@ -779,14 +810,14 @@ async function refreshChatData(ctx, options = {}) {
 	}
 }
 
-async function submitChatMessage(view, ctx) {
+async function submitChatMessage(view, ctx, overrideText) {
 	if (view.sending) return;
-	const text = view.input.value.trim();
+	const text = (overrideText ?? view.input.value).trim();
 	if (!text) return;
 	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
 	view.sending = true;
 	view.pending = { text };
-	view.input.value = "";
+	if (overrideText === undefined) view.input.value = "";
 	autosize(view.input);
 	updateComposer(view);
 	renderChatMessages(view);

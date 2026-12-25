@@ -84,6 +84,8 @@ export interface ChatMessage {
 	 * result is returned to the requester through MCP, so it must not be mirrored into this chat.
 	 */
 	support_request_id?: string;
+	/** A yes/no approval question that can be answered with 同意 / 拒绝. */
+	approval?: boolean;
 }
 
 export interface ChatTask {
@@ -262,6 +264,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 			: undefined;
 	const supportRequestId =
 		typeof raw.support_request_id === "string" ? raw.support_request_id.slice(0, 80) : undefined;
+	const approval = raw.approval === true ? true : undefined;
 	return {
 		id,
 		at,
@@ -277,6 +280,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(resolvedAt && resolution ? { resolved_at: resolvedAt, resolution } : {}),
 		...(resultStatus ? { result_status: resultStatus } : {}),
 		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
+		...(approval ? { approval: true } : {}),
 	};
 }
 
@@ -510,7 +514,14 @@ export function clearChat(agentDir: string): { ok: true } {
 /** Post a yes/no or open question from an inbox auto-task into Shui's direct chat. */
 export async function postChatQuestion(
 	agentDir: string,
-	options: { text: string; itemId: string; itemTitle: string; now: Date; supportRequestId?: string },
+	options: {
+		text: string;
+		itemId: string;
+		itemTitle: string;
+		now: Date;
+		supportRequestId?: string;
+		approval?: boolean;
+	},
 ): Promise<ChatMessage> {
 	const text = clipText(options.text.trim(), CHAT_MAX_REPLY);
 	if (!text) throw new Error("问题不能为空");
@@ -523,6 +534,7 @@ export async function postChatQuestion(
 		ref_item_id: options.itemId,
 		ref_title: clipText(options.itemTitle.trim(), 120),
 		...(options.supportRequestId ? { support_request_id: options.supportRequestId } : {}),
+		...(options.approval ? { approval: true } : {}),
 	};
 	await appendMessages(agentDir, [message]);
 	return message;

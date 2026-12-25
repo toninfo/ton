@@ -266,7 +266,7 @@ describe("support-mcp requests", () => {
 			request: "请检查测试机的磁盘占用",
 		});
 		const question = chatHistory(dir).messages.find((message) => message.kind === "question");
-		expect(question?.support_request_id).toBe(created.request_id);
+		expect(question).toMatchObject({ support_request_id: created.request_id, approval: true });
 
 		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
 		try {

@@ -352,7 +352,9 @@ function renderMessages(options = {}) {
         !message.answered_at &&
         !message.resolved_at &&
         !message.local;
-      if (pendingQuestion) {
+      const approvalQuestion =
+        pendingQuestion && (message.approval === true || /回复[「『"']?同意/.test(message.text || ""));
+      if (approvalQuestion) {
         const quick = document.createElement("div");
         quick.className = "msg-quick";
         const approve = document.createElement("button");
