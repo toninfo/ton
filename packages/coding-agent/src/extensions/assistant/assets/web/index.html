@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#f6f1eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#17191d" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Shui">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <title>Shui</title>
+</head>
+<body>
+  <div id="app">
+    <section id="pair-view" class="pair-view" hidden>
+      <img class="pair-avatar" src="/icon-192.png" alt="">
+      <h1>连接 <span id="pair-name">Shui</span></h1>
+      <p class="hint">在电脑终端运行 <code>ton assistant web pair</code>，然后把配对码输进来。</p>
+      <form id="pair-form" class="pair-form">
+        <label for="pair-code">配对码</label>
+        <input id="pair-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" required>
+        <label for="pair-device">设备名</label>
+        <input id="pair-device" name="name" value="iPhone" maxlength="60">
+        <button type="submit" id="pair-submit">连接</button>
+        <p id="pair-error" class="error" hidden></p>
+      </form>
+    </section>
+
+    <section id="chat-view" class="chat-view" hidden>
+      <header class="topbar">
+        <img class="avatar" src="/icon-192.png" alt="">
+        <div class="topbar-text">
+          <h1 id="chat-name">Shui</h1>
+          <span id="conn-state">连接中…</span>
+        </div>
+        <button id="refresh-btn" class="icon-btn" type="button" aria-label="刷新">↻</button>
+      </header>
+      <div id="banner" class="banner" hidden></div>
+      <main id="messages" class="messages" aria-live="polite"></main>
+      <div id="typing" class="typing" hidden><span></span><span></span><span></span></div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" maxlength="2000" placeholder="和 Shui 说点什么…" enterkeyhint="send"></textarea>
+        <button id="send-btn" type="submit" aria-label="发送">发送</button>
+      </form>
+    </section>
+
+    <div id="toast" class="toast" hidden></div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

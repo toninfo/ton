@@ -478,6 +478,140 @@ function openAssistantMcpDialog(ctx, initialSupport, assistantWorking) {
 	void render(false);
 }
 
+function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
+	let info = initialWeb ?? {};
+	let pair = null;
+	const body = el("div.assistant-mcp", {});
+	const meta = el("span.assistant-mcp-meta");
+	const overlay = el(
+		"div.support-dialog-overlay",
+		{},
+		el(
+			"div.support-dialog.support-dialog-wide",
+			{},
+			el(
+				"div.support-dialog-head",
+				{},
+				el("div.support-dialog-title", {}, el("h3", { text: "手机访问" }), meta),
+				iconButton("x", "关闭", () => overlay.remove()),
+			),
+			body,
+		),
+	);
+	const render = async (reload = true) => {
+		if (reload) info = (await ton("web", "show").catch(() => null)) ?? info;
+		const current = info ?? {};
+		const serviceText = !assistantWorking ? "未上班，已禁用" : current.running ? "运行中" : "未运行";
+		meta.replaceChildren(
+			el(`span.dot.${assistantWorking && current.running ? "ok" : "off"}`),
+			el("span", { text: serviceText }),
+			el("code", { text: current.https_urls?.[0] || "地址未生成" }),
+		);
+		const children = [];
+		if (!assistantWorking) {
+			children.push(el("div.card-hint", { text: "先开启上班，手机访问才能启用。" }));
+		} else if (!current.enabled) {
+			children.push(el("div.card-hint", { text: "先打开手机访问开关，再生成配对码。" }));
+		} else {
+			const bootstrap = Array.isArray(current.bootstrap_urls) ? current.bootstrap_urls : [];
+			const https = Array.isArray(current.https_urls) ? current.https_urls : [];
+			const toolbar = el("div.assistant-mcp-toolbar", {});
+			toolbar.append(
+				el("button.primary", {
+					type: "button",
+					text: "生成配对码",
+					onclick: async () => {
+						try {
+							pair = await ton("web", "pair", "--name", "iPhone");
+							ctx.toast("配对码已生成");
+							await render(false);
+						} catch (error) {
+							ctx.toast(`生成失败：${errorText(error)}`);
+						}
+					},
+				}),
+			);
+			children.push(toolbar);
+			if (pair?.code) {
+				const lines = [
+					`配对码：${pair.code}`,
+					`有效期至：${pair.expiresAt ?? ""}`,
+					...(bootstrap.length ? [`证书安装页：${bootstrap.join("  ")}`] : []),
+					...(https.length ? [`聊天地址：${https.join("  ")}`] : []),
+				];
+				children.push(
+					el(
+						"div",
+						{},
+						el("pre.mcp-code", { text: lines.join("\n") }),
+						el(
+							"div.card-foot",
+							{},
+							copyIconButton(() => lines.join("\n")),
+							el("span.card-hint", { text: "配对码仅用一次，10 分钟内有效" }),
+						),
+					),
+				);
+			}
+			children.push(
+				el("div.card-hint", {
+					text:
+						"iPhone 首次使用：先打开证书安装页，安装 Shui Local CA 并在「证书信任设置」里开启完全信任；再用 Safari 打开聊天地址并「添加到主屏幕」；从主屏幕打开后开启锁屏通知。",
+				}),
+			);
+			const devices = Array.isArray(current.devices) ? current.devices : [];
+			const rows = devices.map((device) =>
+				el(
+					"div.assistant-mcp-row",
+					{},
+					el(
+						"div.assistant-mcp-row-head",
+						{},
+						el(
+							"div.assistant-mcp-name",
+							{},
+							el("strong", { text: device.name }),
+							el("span.assistant-mcp-state", {
+								text: device.lastUsedAt ? `最近 ${shortTime(device.lastUsedAt)}` : "未使用",
+							}),
+						),
+						el(
+							"div.assistant-mcp-actions",
+							{},
+							confirmIconButton("trash", "注销设备", async () => {
+								try {
+									await ton("web", "remove", "--id", device.id);
+									ctx.toast("已注销设备");
+									await render();
+								} catch (error) {
+									ctx.toast(`注销失败：${errorText(error)}`);
+								}
+							}),
+						),
+					),
+					el(
+						"div.assistant-mcp-row-meta",
+						{},
+						el("code.assistant-mcp-token", { text: `${device.tokenPrefix}…` }),
+						el("span.assistant-mcp-usage", { text: `推送 ${device.pushCount ?? 0}` }),
+					),
+				),
+			);
+			children.push(
+				rows.length > 0
+					? el("div.assistant-mcp-list", {}, ...rows)
+					: el("div.assistant-mcp-empty", { text: "还没有配对设备" }),
+			);
+		}
+		body.replaceChildren(...children);
+	};
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) overlay.remove();
+	});
+	document.body.append(overlay);
+	void render(false);
+}
+
 async function renderSettings(ctx) {
 	// Doctor probes every MCP source and can take up to a minute; never block the page on it.
 	const doctorPromise = ton("doctor").catch(() => null);
@@ -491,6 +625,7 @@ async function renderSettings(ctx) {
 		usageStats,
 		modelInfo,
 		supportMcp,
+		webInfo,
 	] = await Promise.all([
 			ton("settings"),
 			ton("agents", "--json").catch(() => null),
@@ -501,6 +636,7 @@ async function renderSettings(ctx) {
 			ton("usage", "--days", "30").catch(() => null),
 			ton("models").catch(() => null),
 			ton("support-mcp", "show").catch(() => null),
+			ton("web", "show").catch(() => null),
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
@@ -606,6 +742,30 @@ async function renderSettings(ctx) {
 			supportEnabledInput.disabled = !assistantOn.checked;
 		}
 	});
+	const webEnabledInput = el("input", { type: "checkbox" });
+	webEnabledInput.checked = assistantOn.checked && webInfo?.enabled === true;
+	webEnabledInput.disabled = !assistantOn.checked;
+	webEnabledInput.title = assistantOn.checked ? "启用手机访问" : "先开启上班";
+	webEnabledInput.addEventListener("change", async () => {
+		if (!assistantOn.checked) {
+			webEnabledInput.checked = false;
+			return;
+		}
+		const next = webEnabledInput.checked;
+		webEnabledInput.disabled = true;
+		try {
+			await ton("web", "set", "--enabled", String(next));
+			if (next) await ton("web", "start");
+			else await ton("web", "stop");
+			ctx.toast(next ? "手机访问已开启" : "手机访问已关闭");
+			await ctx.navigate("settings");
+		} catch (error) {
+			webEnabledInput.checked = !next;
+			ctx.toast(`操作失败：${errorText(error)}`);
+		} finally {
+			webEnabledInput.disabled = !assistantOn.checked;
+		}
+	});
 	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
 	assistantTick.value = String(settings.tickMinutes ?? 15);
 	let assistantTimer;
@@ -615,6 +775,9 @@ async function renderSettings(ctx) {
 		supportEnabledInput.disabled = !working;
 		supportEnabledInput.title = working ? "启用助理 MCP" : "先开启上班";
 		if (!working) supportEnabledInput.checked = false;
+		webEnabledInput.disabled = !working;
+		webEnabledInput.title = working ? "启用手机访问" : "先开启上班";
+		if (!working) webEnabledInput.checked = false;
 		await ctx.save(
 			null,
 			`${assistantName()} 设置已保存`,
@@ -626,6 +789,8 @@ async function renderSettings(ctx) {
 		if (!working) {
 			await ton("support-mcp", "set", "--enabled", "false").catch(() => null);
 			await ton("support-mcp", "stop").catch(() => null);
+			await ton("web", "set", "--enabled", "false").catch(() => null);
+			await ton("web", "stop").catch(() => null);
 			await ctx.navigate("settings");
 		}
 	};
@@ -720,11 +885,20 @@ async function renderSettings(ctx) {
 		),
 		el("label.switch", {}, supportEnabledInput, el("span.switch-track")),
 	);
+	const webControl = el(
+		"span.assistant-mcp-control",
+		{},
+		iconButton("sliders", "管理手机访问", () =>
+			openAssistantWebDialog(ctx, webInfo, assistantOn.checked),
+		),
+		el("label.switch", {}, webEnabledInput, el("span.switch-track")),
+	);
 	const assistantSettingsGrid = el(
 		"div.settings-grid.assistant-settings-grid",
 		{},
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("MCP", null, mcpControl),
+		field("手机", null, webControl),
 		field("工作 Agent", null, agentSelect),
 		field(
 			"待办复查",

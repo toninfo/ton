@@ -14,6 +14,7 @@ import { momentDue, refreshMoment } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
 import { reconcileSupportMcpProcess, type SupportMcpReconcileResult } from "./support-mcp-process.ts";
+import { reconcileWebProcess, type WebReconcileResult } from "./web-process.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const LOCK_MAX_AGE_MS = 30 * DAY_MS;
@@ -149,6 +150,8 @@ export interface DaemonOptions {
 	now?: () => Date;
 	/** Tests inject the colleague MCP reconciliation step. */
 	supportMcp?: (agentDir: string) => Promise<SupportMcpReconcileResult>;
+	/** Tests inject the iPhone web gateway reconciliation step. */
+	web?: (agentDir: string) => Promise<WebReconcileResult>;
 }
 
 export async function runAssistantDaemon(
@@ -241,8 +244,29 @@ export async function runAssistantDaemon(
 		}
 	}
 
+	let webState = "";
+	const reconcileWeb = options.web ?? ((dir: string) => reconcileWebProcess(dir));
+	async function syncWeb(): Promise<void> {
+		try {
+			const result = await reconcileWeb(agentDir);
+			const note = result.state === "failed" ? `failed:${result.error ?? ""}` : result.state;
+			if (note === webState) return;
+			webState = note;
+			if (result.state === "started") appendLog(agentDir, `web started pid=${result.pid ?? "?"}`);
+			else if (result.state === "stopped") appendLog(agentDir, "web stopped");
+			else if (result.state === "failed") appendLog(agentDir, `web failed: ${result.error ?? "unknown"}`);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (`error:${message}` !== webState) {
+				webState = `error:${message}`;
+				appendLog(agentDir, `web error: ${message}`);
+			}
+		}
+	}
+
 	try {
 		await syncSupportMcp();
+		await syncWeb();
 		if (options.immediate) {
 			await tickOnce();
 		}
@@ -320,6 +344,7 @@ export async function runAssistantDaemon(
 			}
 		}
 		await syncSupportMcp();
+		await syncWeb();
 		status.updatedAt = clock().toISOString();
 		writeStatus(agentDir, status);
 	}

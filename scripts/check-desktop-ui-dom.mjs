@@ -203,6 +203,30 @@ function fixture(command, payload) {
 						voice: ["中文为主"],
 					},
 				};
+			case "web":
+				if (args[1] === "show") {
+					return {
+						schema: 1,
+						enabled: true,
+						running: fixtureState.webRunning === true,
+						pid: fixtureState.webRunning ? 2234 : null,
+						https_urls: ["https://192.168.2.44:8788"],
+						bootstrap_urls: ["http://192.168.2.44:8780"],
+						devices: [],
+						pairing: { active: false },
+					};
+				}
+				if (args[1] === "pair") {
+					return {
+						schema: 1,
+						ok: true,
+						code: "ABCD-2345",
+						expiresAt: "2026-12-25T10:00:00.000Z",
+						https_urls: ["https://192.168.2.44:8788"],
+						bootstrap_urls: ["http://192.168.2.44:8780"],
+					};
+				}
+				return { schema: 1, ok: true };
 			case "support-mcp":
 				if (args[1] === "show") {
 					return {
@@ -538,7 +562,7 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,工作 Agent,待办复查,汇报频率",
+				"上班,MCP,手机,工作 Agent,待办复查,汇报频率",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
 		const mcpControl = window.document.querySelector(".assistant-mcp-control");
@@ -572,6 +596,17 @@ async function runTab(tab) {
 			);
 		}
 		mcpManager.closest(".support-dialog-overlay")?.remove();
+		const webManagerButton = window.document.querySelector('button[aria-label="管理手机访问"]');
+		assert(webManagerButton, "settings: web manager icon button missing");
+		webManagerButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		const webDialog = window.document.querySelector(".support-dialog .assistant-mcp");
+		assert(webDialog, "settings: clicking the web icon should open the mobile manager dialog");
+		assert(
+			webDialog.closest(".support-dialog")?.querySelector(".support-dialog-head .assistant-mcp-meta code")?.textContent ===
+				"https://192.168.2.44:8788",
+			"settings: web status and URL should sit in the dialog title row",
+		);
+		webDialog.closest(".support-dialog-overlay")?.remove();
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");
 		assert(overlay, "settings: clicking the badge should open the lightbox");
