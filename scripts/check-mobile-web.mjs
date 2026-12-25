@@ -329,11 +329,23 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function freePort() {
-  const probe = createServer();
-  const port = await listen(probe);
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
+async function waitForDevTools(profileDir, state, timeout = 30000) {
+  const portFile = join(profileDir, "DevToolsActivePort");
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (state.exit) {
+      throw new Error(`Chrome exited before DevTools was ready (${state.exit}): ${state.stderr.trim() || "no stderr"}`);
+    }
+    try {
+      const port = Number(readFileSync(portFile, "utf8").split("\n")[0]);
+      if (port > 0) {
+        const res = await fetch(`http://127.0.0.1:${port}/json/version`);
+        if (res.ok) return port;
+      }
+    } catch {}
+    await sleep(100);
+  }
+  throw new Error(`Chrome DevTools did not start within ${timeout}ms: ${state.stderr.trim() || "no stderr"}`);
 }
 
 class Cdp {
@@ -362,13 +374,6 @@ class Cdp {
     };
   }
   static async connect(port) {
-    for (let i = 0; i < 80; i++) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/json/version`);
-        if (res.ok) break;
-      } catch {}
-      await sleep(100);
-    }
     const target = await (
       await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })
     ).json();
@@ -507,8 +512,8 @@ function eq(actual, expected, message) {
 const mock = createMock();
 const port = await listen(mock.server);
 const baseUrl = `http://127.0.0.1:${port}`;
-const debugPort = await freePort();
 const profileDir = mkdtempSync(join(tmpdir(), "ton-mobile-e2e-"));
+const chromeState = { exit: null, stderr: "" };
 const chrome = spawn(
   CHROME,
   [
@@ -516,14 +521,22 @@ const chrome = spawn(
     "--no-sandbox",
     "--disable-gpu",
     "--disable-dev-shm-usage",
+    "--no-first-run",
+    "--no-default-browser-check",
     "--autoplay-policy=no-user-gesture-required",
     "--disable-features=OverscrollHistoryNavigation",
-    `--remote-debugging-port=${debugPort}`,
+    "--remote-debugging-port=0",
     `--user-data-dir=${profileDir}`,
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: ["ignore", "ignore", "pipe"] },
 );
+chrome.stderr.on("data", (chunk) => {
+  if (chromeState.stderr.length < 4000) chromeState.stderr += chunk;
+});
+chrome.on("exit", (code, signal) => {
+  chromeState.exit = `code=${code} signal=${signal}`;
+});
 
 let cdp;
 const bootScenario = async (overrides = {}) => {
@@ -546,6 +559,7 @@ const makeMoments = (count) =>
   }));
 
 try {
+  const debugPort = await waitForDevTools(profileDir, chromeState);
   cdp = await Cdp.connect(debugPort);
 
   await test("配对页、启动、历史渲染、待处理条和跳转", async () => {
