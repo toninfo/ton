@@ -439,7 +439,7 @@ function ensureProfileDom() {
   const divider = h("div", "profile-divider");
   const emptyMoment = h("div", "profile-moment-empty", "还没有自述");
   const momentsList = h("div", "profile-moments");
-  const loadMore = h("button", "profile-moments-more", "加载更早的自述");
+  const loadMore = h("button", "profile-moments-more", "更多");
   loadMore.type = "button";
   loadMore.hidden = true;
   loadMore.addEventListener("click", () => {
@@ -522,7 +522,7 @@ function renderProfile() {
   els.momentsList.hidden = moments.length === 0;
   els.loadMore.hidden = !profile.moments_has_more || moments.length === 0;
   els.loadMore.disabled = false;
-  els.loadMore.textContent = "加载更早的自述";
+  els.loadMore.textContent = "更多";
 }
 
 const PROFILE_MOMENT_PAGE_SIZE = 5;
@@ -535,7 +535,6 @@ async function loadMoreMoments() {
   const els = state.profileEls;
   if (els) {
     els.loadMore.disabled = true;
-    els.loadMore.textContent = "加载中…";
   }
   try {
     const data = await api(
@@ -561,7 +560,6 @@ async function loadMoreMoments() {
     state.profileLoadingMore = false;
     if (state.profileEls) {
       state.profileEls.loadMore.disabled = false;
-      state.profileEls.loadMore.textContent = "加载更早的自述";
     }
   }
 }
