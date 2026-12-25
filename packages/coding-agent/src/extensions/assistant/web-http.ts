@@ -29,6 +29,7 @@ import {
 	openChatAttachment,
 	saveChatAttachment,
 } from "./chat-files.ts";
+import { submitUserChatMessage } from "./chat-submit.ts";
 import { isPrivateIPv4 } from "./lan.ts";
 import {
 	appendMomentReply,
@@ -813,7 +814,7 @@ export async function startWebServer(
 			}
 			try {
 				const settings = loadSettings(agentDir).settings;
-				const result = await sendChat({
+				const result = await submitUserChatMessage({
 					agentDir,
 					cwd: homedir(),
 					text,
@@ -821,6 +822,7 @@ export async function startWebServer(
 					...(quote ? { quote } : {}),
 					now: now(),
 					triageModel: settings.triageModel,
+					sendChat,
 				});
 				await pollChat();
 				sendJson(response, 200, { ...result, ok: true });
@@ -1081,12 +1083,23 @@ export async function startWebServer(
 	}
 
 	// Chat watcher: SSE updates and lock-screen push for new Shui messages.
+	const questionState = (messages: ChatMessage[]): string =>
+		messages
+			.filter((message) => message.kind === "question")
+			.map(
+				(message) =>
+					`${message.id}:${message.answered_at ?? ""}:${message.resolved_at ?? ""}:${message.resolution ?? ""}`,
+			)
+			.join("|");
 	let seenId: string | null = null;
+	let seenQuestions = "";
 	try {
 		const messages = loadChatMessages(agentDir);
 		seenId = messages.at(-1)?.id ?? null;
+		seenQuestions = questionState(messages);
 	} catch {
 		seenId = null;
+		seenQuestions = "";
 	}
 	let polling = false;
 	let pushing = Promise.resolve();
@@ -1130,15 +1143,18 @@ export async function startWebServer(
 				return;
 			}
 			const last = messages.at(-1);
+			const questions = questionState(messages);
 			if (!last) {
-				if (seenId !== null) {
+				if (seenId !== null || seenQuestions) {
 					seenId = null;
+					seenQuestions = "";
 					broadcastUpdate();
 				}
 				return;
 			}
 			if (seenId === null) {
 				seenId = last.id;
+				seenQuestions = questions;
 				if (messages.length === 0) return;
 				// First poll after an empty start: treat any existing Shui message as new.
 				const fresh = messages.filter((message) => message.author === "shui");
@@ -1146,15 +1162,23 @@ export async function startWebServer(
 				if (fresh.length > 0) pushing = pushing.then(() => pushNewMessages([fresh.at(-1) as ChatMessage]));
 				return;
 			}
-			if (seenId === last.id) return;
+			if (seenId === last.id) {
+				if (questions !== seenQuestions) {
+					seenQuestions = questions;
+					broadcastUpdate();
+				}
+				return;
+			}
 			const index = messages.findIndex((message) => message.id === seenId);
 			if (index < 0) {
 				seenId = last.id;
+				seenQuestions = questions;
 				broadcastUpdate();
 				return;
 			}
 			const fresh = messages.slice(index + 1);
 			seenId = last.id;
+			seenQuestions = questions;
 			broadcastUpdate();
 			const shui = fresh.filter((message) => message.author === "shui");
 			if (shui.length > 0) {

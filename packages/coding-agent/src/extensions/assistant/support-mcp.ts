@@ -467,17 +467,26 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 	if (!item) return { request_id: requestId, status: "rejected", title: record.title, message: "请求事项已不存在" };
 	const events = service.store.eventsForItem(item.id);
 	const rejected = events.some((event) => event.action === "approval_rejected");
-	const approvedEvent = events.some((event) => event.action === "approval");
+	let approvedIndex = -1;
+	for (let i = events.length - 1; i >= 0; i -= 1) {
+		if (events[i]?.action === "approval") {
+			approvedIndex = i;
+			break;
+		}
+	}
+	const approvedEvent = approvedIndex >= 0;
 	let resultMessage = "";
 	let resultStatus = "";
-	for (let i = events.length - 1; i >= 0; i -= 1) {
+	// Only notes after the latest approval describe the execution result; the initial approval
+	// request itself is also stored as a waiting_user agent note and must not mask the running state.
+	for (let i = events.length - 1; i > approvedIndex && i >= 0; i -= 1) {
 		const event = events[i];
 		if (!event || event.action !== "agent_note") continue;
 		try {
 			const detail = JSON.parse(event.detail ?? "{}") as Record<string, unknown>;
 			const status = str(detail.status) || "";
 			const message = str(detail.message) || "";
-			if (status && message) {
+			if (status && message && detail.approval !== true) {
 				resultStatus = status;
 				resultMessage = message;
 				break;
@@ -685,7 +694,19 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Poll until the request leaves pending_approval or the wait window ends. */
+const SUPPORT_SETTLED_STATUSES: ReadonlySet<SupportRequestStatusValue> = new Set([
+	"done",
+	"failed",
+	"blocked",
+	"rejected",
+]);
+
+/** True once the request reached a final outcome; approval, queueing, running and waiting all keep waiting. */
+export function supportRequestSettled(status: SupportRequestStatus | null | undefined): boolean {
+	return !status || SUPPORT_SETTLED_STATUSES.has(status.status);
+}
+
+/** Poll until the request reaches a final outcome or the wait window ends. */
 export async function waitSupportRequestStatus(
 	agentDir: string,
 	colleagueId: string,
@@ -695,12 +716,12 @@ export async function waitSupportRequestStatus(
 	const seconds = options.waitSeconds ?? SUPPORT_WAIT_DEFAULT_SECONDS;
 	const pollMs = Math.max(100, options.pollMs ?? 500);
 	let current = await supportRequestStatus(agentDir, colleagueId, requestId);
-	if (!current || current.status !== "pending_approval" || seconds <= 0) return current;
+	if (supportRequestSettled(current) || seconds <= 0) return current;
 	const deadline = Date.now() + seconds * 1000;
 	while (Date.now() < deadline) {
 		await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
 		current = await supportRequestStatus(agentDir, colleagueId, requestId);
-		if (!current || current.status !== "pending_approval") return current;
+		if (supportRequestSettled(current)) return current;
 	}
 	return current;
 }
@@ -753,7 +774,7 @@ export function supportPublicProfile(agentDir: string) {
 		capabilities: [
 			"shui_ask：向 Shui 提问，直接返回回答",
 			"shui_request：提交需要执行的操作（写操作、发消息、改配置等），会先请主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回 pending_approval 或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
-			"shui_wait：继续等待/轮询已提交请求，可重复调用；每次 wait_seconds 可设 60–300 秒；超时返回 pending_approval 时应继续调用",
+			"shui_wait：继续等待/轮询已提交请求，可重复调用；每次 wait_seconds 可设 60–300 秒；超时仍非终态时应继续调用",
 			"shui_check：立即查询请求状态与结果，不等待（恢复上下文时使用，不替代持续轮询）",
 		],
 	};

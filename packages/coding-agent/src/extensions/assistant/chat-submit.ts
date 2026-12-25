@@ -1,0 +1,134 @@
+/** Shared user-reply submission for desktop CLI and LAN web: pending questions/approvals route to inbox items. */
+
+import { homedir } from "node:os";
+import {
+	answerChatQuestion,
+	approvalVerdict,
+	type ChatQuote,
+	loadChatMessages,
+	pendingChatQuestion,
+	sendChatMessage,
+} from "./chat.ts";
+import type { ChatAttachment } from "./chat-files.ts";
+import { AssistantError, AssistantService } from "./service.ts";
+
+export interface PendingChatRouteResult {
+	response: Record<string, unknown>;
+	ackText: string;
+}
+
+/**
+ * If the latest conversation has an open inbox question, route this reply as its answer (or approval)
+ * instead of starting a new chat task. Returns undefined when the message is ordinary chat.
+ */
+export async function routePendingChatReply(
+	service: AssistantService,
+	input: { text: string; quote?: ChatQuote; attachments?: ChatAttachment[]; now: Date },
+): Promise<PendingChatRouteResult | undefined> {
+	await service.reconcileChatQuestions(input.now);
+	if (input.quote || (input.attachments?.length ?? 0) > 0) return undefined;
+	const question = pendingChatQuestion(service.agentDir, (itemId) => {
+		try {
+			const item = service.requireItem(itemId);
+			return (
+				(item.needs_answer === 1 || item.needs_approval === 1) && item.state !== "done" && item.state !== "deleted"
+			);
+		} catch {
+			return false;
+		}
+	});
+	if (!question?.ref_item_id) return undefined;
+	const item = service.requireItem(question.ref_item_id);
+	if (item.needs_approval === 1) {
+		const verdict = approvalVerdict(input.text);
+		if (!verdict) throw new AssistantError("请直接回复「同意」或「拒绝」");
+		if (verdict === "approve") await service.approve(item.id, input.now, "user");
+		else await service.reject(item.id, input.text, input.now, "user");
+		const answered = await answerChatQuestion({
+			agentDir: service.agentDir,
+			questionMessageId: question.id,
+			itemId: question.ref_item_id,
+			itemTitle: question.ref_title ?? "",
+			text: input.text,
+			now: input.now,
+			ackText: verdict === "approve" ? "已同意，开始执行。" : "已拒绝。",
+		});
+		return {
+			response: {
+				schema: 1,
+				ok: true,
+				routed: "approval",
+				verdict,
+				item_id: question.ref_item_id,
+				...answered,
+			},
+			ackText: answered.ack.text,
+		};
+	}
+	service.answer(question.ref_item_id, input.text, input.now);
+	const answered = await answerChatQuestion({
+		agentDir: service.agentDir,
+		questionMessageId: question.id,
+		itemId: question.ref_item_id,
+		itemTitle: question.ref_title ?? "",
+		text: input.text,
+		now: input.now,
+	});
+	return {
+		response: { schema: 1, ok: true, routed: "item_answer", item_id: question.ref_item_id, ...answered },
+		ackText: answered.ack.text,
+	};
+}
+
+export interface SubmitUserChatMessageOptions {
+	agentDir: string;
+	text: string;
+	attachments?: ChatAttachment[];
+	quote?: ChatQuote;
+	now: Date;
+	cwd?: string;
+	triageModel: string;
+	sendChat?: typeof sendChatMessage;
+	serviceOptions?: { spawnAuto?: (itemId: string) => void };
+}
+
+/** Route pending answers/approvals, otherwise hand the message to the normal chat LLM/task pipeline. */
+export async function submitUserChatMessage(options: SubmitUserChatMessageOptions): Promise<Record<string, unknown>> {
+	const sendChat = options.sendChat ?? sendChatMessage;
+	const cwd = options.cwd ?? homedir();
+	const hasOpenQuestion =
+		!options.quote &&
+		(options.attachments?.length ?? 0) === 0 &&
+		loadChatMessages(options.agentDir).some(
+			(message) =>
+				message.kind === "question" && Boolean(message.ref_item_id) && !message.answered_at && !message.resolved_at,
+		);
+	if (hasOpenQuestion) {
+		const service = new AssistantService({
+			agentDir: options.agentDir,
+			cwd,
+			...(options.serviceOptions ?? {}),
+		});
+		try {
+			const routed = await routePendingChatReply(service, {
+				text: options.text,
+				...(options.quote ? { quote: options.quote } : {}),
+				...(options.attachments?.length ? { attachments: options.attachments } : {}),
+				now: options.now,
+			});
+			if (routed) return routed.response;
+		} finally {
+			await service.close();
+		}
+	}
+	const result = await sendChat({
+		agentDir: options.agentDir,
+		cwd,
+		text: options.text,
+		...(options.attachments?.length ? { attachments: options.attachments } : {}),
+		...(options.quote ? { quote: options.quote } : {}),
+		now: options.now,
+		triageModel: options.triageModel,
+	});
+	return { ...result };
+}

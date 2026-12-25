@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
 import { chatHistory, postItemResult } from "../src/extensions/assistant/chat.ts";
+import { routePendingChatReply, submitUserChatMessage } from "../src/extensions/assistant/chat-submit.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
@@ -271,6 +272,8 @@ describe("support-mcp requests", () => {
 		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
 		try {
 			await service.approve(created.item_id, new Date());
+			const running = await supportRequestStatus(dir, colleague.id, created.request_id);
+			expect(running?.status).toBe("running");
 			const noted = service.note(
 				created.item_id,
 				{ status: "done", message: "检查完成：磁盘空间正常", evidence: "df -h" },
@@ -475,6 +478,80 @@ describe("support-mcp request waits", () => {
 		const status = await waiting;
 		expect(status?.status).toBe("rejected");
 		expect(status?.message).toContain("测试拒绝");
+	});
+
+	it("routes a mobile-style 同意 reply to approval instead of starting a chat task", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试4" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, {
+			title: "检查翻译服务",
+			request: "请检查翻译服务机器是否正常",
+		});
+		let chatCalls = 0;
+		const result = await submitUserChatMessage({
+			agentDir: dir,
+			text: "同意",
+			now: new Date(),
+			triageModel: "deepseek-flash",
+			serviceOptions: { spawnAuto: () => {} },
+			sendChat: (async () => {
+				chatCalls += 1;
+				throw new Error("should not start a chat task for an approval reply");
+			}) as unknown as typeof import("../src/extensions/assistant/chat.ts").sendChatMessage,
+		});
+		expect(chatCalls).toBe(0);
+		expect(result).toMatchObject({ routed: "approval", verdict: "approve", item_id: created.item_id });
+		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("running");
+		const messages = chatHistory(dir).messages;
+		expect(messages.some((message) => message.kind === "task_ack" || message.kind === "task_result")).toBe(false);
+		expect(messages.some((message) => message.kind === "question_ack")).toBe(true);
+	});
+
+	it("keeps waiting through approval and execution, then resolves when done", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试5" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, { request: "等执行完成", title: "等执行" });
+		const started = Date.now();
+		const waiting = waitSupportRequestStatus(dir, colleague.id, created.request_id, {
+			waitSeconds: 3,
+			pollMs: 100,
+		});
+		let resolvedAt = 0;
+		void waiting.then(() => {
+			resolvedAt = Date.now();
+		});
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 160));
+			await service.approve(created.item_id, new Date(), "user");
+			expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("running");
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(resolvedAt).toBe(0);
+			service.note(created.item_id, { status: "done", message: "执行完成", evidence: "ok" }, new Date());
+		} finally {
+			await service.close();
+		}
+		const status = await waiting;
+		expect(status?.status).toBe("done");
+		expect(status?.message).toContain("执行完成");
+		expect(Date.now() - started).toBeGreaterThan(300);
+	});
+
+	it("routes pending question replies through routePendingChatReply", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试6" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, { request: "等回答", title: "等回答" });
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			const routed = await routePendingChatReply(service, { text: "拒绝", now: new Date() });
+			expect(routed?.response).toMatchObject({ routed: "approval", verdict: "reject", item_id: created.item_id });
+		} finally {
+			await service.close();
+		}
+		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("rejected");
 	});
 
 	it("shui_request wait_seconds and shui_wait work over HTTP", async () => {

@@ -11,6 +11,7 @@ import {
 	type SupportColleague,
 	supportEndpoint,
 	supportPublicProfile,
+	supportRequestSettled,
 	supportRequestStatus,
 	supportWaitSeconds,
 	waitSupportRequestStatus,
@@ -34,10 +35,10 @@ interface SupportContext {
 }
 
 const WAIT_NEXT_ACTION =
-	"请求仍在等待审批，请继续调用 shui_wait 轮询（wait_seconds 可设 60–300 秒，视客户端超时限制），直到状态变为 done/failed/blocked/rejected；不要仅因当前仍是 pending_approval 就结束本轮或让用户事后通知。";
+	"请求尚未结束（等待审批、排队、执行中或等待补充），请继续调用 shui_wait 轮询（wait_seconds 可设 60–300 秒，视客户端超时限制），直到状态变为 done/failed/blocked/rejected；不要仅因尚未结束或 timed_out=true 就结束本轮或让用户事后通知。";
 
 const MCP_INSTRUCTIONS =
-	"使用 shui_request 提交需要 Shui/主人审批执行的请求后，如果返回 status=pending_approval 或 timed_out=true，必须继续调用 shui_wait 轮询（每次可等待较长，最大 300 秒），直到状态进入终态 done/failed/blocked/rejected，或你已确认无法继续等待；不要就此结束本轮让用户事后通知。shui_check 只用于立即查询，不能替代持续轮询。";
+	"使用 shui_request 提交需要 Shui/主人审批执行的请求后，如果返回 status 不是终态或 timed_out=true，必须继续调用 shui_wait 轮询（每次可等待较长，最大 300 秒），直到状态进入终态 done/failed/blocked/rejected，或你已确认无法继续等待；不要就此结束本轮让用户事后通知。shui_check 只用于立即查询，不能替代持续轮询。";
 
 const tools = [
 	{
@@ -57,7 +58,7 @@ const tools = [
 	{
 		name: "shui_request",
 		description:
-			"提交任何需要 Shui/主人执行的请求（写操作、发消息、改配置等）。会创建审批事项推给主人并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 为 pending_approval 或 timed_out=true，只表示本次等待窗口到期、审批尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
+			"提交任何需要 Shui/主人执行的请求（写操作、发消息、改配置等）。会创建审批事项推给主人并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 不是终态或 timed_out=true，只表示本次等待窗口到期、请求尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -66,7 +67,7 @@ const tools = [
 				wait_seconds: {
 					type: "number",
 					description:
-						"提交后阻塞等待结果的秒数，默认 30，最大 300（建议尽量设长）；0 表示立即返回。返回 pending_approval 时需继续调用 shui_wait 轮询",
+						"提交后阻塞等待结果的秒数，默认 30，最大 300（建议尽量设长）；0 表示立即返回。返回非终态或 timed_out=true 时需继续调用 shui_wait 轮询",
 				},
 			},
 			required: ["request"],
@@ -75,7 +76,7 @@ const tools = [
 	{
 		name: "shui_wait",
 		description:
-			"等待并轮询已提交请求的审批/执行状态，可重复调用。每次 wait_seconds 默认 30、最大 300（建议尽量设长）。返回 status 为 pending_approval 且 timed_out=true 时表示本次等待到期、审批尚未结束：应立即再次调用 shui_wait 继续等待，不要就此结束本轮或让用户事后通知你；重复调用直到状态变为 done/failed/blocked/rejected 或你确认无法继续等待。",
+			"等待并轮询已提交请求的审批/执行状态，可重复调用。每次 wait_seconds 默认 30、最大 300（建议尽量设长）；等待审批、排队、执行中、等待补充都会阻塞到本次窗口结束或进入终态。返回非终态且 timed_out=true 时表示本次等待到期：应立即再次调用 shui_wait 继续等待，不要就此结束本轮或让用户事后通知你；重复调用直到状态变为 done/failed/blocked/rejected 或你确认无法继续等待。",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -143,13 +144,13 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, created.request_id, {
 				waitSeconds,
 			});
-			const pending = latest?.status === "pending_approval";
+			const active = !supportRequestSettled(latest);
 			return json({
 				schema: 1,
 				...created,
 				status: latest?.status ?? created.status,
 				message: latest?.message ?? "等待主人审批",
-				...(pending ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
+				...(active ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}
 		case "shui_wait": {
@@ -162,7 +163,7 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			return json({
 				schema: 1,
 				...latest,
-				...(latest.status === "pending_approval" ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
+				...(!supportRequestSettled(latest) ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}
 		case "shui_check": {
@@ -173,7 +174,7 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			return json({
 				schema: 1,
 				...status,
-				...(status.status === "pending_approval" ? { next_action: WAIT_NEXT_ACTION } : {}),
+				...(!supportRequestSettled(status) ? { next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}
 		default:

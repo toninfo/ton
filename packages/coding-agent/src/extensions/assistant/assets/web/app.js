@@ -35,6 +35,8 @@ const state = {
   search: { open: false, query: "", results: [], total: 0, loading: false, error: "" },
   presenceSent: null,
   presenceTimer: null,
+  chatPollTimer: null,
+  historySignature: "",
   failedSend: null,
   viewer: null,
   menuText: "",
@@ -1565,6 +1567,21 @@ async function runSearch(rawQuery) {
   }
 }
 
+function historySignature(messages, tasks) {
+  return JSON.stringify({
+    messages: messages.map((message) => [
+      message.id,
+      message.answered_at || "",
+      message.resolved_at || "",
+      message.resolution || "",
+      typeof message.text === "string" ? message.text : "",
+      Array.isArray(message.attachments) ? message.attachments.map((attachment) => attachment.id) : [],
+      message.quote?.text || "",
+    ]),
+    tasks: tasks.map((task) => [task.id, task.status]),
+  });
+}
+
 async function markRead() {
   if (document.visibilityState !== "visible") return;
   const now = Date.now();
@@ -1591,6 +1608,17 @@ async function loadHistory(options = {}) {
     state.name = data.name || state.name;
     state.device = data.device || state.device;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    const signature = historySignature(incoming, tasks);
+    if (!options.before && !options.forceRender && signature === state.historySignature) {
+      state.total = typeof data.total === "number" ? data.total : state.messages.length;
+      state.hasMore = data.has_more === true;
+      state.working = data.working !== false;
+      $("chat-name").textContent = state.name;
+      document.title = state.name;
+      if (Number(data.unread_count) > 0) void markRead();
+      return;
+    }
     if (options.before) {
       state.messages = [...incoming, ...state.messages];
     } else {
@@ -1604,8 +1632,9 @@ async function loadHistory(options = {}) {
         state.pendingNew = 0;
       }
     }
-    state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    state.tasks = tasks;
     state.hasMore = data.has_more === true;
+    state.historySignature = signature;
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
     state.working = data.working !== false;
     if (!options.before) {
@@ -1922,6 +1951,11 @@ async function boot() {
     state.presenceTimer = setInterval(() => {
       if (presenceActive()) void syncPresence(true);
     }, 30000);
+    if (state.chatPollTimer) clearInterval(state.chatPollTimer);
+    state.chatPollTimer = setInterval(() => {
+      if (!state.booted || state.view !== "chat" || document.visibilityState !== "visible" || state.sending) return;
+      void loadHistory();
+    }, 10000);
     void syncPresence(true);
   } catch (error) {
     if (error.unauthorized) {

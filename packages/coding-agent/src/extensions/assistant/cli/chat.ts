@@ -5,14 +5,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	allChatMessages,
-	answerChatQuestion,
-	approvalVerdict,
 	chatHistory,
 	chatUnread,
 	clearChat,
 	deleteChatMessage,
 	markChatRead,
-	pendingChatQuestion,
 	postChatQuestion,
 	postShuiNotice,
 	readArchivedChatMessages,
@@ -21,6 +18,7 @@ import {
 	sendChatMessage,
 } from "../chat.ts";
 import { openChatAttachment } from "../chat-files.ts";
+import { routePendingChatReply } from "../chat-submit.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
@@ -104,7 +102,6 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			);
 		}
 		const now = parseNow(parsed);
-		await service.reconcileChatQuestions(now);
 		const quoteId = text(parsed, "quote")?.trim();
 		let quote: { id?: string; author: "user" | "shui"; text: string } | undefined;
 		if (quoteId) {
@@ -115,55 +112,13 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 				(found.attachments?.length ? `[附件：${found.attachments.map((a) => a.name).join("、")}]` : "");
 			if (quoteText) quote = { id: found.id, author: found.author, text: quoteText.slice(0, 800) };
 		}
-		const question = quote
-			? undefined
-			: pendingChatQuestion(service.agentDir, (itemId) => {
-					try {
-						const item = service.requireItem(itemId);
-						return (
-							(item.needs_answer === 1 || item.needs_approval === 1) &&
-							item.state !== "done" &&
-							item.state !== "deleted"
-						);
-					} catch {
-						return false;
-					}
-				});
-		if (question?.ref_item_id) {
-			const item = service.requireItem(question.ref_item_id);
-			if (item.needs_approval === 1) {
-				const verdict = approvalVerdict(message);
-				if (!verdict) throw new AssistantError("请直接回复「同意」或「拒绝」");
-				if (verdict === "approve") await service.approve(item.id, now, "user");
-				else await service.reject(item.id, message, now, "user");
-				const answered = await answerChatQuestion({
-					agentDir: service.agentDir,
-					questionMessageId: question.id,
-					itemId: question.ref_item_id,
-					itemTitle: question.ref_title ?? "",
-					text: message,
-					now,
-					ackText: verdict === "approve" ? "已同意，开始执行。" : "已拒绝。",
-				});
-				out(
-					{ schema: 1, ok: true, routed: "approval", verdict, item_id: question.ref_item_id, ...answered },
-					() => `${name}：${answered.ack.text}`,
-				);
-				return 0;
-			}
-			service.answer(question.ref_item_id, message, now);
-			const answered = await answerChatQuestion({
-				agentDir: service.agentDir,
-				questionMessageId: question.id,
-				itemId: question.ref_item_id,
-				itemTitle: question.ref_title ?? "",
-				text: message,
-				now,
-			});
-			out(
-				{ schema: 1, ok: true, routed: "item_answer", item_id: question.ref_item_id, ...answered },
-				() => `${name}：${answered.ack.text}`,
-			);
+		const routed = await routePendingChatReply(service, {
+			text: message,
+			...(quote ? { quote } : {}),
+			now,
+		});
+		if (routed) {
+			out(routed.response, () => `${name}：${routed.ackText}`);
 			return 0;
 		}
 		const result = await sendChatMessage({
