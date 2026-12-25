@@ -14,6 +14,7 @@ const state = {
   reloadTimer: null,
   readTimer: null,
   lastReadAt: 0,
+  pendingNew: 0,
   booted: false,
   bannerDismissed: false,
   pushBusy: false,
@@ -244,12 +245,40 @@ function updateBanner() {
   setBanner("");
 }
 
-function scrollToBottom(force = false) {
+const NEAR_BOTTOM_PX = 140;
+
+function isNearBottom(threshold = NEAR_BOTTOM_PX) {
   const container = $("messages");
-  const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 180;
-  if (force || nearBottom) {
+  return container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+}
+
+function updateJumpButton() {
+  const button = $("jump-latest");
+  if (!button) return;
+  const show = state.messages.length > 0 && !isNearBottom();
+  button.hidden = !show;
+  if (show) {
+    button.textContent = state.pendingNew > 0 ? `↓ ${state.pendingNew} 条新消息` : "↓ 最新消息";
+  }
+}
+
+function jumpToLatest(smooth = false) {
+  const container = $("messages");
+  state.pendingNew = 0;
+  if (smooth && typeof container.scrollTo === "function") {
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+  } else {
+    container.scrollTop = container.scrollHeight;
+  }
+  requestAnimationFrame(updateJumpButton);
+}
+
+function scrollToBottom(force = false) {
+  if (force || isNearBottom()) {
     requestAnimationFrame(() => {
+      const container = $("messages");
       container.scrollTop = container.scrollHeight;
+      updateJumpButton();
     });
   }
 }
@@ -352,8 +381,11 @@ function renderMessages(options = {}) {
   if (options.preserveScroll) {
     container.scrollTop = container.scrollHeight - previousScrollHeight + previousScrollTop;
   } else if (options.forceBottom || wasNearBottom) {
-    scrollToBottom(true);
+    container.scrollTop = container.scrollHeight;
+  } else {
+    container.scrollTop = previousScrollTop;
   }
+  requestAnimationFrame(updateJumpButton);
 }
 
 function scheduleHistoryReload() {
@@ -380,6 +412,9 @@ async function loadHistory(options = {}) {
   state.loadingHistory = true;
   try {
     const query = options.before ? `?limit=100&before=${encodeURIComponent(options.before)}` : "?limit=100";
+    const container = $("messages");
+    const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 180;
+    const previousLastId = state.messages.at(-1)?.id;
     const data = await api(`/api/history${query}`);
     state.name = data.name || state.name;
     state.device = data.device || state.device;
@@ -388,6 +423,14 @@ async function loadHistory(options = {}) {
       state.messages = [...incoming, ...state.messages];
     } else {
       state.messages = incoming;
+      if (!options.forceBottom && !wasNearBottom && previousLastId) {
+        const index = incoming.findIndex((message) => message.id === previousLastId);
+        if (index >= 0) {
+          state.pendingNew += incoming.slice(index + 1).filter((message) => message.author === "shui" && !message.local).length;
+        }
+      } else {
+        state.pendingNew = 0;
+      }
     }
     state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
     state.hasMore = data.has_more === true;
@@ -397,7 +440,7 @@ async function loadHistory(options = {}) {
     document.title = state.name;
     renderMessages({
       preserveScroll: Boolean(options.before),
-      forceBottom: !options.before,
+      forceBottom: options.forceBottom === true || (!options.before && (wasNearBottom || !previousLastId)),
     });
     if (!options.before) {
       void markRead();
@@ -460,14 +503,14 @@ async function sendText(rawText) {
   $("typing").hidden = false;
   try {
     await api("/api/messages", { method: "POST", body: { text } });
-    await loadHistory();
+    await loadHistory({ forceBottom: true });
   } catch (error) {
     if (error.unauthorized) {
       showPair();
       return;
     }
     toast(error.message || "发送失败");
-    await loadHistory();
+    await loadHistory({ forceBottom: true });
   } finally {
     state.sending = false;
     $("typing").hidden = true;
@@ -545,6 +588,19 @@ function wireEvents() {
   $("refresh-btn").addEventListener("click", () => {
     void loadHistory();
     sendMessageSocket();
+  });
+  $("jump-latest").addEventListener("click", () => jumpToLatest(true));
+  $("messages").addEventListener(
+    "scroll",
+    () => {
+      if (isNearBottom()) state.pendingNew = 0;
+      updateJumpButton();
+    },
+    { passive: true },
+  );
+  document.querySelector(".topbar")?.addEventListener("click", (event) => {
+    if (event.target.closest("#refresh-btn")) return;
+    jumpToLatest(true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.booted) {

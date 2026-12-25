@@ -41,7 +41,10 @@
         <button id="refresh-btn" class="icon-btn" type="button" aria-label="刷新">↻</button>
       </header>
       <div id="banner" class="banner" hidden></div>
-      <main id="messages" class="messages" aria-live="polite"></main>
+      <div class="messages-shell">
+        <main id="messages" class="messages" aria-live="polite"></main>
+        <button id="jump-latest" class="jump-latest" type="button" hidden>↓ 最新消息</button>
+      </div>
       <div id="typing" class="typing" hidden><span></span><span></span><span></span></div>
       <form id="composer" class="composer">
         <textarea id="input" rows="1" maxlength="2000" placeholder="和 Shui 说点什么…" enterkeyhint="send"></textarea>
