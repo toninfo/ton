@@ -237,7 +237,60 @@ function fixture(command, payload) {
 						endpoint: "http://127.0.0.1:8787/mcp",
 						running: fixtureState.supportRunning,
 						pid: fixtureState.supportRunning ? 1234 : null,
-						colleagues: [],
+						colleagues: [
+							{
+								id: "c-a",
+								name: "甲",
+								note: "",
+								enabled: true,
+								tokenPrefix: "shui_a",
+								callsToday: 2,
+								dailyCalls: 0,
+								lastUsedAt: "2026-12-25T03:00:00.000Z",
+								hasToken: true,
+							},
+							{
+								id: "c-b",
+								name: "乙",
+								note: "",
+								enabled: true,
+								tokenPrefix: "shui_b",
+								callsToday: 0,
+								dailyCalls: 0,
+								lastUsedAt: null,
+								hasToken: true,
+							},
+						],
+					};
+				}
+				if (args[1] === "traces") {
+					return {
+						schema: 1,
+						total: 2,
+						entries: [
+							{
+								id: "request:req-1",
+								kind: "request",
+								at: "2026-12-25T03:00:00.000Z",
+								colleagueId: "c-a",
+								colleagueName: "甲",
+								title: "看磁盘",
+								body: "请查看磁盘",
+								requestId: "req-1",
+								itemId: "itm-1",
+								status: "done",
+								result: "磁盘正常",
+							},
+							{
+								id: "ask:c-b:0",
+								kind: "ask",
+								at: "2026-12-25T02:00:00.000Z",
+								colleagueId: "c-b",
+								colleagueName: "乙",
+								body: "怎么部署",
+								reply: "按文档部署",
+							},
+						],
 					};
 				}
 				return { schema: 1, ok: true };
@@ -584,6 +637,26 @@ async function runTab(tab) {
 		const addTokenButton = mcpManager.querySelector('button[aria-label="添加 access token"]');
 		assert(addTokenButton, "settings: add access token icon button missing");
 		assert(!addTokenButton.textContent?.trim(), "settings: add access token button should be icon-only");
+		const traceButton = mcpManager.querySelector('button[aria-label="查看留痕"]');
+		assert(traceButton, "settings: MCP trace button missing");
+		assert(!traceButton.textContent?.trim(), "settings: MCP trace button should be icon-only");
+		traceButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		for (let i = 0; i < 50 && !window.document.querySelector(".trace-entry"); i += 1) await sleep(10);
+		const traceDialog = [...window.document.querySelectorAll(".support-dialog")].find((node) =>
+			node.textContent?.includes("助理 MCP 留痕"),
+		);
+		assert(traceDialog, "settings: clicking trace should open the MCP trace dialog");
+		assert(traceDialog.querySelectorAll(".trace-entry").length === 2, "settings: expected two trace entries");
+		assert(traceDialog.textContent?.includes("磁盘正常"), "settings: request result should appear in traces");
+		const traceChips = [...traceDialog.querySelectorAll(".trace-chip")];
+		assert(traceChips.map((node) => node.textContent).join(",") === "全部,甲,乙", "settings: trace chips missing");
+		traceChips.find((node) => node.textContent === "乙")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		assert(traceDialog.querySelectorAll(".trace-entry").length === 1, "settings: colleague filter should narrow traces");
+		assert(
+			traceDialog.textContent?.includes("怎么部署") && !traceDialog.textContent?.includes("看磁盘"),
+			"settings: colleague filter should show only that colleague's traces",
+		);
+		traceDialog.closest(".support-dialog-overlay")?.remove();
 		if (fixtureState.supportRunning) {
 			assert(
 				!mcpManager.querySelector('button[aria-label="启动助理 MCP"]'),

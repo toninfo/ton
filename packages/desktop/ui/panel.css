@@ -6214,3 +6214,113 @@ button.load-more:hover {
 .support-dialog-grid {
   margin-top: 8px;
 }
+
+.trace-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.trace-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.trace-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.trace-chip.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.trace-list {
+  display: flex;
+  flex-direction: column;
+}
+.trace-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.trace-entry:last-child {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.trace-head strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-kind {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-soft);
+  font-size: 10.5px;
+}
+.trace-kind.request {
+  background: rgba(200, 92, 106, 0.16);
+  color: var(--accent);
+}
+.trace-time {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.trace-status {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.trace-status.ok {
+  color: var(--ok-text);
+}
+.trace-status.warn {
+  color: var(--warn-text);
+}
+.trace-status.bad {
+  color: var(--bad-text);
+}
+.trace-title {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.trace-line {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+.trace-label {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.trace-text {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

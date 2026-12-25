@@ -8,6 +8,7 @@ import {
 	setSupportMcpServer,
 	supportEndpoint,
 	supportMcpClientConfig,
+	supportTraces,
 	updateSupportColleague,
 } from "../support-mcp.ts";
 import { serveSupportMcp } from "../support-mcp-http.ts";
@@ -19,7 +20,7 @@ import {
 	supportMcpProcessAlive,
 	supportMcpProcessStatus,
 } from "../support-mcp-process.ts";
-import { parse, text } from "./parse.ts";
+import { parse, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
 function serverStatus(agentDir: string) {
@@ -119,6 +120,7 @@ export async function runSupportMcpCommand(
 		enabled: "value",
 		host: "value",
 		port: "value",
+		limit: "value",
 	});
 	const [action = "show"] = parsed.positionals;
 	if (action === "show" || action === "status") {
@@ -135,6 +137,27 @@ export async function runSupportMcpCommand(
 				);
 			}
 			return lines.join("\n");
+		});
+		return 0;
+	}
+	if (action === "traces") {
+		const data = await supportTraces(service.agentDir, {
+			colleagueId: text(parsed, "id")?.trim() || undefined,
+			limit: parsePositiveInt(parsed, "limit", 100),
+		});
+		out(data, () => {
+			if (data.entries.length === 0) return "没有留痕记录";
+			return data.entries
+				.map((entry) => {
+					const when = entry.at.replace("T", " ").slice(0, 16);
+					const who = entry.colleagueName || entry.colleagueId;
+					if (entry.kind === "ask") {
+						return `${when} ${who} 问答：${entry.body}${entry.reply ? ` → ${entry.reply}` : ""}`;
+					}
+					const status = entry.status ? ` [${entry.status}]` : "";
+					return `${when} ${who} 请求${status}：${entry.title ?? ""}\n${entry.body}${entry.result ? `\n结果：${entry.result}` : ""}`;
+				})
+				.join("\n");
 		});
 		return 0;
 	}

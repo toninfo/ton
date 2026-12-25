@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
 	SUPPORT_MCP_API_VERSION,
 	setSupportMcpServer,
 	supportRequestStatus,
+	supportTraces,
 	supportWaitSeconds,
 	updateSupportColleague,
 	waitSupportRequestStatus,
@@ -293,6 +294,67 @@ describe("support-mcp requests", () => {
 		const status = await supportRequestStatus(dir, colleague.id, created.request_id);
 		expect(status?.status).toBe("done");
 		expect(status?.message).toContain("检查完成");
+	});
+
+	it("lists request and ask traces with status and filters by colleague", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "甲" });
+		addSupportColleague(dir, { name: "乙" });
+		const [first, second] = loadSupportMcpConfig(dir).colleagues;
+		const created = await createSupportRequest(
+			dir,
+			first!,
+			{ title: "看磁盘", request: "请查看磁盘" },
+			new Date("2026-12-25T10:00:00Z"),
+		);
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			await service.approve(created.item_id, new Date("2026-12-25T10:01:00Z"));
+			service.note(
+				created.item_id,
+				{ status: "done", message: "磁盘正常", evidence: "df -h" },
+				new Date("2026-12-25T10:02:00Z"),
+			);
+		} finally {
+			await service.close();
+		}
+		const channelDir = join(dir, "assistant", "channels", second!.id);
+		mkdirSync(channelDir, { recursive: true });
+		writeFileSync(
+			join(channelDir, "chat.json"),
+			JSON.stringify({
+				schema: 1,
+				messages: [
+					{ role: "user", at: "2026-12-25T10:05:00Z", text: "怎么部署" },
+					{ role: "assistant", at: "2026-12-25T10:05:01Z", text: "按文档部署" },
+				],
+			}),
+		);
+
+		const all = await supportTraces(dir);
+		expect(all.total).toBe(2);
+		expect(all.entries.map((entry) => entry.kind)).toEqual(["ask", "request"]);
+		expect(all.entries.find((entry) => entry.kind === "request")).toMatchObject({
+			colleagueId: first!.id,
+			colleagueName: "甲",
+			title: "看磁盘",
+			body: "请查看磁盘",
+			status: "done",
+			result: "磁盘正常",
+		});
+		expect(all.entries.find((entry) => entry.kind === "ask")).toMatchObject({
+			colleagueId: second!.id,
+			colleagueName: "乙",
+			body: "怎么部署",
+			reply: "按文档部署",
+		});
+
+		const filtered = await supportTraces(dir, { colleagueId: second!.id });
+		expect(filtered.entries).toHaveLength(1);
+		expect(filtered.entries[0]?.kind).toBe("ask");
+		const limited = await supportTraces(dir, { limit: 1 });
+		expect(limited.entries).toHaveLength(1);
+		expect(limited.total).toBe(2);
 	});
 
 	it("queues one approval bubble and does not re-notify it on the next tick", async () => {

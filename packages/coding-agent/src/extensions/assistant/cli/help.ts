@@ -44,7 +44,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant self [show] | review [--json]
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
   ${APP_NAME} assistant portrait [show] | prompt | refresh [--mood <text>] [--fresh] | data [--json]
-  ${APP_NAME} assistant support-mcp show|status|add|update|rotate|remove|set|start|stop|serve [--json]
+  ${APP_NAME} assistant support-mcp show|status|traces|add|update|rotate|remove|set|start|stop|serve [--json]
   ${APP_NAME} assistant web show|status|set|pair|devices|rename|remove|start|stop|serve [--json]   (iPhone 局域网聊天、配对与锁屏推送)
   ${APP_NAME} assistant moment [show] | history [--limit 20] [--offset 0] | reply --id <id> --text <text> | replies [--id <id>] | refresh [--detach] [--json]   (此刻状态、自述时间轴与留言回复)
   ${APP_NAME} assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> | send --text <text> | ask <item> --text <text> | read | unread | archived | clear | run-task --id <id> [--json]   (和助理直接对话；需要执行时交给 Ton/Work Agent)

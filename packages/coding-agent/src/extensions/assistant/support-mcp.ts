@@ -4,7 +4,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { toStored } from "../time.ts";
@@ -443,81 +443,227 @@ export async function createSupportRequest(
 	}
 }
 
+export type SupportRequestStatusValue =
+	| "pending_approval"
+	| "approved"
+	| "running"
+	| "done"
+	| "rejected"
+	| "failed"
+	| "blocked"
+	| "waiting_user";
+
+export interface SupportRequestStatus {
+	request_id: string;
+	status: SupportRequestStatusValue;
+	title: string;
+	message: string;
+}
+
+function supportRequestStatusForItem(service: AssistantService, record: SupportRequestRecord): SupportRequestStatus {
+	const requestId = record.id;
+	const item = service.store.getItem(record.itemId);
+	if (!item) return { request_id: requestId, status: "rejected", title: record.title, message: "请求事项已不存在" };
+	const events = service.store.eventsForItem(item.id);
+	const rejected = events.some((event) => event.action === "approval_rejected");
+	const approvedEvent = events.some((event) => event.action === "approval");
+	let resultMessage = "";
+	let resultStatus = "";
+	for (let i = events.length - 1; i >= 0; i -= 1) {
+		const event = events[i];
+		if (!event || event.action !== "agent_note") continue;
+		try {
+			const detail = JSON.parse(event.detail ?? "{}") as Record<string, unknown>;
+			const status = str(detail.status) || "";
+			const message = str(detail.message) || "";
+			if (status && message) {
+				resultStatus = status;
+				resultMessage = message;
+				break;
+			}
+		} catch {
+			// Ignore malformed detail rows.
+		}
+	}
+	if (item.needs_approval === 1) {
+		return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
+	}
+	if (rejected || item.close_reason === "approval_rejected") {
+		return {
+			request_id: requestId,
+			status: "rejected",
+			title: record.title,
+			message: resultMessage || "主人已拒绝",
+		};
+	}
+	if (resultStatus === "failed")
+		return { request_id: requestId, status: "failed", title: record.title, message: resultMessage };
+	if (resultStatus === "blocked")
+		return { request_id: requestId, status: "blocked", title: record.title, message: resultMessage };
+	if (resultStatus === "waiting_user")
+		return { request_id: requestId, status: "waiting_user", title: record.title, message: resultMessage };
+	if (item.state === "done")
+		return {
+			request_id: requestId,
+			status: "done",
+			title: record.title,
+			message: resultMessage || item.why || "已完成",
+		};
+	if (item.state === "working")
+		return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };
+	if (approvedEvent)
+		return { request_id: requestId, status: "approved", title: record.title, message: "已批准，准备执行" };
+	return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
+}
+
 export async function supportRequestStatus(
 	agentDir: string,
 	colleagueId: string,
 	requestId: string,
-): Promise<{
-	request_id: string;
-	status: "pending_approval" | "approved" | "running" | "done" | "rejected" | "failed" | "blocked" | "waiting_user";
-	title: string;
-	message: string;
-} | null> {
+): Promise<SupportRequestStatus | null> {
 	const requests = loadSupportRequests(agentDir);
 	const record = requests[requestId];
 	if (!record || record.colleagueId !== colleagueId) return null;
 	const service = new AssistantService({ agentDir, cwd: homedir() });
 	try {
-		const item = service.store.getItem(record.itemId);
-		if (!item) return { request_id: requestId, status: "rejected", title: record.title, message: "请求事项已不存在" };
-		const events = service.store.eventsForItem(item.id);
-		const rejected = events.some((event) => event.action === "approval_rejected");
-		const approvedEvent = events.some((event) => event.action === "approval");
-		let resultMessage = "";
-		let resultStatus = "";
-		for (let i = events.length - 1; i >= 0; i -= 1) {
-			const event = events[i];
-			if (!event || event.action !== "agent_note") continue;
-			try {
-				const detail = JSON.parse(event.detail ?? "{}") as Record<string, unknown>;
-				const status = str(detail.status) || "";
-				const message = str(detail.message) || "";
-				if (status && message) {
-					resultStatus = status;
-					resultMessage = message;
-					break;
-				}
-			} catch {
-				// Ignore malformed detail rows.
-			}
-		}
-		if (item.needs_approval === 1) {
-			return {
-				request_id: requestId,
-				status: "pending_approval",
-				title: record.title,
-				message: "等待主人审批",
-			};
-		}
-		if (rejected || item.close_reason === "approval_rejected") {
-			return {
-				request_id: requestId,
-				status: "rejected",
-				title: record.title,
-				message: resultMessage || "主人已拒绝",
-			};
-		}
-		if (resultStatus === "failed")
-			return { request_id: requestId, status: "failed", title: record.title, message: resultMessage };
-		if (resultStatus === "blocked")
-			return { request_id: requestId, status: "blocked", title: record.title, message: resultMessage };
-		if (resultStatus === "waiting_user")
-			return { request_id: requestId, status: "waiting_user", title: record.title, message: resultMessage };
-		if (item.state === "done")
-			return {
-				request_id: requestId,
-				status: "done",
-				title: record.title,
-				message: resultMessage || item.why || "已完成",
-			};
-		if (item.state === "working")
-			return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };
-		if (approvedEvent)
-			return { request_id: requestId, status: "approved", title: record.title, message: "已批准，准备执行" };
-		return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
+		return supportRequestStatusForItem(service, record);
 	} finally {
 		await service.close();
 	}
+}
+
+export interface SupportTraceEntry {
+	id: string;
+	kind: "request" | "ask";
+	at: string;
+	colleagueId: string;
+	colleagueName: string;
+	title?: string;
+	body: string;
+	reply?: string;
+	requestId?: string;
+	itemId?: string;
+	status?: SupportRequestStatusValue;
+	result?: string;
+}
+
+export interface SupportTraceResult {
+	schema: 1;
+	entries: SupportTraceEntry[];
+	total: number;
+}
+
+/** Owner-side audit trail: support-MCP requests (with state) and per-colleague ask transcripts. */
+export async function supportTraces(
+	agentDir: string,
+	options: { colleagueId?: string; limit?: number } = {},
+): Promise<SupportTraceResult> {
+	const requests = loadSupportRequests(agentDir);
+	const config = loadSupportMcpConfig(agentDir);
+	const names = new Map<string, string>();
+	for (const colleague of config.colleagues) names.set(colleague.id, colleague.name);
+	for (const record of Object.values(requests)) {
+		if (!names.has(record.colleagueId)) names.set(record.colleagueId, record.colleagueName);
+	}
+	const colleagueId = options.colleagueId?.trim() || undefined;
+	const entries: SupportTraceEntry[] = [];
+
+	const base = supportMcpChannelsDir(agentDir);
+	if (existsSync(base)) {
+		let dirs: string[] = [];
+		try {
+			dirs = readdirSync(base, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.map((entry) => entry.name);
+		} catch {
+			dirs = [];
+		}
+		for (const dir of dirs) {
+			if (colleagueId && dir !== colleagueId) continue;
+			const messages = loadSupportChat(agentDir, dir);
+			const colleagueName = names.get(dir) ?? dir;
+			let pending: { index: number; message: SupportChatMessage } | undefined;
+			for (let i = 0; i < messages.length; i += 1) {
+				const message = messages[i];
+				if (!message) continue;
+				if (message.role === "user") {
+					if (pending) {
+						entries.push({
+							id: `ask:${dir}:${pending.index}`,
+							kind: "ask",
+							at: pending.message.at || "",
+							colleagueId: dir,
+							colleagueName,
+							body: pending.message.text,
+						});
+					}
+					pending = { index: i, message };
+				} else if (pending) {
+					entries.push({
+						id: `ask:${dir}:${pending.index}`,
+						kind: "ask",
+						at: pending.message.at || "",
+						colleagueId: dir,
+						colleagueName,
+						body: pending.message.text,
+						reply: message.text,
+					});
+					pending = undefined;
+				}
+			}
+			if (pending) {
+				entries.push({
+					id: `ask:${dir}:${pending.index}`,
+					kind: "ask",
+					at: pending.message.at || "",
+					colleagueId: dir,
+					colleagueName,
+					body: pending.message.text,
+				});
+			}
+		}
+	}
+
+	const requestRecords = Object.values(requests).filter(
+		(record) => !colleagueId || record.colleagueId === colleagueId,
+	);
+	if (requestRecords.length > 0) {
+		const service = new AssistantService({ agentDir, cwd: homedir() });
+		try {
+			for (const record of requestRecords) {
+				let status: SupportRequestStatus | undefined;
+				try {
+					status = supportRequestStatusForItem(service, record);
+				} catch {
+					status = undefined;
+				}
+				entries.push({
+					id: `request:${record.id}`,
+					kind: "request",
+					at: record.createdAt,
+					colleagueId: record.colleagueId,
+					colleagueName: names.get(record.colleagueId) ?? record.colleagueName,
+					title: record.title || "请求",
+					body: record.request,
+					requestId: record.id,
+					itemId: record.itemId,
+					status: status?.status ?? "pending_approval",
+					result: status?.message ?? "",
+				});
+			}
+		} finally {
+			await service.close();
+		}
+	}
+
+	entries.sort((a, b) => {
+		const ta = Date.parse(a.at);
+		const tb = Date.parse(b.at);
+		if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+		return b.at.localeCompare(a.at);
+	});
+	const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 100)));
+	return { schema: 1, entries: entries.slice(0, limit), total: entries.length };
 }
 
 export const SUPPORT_WAIT_DEFAULT_SECONDS = 30;

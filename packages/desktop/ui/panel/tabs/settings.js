@@ -18,6 +18,132 @@ import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, copyIconButton, field, iconButton } from "../../ui-kit.js";
 
 const KIND_LABEL = { contract: "契约源", zentao: "禅道适配器", kb: "内置知识源" };
+const TRACE_STATUS = {
+	pending_approval: { label: "待审批", tone: "warn" },
+	approved: { label: "已批准", tone: "" },
+	running: { label: "执行中", tone: "warn" },
+	done: { label: "已完成", tone: "ok" },
+	rejected: { label: "已拒绝", tone: "bad" },
+	failed: { label: "失败", tone: "bad" },
+	blocked: { label: "受阻", tone: "bad" },
+	waiting_user: { label: "待确认", tone: "warn" },
+};
+
+function traceField(label, text) {
+	return el("div.trace-line", {}, el("span.trace-label", { text: label }), el("div.trace-text", { text }));
+}
+
+function traceRow(entry) {
+	const request = entry.kind === "request";
+	const row = el("div.trace-entry", {});
+	const head = el("div.trace-head", {});
+	head.append(
+		el(`span.trace-kind${request ? ".request" : ""}`, { text: request ? "请求" : "问答" }),
+		el("strong", { text: entry.colleagueName || entry.colleagueId || "同事" }),
+		el("span.trace-time", { text: shortTime(entry.at) }),
+	);
+	if (request && entry.status) {
+		const status = TRACE_STATUS[entry.status] ?? { label: entry.status, tone: "" };
+		head.append(el(`span.trace-status${status.tone ? `.${status.tone}` : ""}`, { text: status.label }));
+	}
+	row.append(head);
+	if (request && entry.title) row.append(el("div.trace-title", { text: entry.title }));
+	if (entry.body) row.append(traceField(request ? "内容" : "问", entry.body));
+	if (!request && entry.reply) row.append(traceField("答", entry.reply));
+	if (request && entry.result) row.append(traceField("结果", entry.result));
+	return row;
+}
+
+function openSupportTracesDialog(ctx) {
+	let entries = [];
+	let total = 0;
+	let loading = true;
+	let failed = "";
+	let selected = "";
+	const body = el("div.support-traces", {});
+	const meta = el("span.assistant-mcp-meta", {});
+	const close = iconButton("x", "关闭", () => overlay.remove());
+	const refresh = iconButton("refresh", "刷新留痕", () => void load());
+	const overlay = el(
+		"div.support-dialog-overlay",
+		{},
+		el(
+			"div.support-dialog.support-dialog-wide",
+			{},
+			el(
+				"div.support-dialog-head",
+				{},
+				el("div.support-dialog-title", {}, el("h3", { text: "助理 MCP 留痕" }), meta),
+				el("div.assistant-mcp-actions", {}, refresh, close),
+			),
+			body,
+		),
+	);
+	const render = () => {
+		meta.textContent = loading ? "加载中…" : failed ? "" : `${entries.length}${total > entries.length ? `/${total}` : ""} 条`;
+		const children = [];
+		if (loading) {
+			children.push(el("div.assistant-mcp-empty", { text: "加载中…" }));
+		} else if (failed) {
+			children.push(el("div.assistant-mcp-empty", { text: failed }));
+		} else if (entries.length === 0) {
+			children.push(el("div.assistant-mcp-empty", { text: "还没有留痕记录" }));
+		} else {
+			const people = [];
+			const seen = new Set();
+			for (const entry of entries) {
+				const id = entry.colleagueId || "";
+				if (!id || seen.has(id)) continue;
+				seen.add(id);
+				people.push({ id, name: entry.colleagueName || id });
+			}
+			if (selected && !seen.has(selected)) selected = "";
+			if (people.length > 1) {
+				const chips = el("div.trace-chips", {});
+				const addChip = (id, label) => {
+					const chip = el("button.trace-chip", { type: "button", text: label });
+					if (selected === id) chip.classList.add("active");
+					chip.addEventListener("click", () => {
+						selected = id;
+						render();
+					});
+					chips.append(chip);
+				};
+				addChip("", "全部");
+				for (const person of people) addChip(person.id, person.name);
+				children.push(chips);
+			}
+			const visible = selected ? entries.filter((entry) => entry.colleagueId === selected) : entries;
+			if (visible.length === 0) {
+				children.push(el("div.assistant-mcp-empty", { text: "这位同事还没有留痕记录" }));
+			} else {
+				children.push(el("div.trace-list", {}, ...visible.map(traceRow)));
+			}
+		}
+		body.replaceChildren(...children);
+	};
+	const load = async () => {
+		loading = true;
+		failed = "";
+		render();
+		try {
+			const data = await ton("support-mcp", "traces");
+			entries = Array.isArray(data?.entries) ? data.entries : [];
+			total = typeof data?.total === "number" ? data.total : entries.length;
+		} catch (error) {
+			failed = `加载失败：${errorText(error)}`;
+			ctx.toast(failed);
+		} finally {
+			loading = false;
+			render();
+		}
+	};
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) overlay.remove();
+	});
+	document.body.append(overlay);
+	void load();
+}
 
 /** `doctor` / `contract check` source rows for the settings tab. */
 function sourceRows(checks, failed) {
@@ -429,6 +555,7 @@ function buildSupportManagerContent(ctx, info, refresh, assistantWorking = true)
 		);
 	}
 	toolbar.push(
+		iconButton("clock", "查看留痕", () => openSupportTracesDialog(ctx)),
 		iconButton("plus", "添加 access token", () =>
 			openSupportColleagueDialog({
 				ctx,
