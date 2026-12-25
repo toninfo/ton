@@ -86,11 +86,19 @@
     </section>
 
     <div id="message-menu" class="message-menu" hidden>
-      <div class="message-menu-panel">
-        <button id="menu-copy" type="button">复制</button>
-        <button id="menu-quote" type="button">引用</button>
-        <button id="menu-delete" type="button">删除</button>
-        <button id="menu-cancel" type="button">取消</button>
+      <div class="message-menu-panel" id="message-menu-panel">
+        <button id="menu-copy" type="button" aria-label="复制">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg>
+          <span>复制</span>
+        </button>
+        <button id="menu-quote" type="button" aria-label="引用">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 7.5H6.5A2.5 2.5 0 0 0 4 10v3.5h4V10H6.4"/><path d="M19.5 7.5h-3A2.5 2.5 0 0 0 14 10v3.5h4V10h-1.6"/><path d="M9.5 13.5c0 2.5-1 4.2-3 5.5M19.5 13.5c0 2.5-1 4.2-3 5.5"/></svg>
+          <span>引用</span>
+        </button>
+        <button id="menu-delete" type="button" aria-label="删除">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9.5 7V5h5v2M7.5 7l.8 12h7.4l.8-12M10 10.5v5M14 10.5v5"/></svg>
+          <span id="menu-delete-label">删除</span>
+        </button>
       </div>
     </div>
 

@@ -237,11 +237,16 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .msg-row.row-focus { animation: row-focus 1.4s ease-out; }
 @keyframes row-focus { 0%, 35% { filter: brightness(1.25); } 100% { filter: none; } }
 
-.message-menu { position: fixed; inset: 0; z-index: 1300; display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px calc(18px + env(safe-area-inset-bottom)); background: rgba(0, 0, 0, 0.32); }
-.message-menu-panel { width: min(340px, 100%); display: flex; flex-direction: column; gap: 8px; }
-.message-menu-panel button { width: 100%; border: 0; border-radius: 14px; padding: 14px; font-size: 16px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
-#menu-copy { color: var(--accent); font-weight: 600; }
-#menu-cancel { background: color-mix(in srgb, var(--panel) 88%, transparent); }
+.message-menu { position: fixed; inset: 0; z-index: 1300; background: transparent; }
+.message-menu-panel { position: fixed; left: 0; top: 0; display: flex; align-items: center; gap: 2px; padding: 11px 6px 10px; border-radius: 14px; background: rgba(48, 48, 52, 0.97); box-shadow: 0 12px 44px rgba(0, 0, 0, 0.5); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+.message-menu-panel::after { content: ""; position: absolute; left: var(--arrow-x, 50%); width: 12px; height: 12px; margin-left: -6px; background: rgba(48, 48, 52, 0.97); transform: rotate(45deg); }
+.message-menu-panel.above::after { bottom: -5px; }
+.message-menu-panel.below::after { top: -5px; }
+.message-menu-panel button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 66px; padding: 3px 2px; border: 0; border-radius: 10px; background: transparent; color: rgba(255, 255, 255, 0.92); font-size: 11.5px; line-height: 1.2; box-shadow: none; }
+.message-menu-panel button:active { background: rgba(255, 255, 255, 0.12); }
+.message-menu-panel button[hidden] { display: none; }
+.message-menu-panel svg { display: block; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#menu-delete, #menu-delete span { color: #ff9b9b; }
 
 .quote-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 6px 8px 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 12px; }
 .quote-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

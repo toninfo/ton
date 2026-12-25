@@ -120,7 +120,7 @@ async function copyText(text) {
   }
 }
 
-function showMessageMenu(message) {
+function showMessageMenu(message, anchor = null) {
   const text = (typeof message?.text === "string" ? message.text : "").trim();
   const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
   state.menuMessage = message || null;
@@ -129,10 +129,35 @@ function showMessageMenu(message) {
   state.menuOpenedAt = Date.now();
   const copyButton = $("menu-copy");
   if (copyButton) copyButton.hidden = !text;
-  const deleteButton = $("menu-delete");
-  if (deleteButton) deleteButton.textContent = "删除";
+  const deleteLabel = $("menu-delete-label");
+  if (deleteLabel) deleteLabel.textContent = "删除";
   const menu = $("message-menu");
-  if (menu) menu.hidden = false;
+  if (!menu) return;
+  menu.hidden = false;
+  const panel = $("message-menu-panel");
+  if (!panel) return;
+  panel.classList.remove("above", "below");
+  panel.style.left = "0px";
+  panel.style.top = "0px";
+  const rect = panel.getBoundingClientRect();
+  const margin = 10;
+  const width = Math.max(rect.width, 200);
+  let left = anchor ? anchor.x - width / 2 : (window.innerWidth - width) / 2;
+  left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+  let top = anchor ? anchor.y - rect.height - 14 : (window.innerHeight - rect.height) / 2;
+  let below = false;
+  if (top < 54) {
+    below = true;
+    top = anchor ? anchor.y + 20 : 54;
+  }
+  if (top + rect.height > window.innerHeight - margin) {
+    top = Math.max(margin, window.innerHeight - rect.height - margin);
+  }
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  const arrowX = anchor ? Math.max(20, Math.min(anchor.x - left, width - 20)) : width / 2;
+  panel.style.setProperty("--arrow-x", `${Math.round(arrowX)}px`);
+  panel.classList.add(below ? "below" : "above");
 }
 
 function hideMessageMenu() {
@@ -1318,11 +1343,12 @@ function buildMessageRow(message, previousAt) {
         const touch = event.touches[0];
         if (!touch) return;
         pressStart = { x: touch.clientX, y: touch.clientY };
-        pressTimer = setTimeout(async () => {
+        pressTimer = setTimeout(() => {
+          const anchor = pressStart ? { x: pressStart.x, y: pressStart.y } : null;
           pressTimer = null;
           pressStart = null;
           lastLongPressAt = Date.now();
-          showMessageMenu(message);
+          showMessageMenu(message, anchor);
         }, 520);
       },
       { passive: true },
@@ -2079,8 +2105,8 @@ function wireEvents() {
     if (!message) return;
     if (!state.menuDeleteArmed) {
       state.menuDeleteArmed = true;
-      const button = $("menu-delete");
-      if (button) button.textContent = "确认删除";
+      const label = $("menu-delete-label");
+      if (label) label.textContent = "确认删除";
       return;
     }
     hideMessageMenu();
