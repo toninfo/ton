@@ -533,11 +533,20 @@ function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
 			);
 			children.push(toolbar);
 			if (pair?.code) {
+				const bootstrapUrl = Array.isArray(pair.bootstrap_urls) ? pair.bootstrap_urls[0] : "";
+				const chatUrl = Array.isArray(pair.https_urls) ? pair.https_urls[0] : "";
+				const text = [
+					`配对码：${pair.code}`,
+					bootstrapUrl ? `证书安装页：${bootstrapUrl}` : "",
+					chatUrl ? `聊天地址：${chatUrl}` : "",
+				]
+					.filter(Boolean)
+					.join("\n");
 				const code = el("pre", {
-					text: `配对码：${pair.code}`,
+					text,
 					title: pair.expiresAt ? `有效期至 ${pair.expiresAt}` : "",
 				});
-				children.push(el("div.mcp-code", {}, code, copyIconButton(() => pair.code)));
+				children.push(el("div.mcp-code", {}, code, copyIconButton(() => text)));
 			}
 			const devices = Array.isArray(current.devices) ? current.devices : [];
 			const rows = devices.map((device) =>
