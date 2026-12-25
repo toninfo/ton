@@ -7,6 +7,7 @@ import {
 	assistantSelfAvatarSrc,
 	bindAvatarZoom,
 	currentSelfMoment,
+	copyText,
 	el,
 	errorText,
 	openAvatarLightbox,
@@ -17,6 +18,7 @@ import {
 } from "../../common.js";
 import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
+import { confirmIconButton, iconButton } from "../../ui-kit.js";
 
 const MAX_MESSAGE_CHARS = 2000;
 const CHAT_PAGE_SIZE = 80;
@@ -533,6 +535,46 @@ function pendingQuestionList(messages) {
 	);
 }
 
+function quoteMessageText(message) {
+	const text = typeof message.text === "string" ? message.text.trim() : "";
+	if (text) return text.slice(0, 800);
+	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+	return attachments.length > 0 ? `[附件：${attachments.map((a) => a.name).join("、")}]` : "";
+}
+
+function renderChatQuoteBar(view) {
+	if (!view?.quoteBar) return;
+	const quote = view.quote;
+	if (!quote) {
+		view.quoteBar.hidden = true;
+		return;
+	}
+	view.quoteLabel.textContent = quote.author === "user" ? "引用我" : `引用 ${assistantName()}`;
+	view.quotePreview.textContent = quote.text.replace(/\s+/g, " ").slice(0, 120);
+	view.quoteBar.hidden = false;
+}
+
+function setChatQuote(view, message) {
+	const text = quoteMessageText(message);
+	if (!text) return;
+	view.quote = {
+		...(typeof message.id === "string" && message.id ? { id: message.id } : {}),
+		author: message.author === "user" ? "user" : "shui",
+		text,
+	};
+	renderChatQuoteBar(view);
+	try {
+		view.input.focus();
+	} catch {
+		view.input.focus();
+	}
+}
+
+function clearChatQuote(view) {
+	view.quote = null;
+	renderChatQuoteBar(view);
+}
+
 const chatImageCache = new Map();
 
 async function loadChatImage(id) {
@@ -726,6 +768,31 @@ function messageRow(view, message, tasksById, name) {
 	const time = timeLabel
 		? el("span.chat-time", { title: shortTime(message.at), datetime: message.at || undefined, text: timeLabel })
 		: null;
+	const actions = el(
+		"span.chat-message-actions",
+		{},
+		iconButton("copy", "复制消息", async () => {
+			const ok = await copyText(quoteMessageText(message));
+			view.ctx.toast(ok ? "已复制" : "复制失败");
+		}),
+		iconButton("reply", "引用回复", () => setChatQuote(view, message)),
+		confirmIconButton(
+			"trash",
+			"删除消息",
+			async () => {
+				try {
+					await ton("chat", "delete", "--id", message.id);
+					if (view.quote?.id === message.id) clearChatQuote(view);
+					view.ctx.toast("已删除");
+					await refreshChatData(view.ctx, { force: true });
+				} catch (error) {
+					view.ctx.toast(`删除失败：${errorText(error)}`);
+				}
+			},
+			"再点一次确认删除",
+			() => view.ctx.toast("再点一次确认删除"),
+		),
+	);
 	const approval = isApprovalQuestion(message);
 	const approvalActions = approval
 		? el(
@@ -751,7 +818,7 @@ function messageRow(view, message, tasksById, name) {
 		bubble,
 		attachmentNodes,
 		approvalActions,
-		meta.length > 0 || time ? el("div.chat-meta", {}, ...meta, time) : null,
+		el("div.chat-meta", {}, ...meta, time, actions),
 	);
 	return el(
 		`div.chat-row.${isUser ? "user" : "shui"}`,
@@ -936,8 +1003,9 @@ async function submitChatMessage(view, ctx, overrideText) {
 	const text = (overrideText ?? view.input.value).trim();
 	if (!text) return;
 	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
+	const quote = overrideText === undefined && view.quote ? { ...view.quote } : null;
 	view.sending = true;
-	view.pending = { text };
+	view.pending = { text, ...(quote ? { quote } : {}) };
 	if (overrideText === undefined) {
 		view.input.value = "";
 		clearChatDraft();
@@ -949,7 +1017,15 @@ async function submitChatMessage(view, ctx, overrideText) {
 	scheduleScrollSettle(ctx, view);
 	let result = null;
 	try {
-		result = await ton("chat", "send", "--text", text, "--json");
+		result = await ton(
+			"chat",
+			"send",
+			"--text",
+			text,
+			...(quote?.id ? ["--quote", quote.id] : []),
+			"--json",
+		);
+		if (quote) clearChatQuote(view);
 	} catch (error) {
 		view.pending = null;
 		view.sending = false;
@@ -1025,6 +1101,14 @@ async function renderChat(ctx) {
 		{ type: "submit", title: "发送", "aria-label": "发送" },
 		icon("arrow-up", 16),
 	);
+	const quoteLabel = el("span.chat-quote-label");
+	const quotePreview = el("span.chat-quote-preview");
+	const quoteBar = el(
+		"div.chat-quote-bar",
+		{ hidden: true },
+		el("div.chat-quote-info", {}, quoteLabel, quotePreview),
+		iconButton("x", "取消引用", () => clearChatQuote(view)),
+	);
 	const form = el("form.chat-composer", {}, input, send);
 	const pendingQuestionLabel = el("span");
 	const pendingQuestionButton = el(
@@ -1065,6 +1149,10 @@ async function renderChat(ctx) {
 		profilePanel,
 		selfBar,
 		contextBar,
+		quoteBar,
+		quoteLabel,
+		quotePreview,
+		quote: null,
 		pendingQuestionButton,
 		pendingQuestionLabel,
 		tasksButton,
@@ -1221,6 +1309,7 @@ async function renderChat(ctx) {
 				scroll,
 				jumpButton,
 				contextBar,
+				quoteBar,
 				form,
 			),
 			profilePanel,

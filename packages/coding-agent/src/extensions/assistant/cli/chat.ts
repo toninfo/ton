@@ -4,11 +4,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+	allChatMessages,
 	answerChatQuestion,
 	approvalVerdict,
 	chatHistory,
 	chatUnread,
 	clearChat,
+	deleteChatMessage,
 	markChatRead,
 	pendingChatQuestion,
 	postChatQuestion,
@@ -34,6 +36,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		now: "value",
 		before: "value",
 		query: "value",
+		quote: "value",
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
@@ -102,18 +105,30 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		}
 		const now = parseNow(parsed);
 		await service.reconcileChatQuestions(now);
-		const question = pendingChatQuestion(service.agentDir, (itemId) => {
-			try {
-				const item = service.requireItem(itemId);
-				return (
-					(item.needs_answer === 1 || item.needs_approval === 1) &&
-					item.state !== "done" &&
-					item.state !== "deleted"
-				);
-			} catch {
-				return false;
-			}
-		});
+		const quoteId = text(parsed, "quote")?.trim();
+		let quote: { id?: string; author: "user" | "shui"; text: string } | undefined;
+		if (quoteId) {
+			const found = allChatMessages(service.agentDir).find((entry) => entry.id === quoteId);
+			if (!found) throw new AssistantError(`找不到引用的消息：${quoteId}`);
+			const quoteText =
+				found.text.trim() ||
+				(found.attachments?.length ? `[附件：${found.attachments.map((a) => a.name).join("、")}]` : "");
+			if (quoteText) quote = { id: found.id, author: found.author, text: quoteText.slice(0, 800) };
+		}
+		const question = quote
+			? undefined
+			: pendingChatQuestion(service.agentDir, (itemId) => {
+					try {
+						const item = service.requireItem(itemId);
+						return (
+							(item.needs_answer === 1 || item.needs_approval === 1) &&
+							item.state !== "done" &&
+							item.state !== "deleted"
+						);
+					} catch {
+						return false;
+					}
+				});
 		if (question?.ref_item_id) {
 			const item = service.requireItem(question.ref_item_id);
 			if (item.needs_approval === 1) {
@@ -155,6 +170,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			agentDir: service.agentDir,
 			cwd: homedir(),
 			text: message,
+			...(quote ? { quote } : {}),
 			now,
 			triageModel: service.settings.triageModel,
 		});
@@ -163,6 +179,15 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			() => `${name}：${result.reply.text}${result.task ? `\n[后台任务 ${result.task.executor} 已开始]` : ""}`,
 		);
 		return 0;
+	}
+	if (action === "delete") {
+		const id = text(parsed, "id")?.trim();
+		if (!id) throw new AssistantError("--id 不能为空");
+		const result = await deleteChatMessage(service.agentDir, id);
+		out({ schema: 1, ok: result.deleted, id, deleted: result.deleted }, () =>
+			result.deleted ? "已删除消息" : "消息不存在",
+		);
+		return result.deleted ? 0 : 1;
 	}
 	if (action === "clear") {
 		const result = clearChat(service.agentDir);

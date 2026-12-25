@@ -47,7 +47,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant support-mcp show|status|traces|add|update|rotate|remove|set|start|stop|serve [--json]
   ${APP_NAME} assistant web show|status|set|pair|devices|rename|remove|start|stop|serve [--json]   (iPhone 局域网聊天、配对与锁屏推送)
   ${APP_NAME} assistant moment [show] | history [--limit 20] [--offset 0] | reply --id <id> --text <text> | replies [--id <id>] | refresh [--detach] [--json]   (此刻状态、自述时间轴与留言回复)
-  ${APP_NAME} assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> | send --text <text> | ask <item> --text <text> | read | unread | archived | clear | run-task --id <id> | attachment --id <id> | attachment-save --id <id> [--json]   (和助理直接对话；需要执行时交给 Ton/Work Agent)
+  ${APP_NAME} assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> | send --text <text> [--quote <id>] | ask <item> --text <text> | read | unread | archived | clear | delete --id <id> | run-task --id <id> | attachment --id <id> | attachment-save --id <id> [--json]   (和助理直接对话；需要执行时交给 Ton/Work Agent)
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)
