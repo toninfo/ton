@@ -66,4 +66,4 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) and [AGENTS.md](../../AGENTS.md).
 
 ## License
 
-MIT
+MIT-NC

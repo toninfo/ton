@@ -11,7 +11,7 @@
 | 提交说明 | Release v1.1.0 |
 | 提交时间 | 2026-10-07 23:33:33 +0200 |
 | 标签 | v1.1.0 |
-| 许可证 | MIT（见 `LICENSE`，原作者 Copyright (c) 2025 Mario Zechner） |
+| 许可证 | 上游快照 MIT；当前仓库为 MIT-NC（见 `LICENSE`，保留原作者 Copyright (c) 2025 Mario Zechner） |
 | 上次快照 | `96617628e85227dedc05095717fbb1b7e878a975`（fix(ai): use reasoning_effort for reasoning-capable mistral-medium-* models） |
 
 ## 本次合入的高价值能力（相对上次快照）

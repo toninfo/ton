@@ -80,4 +80,4 @@ Product site: [ton.ren](https://ton.ren/)
 
 More: [knowledge base](packages/coding-agent/docs/kb.md) · [product line](docs/PRODUCT_LINE.md) · [roadmap](docs/ROADMAP.md) · [security](SECURITY.md)
 
-[MIT](LICENSE)
+[MIT-NC](LICENSE)

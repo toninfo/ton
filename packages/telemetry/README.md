@@ -461,4 +461,4 @@ npm run check
 
 ## License
 
-MIT
+MIT-NC

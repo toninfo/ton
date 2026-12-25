@@ -34,7 +34,7 @@
 		"state-management"
 	],
 	"author": "Mario Zechner",
-	"license": "MIT",
+	"license": "MIT-NC",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/toninfo/ton.git",
