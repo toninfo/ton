@@ -728,7 +728,9 @@ export function pendingChatQuestion(agentDir: string, isPending: (itemId: string
 export function approvalVerdict(message: string): "approve" | "reject" | null {
 	const text = message.trim().toLowerCase();
 	if (!text) return null;
-	const explicitReject = /(不同意|拒绝|不行|不可以|不要|先不|暂不|别执行|别改|取消|reject|\bno\b)/i.test(text);
+	const explicitReject =
+		/(不同意|拒绝|不行|不可以|不要|先不|暂不|别执行|别改|取消|reject)/i.test(text) ||
+		/^\s*no(?:\s+thanks)?[\s.!]*$/i.test(text);
 	if (explicitReject) return "reject";
 	// Any negation or hesitation makes the reply ambiguous; require a clear explicit decision.
 	const negativeNearDecision =

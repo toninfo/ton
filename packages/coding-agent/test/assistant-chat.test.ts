@@ -761,6 +761,8 @@ describe("assistant chat", () => {
 		expect(approvalVerdict("我还没同意，先看看")).toBeNull();
 		expect(approvalVerdict("我不太同意")).toBeNull();
 		expect(approvalVerdict("先等等再说")).toBeNull();
+		expect(approvalVerdict("No problem, go ahead")).toBe("approve");
+		expect(approvalVerdict("no")).toBe("reject");
 	});
 
 	it("returns an empty page for an unknown before cursor", async () => {

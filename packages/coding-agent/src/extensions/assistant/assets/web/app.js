@@ -1949,7 +1949,7 @@ async function sendText(rawText, options = {}) {
   $("typing").hidden = false;
   let delivered = false;
   try {
-    await api("/api/messages", {
+    const sent = await api("/api/messages", {
       method: "POST",
       body: {
         text,
@@ -1958,6 +1958,11 @@ async function sendText(rawText, options = {}) {
         ...(quickQuestionId ? { questionId: quickQuestionId } : {}),
       },
     });
+    if (sent?.question?.id) {
+      state.messages = state.messages.map((message) =>
+        message.id === sent.question.id ? { ...message, ...sent.question } : message,
+      );
+    }
     delivered = true;
     state.failedSend = null;
     updateRetryBar();

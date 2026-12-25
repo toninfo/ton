@@ -1044,6 +1044,15 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 			"--json",
 		);
 		if (quote) clearChatQuote(view);
+		if (result?.question?.id) {
+			const patchQuestion = (list) =>
+				Array.isArray(list)
+					? list.map((entry) => (entry.id === result.question.id ? { ...entry, ...result.question } : entry))
+					: list;
+			view.messages = patchQuestion(view.messages);
+			view.loadedEarlier = patchQuestion(view.loadedEarlier);
+			view.signature = "";
+		}
 	} catch (error) {
 		view.pending = null;
 		view.sending = false;
