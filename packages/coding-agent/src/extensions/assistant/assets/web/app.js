@@ -802,6 +802,7 @@ function ensureProfileDom() {
   identity.append(name, role);
   const intro = h("p", "profile-intro");
   const divider = h("div", "profile-divider");
+  const momentNote = h("div", "profile-moment-note", "形象日记 · 以下均为她的自由自述（非事实记录，不代表真实做过或已发出的工作）");
   const emptyMoment = h("div", "profile-moment-empty", "还没有自述");
   const momentsList = h("div", "profile-moments");
   const loadMore = h("button", "profile-moments-more", "更多");
@@ -810,7 +811,7 @@ function ensureProfileDom() {
   loadMore.addEventListener("click", () => {
     void loadMoreMoments();
   });
-  main.append(hero, identity, intro, divider, emptyMoment, momentsList, loadMore);
+  main.append(hero, identity, intro, divider, momentNote, emptyMoment, momentsList, loadMore);
   content.replaceChildren(loading, error, main);
   state.profileEls = {
     content,

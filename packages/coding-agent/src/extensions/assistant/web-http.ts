@@ -290,6 +290,8 @@ function profileMomentView(
 		mood: item.mood,
 		narrative: item.narrative,
 		is_current: item.is_current,
+		non_factual: true,
+		disclaimer: "形象日记 · 非事实自述（不代表真实做过或已发出的工作）",
 		image_url: item.image ? `/api/profile/moment-image?id=${encodeURIComponent(item.id)}` : null,
 		replies: item.replies ?? [],
 		likes: item.likes ?? 0,

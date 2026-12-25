@@ -1204,9 +1204,9 @@ export function buildChatPrompt(
 		if (moment && (moment.activity || moment.mood)) {
 			lines.push(
 				"",
-				"你此刻的状态（供参考，不必主动提起）：",
+				"你此刻的状态（形象日记，非事实自述；只代表你此刻写的状态和念头，不是工作记录或工具回执，不能当作已做过/已发出/已批准某事的证据；供参考，不必主动提起）：",
 				`${moment.activity || "—"} · ${moment.mood || "—"}${moment.outfit ? ` · 衣着：${moment.outfit}` : ""}`,
-				moment.narrative ? `自述：${oneLine(moment.narrative).slice(0, 600)}` : "",
+				moment.narrative ? `当时自述（非事实记录）：${oneLine(moment.narrative).slice(0, 600)}` : "",
 			);
 		}
 	} catch {

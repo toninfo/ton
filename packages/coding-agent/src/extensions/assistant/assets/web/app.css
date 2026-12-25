@@ -147,6 +147,7 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .profile-role { flex: none; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 12px; font-weight: 600; }
 .profile-intro { margin: 0; color: var(--text); font-size: 15px; line-height: 1.68; white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile-divider { height: 1px; background: var(--border); margin: 6px 0 2px; }
+.profile-moment-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .profile-moment { display: flex; flex-direction: column; gap: 8px; }
 .profile-moment-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 18px; }
 .profile-moment-mood { color: var(--accent); font-size: 12.5px; font-weight: 650; }
