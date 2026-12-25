@@ -1554,6 +1554,62 @@ wireEvents();
 resizeInput();
 void boot();
 
+function bindSwipeNavigation() {
+  let start = null;
+  const ignoredSelector =
+    "a, button, input, textarea, select, .pending-files, .msg-image, .msg-file, .profile-reply-form, .profile-moments-more";
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length !== 1) {
+        start = null;
+        return;
+      }
+      const active = document.activeElement;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+        start = null;
+        return;
+      }
+      const target = event.target;
+      if (target && typeof target.closest === "function" && target.closest(ignoredSelector)) {
+        start = null;
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) {
+        start = null;
+        return;
+      }
+      start = {
+        x: touch.clientX,
+        y: touch.clientY,
+        view: state.view,
+        searchOpen: state.search.open,
+      };
+    },
+    { passive: true },
+  );
+  document.addEventListener(
+    "touchend",
+    (event) => {
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const gesture = start;
+      start = null;
+      if (!touch || gesture.view !== state.view) return;
+      const dx = touch.clientX - gesture.x;
+      const dy = touch.clientY - gesture.y;
+      if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (gesture.view === "chat" && dx > 0 && !gesture.searchOpen) showProfile();
+      else if (gesture.view === "profile" && dx < 0) hideProfile();
+    },
+    { passive: true },
+  );
+  document.addEventListener("touchcancel", () => {
+    start = null;
+  });
+}
+
 function wireEvents() {
   $("pair-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1655,6 +1711,7 @@ function wireEvents() {
     });
   }
   $("profile-back")?.addEventListener("click", hideProfile);
+  bindSwipeNavigation();
   document.addEventListener("pointerdown", () => {
     if (document.visibilityState === "visible") void acquireWakeLock();
   });
