@@ -5459,7 +5459,7 @@ button.load-more:hover {
 
 .chat-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 9px;
   max-width: min(78%, 640px);
 }
@@ -5475,7 +5475,7 @@ button.load-more:hover {
 .chat-avatar {
   width: 30px;
   height: 30px;
-  margin-bottom: 1px;
+  margin-top: -2px;
   flex: none;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -5499,6 +5499,10 @@ button.load-more:hover {
 
 .chat-row.user .chat-body {
   align-items: flex-end;
+}
+
+.chat-row.user .chat-meta {
+  justify-content: flex-end;
 }
 
 .chat-bubble {

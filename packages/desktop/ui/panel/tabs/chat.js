@@ -815,10 +815,10 @@ function messageRow(view, message, tasksById, name) {
 	const body = el(
 		"div.chat-body",
 		{},
+		el("div.chat-meta", {}, ...meta, time, actions),
 		bubble,
 		attachmentNodes,
 		approvalActions,
-		el("div.chat-meta", {}, ...meta, time, actions),
 	);
 	return el(
 		`div.chat-row.${isUser ? "user" : "shui"}`,
