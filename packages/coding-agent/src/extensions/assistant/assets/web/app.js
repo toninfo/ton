@@ -37,6 +37,7 @@ const state = {
   presenceTimer: null,
   failedSend: null,
   viewer: null,
+  menuText: "",
 };
 
 const DRAFT_KEY = "ton-web-chat-draft";
@@ -90,7 +91,10 @@ async function copyText(text) {
   if (!text) return false;
   try {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
+      await Promise.race([
+        navigator.clipboard.writeText(text),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("clipboard timeout")), 800)),
+      ]);
       return true;
     }
   } catch {
@@ -110,6 +114,18 @@ async function copyText(text) {
   } catch {
     return false;
   }
+}
+
+function showMessageMenu(text) {
+  state.menuText = text;
+  const menu = $("message-menu");
+  if (menu) menu.hidden = false;
+}
+
+function hideMessageMenu() {
+  state.menuText = "";
+  const menu = $("message-menu");
+  if (menu) menu.hidden = true;
 }
 
 function pendingQuestions() {
@@ -1225,8 +1241,7 @@ function buildMessageRow(message, previousAt) {
           pressTimer = null;
           pressStart = null;
           lastLongPressAt = Date.now();
-          const ok = await copyText(copyable);
-          toast(ok ? "已复制" : "复制失败");
+          showMessageMenu(copyable);
         }, 520);
       },
       { passive: true },
@@ -1959,6 +1974,16 @@ function wireEvents() {
     } else if (state.tasks.length > 0) {
       requestAnimationFrame(() => jumpToLatest(true));
     }
+  });
+  $("menu-copy")?.addEventListener("click", async () => {
+    const text = state.menuText;
+    hideMessageMenu();
+    const ok = await copyText(text);
+    toast(ok ? "已复制" : "复制失败");
+  });
+  $("menu-cancel")?.addEventListener("click", hideMessageMenu);
+  $("message-menu")?.addEventListener("click", (event) => {
+    if (event.target === $("message-menu")) hideMessageMenu();
   });
   $("viewer-close")?.addEventListener("click", closeImageViewer);
   $("viewer-save")?.addEventListener("click", () => void saveViewerImage());

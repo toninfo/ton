@@ -236,3 +236,9 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 #viewer-save { border: 0; border-radius: 999px; padding: 9px 24px; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 650; }
 .msg-row.row-focus { animation: row-focus 1.4s ease-out; }
 @keyframes row-focus { 0%, 35% { filter: brightness(1.25); } 100% { filter: none; } }
+
+.message-menu { position: fixed; inset: 0; z-index: 1300; display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px calc(18px + env(safe-area-inset-bottom)); background: rgba(0, 0, 0, 0.32); }
+.message-menu-panel { width: min(340px, 100%); display: flex; flex-direction: column; gap: 8px; }
+.message-menu-panel button { width: 100%; border: 0; border-radius: 14px; padding: 14px; font-size: 16px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+#menu-copy { color: var(--accent); font-weight: 600; }
+#menu-cancel { background: color-mix(in srgb, var(--panel) 88%, transparent); }
