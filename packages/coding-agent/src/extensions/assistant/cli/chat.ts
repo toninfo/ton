@@ -35,6 +35,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		before: "value",
 		query: "value",
 		quote: "value",
+		question: "value",
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
@@ -112,8 +113,10 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 				(found.attachments?.length ? `[附件：${found.attachments.map((a) => a.name).join("、")}]` : "");
 			if (quoteText) quote = { id: found.id, author: found.author, text: quoteText.slice(0, 800) };
 		}
+		const questionId = text(parsed, "question")?.trim() || undefined;
 		const routed = await routePendingChatReply(service, {
 			text: message,
+			...(questionId ? { questionId } : {}),
 			...(quote ? { quote } : {}),
 			now,
 		});

@@ -2,8 +2,10 @@
 
 import { homedir } from "node:os";
 import {
+	allChatMessages,
 	answerChatQuestion,
 	approvalVerdict,
+	type ChatMessage,
 	type ChatQuote,
 	loadChatMessages,
 	pendingChatQuestion,
@@ -23,11 +25,17 @@ export interface PendingChatRouteResult {
  */
 export async function routePendingChatReply(
 	service: AssistantService,
-	input: { text: string; quote?: ChatQuote; attachments?: ChatAttachment[]; now: Date },
+	input: {
+		text: string;
+		questionId?: string;
+		quote?: ChatQuote;
+		attachments?: ChatAttachment[];
+		now: Date;
+	},
 ): Promise<PendingChatRouteResult | undefined> {
 	await service.reconcileChatQuestions(input.now);
-	if (input.quote || (input.attachments?.length ?? 0) > 0) return undefined;
-	const question = pendingChatQuestion(service.agentDir, (itemId) => {
+	if (!input.questionId && (input.quote || (input.attachments?.length ?? 0) > 0)) return undefined;
+	const isPending = (itemId: string): boolean => {
 		try {
 			const item = service.requireItem(itemId);
 			return (
@@ -36,7 +44,21 @@ export async function routePendingChatReply(
 		} catch {
 			return false;
 		}
-	});
+	};
+	let question: ChatMessage | undefined;
+	if (input.questionId) {
+		const found = allChatMessages(service.agentDir).find(
+			(message) => message.id === input.questionId && message.kind === "question",
+		);
+		if (!found || !found.ref_item_id) throw new AssistantError("找不到要回答的问题");
+		if (found.answered_at || found.resolved_at || found.resolution) {
+			throw new AssistantError("这条问题已经处理过了");
+		}
+		if (!isPending(found.ref_item_id)) throw new AssistantError("这条问题已经处理过了");
+		question = found;
+	} else {
+		question = pendingChatQuestion(service.agentDir, isPending);
+	}
 	if (!question?.ref_item_id) return undefined;
 	const item = service.requireItem(question.ref_item_id);
 	if (item.needs_approval === 1) {
@@ -83,6 +105,7 @@ export async function routePendingChatReply(
 export interface SubmitUserChatMessageOptions {
 	agentDir: string;
 	text: string;
+	questionId?: string;
 	attachments?: ChatAttachment[];
 	quote?: ChatQuote;
 	now: Date;
@@ -97,12 +120,16 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 	const sendChat = options.sendChat ?? sendChatMessage;
 	const cwd = options.cwd ?? homedir();
 	const hasOpenQuestion =
-		!options.quote &&
-		(options.attachments?.length ?? 0) === 0 &&
-		loadChatMessages(options.agentDir).some(
-			(message) =>
-				message.kind === "question" && Boolean(message.ref_item_id) && !message.answered_at && !message.resolved_at,
-		);
+		Boolean(options.questionId) ||
+		(!options.quote &&
+			(options.attachments?.length ?? 0) === 0 &&
+			loadChatMessages(options.agentDir).some(
+				(message) =>
+					message.kind === "question" &&
+					Boolean(message.ref_item_id) &&
+					!message.answered_at &&
+					!message.resolved_at,
+			));
 	if (hasOpenQuestion) {
 		const service = new AssistantService({
 			agentDir: options.agentDir,
@@ -112,6 +139,7 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 		try {
 			const routed = await routePendingChatReply(service, {
 				text: options.text,
+				...(options.questionId ? { questionId: options.questionId } : {}),
 				...(options.quote ? { quote: options.quote } : {}),
 				...(options.attachments?.length ? { attachments: options.attachments } : {}),
 				now: options.now,

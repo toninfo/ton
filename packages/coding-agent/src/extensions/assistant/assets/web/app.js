@@ -10,9 +10,12 @@ const state = {
   total: 0,
   sending: false,
   loadingHistory: false,
+  loadingOlder: false,
+  historyQueue: Promise.resolve(),
   events: null,
   reloadTimer: null,
   readTimer: null,
+  markReadTimer: null,
   lastReadAt: 0,
   pendingNew: 0,
   booted: false,
@@ -210,7 +213,10 @@ async function deleteMessageById(messageId) {
     if (!data.deleted) toast("消息不存在");
     else toast("已删除");
     if (state.quote?.id === messageId) clearQuote();
+    state.messages = state.messages.filter((message) => message.id !== messageId);
+    state.search.results = state.search.results.filter((message) => message.id !== messageId);
     await loadHistory({ forceBottom: true });
+    if (state.search.open && state.search.query) await runSearch(state.search.query);
   } catch (error) {
     if (error.unauthorized) {
       showPair();
@@ -464,7 +470,7 @@ function setAppBadgeCount(count) {
 }
 
 function presenceActive() {
-  return state.booted && state.view === "chat" && document.visibilityState === "visible";
+  return state.booted && (state.view === "chat" || state.view === "profile") && document.visibilityState === "visible";
 }
 
 function sendPresenceBeacon(active) {
@@ -924,7 +930,7 @@ async function loadMoreMoments() {
 }
 
 async function loadProfile(options = {}) {
-  if (state.profileLoading) return;
+  if (state.profileLoading || state.profileLoadingMore) return;
   state.profileLoading = true;
   if (!options.silent && !state.profile) {
     state.profileError = "";
@@ -935,10 +941,12 @@ async function loadProfile(options = {}) {
     const limit = Math.max(PROFILE_MOMENT_PAGE_SIZE, Math.min(100, loaded || PROFILE_MOMENT_PAGE_SIZE));
     const data = await api(`/api/profile?limit=${limit}`);
     if (state.view === "profile" || options.force) {
-      if (Array.isArray(data?.moments) && loaded > data.moments.length) {
+      const currentMoments = Array.isArray(state.profile?.moments) ? state.profile.moments : [];
+      if (Array.isArray(data?.moments) && currentMoments.length > data.moments.length) {
         const freshIds = new Set(data.moments.map((moment) => moment.id));
-        const extras = (state.profile?.moments || []).filter((moment) => !freshIds.has(moment.id));
+        const extras = currentMoments.filter((moment) => !freshIds.has(moment.id));
         data.moments = [...data.moments, ...extras];
+        data.moments_has_more = state.profile?.moments_has_more ?? data.moments_has_more;
       }
       state.profile = data;
       state.profileError = "";
@@ -1011,6 +1019,7 @@ function hideProfile() {
   document.title = state.name || "Shui";
   void syncPresence();
   void acquireWakeLock();
+  void loadHistory();
 }
 
 async function acquireWakeLock() {
@@ -1318,11 +1327,11 @@ function buildMessageRow(message, previousAt) {
     approve.type = "button";
     approve.className = "approve";
     approve.textContent = "同意";
-    approve.addEventListener("click", () => void sendText("同意"));
+    approve.addEventListener("click", () => void sendText("同意", { questionId: message.id }));
     const reject = document.createElement("button");
     reject.type = "button";
     reject.textContent = "拒绝";
-    reject.addEventListener("click", () => void sendText("拒绝"));
+    reject.addEventListener("click", () => void sendText("拒绝", { questionId: message.id }));
     quick.append(approve, reject);
     col.append(quick);
   }
@@ -1584,9 +1593,21 @@ function historySignature(messages, tasks) {
 
 async function markRead() {
   if (document.visibilityState !== "visible") return;
-  const now = Date.now();
-  if (now - state.lastReadAt < 1500) return;
-  state.lastReadAt = now;
+  const wait = 1500 - (Date.now() - state.lastReadAt);
+  if (wait > 0) {
+    if (!state.markReadTimer) {
+      state.markReadTimer = setTimeout(() => {
+        state.markReadTimer = null;
+        if (state.unreadCount > 0) void markRead();
+      }, wait + 20);
+    }
+    return;
+  }
+  if (state.markReadTimer) {
+    clearTimeout(state.markReadTimer);
+    state.markReadTimer = null;
+  }
+  state.lastReadAt = Date.now();
   try {
     await api("/api/read", { method: "POST" });
     state.unreadCount = 0;
@@ -1596,8 +1617,14 @@ async function markRead() {
   }
 }
 
-async function loadHistory(options = {}) {
-  if (state.loadingHistory) return;
+function loadHistory(options = {}) {
+  const previous = state.historyQueue || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => loadHistoryNow(options));
+  state.historyQueue = next.catch(() => {});
+  return next;
+}
+
+async function loadHistoryNow(options = {}) {
   state.loadingHistory = true;
   try {
     const query = options.before ? `?limit=100&before=${encodeURIComponent(options.before)}` : "?limit=100";
@@ -1610,21 +1637,36 @@ async function loadHistory(options = {}) {
     const incoming = Array.isArray(data.messages) ? data.messages : [];
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
     const signature = historySignature(incoming, tasks);
-    if (!options.before && !options.forceRender && signature === state.historySignature) {
+    const hasLocal = state.messages.some((message) => message.local);
+    if (!options.before && !options.forceRender && !hasLocal && signature === state.historySignature) {
       state.total = typeof data.total === "number" ? data.total : state.messages.length;
-      state.hasMore = data.has_more === true;
       state.working = data.working !== false;
       state.unreadCount = Number.isFinite(Number(data.unread_count)) ? Number(data.unread_count) : 0;
       setAppBadgeCount(state.unreadCount);
       $("chat-name").textContent = state.name;
       document.title = state.name;
-      if (state.unreadCount > 0) void markRead();
+      if (state.unreadCount > 0 && state.view === "chat") void markRead();
       return;
     }
+    let older = [];
     if (options.before) {
-      state.messages = [...incoming, ...state.messages];
+      const existingIds = new Set(state.messages.map((message) => message.id));
+      const freshOlder = incoming.filter((message) => !existingIds.has(message.id));
+      state.messages = [...freshOlder, ...state.messages];
     } else {
-      state.messages = incoming;
+      if (incoming.length > 0 && state.messages.length > 0) {
+        const first = incoming[0];
+        const index = state.messages.findIndex((message) => message.id === first.id);
+        if (index > 0) {
+          older = state.messages.slice(0, index).filter((message) => !message.local);
+        } else if (index < 0) {
+          const ids = new Set(incoming.map((message) => message.id));
+          older = state.messages.filter(
+            (message) => !message.local && message.at && first.at && message.at < first.at && !ids.has(message.id),
+          );
+        }
+      }
+      state.messages = [...older, ...incoming];
       if (!options.forceBottom && !wasNearBottom && previousLastId) {
         const index = incoming.findIndex((message) => message.id === previousLastId);
         if (index >= 0) {
@@ -1635,8 +1677,8 @@ async function loadHistory(options = {}) {
       }
     }
     state.tasks = tasks;
-    state.hasMore = data.has_more === true;
-    state.historySignature = signature;
+    state.hasMore = options.before ? data.has_more === true : older.length > 0 ? state.hasMore : data.has_more === true;
+    if (!options.before) state.historySignature = signature;
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
     state.working = data.working !== false;
     if (!options.before) {
@@ -1649,7 +1691,7 @@ async function loadHistory(options = {}) {
       preserveScroll: Boolean(options.before),
       forceBottom: options.forceBottom === true || (!options.before && (wasNearBottom || !previousLastId)),
     });
-    if (!options.before) {
+    if (!options.before && state.view === "chat") {
       void markRead();
     }
   } catch (error) {
@@ -1664,8 +1706,13 @@ async function loadHistory(options = {}) {
 }
 
 async function loadOlder() {
-  if (state.loadingHistory || state.messages.length === 0) return;
-  await loadHistory({ before: state.messages[0].id });
+  if (state.loadingOlder || state.messages.length === 0) return;
+  state.loadingOlder = true;
+  try {
+    await loadHistory({ before: state.messages[0].id });
+  } finally {
+    state.loadingOlder = false;
+  }
 }
 
 function connectEvents() {
@@ -1678,7 +1725,7 @@ function connectEvents() {
   source.addEventListener("update", () => {
     setConn("在线");
     if (state.view === "profile") void loadProfile({ silent: true });
-    else scheduleHistoryReload();
+    scheduleHistoryReload();
   });
   source.onerror = () => setConn("重连中…");
 }
@@ -1798,6 +1845,9 @@ async function uploadAttachment(item, file) {
       data = {};
     }
     if (response.status === 401) {
+      item.status = "error";
+      item.error = "请重新配对";
+      if (state.uploads.includes(item)) renderPendingFiles();
       showPair();
       return;
     }
@@ -1852,23 +1902,27 @@ function addFiles(fileList) {
   renderPendingFiles();
 }
 
-async function sendText(rawText) {
+async function sendText(rawText, options = {}) {
+  const quickQuestionId = typeof options.questionId === "string" ? options.questionId : "";
+  const quick = Boolean(quickQuestionId);
   const text = rawText.trim();
   if (state.sending) return;
-  if (state.uploads.some((item) => item.status === "uploading")) {
-    toast("附件还在上传");
-    return;
+  if (!quick) {
+    if (state.uploads.some((item) => item.status === "uploading")) {
+      toast("附件还在上传");
+      return;
+    }
+    if (state.uploads.some((item) => item.status === "error")) {
+      toast("有附件上传失败");
+      return;
+    }
   }
-  if (state.uploads.some((item) => item.status === "error")) {
-    toast("有附件上传失败");
-    return;
-  }
-  const attachments = state.uploads
-    .filter((item) => item.status === "ready" && item.attachment)
-    .map((item) => item.attachment);
+  const attachments = quick
+    ? []
+    : state.uploads.filter((item) => item.status === "ready" && item.attachment).map((item) => item.attachment);
   if (!text && attachments.length === 0) return;
   if (state.search.open) closeSearch();
-  const quote = state.quote ? { ...state.quote } : null;
+  const quote = quick ? null : state.quote ? { ...state.quote } : null;
   state.failedSend = null;
   updateRetryBar();
   const input = $("input");
@@ -1887,9 +1941,11 @@ async function sendText(rawText) {
     },
   ];
   renderMessages({ forceBottom: true });
-  input.value = "";
-  clearDraft();
-  resizeInput();
+  if (!quick) {
+    input.value = "";
+    clearDraft();
+    resizeInput();
+  }
   $("typing").hidden = false;
   let delivered = false;
   try {
@@ -1899,14 +1955,16 @@ async function sendText(rawText) {
         text,
         attachments: attachments.map((attachment) => ({ id: attachment.id })),
         ...(quote ? { quote } : {}),
+        ...(quickQuestionId ? { questionId: quickQuestionId } : {}),
       },
     });
     delivered = true;
     state.failedSend = null;
     updateRetryBar();
-    if (quote && state.quote?.text === quote.text) clearQuote();
-    clearUploads();
-    clearDraft();
+    if (!quick) {
+      if (quote && state.quote?.text === quote.text) clearQuote();
+      clearUploads();
+    }
     await loadHistory({ forceBottom: true });
   } catch (error) {
     if (error.unauthorized) {
@@ -1914,9 +1972,9 @@ async function sendText(rawText) {
       return;
     }
     if (!delivered) {
-      state.failedSend = { text };
+      state.failedSend = { text, ...(quickQuestionId ? { questionId: quickQuestionId } : {}) };
       updateRetryBar();
-      if (!input.value && text) {
+      if (!quick && !input.value && text) {
         input.value = text;
         saveDraftNow();
       }
@@ -2107,15 +2165,17 @@ function wireEvents() {
   $("retry-send")?.addEventListener("click", () => {
     if (!state.failedSend) return;
     const text = state.failedSend.text || "";
-    void sendText(text);
+    const questionId = state.failedSend.questionId || "";
+    void sendText(text, questionId ? { questionId } : {});
   });
   $("retry-close")?.addEventListener("click", () => {
     state.failedSend = null;
     updateRetryBar();
   });
-  $("pending-bar")?.addEventListener("click", () => {
-    const questions = pendingQuestions();
+  $("pending-bar")?.addEventListener("click", async () => {
     if (state.search.open) closeSearch();
+    await loadHistory();
+    const questions = pendingQuestions();
     if (questions.length > 0) {
       const target = questions[questions.length - 1];
       requestAnimationFrame(() => {

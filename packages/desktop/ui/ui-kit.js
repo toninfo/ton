@@ -26,6 +26,9 @@ export function confirmIconButton(name, title, onConfirm, confirmTip = "确认�
 			return;
 		}
 		clearTimeout(timer);
+		button.classList.remove("armed");
+		button.replaceChildren(icon(name, 14));
+		button.setAttribute("data-tip", title);
 		onConfirm();
 	});
 	let timer;

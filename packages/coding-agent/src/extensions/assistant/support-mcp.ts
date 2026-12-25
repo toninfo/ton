@@ -466,14 +466,14 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 	const item = service.store.getItem(record.itemId);
 	if (!item) return { request_id: requestId, status: "rejected", title: record.title, message: "请求事项已不存在" };
 	const events = service.store.eventsForItem(item.id);
-	const rejected = events.some((event) => event.action === "approval_rejected");
 	let approvedIndex = -1;
-	for (let i = events.length - 1; i >= 0; i -= 1) {
-		if (events[i]?.action === "approval") {
-			approvedIndex = i;
-			break;
-		}
+	let rejectedIndex = -1;
+	for (let i = events.length - 1; i >= 0 && (approvedIndex < 0 || rejectedIndex < 0); i -= 1) {
+		const action = events[i]?.action;
+		if (action === "approval" && approvedIndex < 0) approvedIndex = i;
+		if (action === "approval_rejected" && rejectedIndex < 0) rejectedIndex = i;
 	}
+	const rejected = item.close_reason === "approval_rejected" || (rejectedIndex >= 0 && rejectedIndex > approvedIndex);
 	const approvedEvent = approvedIndex >= 0;
 	let resultMessage = "";
 	let resultStatus = "";
@@ -498,7 +498,7 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 	if (item.needs_approval === 1) {
 		return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
 	}
-	if (rejected || item.close_reason === "approval_rejected") {
+	if (rejected) {
 		return {
 			request_id: requestId,
 			status: "rejected",
@@ -512,6 +512,22 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 		return { request_id: requestId, status: "blocked", title: record.title, message: resultMessage };
 	if (resultStatus === "waiting_user")
 		return { request_id: requestId, status: "waiting_user", title: record.title, message: resultMessage };
+	if (resultStatus === "done")
+		return {
+			request_id: requestId,
+			status: "done",
+			title: record.title,
+			message: resultMessage || item.why || "已完成",
+		};
+	if (item.state === "deleted" || item.close_reason === "deleted")
+		return { request_id: requestId, status: "rejected", title: record.title, message: "请求已删除" };
+	if (resultStatus === "progress" || resultStatus === "verifying")
+		return {
+			request_id: requestId,
+			status: "running",
+			title: record.title,
+			message: resultMessage || (resultStatus === "verifying" ? "正在验证" : "正在执行"),
+		};
 	if (item.state === "done")
 		return {
 			request_id: requestId,
@@ -522,7 +538,12 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 	if (item.state === "working")
 		return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };
 	if (approvedEvent)
-		return { request_id: requestId, status: "approved", title: record.title, message: "已批准，准备执行" };
+		return {
+			request_id: requestId,
+			status: "approved",
+			title: record.title,
+			message: resultMessage || "已批准，准备执行",
+		};
 	return { request_id: requestId, status: "pending_approval", title: record.title, message: "等待主人审批" };
 }
 

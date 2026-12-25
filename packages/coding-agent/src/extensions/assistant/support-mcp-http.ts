@@ -140,16 +140,18 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 				...(title ? { title } : {}),
 			});
 			const waitSeconds = supportWaitSeconds(args.wait_seconds);
-			if (waitSeconds <= 0) return json({ schema: 1, ...created, next_action: WAIT_NEXT_ACTION });
+			if (waitSeconds <= 0) {
+				return json({ schema: 1, ...created, message: "等待主人审批", next_action: WAIT_NEXT_ACTION });
+			}
 			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, created.request_id, {
 				waitSeconds,
 			});
-			const active = !supportRequestSettled(latest);
+			const active = !latest || !supportRequestSettled(latest);
 			return json({
 				schema: 1,
 				...created,
 				status: latest?.status ?? created.status,
-				message: latest?.message ?? "等待主人审批",
+				message: latest?.message ?? "暂时无法读取请求状态",
 				...(active ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}

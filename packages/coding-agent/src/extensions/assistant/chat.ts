@@ -522,6 +522,102 @@ async function appendMessages(agentDir: string, entries: ChatMessage[]): Promise
 	}
 }
 
+/** Rewrite archived question lines to mark one (and any other open question for the item) answered. */
+function markArchivedQuestionAnswered(
+	agentDir: string,
+	questionMessageId: string,
+	itemId: string,
+	stamp: string,
+): ChatMessage | undefined {
+	const dir = chatArchiveDir(agentDir);
+	if (!existsSync(dir)) return undefined;
+	let names: string[] = [];
+	try {
+		names = readdirSync(dir)
+			.filter((name) => name.endsWith(".jsonl"))
+			.sort();
+	} catch {
+		return undefined;
+	}
+	let answered: ChatMessage | undefined;
+	for (const name of names) {
+		const path = join(dir, name);
+		let lines: string[];
+		try {
+			lines = readFileSync(path, "utf8").split("\n");
+		} catch {
+			continue;
+		}
+		let changed = false;
+		const output: string[] = [];
+		for (const line of lines) {
+			if (!line.trim()) continue;
+			let raw: unknown;
+			try {
+				raw = JSON.parse(line);
+			} catch {
+				output.push(line);
+				continue;
+			}
+			if (isRecord(raw)) {
+				const id = typeof raw.id === "string" ? raw.id : "";
+				const ref = typeof raw.ref_item_id === "string" ? raw.ref_item_id : "";
+				const open = typeof raw.answered_at !== "string" || !raw.answered_at;
+				if (raw.kind === "question" && (id === questionMessageId || (ref === itemId && open))) {
+					raw.answered_at = stamp;
+					changed = true;
+					if (id === questionMessageId) answered = parseChatMessage(raw) ?? answered;
+				}
+			}
+			output.push(JSON.stringify(raw));
+		}
+		if (changed) atomicWriteFile(path, output.length > 0 ? `${output.join("\n")}\n` : "");
+	}
+	return answered;
+}
+
+/** Remove a message from the archive files; returns true when a copy was deleted. */
+function deleteArchivedChatMessage(agentDir: string, messageId: string): boolean {
+	const dir = chatArchiveDir(agentDir);
+	if (!existsSync(dir)) return false;
+	let names: string[] = [];
+	try {
+		names = readdirSync(dir)
+			.filter((name) => name.endsWith(".jsonl"))
+			.sort();
+	} catch {
+		return false;
+	}
+	let deleted = false;
+	for (const name of names) {
+		const path = join(dir, name);
+		let lines: string[];
+		try {
+			lines = readFileSync(path, "utf8").split("\n");
+		} catch {
+			continue;
+		}
+		let changed = false;
+		const output: string[] = [];
+		for (const line of lines) {
+			if (!line.trim()) continue;
+			try {
+				const raw = JSON.parse(line) as unknown;
+				if (isRecord(raw) && raw.id === messageId) {
+					changed = true;
+					deleted = true;
+					continue;
+				}
+			} catch {
+				// Keep malformed lines untouched.
+			}
+			output.push(line);
+		}
+		if (changed) atomicWriteFile(path, output.length > 0 ? `${output.join("\n")}\n` : "");
+	}
+	return deleted;
+}
+
 export async function deleteChatMessage(agentDir: string, messageId: string): Promise<{ deleted: boolean }> {
 	const lock = await acquireNamedLock(
 		agentDir,
@@ -534,11 +630,16 @@ export async function deleteChatMessage(agentDir: string, messageId: string): Pr
 	try {
 		const messages = loadChatMessages(agentDir);
 		const index = messages.findIndex((message) => message.id === messageId);
-		if (index < 0) return { deleted: false };
-		const read = loadChatRead(agentDir);
-		messages.splice(index, 1);
-		if (read?.read_id === messageId) saveChatRead(agentDir, messages[index - 1]?.id ?? "");
-		saveChatMessages(agentDir, messages);
+		if (index >= 0) {
+			const read = loadChatRead(agentDir);
+			messages.splice(index, 1);
+			if (read?.read_id === messageId) saveChatRead(agentDir, messages[index - 1]?.id ?? "");
+			saveChatMessages(agentDir, messages);
+			deleteArchivedChatMessage(agentDir, messageId);
+			syncChatUnread(agentDir, loadChatMessages(agentDir));
+			return { deleted: true };
+		}
+		if (!deleteArchivedChatMessage(agentDir, messageId)) return { deleted: false };
 		syncChatUnread(agentDir, loadChatMessages(agentDir));
 		return { deleted: true };
 	} finally {
@@ -627,8 +728,13 @@ export function pendingChatQuestion(agentDir: string, isPending: (itemId: string
 export function approvalVerdict(message: string): "approve" | "reject" | null {
 	const text = message.trim().toLowerCase();
 	if (!text) return null;
-	const negative = /(不同意|拒绝|不行|不可以|不要|先不|暂不|别执行|别改|取消|reject|\bno\b)/i.test(text);
-	if (negative) return "reject";
+	const explicitReject = /(不同意|拒绝|不行|不可以|不要|先不|暂不|别执行|别改|取消|reject|\bno\b)/i.test(text);
+	if (explicitReject) return "reject";
+	// Any negation or hesitation makes the reply ambiguous; require a clear explicit decision.
+	const negativeNearDecision =
+		/(不|别|勿|没|未)[^，。,.!！?？\n]{0,10}(同意|批准|确认|可以|执行|好的?|行|approve)/i.test(text);
+	if (negativeNearDecision) return null;
+	if (/(先等|等等|先看|再看看|再考虑|考虑|再说|暂缓|缓缓|\bnot\b|don't|do not)/i.test(text)) return null;
 	if (/^(同意|批准|确认|可以|执行|好的?|行|ok|okay|yes|approve)[\s。.!！]*$/i.test(text)) return "approve";
 	if (/(同意|批准|approve|go ahead)/i.test(text)) return "approve";
 	return null;
@@ -655,18 +761,22 @@ export async function answerChatQuestion(options: {
 	if (!lock) throw new Error("对话正在保存，请稍后再试");
 	try {
 		const messages = loadChatMessages(options.agentDir);
-		const question = messages.find(
+		let question = messages.find(
 			(message) => message.id === options.questionMessageId && message.kind === "question",
 		);
-		if (!question) throw new Error("找不到要回答的问题");
-		if (!loadChatRead(options.agentDir)) saveChatRead(options.agentDir, messages.at(-1)?.id ?? "");
 		const stamp = options.now.toISOString();
-		question.answered_at = stamp;
-		for (const message of messages) {
-			if (message.kind === "question" && message.ref_item_id === options.itemId && !message.answered_at) {
-				message.answered_at = stamp;
+		if (!question) {
+			question = markArchivedQuestionAnswered(options.agentDir, options.questionMessageId, options.itemId, stamp);
+			if (!question) throw new Error("找不到要回答的问题");
+		} else {
+			question.answered_at = stamp;
+			for (const message of messages) {
+				if (message.kind === "question" && message.ref_item_id === options.itemId && !message.answered_at) {
+					message.answered_at = stamp;
+				}
 			}
 		}
+		if (!loadChatRead(options.agentDir)) saveChatRead(options.agentDir, messages.at(-1)?.id ?? "");
 		const user: ChatMessage = {
 			id: newChatId("cm", options.now),
 			at: stamp,
@@ -997,7 +1107,7 @@ export function chatHistory(
 	let end = all.length;
 	if (options.before) {
 		const index = all.findIndex((message) => message.id === options.before);
-		if (index >= 0) end = index;
+		end = index >= 0 ? index : 0;
 	}
 	const start = Math.max(0, end - limit);
 	const messages = all.slice(start, end);
@@ -1250,16 +1360,13 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		const taskId = newChatId("ct", now);
 		const kind: "task" | "look" = turn.look ? "look" : "task";
 		const executor: ChatTaskExecutor = kind === "look" ? "ton" : turn.executor;
-		const taskPrompt =
-			kind === "look"
-				? turn.look
-				: [
-						turn.task,
-						quote ? `\n\n对方引用的消息：\n「${quote.text}」` : "",
-						attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : "",
-					]
-						.join("")
-						.trim();
+		const taskPrompt = [
+			kind === "look" ? turn.look : turn.task,
+			quote ? `\n\n对方引用的消息：\n「${quote.text}」` : "",
+			attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : "",
+		]
+			.join("")
+			.trim();
 		taskRecord = {
 			schema: 1,
 			id: taskId,

@@ -68,7 +68,12 @@ function executorLabel(executor) {
 }
 
 function messageSignature(messages, tasks) {
-	const messagePart = messages.map((message) => `${message.id}:${message.author}`).join(",");
+	const messagePart = messages
+		.map(
+			(message) =>
+				`${message.id}:${message.author}:${message.kind || ""}:${message.answered_at || ""}:${message.resolved_at || ""}:${message.resolution || ""}`,
+		)
+		.join(",");
 	const taskPart = tasks.map((task) => `${task.id}:${task.status}`).join(",");
 	return `${messagePart}|${taskPart}`;
 }
@@ -748,7 +753,7 @@ function messageRow(view, message, tasksById, name) {
 					"div.chat-quote",
 					{},
 					el("div.chat-quote-label", {
-						text: quote.author === "user" ? "引用对方" : `引用 ${name}`,
+						text: quote.author === "user" ? "引用我" : `引用 ${name}`,
 					}),
 					el("div.chat-quote-text", { text: quote.text }),
 				),
@@ -781,10 +786,22 @@ function messageRow(view, message, tasksById, name) {
 			"删除消息",
 			async () => {
 				try {
-					await ton("chat", "delete", "--id", message.id);
+					const result = await ton("chat", "delete", "--id", message.id);
+					if (!result?.deleted) {
+						view.ctx.toast("删除失败：消息不存在");
+						return;
+					}
 					if (view.quote?.id === message.id) clearChatQuote(view);
+					if (Array.isArray(view.loadedEarlier)) {
+						view.loadedEarlier = view.loadedEarlier.filter((entry) => entry.id !== message.id);
+					}
+					view.messages = view.messages.filter((entry) => entry.id !== message.id);
+					if (view.search?.matches) {
+						view.search.matches = view.search.matches.filter((entry) => entry.id !== message.id);
+					}
 					view.ctx.toast("已删除");
 					await refreshChatData(view.ctx, { force: true });
+					if (chatSearchActive(view)) await runChatSearch(view, view.ctx, view.search.query);
 				} catch (error) {
 					view.ctx.toast(`删除失败：${errorText(error)}`);
 				}
@@ -802,13 +819,13 @@ function messageRow(view, message, tasksById, name) {
 					type: "button",
 					text: "同意",
 					disabled: view.sending ? true : undefined,
-					onclick: () => void submitChatMessage(view, view.ctx, "同意"),
+					onclick: () => void submitChatMessage(view, view.ctx, "同意", message.id),
 				}),
 				el("button.chat-question-action", {
 					type: "button",
 					text: "拒绝",
 					disabled: view.sending ? true : undefined,
-					onclick: () => void submitChatMessage(view, view.ctx, "拒绝"),
+					onclick: () => void submitChatMessage(view, view.ctx, "拒绝", message.id),
 				}),
 			)
 		: null;
@@ -998,7 +1015,7 @@ async function refreshChatData(ctx, options = {}) {
 	}
 }
 
-async function submitChatMessage(view, ctx, overrideText) {
+async function submitChatMessage(view, ctx, overrideText, questionId) {
 	if (view.sending) return;
 	const text = (overrideText ?? view.input.value).trim();
 	if (!text) return;
@@ -1023,13 +1040,14 @@ async function submitChatMessage(view, ctx, overrideText) {
 			"--text",
 			text,
 			...(quote?.id ? ["--quote", quote.id] : []),
+			...(questionId ? ["--question", questionId] : []),
 			"--json",
 		);
 		if (quote) clearChatQuote(view);
 	} catch (error) {
 		view.pending = null;
 		view.sending = false;
-		if (!view.input.value) {
+		if (overrideText === undefined && !view.input.value) {
 			view.input.value = text;
 			saveChatDraft(text);
 		}
@@ -1047,6 +1065,7 @@ async function submitChatMessage(view, ctx, overrideText) {
 	view.pending = null;
 	view.sending = false;
 	const refreshed = await refreshChatData(ctx, { force: true, scroll: true });
+	if (chatSearchActive(view)) await runChatSearch(view, ctx, view.search.query);
 	if (!refreshed && chatView === view) {
 		const extras = [result?.user, result?.reply].filter(Boolean);
 		if (extras.length > 0) {

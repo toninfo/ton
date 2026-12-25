@@ -554,6 +554,57 @@ describe("support-mcp request waits", () => {
 		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("rejected");
 	});
 
+	it("treats deleted and verifying support requests accurately", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试7" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const deleted = await createSupportRequest(dir, colleague, { request: "删掉我", title: "删除测试" });
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			service.store.deleteItem(deleted.item_id, new Date(), "user");
+		} finally {
+			await service.close();
+		}
+		expect((await supportRequestStatus(dir, colleague.id, deleted.request_id))?.status).toBe("rejected");
+
+		const verifying = await createSupportRequest(dir, colleague, { request: "等验证", title: "验证测试" });
+		const service2 = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			await service2.approve(verifying.item_id, new Date(), "user");
+			service2.note(verifying.item_id, { status: "verifying", message: "等待 CI" }, new Date());
+			const status = await supportRequestStatus(dir, colleague.id, verifying.request_id);
+			expect(status).toMatchObject({ status: "running", message: "等待 CI" });
+		} finally {
+			await service2.close();
+		}
+	});
+
+	it("routes an explicit question id to that question when several are pending", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "等待测试8" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const first = await createSupportRequest(dir, colleague, { request: "第一件事", title: "第一件" });
+		const second = await createSupportRequest(dir, colleague, { request: "第二件事", title: "第二件" });
+		const firstQuestion = chatHistory(dir).messages.find(
+			(message) => message.kind === "question" && message.ref_item_id === first.item_id,
+		);
+		expect(firstQuestion?.id).toBeTruthy();
+		const result = await submitUserChatMessage({
+			agentDir: dir,
+			text: "拒绝",
+			questionId: firstQuestion?.id,
+			now: new Date(),
+			triageModel: "deepseek-flash",
+			serviceOptions: { spawnAuto: () => {} },
+			sendChat: (async () => {
+				throw new Error("should not start a chat task");
+			}) as unknown as typeof import("../src/extensions/assistant/chat.ts").sendChatMessage,
+		});
+		expect(result).toMatchObject({ routed: "approval", verdict: "reject", item_id: first.item_id });
+		expect((await supportRequestStatus(dir, colleague.id, first.request_id))?.status).toBe("rejected");
+		expect((await supportRequestStatus(dir, colleague.id, second.request_id))?.status).toBe("pending_approval");
+	});
+
 	it("shui_request wait_seconds and shui_wait work over HTTP", async () => {
 		const dir = setup();
 		const port = await freePort();

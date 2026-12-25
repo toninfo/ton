@@ -6,6 +6,7 @@ import {
 	activeChatTasks,
 	allChatMessages,
 	answerChatQuestion,
+	approvalVerdict,
 	chatArchiveDir,
 	chatHistory,
 	chatSystemPrompt,
@@ -750,6 +751,87 @@ describe("assistant chat", () => {
 		expect(history.messages.find((message) => message.ref_item_id === "itm_three")?.resolved_at).toBeUndefined();
 		expect(history.unread_count).toBe(1);
 		expect(pendingChatQuestion(agentDir, () => true)?.ref_item_id).toBe("itm_three");
+	});
+
+	it("parses approval replies conservatively", () => {
+		expect(approvalVerdict("同意")).toBe("approve");
+		expect(approvalVerdict("好的")).toBe("approve");
+		expect(approvalVerdict("拒绝")).toBe("reject");
+		expect(approvalVerdict("不同意")).toBe("reject");
+		expect(approvalVerdict("我还没同意，先看看")).toBeNull();
+		expect(approvalVerdict("我不太同意")).toBeNull();
+		expect(approvalVerdict("先等等再说")).toBeNull();
+	});
+
+	it("returns an empty page for an unknown before cursor", async () => {
+		const agentDir = setup();
+		await postShuiNotice(agentDir, { text: "一", now: new Date("2026-12-20T01:00:00Z") });
+		await postShuiNotice(agentDir, { text: "二", now: new Date("2026-12-20T01:01:00Z") });
+		const page = chatHistory(agentDir, { limit: 10, before: "cm-missing-cursor" });
+		expect(page.messages).toEqual([]);
+		expect(page.has_more).toBe(false);
+		expect(page.total).toBe(2);
+	});
+
+	it("deletes and answers messages that already moved to the archive", async () => {
+		const agentDir = setup();
+		const base = Date.parse("2026-12-20T02:00:00.000Z");
+		const question = await postChatQuestion(agentDir, {
+			text: "归档后的问题？",
+			itemId: "itm_arch",
+			itemTitle: "归档测试",
+			now: new Date(base),
+		});
+		const firstNotice = await postShuiNotice(agentDir, { text: "old-notice", now: new Date(base + 1000) });
+		for (let index = 0; index < 82; index++) {
+			await postShuiNotice(agentDir, { text: `notice ${index}`, now: new Date(base + 2000 + index * 1000) });
+		}
+		const archived = readArchivedChatMessages(agentDir, 20);
+		expect(archived.some((message) => message.id === question.id)).toBe(true);
+		expect(archived.some((message) => message.id === firstNotice.id)).toBe(true);
+
+		expect((await deleteChatMessage(agentDir, firstNotice.id)).deleted).toBe(true);
+		expect(allChatMessages(agentDir).some((message) => message.id === firstNotice.id)).toBe(false);
+
+		const answered = await answerChatQuestion({
+			agentDir,
+			questionMessageId: question.id,
+			itemId: "itm_arch",
+			itemTitle: "归档测试",
+			text: "同意",
+			now: new Date(base + 200_000),
+		});
+		expect(answered.ack.kind).toBe("question_ack");
+		expect(allChatMessages(agentDir).find((message) => message.id === question.id)?.answered_at).toBeTruthy();
+	});
+
+	it("keeps quoted messages and attachment paths on look tasks", async () => {
+		const agentDir = setup();
+		const attachment = saveChatAttachment(agentDir, {
+			name: "参考.png",
+			mime: "image/png",
+			data: Buffer.from([1, 2, 3]),
+		});
+		let seenPrompt = "";
+		await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "换成这个造型",
+			attachments: [attachment],
+			quote: { author: "shui", text: "上次那套造型" },
+			now: new Date("2026-12-20T03:00:00Z"),
+			triageModel: "deepseek-flash",
+			complete: async (_system, prompt) => {
+				seenPrompt = prompt;
+				return JSON.stringify({ reply: "好", task: "", executor: "ton", look: "换成参考图里的造型" });
+			},
+			spawnTask: () => {},
+		});
+		expect(seenPrompt).toContain("参考.png");
+		const task = activeChatTasks(agentDir, new Date("2026-12-20T03:00:01Z"))[0];
+		expect(task?.kind).toBe("look");
+		expect(task?.prompt).toContain("上次那套造型");
+		expect(task?.prompt).toContain("参考.png");
 	});
 
 	it("does not post an item result unless a chat question was answered", async () => {

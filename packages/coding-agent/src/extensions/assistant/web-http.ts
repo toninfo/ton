@@ -44,6 +44,7 @@ import { portraitImagePath, portraitOverviewImagePath } from "./portrait.ts";
 import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
+import { AssistantError } from "./service.ts";
 import { loadSettings } from "./settings.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import { isRecord } from "./util.ts";
@@ -779,6 +780,7 @@ export async function startWebServer(
 				return;
 			}
 			const text = str(body.text).trim();
+			const questionId = str(body.questionId).trim().slice(0, 120);
 			const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
 			if (rawAttachments.length > CHAT_ATTACHMENT_MAX_COUNT) {
 				sendJson(response, 400, { ok: false, error: "附件太多" });
@@ -819,6 +821,7 @@ export async function startWebServer(
 					cwd: homedir(),
 					text,
 					attachments,
+					...(questionId ? { questionId } : {}),
 					...(quote ? { quote } : {}),
 					now: now(),
 					triageModel: settings.triageModel,
@@ -827,7 +830,7 @@ export async function startWebServer(
 				await pollChat();
 				sendJson(response, 200, { ...result, ok: true });
 			} catch (error) {
-				sendJson(response, 500, {
+				sendJson(response, error instanceof AssistantError ? 400 : 500, {
 					ok: false,
 					error: error instanceof Error ? error.message : String(error),
 				});
@@ -1093,13 +1096,16 @@ export async function startWebServer(
 			.join("|");
 	let seenId: string | null = null;
 	let seenQuestions = "";
+	let seenCount = 0;
 	try {
 		const messages = loadChatMessages(agentDir);
 		seenId = messages.at(-1)?.id ?? null;
 		seenQuestions = questionState(messages);
+		seenCount = messages.length;
 	} catch {
 		seenId = null;
 		seenQuestions = "";
+		seenCount = 0;
 	}
 	let polling = false;
 	let pushing = Promise.resolve();
@@ -1144,10 +1150,12 @@ export async function startWebServer(
 			}
 			const last = messages.at(-1);
 			const questions = questionState(messages);
+			const count = messages.length;
 			if (!last) {
-				if (seenId !== null || seenQuestions) {
+				if (seenId !== null || seenQuestions || seenCount !== 0) {
 					seenId = null;
 					seenQuestions = "";
+					seenCount = 0;
 					broadcastUpdate();
 				}
 				return;
@@ -1155,6 +1163,7 @@ export async function startWebServer(
 			if (seenId === null) {
 				seenId = last.id;
 				seenQuestions = questions;
+				seenCount = count;
 				if (messages.length === 0) return;
 				// First poll after an empty start: treat any existing Shui message as new.
 				const fresh = messages.filter((message) => message.author === "shui");
@@ -1163,8 +1172,9 @@ export async function startWebServer(
 				return;
 			}
 			if (seenId === last.id) {
-				if (questions !== seenQuestions) {
+				if (questions !== seenQuestions || count !== seenCount) {
 					seenQuestions = questions;
+					seenCount = count;
 					broadcastUpdate();
 				}
 				return;
@@ -1173,12 +1183,14 @@ export async function startWebServer(
 			if (index < 0) {
 				seenId = last.id;
 				seenQuestions = questions;
+				seenCount = count;
 				broadcastUpdate();
 				return;
 			}
 			const fresh = messages.slice(index + 1);
 			seenId = last.id;
 			seenQuestions = questions;
+			seenCount = count;
 			broadcastUpdate();
 			const shui = fresh.filter((message) => message.author === "shui");
 			if (shui.length > 0) {

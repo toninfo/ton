@@ -132,7 +132,7 @@ export function saveChatAttachment(
 export function loadChatAttachment(
 	agentDir: string,
 	id: string,
-	options: { deviceId?: string } = {},
+	_options: { deviceId?: string } = {},
 ): ChatAttachment | undefined {
 	const dir = attachmentDir(agentDir, id);
 	if (!dir) return undefined;
@@ -141,8 +141,8 @@ export function loadChatAttachment(
 	try {
 		const raw = JSON.parse(readFileSync(metaPath, "utf8")) as unknown;
 		if (!isRecord(raw)) return undefined;
-		const deviceId = str(raw.deviceId);
-		if (options.deviceId && deviceId && deviceId !== options.deviceId) return undefined;
+		// Attachments belong to the owner's conversation, not one device: shared history and
+		// re-pairing must keep resolving files uploaded from another paired device.
 		const name = sanitizeAttachmentName(str(raw.name));
 		const mime = normalizeMime(str(raw.mime), name);
 		const sizeRaw = Number(raw.size);
