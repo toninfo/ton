@@ -9,6 +9,7 @@ import {
 	currentSelfMoment,
 	el,
 	errorText,
+	openAvatarLightbox,
 	refreshSelfAvatar,
 	resolveCurrentSelfImage,
 	shortTime,
@@ -32,6 +33,33 @@ let focusBound = false;
 let identityProfile = null;
 let identityLoadedAt = 0;
 let identityLoading = false;
+
+const CHAT_DRAFT_KEY = "ton-chat-draft";
+
+function loadChatDraft() {
+	try {
+		return localStorage.getItem(CHAT_DRAFT_KEY) || "";
+	} catch {
+		return "";
+	}
+}
+
+function saveChatDraft(value) {
+	try {
+		if (value.trim()) localStorage.setItem(CHAT_DRAFT_KEY, value);
+		else localStorage.removeItem(CHAT_DRAFT_KEY);
+	} catch {
+		// Draft storage is optional.
+	}
+}
+
+function clearChatDraft() {
+	try {
+		localStorage.removeItem(CHAT_DRAFT_KEY);
+	} catch {
+		// Draft storage is optional.
+	}
+}
 
 function executorLabel(executor) {
 	return executor === "work" ? "Work Agent" : "Ton Agent";
@@ -505,6 +533,72 @@ function pendingQuestionList(messages) {
 	);
 }
 
+const chatImageCache = new Map();
+
+async function loadChatImage(id) {
+	if (chatImageCache.has(id)) return chatImageCache.get(id);
+	const data = await ton("chat", "attachment", "--id", id);
+	const src = typeof data?.data === "string" ? data.data : "";
+	if (src) chatImageCache.set(id, src);
+	return src;
+}
+
+function chatAttachmentNodes(view, attachments) {
+	return attachments.map((attachment) => {
+		if (attachment.kind === "image") {
+			const img = el("img.chat-attachment-img", { alt: attachment.name || "图片" });
+			const button = el(
+				"button.chat-attachment-image",
+				{ type: "button", title: attachment.name || "查看图片" },
+				img,
+			);
+			button.addEventListener("click", async () => {
+				try {
+					const src = await loadChatImage(attachment.id);
+					if (!src) {
+						view.ctx.toast("图片加载失败");
+						return;
+					}
+					openAvatarLightbox(src, attachment.name || "图片", {
+						caption: attachment.name || "图片",
+						saveLabel: "保存",
+						onSave: async () => {
+							try {
+								const result = await ton("chat", "attachment-save", "--id", attachment.id);
+								view.ctx.toast(`已保存到 ${result.path}`);
+							} catch (error) {
+								view.ctx.toast(`保存失败：${errorText(error)}`);
+							}
+						},
+					});
+				} catch (error) {
+					view.ctx.toast(`图片加载失败：${errorText(error)}`);
+				}
+			});
+			void loadChatImage(attachment.id)
+				.then((src) => {
+					if (src && img.isConnected) img.src = src;
+				})
+				.catch(() => {});
+			return button;
+		}
+		const button = el(
+			"button.chat-attachment",
+			{ type: "button", title: attachment.name || "保存附件" },
+			attachment.name || "附件",
+		);
+		button.addEventListener("click", async () => {
+			try {
+				const result = await ton("chat", "attachment-save", "--id", attachment.id);
+				view.ctx.toast(`已保存到 ${result.path}`);
+			} catch (error) {
+				view.ctx.toast(`保存失败：${errorText(error)}`);
+			}
+		});
+		return button;
+	});
+}
+
 function isApprovalQuestion(message) {
 	return Boolean(
 		message &&
@@ -610,17 +704,7 @@ function messageRow(view, message, tasksById, name) {
 	if (bubble && !isUser) bubble.append(renderMarkdown(text));
 	const attachmentNodes =
 		attachments.length > 0
-			? el(
-					"div.chat-attachments",
-					{},
-					...attachments.map((attachment) =>
-						el(
-							"span.chat-attachment",
-							{ title: attachment.name || "" },
-							`${attachment.kind === "image" ? "图片" : "文件"} · ${attachment.name || "附件"}`,
-						),
-					),
-				)
+			? el("div.chat-attachments", {}, ...chatAttachmentNodes(view, attachments))
 			: null;
 	const timeLabel = messageTimeLabel(message.at);
 	const time = timeLabel
@@ -838,7 +922,10 @@ async function submitChatMessage(view, ctx, overrideText) {
 	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
 	view.sending = true;
 	view.pending = { text };
-	if (overrideText === undefined) view.input.value = "";
+	if (overrideText === undefined) {
+		view.input.value = "";
+		clearChatDraft();
+	}
 	autosize(view.input);
 	updateComposer(view);
 	renderChatMessages(view);
@@ -850,7 +937,10 @@ async function submitChatMessage(view, ctx, overrideText) {
 	} catch (error) {
 		view.pending = null;
 		view.sending = false;
-		if (!view.input.value) view.input.value = text;
+		if (!view.input.value) {
+			view.input.value = text;
+			saveChatDraft(text);
+		}
 		autosize(view.input);
 		updateComposer(view);
 		if (chatView === view) {
@@ -913,6 +1003,7 @@ async function renderChat(ctx) {
 		placeholder: `和 ${name} 说点什么…`,
 		"aria-label": `和 ${name} 对话`,
 	});
+	input.value = loadChatDraft();
 	const send = el(
 		"button.chat-send",
 		{ type: "submit", title: "发送", "aria-label": "发送" },
@@ -1048,6 +1139,7 @@ async function renderChat(ctx) {
 	input.addEventListener("input", () => {
 		autosize(input);
 		updateComposer(view);
+		saveChatDraft(input.value);
 	});
 	input.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -1064,6 +1156,8 @@ async function renderChat(ctx) {
 	updateComposer(view);
 	afterLayout(() => {
 		if (ctx.current !== "chat" || chatView !== view) return;
+		autosize(view.input);
+		updateComposer(view);
 		scrollToBottom(view);
 		scheduleScrollSettle(ctx, view, [80, 220, 500]);
 		try {

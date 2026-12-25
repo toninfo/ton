@@ -1,6 +1,8 @@
 /** `ton assistant chat`: direct conversation with Shui and background task execution. */
 
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import {
 	answerChatQuestion,
 	approvalVerdict,
@@ -16,6 +18,7 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
+import { openChatAttachment } from "../chat-files.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
@@ -186,6 +189,42 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 				? "还没有归档消息"
 				: messages.map((message) => `${message.at} ${message.author}：${message.text}`).join("\n"),
 		);
+		return 0;
+	}
+	if (action === "attachment") {
+		const id = text(parsed, "id")?.trim();
+		if (!id) throw new AssistantError("--id 不能为空");
+		const opened = openChatAttachment(service.agentDir, id);
+		if (!opened) throw new AssistantError(`找不到附件：${id}`);
+		let data: string | null = null;
+		if (opened.attachment.kind === "image") {
+			const bytes = readFileSync(opened.filePath);
+			data = `data:${opened.attachment.mime};base64,${bytes.toString("base64")}`;
+		}
+		out({ schema: 1, attachment: opened.attachment, data }, () =>
+			data ? `图片附件：${opened.attachment.name}` : `文件附件：${opened.attachment.name}`,
+		);
+		return 0;
+	}
+	if (action === "attachment-save") {
+		const id = text(parsed, "id")?.trim();
+		if (!id) throw new AssistantError("--id 不能为空");
+		const opened = openChatAttachment(service.agentDir, id);
+		if (!opened) throw new AssistantError(`找不到附件：${id}`);
+		const dir = join(homedir(), "Downloads");
+		mkdirSync(dir, { recursive: true });
+		const name = opened.attachment.name;
+		let target = join(dir, name);
+		if (existsSync(target)) {
+			const dot = name.lastIndexOf(".");
+			const base = dot > 0 ? name.slice(0, dot) : name;
+			const ext = dot > 0 ? name.slice(dot) : "";
+			for (let i = 1; existsSync(target); i += 1) {
+				target = join(dir, `${base} (${i})${ext}`);
+			}
+		}
+		copyFileSync(opened.filePath, target);
+		out({ schema: 1, ok: true, path: target, attachment: opened.attachment }, () => `已保存到 ${target}`);
 		return 0;
 	}
 	if (action === "run-task") {

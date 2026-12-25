@@ -299,6 +299,27 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 			if (bySrc >= 0) entryIndex = bySrc;
 		}
 	}
+	const saveButton =
+		typeof options.onSave === "function"
+			? el("button.avatar-lightbox-save", {
+					type: "button",
+					title: options.saveLabel || "保存",
+					text: options.saveLabel || "保存",
+				})
+			: null;
+	if (saveButton) {
+		saveButton.addEventListener("click", async (event) => {
+			event.stopPropagation();
+			if (saveButton.disabled) return;
+			saveButton.disabled = true;
+			try {
+				await options.onSave(entries[entryIndex] || entries[0]);
+			} finally {
+				saveButton.disabled = false;
+			}
+		});
+		captionNode.append(saveButton);
+	}
 	const close = () => {
 		if (closed) return;
 		closed = true;
@@ -352,7 +373,7 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 		titleNode.hidden = !caption;
 		metaNode.hidden = !meta;
 		noteNode.hidden = !note;
-		captionNode.hidden = !caption && !meta && !note && entries.length <= 1;
+		captionNode.hidden = !caption && !meta && !note && entries.length <= 1 && !saveButton;
 		updateNav();
 		overlay?.setAttribute("aria-label", caption ? `${caption} 大图` : entry.alt || "查看大图");
 		sizeImage();
@@ -365,7 +386,7 @@ export function openAvatarLightbox(src, alt = "", options = {}) {
 					if (fullNote !== undefined) {
 						noteNode.textContent = fullNote || "";
 						noteNode.hidden = !fullNote;
-						captionNode.hidden = !titleNode.textContent && !metaNode.textContent && !fullNote;
+						captionNode.hidden = !titleNode.textContent && !metaNode.textContent && !fullNote && !saveButton;
 					}
 					if (
 						typeof fullSrc === "string" &&

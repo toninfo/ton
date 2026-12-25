@@ -1482,6 +1482,25 @@ pre {
 .avatar-lightbox-index[hidden] {
 	display: none;
 }
+.avatar-lightbox-save {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.avatar-lightbox-save:hover {
+  border-color: var(--border-strong);
+}
+
+.avatar-lightbox-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .avatar-lightbox-close {
 	position: absolute;
 	top: 16px;
@@ -6380,4 +6399,37 @@ button.load-more:hover {
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-attachment-image {
+  display: block;
+  width: 150px;
+  height: 110px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+  cursor: zoom-in;
+}
+
+.chat-attachment-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-attachment-image:hover {
+  border-color: var(--border-strong);
+}
+
+button.chat-attachment {
+  background: transparent;
+  cursor: pointer;
+}
+
+button.chat-attachment:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
 }
