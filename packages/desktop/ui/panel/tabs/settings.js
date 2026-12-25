@@ -230,20 +230,20 @@ function assistantCardHead(onRename) {
 
 function showSupportTokenDialog(result, options = {}) {
 	const configText = JSON.stringify(result.mcp_config ?? {}, null, 2);
-	const code = el("pre.mcp-code", { text: configText });
+	const code = el("pre", { text: configText });
+	const codeBlock = el("div.mcp-code", {}, code, copyIconButton(() => code.textContent ?? ""));
 	const overlay = el(
 		"div.support-dialog-overlay",
 		{},
 		el(
-			"div.support-dialog",
+			"div.support-dialog.support-dialog-wide",
 			{},
 			el("h3", { text: "助理 MCP token（仅显示一次）" }),
-			el("p.card-hint", { text: `使用人：${result.colleague?.name ?? ""}。关闭后不再显示完整 token，遗失请点「轮换」。` }),
-			code,
+			el("p.card-hint", { text: `使用人：${result.colleague?.name ?? ""}` }),
+			codeBlock,
 			el(
 				"div.card-foot",
 				{},
-				copyIconButton(() => code.textContent ?? ""),
 				el("button.primary", {
 					type: "button",
 					text: "我已保存",
@@ -262,7 +262,7 @@ function showSupportTokenDialog(result, options = {}) {
 }
 
 function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
-	const nameInput = el("input", { type: "text", maxlength: "60", value: colleague?.name ?? "", placeholder: "同事姓名" });
+	const nameInput = el("input", { type: "text", maxlength: "60", value: colleague?.name ?? "", placeholder: "名称 / 使用人" });
 	const noteInput = el("input", { type: "text", maxlength: "200", value: colleague?.note ?? "", placeholder: "备注（可选）" });
 	const dailyInput = el("input", {
 		type: "number",
@@ -286,7 +286,7 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 			el(
 				"div.settings-grid.support-dialog-grid",
 				{},
-				field("姓名", null, nameInput),
+				field("名称", null, nameInput),
 				field("备注", null, noteInput),
 				field("每日调用上限（0=不限）", null, dailyInput),
 			),
@@ -296,7 +296,7 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 	submit.addEventListener("click", async () => {
 		const name = nameInput.value.trim();
 		if (!name) {
-			ctx.toast("姓名不能为空");
+			ctx.toast("名称不能为空");
 			return;
 		}
 		submit.disabled = true;
@@ -316,7 +316,7 @@ function openSupportColleagueDialog({ colleague, ctx, onDone, onCreated }) {
 					daily,
 				);
 				overlay.remove();
-				ctx.toast("已更新同事");
+				ctx.toast("已更新");
 				await onDone?.();
 			} else {
 				const result = await ton(
@@ -385,15 +385,21 @@ function buildSupportManagerContent(ctx, info, refresh, assistantWorking = true)
 							ctx.toast(`操作失败：${errorText(error)}`);
 						}
 					}),
-					confirmIconButton("trash", "删除", async () => {
-						try {
-							await ton("support-mcp", "remove", "--id", colleague.id);
-							ctx.toast("已删除同事 token");
-							await refresh();
-						} catch (error) {
-							ctx.toast(`删除失败：${errorText(error)}`);
-						}
-					}),
+					confirmIconButton(
+						"trash",
+						"删除",
+						async () => {
+							try {
+								await ton("support-mcp", "remove", "--id", colleague.id);
+								ctx.toast("已删除");
+								await refresh();
+							} catch (error) {
+								ctx.toast(`删除失败：${errorText(error)}`);
+							}
+						},
+						"确认删除？",
+						() => ctx.toast("再点一次确认删除"),
+					),
 				),
 			),
 			el(
@@ -513,8 +519,6 @@ function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
 		} else if (!current.enabled) {
 			children.push(el("div.card-hint", { text: "先打开手机访问开关，再生成配对码。" }));
 		} else {
-			const bootstrap = Array.isArray(current.bootstrap_urls) ? current.bootstrap_urls : [];
-			const https = Array.isArray(current.https_urls) ? current.https_urls : [];
 			const toolbar = el("div.assistant-mcp-toolbar", {});
 			toolbar.append(
 				iconButton("plus", "生成配对码", async () => {
@@ -529,32 +533,12 @@ function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
 			);
 			children.push(toolbar);
 			if (pair?.code) {
-				const lines = [
-					`配对码：${pair.code}`,
-					`有效期至：${pair.expiresAt ?? ""}`,
-					...(bootstrap.length ? [`证书安装页：${bootstrap.join("  ")}`] : []),
-					...(https.length ? [`聊天地址：${https.join("  ")}`] : []),
-				];
-				children.push(
-					el(
-						"div",
-						{},
-						el("pre.mcp-code", { text: lines.join("\n") }),
-						el(
-							"div.card-foot",
-							{},
-							copyIconButton(() => lines.join("\n")),
-							el("span.card-hint", { text: "配对码仅用一次，10 分钟内有效" }),
-						),
-					),
-				);
+				const code = el("pre", {
+					text: `配对码：${pair.code}`,
+					title: pair.expiresAt ? `有效期至 ${pair.expiresAt}` : "",
+				});
+				children.push(el("div.mcp-code", {}, code, copyIconButton(() => pair.code)));
 			}
-			children.push(
-				el("div.card-hint", {
-					text:
-						"iPhone 首次使用：先打开证书安装页，安装 Shui Local CA 并在「证书信任设置」里开启完全信任；再用 Safari 打开聊天地址并「添加到主屏幕」；从主屏幕打开后开启锁屏通知。",
-				}),
-			);
 			const devices = Array.isArray(current.devices) ? current.devices : [];
 			const rows = devices.map((device) =>
 				el(
@@ -574,21 +558,26 @@ function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
 						el(
 							"div.assistant-mcp-actions",
 							{},
-							confirmIconButton("trash", "注销设备", async () => {
-								try {
-									await ton("web", "remove", "--id", device.id);
-									ctx.toast("已注销设备");
-									await render();
-								} catch (error) {
-									ctx.toast(`注销失败：${errorText(error)}`);
-								}
-							}),
+							confirmIconButton(
+								"trash",
+								"注销设备",
+								async () => {
+									try {
+										await ton("web", "remove", "--id", device.id);
+										ctx.toast("已注销");
+										await render();
+									} catch (error) {
+										ctx.toast(`注销失败：${errorText(error)}`);
+									}
+								},
+								"确认注销？",
+								() => ctx.toast("再点一次确认注销"),
+							),
 						),
 					),
 					el(
 						"div.assistant-mcp-row-meta",
 						{},
-						el("code.assistant-mcp-token", { text: `${device.tokenPrefix}…` }),
 						el("span.assistant-mcp-usage", { text: `推送 ${device.pushCount ?? 0}` }),
 					),
 				),

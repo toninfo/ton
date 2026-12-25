@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lanAddresses, webHostNames, webTlsDir } from "./web-config.ts";
+import { lanAddresses } from "./lan.ts";
+import { webHostNames, webTlsDir } from "./web-config.ts";
 
 export interface WebTlsPaths {
 	caCertPath: string;
@@ -75,8 +76,8 @@ function ensureCa(caCertPath: string, caKeyPath: string): void {
 	chmodSync(caKeyPath, 0o600);
 }
 
-function currentSans(): { entries: string[]; ipList: string[]; dnsList: string[] } {
-	const ips = ["127.0.0.1", "::1", ...lanAddresses()];
+function currentSans(agentDir: string): { entries: string[]; ipList: string[]; dnsList: string[] } {
+	const ips = ["127.0.0.1", "::1", ...lanAddresses(agentDir)];
 	const uniqueIps = [...new Set(ips)];
 	const dnsList = webHostNames();
 	return {
@@ -174,7 +175,7 @@ export function ensureWebTls(agentDir: string): WebTlsPaths {
 	const metaPath = join(dir, "server.json");
 	ensureCa(caCertPath, caKeyPath);
 
-	const { entries, ipList, dnsList } = currentSans();
+	const { entries, ipList, dnsList } = currentSans(agentDir);
 	let needLeaf = !existsSync(serverCertPath) || !existsSync(serverKeyPath);
 	if (!needLeaf) {
 		try {

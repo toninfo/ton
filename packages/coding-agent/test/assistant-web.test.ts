@@ -14,6 +14,7 @@ import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { supportEndpoint } from "../src/extensions/assistant/support-mcp.ts";
 import {
 	authenticateWebToken,
 	createPairingCode,
@@ -24,6 +25,8 @@ import {
 	removeWebDevice,
 	setWebServerConfig,
 	updateDevicePushSubscriptions,
+	webBootstrapUrls,
+	webHttpsUrls,
 } from "../src/extensions/assistant/web-config.ts";
 import { startWebServer } from "../src/extensions/assistant/web-http.ts";
 import {
@@ -136,6 +139,21 @@ describe("LAN iPhone web config", () => {
 		expect(JSON.stringify(pub)).not.toContain("tokenHash");
 		expect(removeWebDevice(dir, paired.device.id)).toBe(true);
 		expect(authenticateWebToken(dir, paired.token, now)).toEqual({ ok: false });
+	});
+});
+
+describe("LAN host selection", () => {
+	it("uses assistant/lan.json for generated service addresses", () => {
+		const dir = tempDir("shui-web-lan-");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "lan.json"), JSON.stringify({ host: "192.168.2.44" }));
+		setWebServerConfig(dir, { enabled: true, port: 8788, bootstrapPort: 8780 });
+		const config = loadWebConfig(dir);
+		expect(webHttpsUrls(config, dir)).toEqual(["https://192.168.2.44:8788"]);
+		expect(webBootstrapUrls(config, dir)).toEqual(["http://192.168.2.44:8780"]);
+		expect(supportEndpoint({ ...config, host: "0.0.0.0", port: 8787, colleagues: [] }, dir)).toBe(
+			"http://192.168.2.44:8787/mcp",
+		);
 	});
 });
 

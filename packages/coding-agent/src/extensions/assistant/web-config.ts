@@ -5,9 +5,10 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { hostname, networkInterfaces } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFile } from "./fs-atomic.ts";
+import { lanAddresses } from "./lan.ts";
 import { getAssistantDir } from "./paths.ts";
 import { str } from "./util.ts";
 
@@ -204,40 +205,13 @@ export function publicWebConfig(agentDir: string, config = loadWebConfig(agentDi
 	};
 }
 
-export function isPrivateIPv4(address: string): boolean {
-	const parts = address.split(".").map((part) => Number(part));
-	if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-	const [a, b] = parts;
-	if (a === 10) return true;
-	if (a === 172 && b >= 16 && b <= 31) return true;
-	if (a === 192 && b === 168) return true;
-	if (a === 100 && b >= 64 && b <= 127) return true;
-	if (a === 169 && b === 254) return true;
-	return false;
-}
-
-/** LAN IPv4 addresses suitable for the iPhone; excludes loopback, link-local and proxy/virtual ranges. */
-export function lanAddresses(): string[] {
-	const out: string[] = [];
-	for (const entries of Object.values(networkInterfaces())) {
-		for (const entry of entries ?? []) {
-			if (entry.internal || entry.family !== "IPv4") continue;
-			if (!isPrivateIPv4(entry.address)) continue;
-			if (entry.address.startsWith("198.18.") || entry.address.startsWith("198.19.")) continue;
-			if (entry.address.startsWith("169.254.")) continue;
-			if (!out.includes(entry.address)) out.push(entry.address);
-		}
-	}
-	return out;
-}
-
-export function webHttpsUrls(config: WebConfig): string[] {
-	const hosts = config.host === "0.0.0.0" || config.host === "::" ? lanAddresses() : [config.host];
+export function webHttpsUrls(config: WebConfig, agentDir?: string): string[] {
+	const hosts = config.host === "0.0.0.0" || config.host === "::" ? lanAddresses(agentDir) : [config.host];
 	return hosts.map((host) => `https://${host.includes(":") ? `[${host}]` : host}:${config.port}`);
 }
 
-export function webBootstrapUrls(config: WebConfig): string[] {
-	const hosts = config.host === "0.0.0.0" || config.host === "::" ? lanAddresses() : [config.host];
+export function webBootstrapUrls(config: WebConfig, agentDir?: string): string[] {
+	const hosts = config.host === "0.0.0.0" || config.host === "::" ? lanAddresses(agentDir) : [config.host];
 	return hosts.map((host) => `http://${host.includes(":") ? `[${host}]` : host}:${config.bootstrapPort}`);
 }
 

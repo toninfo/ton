@@ -48,8 +48,8 @@ function serverStatus(agentDir: string) {
 		running: proc.running,
 		pid: proc.pid,
 		started_at: proc.started_at,
-		https_urls: webHttpsUrls(config),
-		bootstrap_urls: webBootstrapUrls(config),
+		https_urls: webHttpsUrls(config, agentDir),
+		bootstrap_urls: webBootstrapUrls(config, agentDir),
 		pairing: pairingStatus(agentDir),
 		...publicWebConfig(agentDir, config),
 	};
@@ -191,14 +191,14 @@ export async function runWebCommand(rest: string[], service: AssistantService, o
 				name: assistantName(service.agentDir),
 				device_name: text(parsed, "name")?.trim() || "iPhone",
 				...code,
-				https_urls: webHttpsUrls(config),
-				bootstrap_urls: webBootstrapUrls(config),
+				https_urls: webHttpsUrls(config, service.agentDir),
+				bootstrap_urls: webBootstrapUrls(config, service.agentDir),
 			},
 			() =>
 				[
 					`配对码（${code.expiresAt} 前有效，仅用一次）：${code.code}`,
 					`手机先打开证书安装页：${status.bootstrap_urls[0] ?? "（没有局域网地址）"}`,
-					`安装并信任证书后打开：${config.enabled ? (webHttpsUrls(config)[0] ?? "") : ""}`,
+					`安装并信任证书后打开：${config.enabled ? (webHttpsUrls(config, service.agentDir)[0] ?? "") : ""}`,
 					"在手机页面输入配对码即可。锁屏通知需要在添加到主屏幕后开启。",
 				].join("\n"),
 		);

@@ -194,7 +194,7 @@ export async function startSupportMcpServer(agentDir: string): Promise<SupportMc
 				name: "shui-support",
 				api: SUPPORT_MCP_API_VERSION,
 				pid: process.pid,
-				endpoint: supportEndpoint(config),
+				endpoint: supportEndpoint(config, agentDir),
 			});
 			return;
 		}
@@ -282,7 +282,7 @@ export async function startSupportMcpServer(agentDir: string): Promise<SupportMc
 /** Standalone `ton assistant support-mcp serve` entry. */
 export async function serveSupportMcp(agentDir: string): Promise<void> {
 	const handle = await startSupportMcpServer(agentDir);
-	console.error(`shui-support MCP listening on ${supportEndpoint(loadSupportMcpConfig(agentDir))}`);
+	console.error(`shui-support MCP listening on ${supportEndpoint(loadSupportMcpConfig(agentDir), agentDir)}`);
 	await new Promise<void>((resolve) => {
 		const stop = () => void handle.close().then(resolve);
 		process.once("SIGINT", stop);

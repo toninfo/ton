@@ -11,13 +11,13 @@ import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { getPackageDir } from "../../config.ts";
 import { type ChatMessage, chatHistory, loadChatMessages, markChatRead, sendChatMessage } from "./chat.ts";
+import { isPrivateIPv4 } from "./lan.ts";
 import { assistantName } from "./profile/core.ts";
 import { loadSettings } from "./settings.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import {
 	authenticateWebToken,
 	clearSessionCookie,
-	isPrivateIPv4,
 	loadWebConfig,
 	pairWebDevice,
 	parseCookies,
@@ -31,6 +31,7 @@ import {
 	WEB_SESSION_COOKIE,
 	type WebDevice,
 	type WebPushSubscriptionRecord,
+	webHttpsUrls,
 } from "./web-config.ts";
 import { fromBase64url, loadOrCreateVapid, sendWebPush, type VapidKeys, type WebPushResult } from "./web-push.ts";
 import { ensureWebTls } from "./web-tls.ts";
@@ -613,11 +614,14 @@ export async function startWebServer(
 				return;
 			}
 			if (url.pathname === "/" || url.pathname === "/index.html") {
-				const requestHost = hostWithoutPort(request);
 				const wildcard = host === "0.0.0.0" || host === "::";
-				const rawHost = wildcard ? requestHost.replace(/^\[|\]$/g, "") : host;
-				const displayHost = rawHost.includes(":") ? `[${rawHost}]` : rawHost;
-				const httpsUrls = [`https://${displayHost}:${actualPort}`];
+				let httpsUrls: string[];
+				if (wildcard) {
+					httpsUrls = webHttpsUrls({ ...config, port: actualPort }, agentDir);
+				} else {
+					const displayHost = host.includes(":") ? `[${host}]` : host;
+					httpsUrls = [`https://${displayHost}:${actualPort}`];
+				}
 				const page = bootstrapPage(agentDir, [...new Set(httpsUrls)]);
 				securityHeaders(response);
 				response.writeHead(200, {

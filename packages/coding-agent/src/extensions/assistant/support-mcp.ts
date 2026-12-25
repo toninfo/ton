@@ -5,12 +5,13 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { toStored } from "../time.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { postChatQuestion } from "./chat.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
+import { lanAddresses } from "./lan.ts";
 import { getAssistantDir } from "./paths.ts";
 import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
@@ -154,7 +155,7 @@ export function publicSupportMcpConfig(agentDir: string, config = loadSupportMcp
 		enabled: config.enabled,
 		host: config.host,
 		port: config.port,
-		endpoint: supportEndpoint(config),
+		endpoint: supportEndpoint(config, agentDir),
 		colleagues: config.colleagues.map(publicSupportColleague),
 	};
 }
@@ -270,19 +271,12 @@ export function setSupportMcpServer(
 	return publicSupportMcpConfig(agentDir, config);
 }
 
-function detectLanHost(): string {
-	for (const entries of Object.values(networkInterfaces())) {
-		for (const entry of entries ?? []) {
-			if (entry.family === "IPv4" && !entry.internal) return entry.address;
-		}
-	}
-	return "127.0.0.1";
-}
-
 export function supportEndpoint(
 	config = loadSupportMcpConfig(process.env.TON_CODING_AGENT_DIR || process.env.HOME || "."),
+	agentDir?: string,
 ): string {
-	const host = config.host === "0.0.0.0" || config.host === "::" ? detectLanHost() : config.host;
+	const host =
+		config.host === "0.0.0.0" || config.host === "::" ? (lanAddresses(agentDir)[0] ?? "127.0.0.1") : config.host;
 	return `http://${host}:${config.port}/mcp`;
 }
 

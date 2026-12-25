@@ -146,7 +146,7 @@ export async function runSupportMcpCommand(
 			...(text(parsed, "note") ? { note: text(parsed, "note") } : {}),
 			...(text(parsed, "daily-calls") ? { dailyCalls: parseDaily(text(parsed, "daily-calls")) } : {}),
 		});
-		const endpoint = supportEndpoint(loadSupportMcpConfig(service.agentDir));
+		const endpoint = supportEndpoint(loadSupportMcpConfig(service.agentDir), service.agentDir);
 		out(
 			{
 				schema: 1,
@@ -169,7 +169,7 @@ export async function runSupportMcpCommand(
 		const id = text(parsed, "id")?.trim();
 		if (!id) throw new AssistantError("Usage: ton assistant support-mcp rotate --id <id>");
 		const rotated = rotateSupportColleagueToken(service.agentDir, id);
-		const endpoint = supportEndpoint(loadSupportMcpConfig(service.agentDir));
+		const endpoint = supportEndpoint(loadSupportMcpConfig(service.agentDir), service.agentDir);
 		out(
 			{
 				schema: 1,

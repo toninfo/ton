@@ -5027,6 +5027,7 @@ button.load-more:hover {
 
 /* Toast */
 #toast {
+  z-index: 1300;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: #242a31;

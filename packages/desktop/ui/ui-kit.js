@@ -10,12 +10,13 @@ export function iconButton(name, title, onclick, cls = "small") {
 	);
 }
 
-export function confirmIconButton(name, title, onConfirm, confirmTip = "确认删除？") {
+export function confirmIconButton(name, title, onConfirm, confirmTip = "确认删除？", onArm) {
 	const button = iconButton(name, title, () => {
 		if (!button.classList.contains("armed")) {
 			button.classList.add("armed");
 			button.replaceChildren(icon("check", 14));
 			button.setAttribute("data-tip", confirmTip);
+			onArm?.();
 			clearTimeout(timer);
 			timer = setTimeout(() => {
 				button.classList.remove("armed");
