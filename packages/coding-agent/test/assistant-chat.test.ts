@@ -12,6 +12,7 @@ import {
 	chatUnread,
 	chatUnreadPath,
 	clearChat,
+	deleteChatMessage,
 	markChatRead,
 	markItemQuestionAnswered,
 	pendingChatQuestion,
@@ -133,6 +134,42 @@ describe("assistant chat", () => {
 		});
 		expect(onlyFiles.user.text).toBe("");
 		expect(onlyFiles.user.attachments?.[0]?.id).toBe(image.id);
+	});
+
+	it("stores quoted replies and lets a message be deleted", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 25, 11, 0);
+		const first = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "先看第一句",
+			now,
+			triageModel: "deepseek-flash",
+			complete: async () => JSON.stringify({ reply: "第一句回复", task: "", executor: "ton" }),
+		});
+		let seenUser = "";
+		const quoted = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "这句是针对第一句的",
+			quote: { id: first.reply.id, author: "shui", text: first.reply.text },
+			now: new Date(now.getTime() + 1000),
+			triageModel: "deepseek-flash",
+			complete: async (_system, user) => {
+				seenUser = user;
+				return JSON.stringify({ reply: "好的", task: "", executor: "ton" });
+			},
+		});
+		expect(seenUser).toContain("对方引用了你之前的一条消息");
+		expect(seenUser).toContain("第一句回复");
+		expect(chatHistory(agentDir).messages.find((message) => message.id === quoted.user.id)?.quote).toEqual({
+			id: first.reply.id,
+			author: "shui",
+			text: "第一句回复",
+		});
+		expect(await deleteChatMessage(agentDir, quoted.user.id)).toEqual({ deleted: true });
+		expect(await deleteChatMessage(agentDir, quoted.user.id)).toEqual({ deleted: false });
+		expect(chatHistory(agentDir).messages.some((message) => message.id === quoted.user.id)).toBe(false);
 	});
 
 	it("hands a diagnostic request to Ton Agent and appends its result to the chat", async () => {

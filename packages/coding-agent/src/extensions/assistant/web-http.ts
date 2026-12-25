@@ -16,6 +16,7 @@ import {
 	type ChatMessage,
 	chatHistory,
 	chatUnread,
+	deleteChatMessage,
 	loadChatMessages,
 	markChatRead,
 	searchChatMessages,
@@ -792,6 +793,16 @@ export async function startWebServer(
 				}
 				attachments.push(attachment);
 			}
+			const rawQuote = isRecord(body.quote) ? body.quote : null;
+			const quoteText = rawQuote ? str(rawQuote.text).trim().slice(0, 800) : "";
+			const quoteId = rawQuote ? str(rawQuote.id).trim().slice(0, 120) : "";
+			const quote = quoteText
+				? {
+						...(quoteId ? { id: quoteId } : {}),
+						author: rawQuote?.author === "shui" ? ("shui" as const) : ("user" as const),
+						text: quoteText,
+					}
+				: undefined;
 			if (!text && attachments.length === 0) {
 				sendJson(response, 400, { ok: false, error: "消息不能为空" });
 				return;
@@ -807,11 +818,43 @@ export async function startWebServer(
 					cwd: homedir(),
 					text,
 					attachments,
+					...(quote ? { quote } : {}),
 					now: now(),
 					triageModel: settings.triageModel,
 				});
 				await pollChat();
 				sendJson(response, 200, { ...result, ok: true });
+			} catch (error) {
+				sendJson(response, 500, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/messages/delete") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const messageId = str(body.id).trim();
+			if (!messageId) {
+				sendJson(response, 400, { ok: false, error: "缺少消息 id" });
+				return;
+			}
+			try {
+				const result = await deleteChatMessage(agentDir, messageId);
+				await pollChat();
+				sendJson(response, 200, { ok: true, id: messageId, ...result });
 			} catch (error) {
 				sendJson(response, 500, {
 					ok: false,

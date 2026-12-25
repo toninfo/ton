@@ -62,6 +62,12 @@ export type ChatQuestionResolution = "approved" | "rejected" | "closed" | "delet
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
+export interface ChatQuote {
+	id?: string;
+	author: ChatAuthor;
+	text: string;
+}
+
 export interface ChatMessage {
 	id: string;
 	at: string;
@@ -89,6 +95,8 @@ export interface ChatMessage {
 	approval?: boolean;
 	/** Images or files attached to this message. */
 	attachments?: ChatAttachment[];
+	/** A previously quoted message. */
+	quote?: ChatQuote;
 }
 
 export interface ChatTask {
@@ -145,6 +153,7 @@ export interface ChatSendOptions {
 	cwd?: string;
 	text: string;
 	attachments?: ChatAttachment[];
+	quote?: ChatQuote;
 	now?: Date;
 	triageModel: string;
 	timeoutMs?: number;
@@ -231,6 +240,15 @@ function chatTaskLogPath(agentDir: string, id: string): string {
 	return join(chatRunsDir(agentDir), `${id}.log`);
 }
 
+function parseChatQuote(raw: unknown): ChatQuote | undefined {
+	if (!isRecord(raw)) return undefined;
+	const text = typeof raw.text === "string" ? clipText(raw.text.trim(), 800) : "";
+	if (!text) return undefined;
+	const author: ChatAuthor = raw.author === "shui" ? "shui" : "user";
+	const id = typeof raw.id === "string" ? raw.id.trim().slice(0, 120) : "";
+	return { ...(id ? { id } : {}), author, text };
+}
+
 function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	if (!isRecord(raw)) return undefined;
 	const id = typeof raw.id === "string" ? raw.id.trim() : "";
@@ -238,7 +256,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const author: ChatAuthor | undefined = raw.author === "user" ? "user" : raw.author === "shui" ? "shui" : undefined;
 	const text = typeof raw.text === "string" ? raw.text.slice(0, 8000) : "";
 	const attachments = parseChatAttachments(raw.attachments);
-	if (!id || !author || (!text && !attachments?.length)) return undefined;
+	const quote = parseChatQuote(raw.quote);
+	if (!id || !author || (!text && !attachments?.length && !quote)) return undefined;
 	const kind: ChatMessageKind =
 		raw.kind === "task_ack" ||
 		raw.kind === "task_result" ||
@@ -287,6 +306,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
 		...(approval ? { approval: true } : {}),
 		...(attachments ? { attachments } : {}),
+		...(quote ? { quote } : {}),
 	};
 }
 
@@ -497,6 +517,30 @@ async function appendMessages(agentDir: string, entries: ChatMessage[]): Promise
 		messages.push(...entries);
 		saveChatMessages(agentDir, messages);
 		syncChatUnread(agentDir, loadChatMessages(agentDir));
+	} finally {
+		lock.release();
+	}
+}
+
+export async function deleteChatMessage(agentDir: string, messageId: string): Promise<{ deleted: boolean }> {
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const index = messages.findIndex((message) => message.id === messageId);
+		if (index < 0) return { deleted: false };
+		const read = loadChatRead(agentDir);
+		messages.splice(index, 1);
+		if (read?.read_id === messageId) saveChatRead(agentDir, messages[index - 1]?.id ?? "");
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { deleted: true };
 	} finally {
 		lock.release();
 	}
@@ -1003,7 +1047,13 @@ export function chatSystemPrompt(agentDir: string): string {
 
 const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor、look。";
 
-export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text: string, now: Date): string {
+export function buildChatPrompt(
+	agentDir: string,
+	messages: ChatMessage[],
+	text: string,
+	now: Date,
+	quote?: ChatQuote,
+): string {
 	let core = "";
 	let identity = "";
 	let self = "";
@@ -1076,6 +1126,7 @@ export function buildChatPrompt(agentDir: string, messages: ChatMessage[], text:
 					.map((message) => `- ${message.author === "user" ? "对方" : "你"}：${messageSummary(message, 700)}`)
 					.join("\n")}`
 			: "这是你们这次对话的开始。",
+		...(quote ? ["", `对方引用了${quote.author === "user" ? "自己" : "你"}之前的一条消息：\n「${quote.text}」`] : []),
 		"",
 		`对方刚刚说：\n${text}`,
 	);
@@ -1090,11 +1141,12 @@ async function generateChatTurn(options: {
 	agentDir: string;
 	history: ChatMessage[];
 	text: string;
+	quote?: ChatQuote;
 	now: Date;
 	complete: Completer;
 	timeoutMs: number;
 }): Promise<{ reply: string; task: string; executor: ChatTaskExecutor; look: string }> {
-	const userPrompt = buildChatPrompt(options.agentDir, options.history, options.text, options.now);
+	const userPrompt = buildChatPrompt(options.agentDir, options.history, options.text, options.now, options.quote);
 	const signal = AbortSignal.timeout(Math.max(1_000, Math.min(options.timeoutMs, 120_000)));
 	let lastError = "model returned invalid chat JSON";
 	for (const prompt of [userPrompt, `${userPrompt}\n\n${CHAT_RETRY}`]) {
@@ -1152,6 +1204,7 @@ function taskContext(messages: ChatMessage[]): string[] {
 export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSendResult> {
 	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
 	const attachments = parseChatAttachments(options.attachments) ?? [];
+	const quote = parseChatQuote(options.quote);
 	if (!text && attachments.length === 0) throw new Error("消息不能为空");
 	const attachmentLines = attachments
 		.map((attachment) => {
@@ -1177,6 +1230,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		agentDir: options.agentDir,
 		history,
 		text: promptText,
+		...(quote ? { quote } : {}),
 		now,
 		complete,
 		timeoutMs: options.timeoutMs ?? CHAT_TIMEOUT_MS,
@@ -1188,6 +1242,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		author: "user",
 		text,
 		...(attachments.length > 0 ? { attachments } : {}),
+		...(quote ? { quote } : {}),
 	};
 	let taskRecord: ChatTask | undefined;
 	let replyMessage: ChatMessage;
@@ -1198,7 +1253,11 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		const taskPrompt =
 			kind === "look"
 				? turn.look
-				: [turn.task, attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : ""]
+				: [
+						turn.task,
+						quote ? `\n\n对方引用的消息：\n「${quote.text}」` : "",
+						attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : "",
+					]
 						.join("")
 						.trim();
 		taskRecord = {

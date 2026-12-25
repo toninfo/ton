@@ -38,7 +38,10 @@ const state = {
   failedSend: null,
   viewer: null,
   menuText: "",
+  menuMessage: null,
   menuOpenedAt: 0,
+  menuDeleteArmed: false,
+  quote: null,
 };
 
 const DRAFT_KEY = "ton-web-chat-draft";
@@ -117,17 +120,90 @@ async function copyText(text) {
   }
 }
 
-function showMessageMenu(text) {
-  state.menuText = text;
+function showMessageMenu(message) {
+  const text = (typeof message?.text === "string" ? message.text : "").trim();
+  const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
+  state.menuMessage = message || null;
+  state.menuText = text || (attachments.length > 0 ? `[附件：${attachments.map((a) => a.name).join("、")}]` : "");
+  state.menuDeleteArmed = false;
   state.menuOpenedAt = Date.now();
+  const copyButton = $("menu-copy");
+  if (copyButton) copyButton.hidden = !text;
+  const deleteButton = $("menu-delete");
+  if (deleteButton) deleteButton.textContent = "删除";
   const menu = $("message-menu");
   if (menu) menu.hidden = false;
 }
 
 function hideMessageMenu() {
   state.menuText = "";
+  state.menuMessage = null;
+  state.menuDeleteArmed = false;
   const menu = $("message-menu");
   if (menu) menu.hidden = true;
+}
+
+function renderQuoteBar() {
+  const bar = $("quote-bar");
+  if (!bar) return;
+  const quote = state.quote;
+  if (!quote) {
+    bar.hidden = true;
+    return;
+  }
+  $("quote-label").textContent = quote.author === "user" ? "引用我" : `引用 ${state.name || "Shui"}`;
+  $("quote-preview").textContent = quote.text.replace(/\s+/g, " ").slice(0, 120);
+  bar.hidden = false;
+}
+
+function setQuote(message) {
+  const text =
+    (typeof message?.text === "string" ? message.text.trim() : "") ||
+    (Array.isArray(message?.attachments) && message.attachments.length > 0
+      ? `[附件：${message.attachments.map((attachment) => attachment.name).join("、")}]`
+      : "");
+  if (!text) return;
+  state.quote = {
+    ...(typeof message.id === "string" && message.id ? { id: message.id } : {}),
+    author: message.author === "user" ? "user" : "shui",
+    text: text.slice(0, 800),
+  };
+  renderQuoteBar();
+  $("input")?.focus();
+}
+
+function clearQuote() {
+  state.quote = null;
+  renderQuoteBar();
+}
+
+async function deleteMessageById(messageId) {
+  try {
+    const data = await api("/api/messages/delete", { method: "POST", body: { id: messageId } });
+    if (!data.deleted) toast("消息不存在");
+    else toast("已删除");
+    if (state.quote?.id === messageId) clearQuote();
+    await loadHistory({ forceBottom: true });
+  } catch (error) {
+    if (error.unauthorized) {
+      showPair();
+      return;
+    }
+    toast(error.message || "删除失败");
+  }
+}
+
+function renderQuoteBlock(quote) {
+  const box = document.createElement("div");
+  box.className = "msg-quote";
+  const label = document.createElement("span");
+  label.className = "msg-quote-label";
+  label.textContent = quote.author === "user" ? "引用我" : `引用 ${state.name || "Shui"}`;
+  const text = document.createElement("span");
+  text.className = "msg-quote-text";
+  text.textContent = quote.text;
+  box.append(label, text);
+  return box;
 }
 
 function pendingQuestions() {
@@ -1189,10 +1265,13 @@ function buildMessageRow(message, previousAt) {
   if (head.childNodes.length > 0) col.append(head);
   const text = typeof message.text === "string" ? message.text : "";
   const attachments = Array.isArray(message.attachments) ? message.attachments : [];
-  if (text || attachments.length === 0) {
+  const quote = message.quote && typeof message.quote.text === "string" && message.quote.text ? message.quote : null;
+  if (text || quote || attachments.length === 0) {
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.replaceChildren(renderMarkdown(text));
+    if (quote) bubble.append(renderQuoteBlock(quote));
+    if (text) bubble.append(renderMarkdown(text));
+    else if (!quote) bubble.append(renderMarkdown(""));
     col.append(bubble);
   }
   const attachmentBox = renderMessageAttachments(attachments);
@@ -1222,7 +1301,7 @@ function buildMessageRow(message, previousAt) {
   }
   row.append(col);
   const copyable = (typeof message.text === "string" ? message.text.trim() : "") || "";
-  if (copyable) {
+  if (copyable || attachments.length > 0) {
     let pressTimer = null;
     let pressStart = null;
     const cancelPress = () => {
@@ -1243,7 +1322,7 @@ function buildMessageRow(message, previousAt) {
           pressTimer = null;
           pressStart = null;
           lastLongPressAt = Date.now();
-          showMessageMenu(copyable);
+          showMessageMenu(message);
         }, 520);
       },
       { passive: true },
@@ -1732,6 +1811,7 @@ async function sendText(rawText) {
     .map((item) => item.attachment);
   if (!text && attachments.length === 0) return;
   if (state.search.open) closeSearch();
+  const quote = state.quote ? { ...state.quote } : null;
   state.failedSend = null;
   updateRetryBar();
   const input = $("input");
@@ -1746,6 +1826,7 @@ async function sendText(rawText) {
       text,
       local: true,
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(quote ? { quote } : {}),
     },
   ];
   renderMessages({ forceBottom: true });
@@ -1757,11 +1838,16 @@ async function sendText(rawText) {
   try {
     await api("/api/messages", {
       method: "POST",
-      body: { text, attachments: attachments.map((attachment) => ({ id: attachment.id })) },
+      body: {
+        text,
+        attachments: attachments.map((attachment) => ({ id: attachment.id })),
+        ...(quote ? { quote } : {}),
+      },
     });
     delivered = true;
     state.failedSend = null;
     updateRetryBar();
+    if (quote && state.quote?.text === quote.text) clearQuote();
     clearUploads();
     clearDraft();
     await loadHistory({ forceBottom: true });
@@ -1983,7 +2069,25 @@ function wireEvents() {
     const ok = await copyText(text);
     toast(ok ? "已复制" : "复制失败");
   });
+  $("menu-quote")?.addEventListener("click", () => {
+    const message = state.menuMessage;
+    hideMessageMenu();
+    if (message) setQuote(message);
+  });
+  $("menu-delete")?.addEventListener("click", () => {
+    const message = state.menuMessage;
+    if (!message) return;
+    if (!state.menuDeleteArmed) {
+      state.menuDeleteArmed = true;
+      const button = $("menu-delete");
+      if (button) button.textContent = "确认删除";
+      return;
+    }
+    hideMessageMenu();
+    void deleteMessageById(message.id);
+  });
   $("menu-cancel")?.addEventListener("click", hideMessageMenu);
+  $("quote-close")?.addEventListener("click", clearQuote);
   $("message-menu")?.addEventListener("pointerdown", (event) => {
     if (event.target === $("message-menu")) hideMessageMenu();
   });

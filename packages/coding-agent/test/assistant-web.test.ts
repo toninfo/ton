@@ -413,12 +413,17 @@ describe("LAN web search and attachments", () => {
 		);
 		setWebServerConfig(dir, { enabled: true, port: 8788, bootstrapPort: 8780 });
 		const { code } = createPairingCode(dir);
-		const sent: Array<{ text: string; attachments?: Array<{ id: string; name: string; mime: string }> }> = [];
+		const sent: Array<{
+			text: string;
+			attachments?: Array<{ id: string; name: string; mime: string }>;
+			quote?: { id?: string; author: string; text: string };
+		}> = [];
 		const fakeSendChat = (async (options: {
 			text: string;
 			attachments?: Array<{ id: string; name: string; mime: string }>;
+			quote?: { id?: string; author: string; text: string };
 		}) => {
-			sent.push({ text: options.text, attachments: options.attachments });
+			sent.push({ text: options.text, attachments: options.attachments, quote: options.quote });
 			return {
 				ok: true,
 				user: { id: "cm-user", at: new Date().toISOString(), author: "user", text: options.text },
@@ -496,7 +501,11 @@ describe("LAN web search and attachments", () => {
 				path: "/api/messages",
 				method: "POST",
 				headers: { Cookie: cookie, "Content-Type": "application/json" },
-				body: JSON.stringify({ text: "看下附件", attachments: [{ id: image.id }, { id: file.id }] }),
+				body: JSON.stringify({
+					text: "看下附件",
+					attachments: [{ id: image.id }, { id: file.id }],
+					quote: { id: "cm-1", author: "user", text: "上次聊过部署脚本" },
+				}),
 			});
 			expect(message.status).toBe(200);
 			expect(sent.at(-1)).toMatchObject({
@@ -505,6 +514,7 @@ describe("LAN web search and attachments", () => {
 					{ id: image.id, name: "截图.png", mime: "image/png" },
 					{ id: file.id, name: "日志.txt", mime: "text/plain" },
 				],
+				quote: { id: "cm-1", author: "user", text: "上次聊过部署脚本" },
 			});
 
 			const onlyAttachment = await request(server.port, {
@@ -523,6 +533,19 @@ describe("LAN web search and attachments", () => {
 				body: JSON.stringify({ text: "x", attachments: [{ id: "att-0000000000000000" }] }),
 			});
 			expect(badAttachment.status).toBe(400);
+			const deleted = await request(server.port, {
+				path: "/api/messages/delete",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ id: "cm-1" }),
+			});
+			expect(deleted.status).toBe(200);
+			expect(JSON.parse(deleted.body.toString())).toMatchObject({ ok: true, deleted: true });
+			const afterDelete = await request(server.port, {
+				path: `/api/search?query=${encodeURIComponent("部署")}`,
+				headers: { Cookie: cookie },
+			});
+			expect(JSON.parse(afterDelete.body.toString())).toMatchObject({ total: 1 });
 		} finally {
 			await server.close();
 		}

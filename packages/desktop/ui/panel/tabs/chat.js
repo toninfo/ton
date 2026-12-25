@@ -696,12 +696,28 @@ function messageRow(view, message, tasksById, name) {
 	}
 	const text = typeof message.text === "string" ? message.text : "";
 	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
-	const bubble = text || attachments.length === 0
-		? isUser
-			? el("div.chat-bubble", { text })
-			: el("div.chat-bubble.md")
-		: null;
-	if (bubble && !isUser) bubble.append(renderMarkdown(text));
+	const quote = message.quote && typeof message.quote.text === "string" && message.quote.text ? message.quote : null;
+	let bubble = null;
+	if (text || quote || attachments.length === 0) {
+		bubble = isUser ? el("div.chat-bubble") : el("div.chat-bubble.md");
+		if (quote) {
+			bubble.append(
+				el(
+					"div.chat-quote",
+					{},
+					el("div.chat-quote-label", {
+						text: quote.author === "user" ? "引用对方" : `引用 ${name}`,
+					}),
+					el("div.chat-quote-text", { text: quote.text }),
+				),
+			);
+		}
+		if (isUser) {
+			if (text) bubble.append(document.createTextNode(text));
+		} else {
+			bubble.append(renderMarkdown(text));
+		}
+	}
 	const attachmentNodes =
 		attachments.length > 0
 			? el("div.chat-attachments", {}, ...chatAttachmentNodes(view, attachments))

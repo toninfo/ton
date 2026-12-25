@@ -52,6 +52,13 @@
         <button id="jump-latest" class="jump-latest" type="button" hidden>↓ 最新消息</button>
       </div>
       <div id="typing" class="typing" hidden><span></span><span></span><span></span></div>
+      <div id="quote-bar" class="quote-bar" hidden>
+        <div class="quote-body">
+          <span id="quote-label"></span>
+          <span id="quote-preview"></span>
+        </div>
+        <button id="quote-close" type="button" aria-label="取消引用">×</button>
+      </div>
       <div id="retry-bar" class="retry-bar" hidden>
         <span>发送失败</span>
         <button id="retry-send" type="button">重试</button>
@@ -81,6 +88,8 @@
     <div id="message-menu" class="message-menu" hidden>
       <div class="message-menu-panel">
         <button id="menu-copy" type="button">复制</button>
+        <button id="menu-quote" type="button">引用</button>
+        <button id="menu-delete" type="button">删除</button>
         <button id="menu-cancel" type="button">取消</button>
       </div>
     </div>
