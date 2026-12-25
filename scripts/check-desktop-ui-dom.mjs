@@ -606,6 +606,9 @@ async function runTab(tab) {
 				"https://192.168.2.44:8788",
 			"settings: web status and URL should sit in the dialog title row",
 		);
+		const pairButton = webDialog.querySelector('button[aria-label="生成配对码"]');
+		assert(pairButton, "settings: web pair button should be a plus icon button");
+		assert(!pairButton.textContent?.trim(), "settings: web pair button should be icon-only");
 		webDialog.closest(".support-dialog-overlay")?.remove();
 		badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		const overlay = window.document.querySelector(".avatar-lightbox");

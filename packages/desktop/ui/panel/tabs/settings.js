@@ -517,18 +517,14 @@ function openAssistantWebDialog(ctx, initialWeb, assistantWorking) {
 			const https = Array.isArray(current.https_urls) ? current.https_urls : [];
 			const toolbar = el("div.assistant-mcp-toolbar", {});
 			toolbar.append(
-				el("button.primary", {
-					type: "button",
-					text: "生成配对码",
-					onclick: async () => {
-						try {
-							pair = await ton("web", "pair", "--name", "iPhone");
-							ctx.toast("配对码已生成");
-							await render(false);
-						} catch (error) {
-							ctx.toast(`生成失败：${errorText(error)}`);
-						}
-					},
+				iconButton("plus", "生成配对码", async () => {
+					try {
+						pair = await ton("web", "pair", "--name", "iPhone");
+						ctx.toast("配对码已生成");
+						await render(false);
+					} catch (error) {
+						ctx.toast(`生成失败：${errorText(error)}`);
+					}
 				}),
 			);
 			children.push(toolbar);
