@@ -2118,6 +2118,36 @@ function wireEvents() {
     void sendText($("input").value);
   });
   const input = $("input");
+  const sendButton = $("send-btn");
+  let lastTouchSendAt = 0;
+  const sendFromButton = (event) => {
+    event?.preventDefault?.();
+    if (sendButton?.disabled) return;
+    void sendText(input.value);
+  };
+  // iOS Safari blurs the textarea on the first tap of a submit button, closing the IME
+  // and swallowing the tap. Keep focus while the finger is down and send on release.
+  sendButton?.addEventListener(
+    "touchstart",
+    (event) => {
+      event.preventDefault();
+    },
+    { passive: false },
+  );
+  sendButton?.addEventListener(
+    "touchend",
+    (event) => {
+      event.preventDefault();
+      lastTouchSendAt = Date.now();
+      sendFromButton(event);
+    },
+    { passive: false },
+  );
+  sendButton?.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (Date.now() - lastTouchSendAt < 700) return;
+    sendFromButton(event);
+  });
   input.addEventListener("input", () => {
     resizeInput();
     saveDraft();
