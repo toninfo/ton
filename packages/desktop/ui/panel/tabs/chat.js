@@ -15,12 +15,15 @@ import {
 	resolveCurrentSelfImage,
 	shortTime,
 	ton,
+	tonStdin,
 } from "../../common.js";
 import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
-import { confirmIconButton, iconButton } from "../../ui-kit.js";
+import { confirmIconButton, formatBytes, iconButton } from "../../ui-kit.js";
 
 const MAX_MESSAGE_CHARS = 2000;
+const CHAT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+const CHAT_ATTACHMENT_MAX_COUNT = 8;
 const CHAT_PAGE_SIZE = 80;
 const QUICK_PROMPTS = ["看看现在有什么要处理的", "最近有什么事没回？", "总结一下今天的进展"];
 const QUESTION_RESOLUTION_LABELS = {
@@ -205,8 +208,152 @@ function autosize(input) {
 	input.style.height = `${Math.min(132, Math.max(40, input.scrollHeight || 0))}px`;
 }
 
+function readyChatAttachments(view) {
+	return (view.uploads || [])
+		.filter((item) => item.status === "ready" && item.attachment?.id)
+		.map((item) => item.attachment);
+}
+
+function chatUploadsBusy(view) {
+	return (view.uploads || []).some((item) => item.status === "uploading");
+}
+
 function updateComposer(view) {
-	view.send.disabled = view.sending || view.input.value.trim().length === 0;
+	const hasContent = view.input.value.trim().length > 0 || readyChatAttachments(view).length > 0;
+	view.send.disabled = view.sending || chatUploadsBusy(view) || !hasContent;
+}
+
+function readChatFileBase64(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			const raw = String(reader.result ?? "");
+			const comma = raw.indexOf(",");
+			resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+		};
+		reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+		reader.readAsDataURL(file);
+	});
+}
+
+function renderChatUploads(view) {
+	const bar = view.uploadBar;
+	if (!bar) return;
+	const uploads = view.uploads || [];
+	bar.hidden = uploads.length === 0;
+	const chips = uploads.map((item) => {
+		const statusText =
+			item.status === "uploading"
+				? "上传中…"
+				: item.status === "error"
+					? "上传失败，点击重试"
+					: formatBytes(item.attachment?.size ?? item.size ?? 0);
+		const chip = el(
+			`div.chat-upload-chip.${item.status}`,
+			{
+				title: item.status === "error" ? `${item.error || "上传失败"}，点击重试` : item.name,
+				dataset: { uploadKey: item.key },
+			},
+			icon("paperclip", 12),
+			el("span.chat-upload-name", { text: item.name }),
+			el("span.chat-upload-status", { text: statusText }),
+		);
+		if (item.status === "error") {
+			chip.setAttribute("role", "button");
+			chip.tabIndex = 0;
+			chip.addEventListener("click", () => void uploadChatFile(view, item));
+		}
+		const remove = el("button.chat-upload-remove", {
+			type: "button",
+			title: "移除附件",
+			"aria-label": `移除附件 ${item.name}`,
+			text: "×",
+			onclick: (event) => {
+				event.stopPropagation();
+				removeChatFile(view, item);
+			},
+		});
+		chip.append(remove);
+		return chip;
+	});
+	bar.replaceChildren(
+		el("span.chat-upload-hint", { text: `附件 ${uploads.length}/${CHAT_ATTACHMENT_MAX_COUNT}` }),
+		...chips,
+	);
+	updateComposer(view);
+}
+
+function removeChatFile(view, item) {
+	const index = (view.uploads || []).indexOf(item);
+	if (index < 0) return;
+	view.uploads.splice(index, 1);
+	renderChatUploads(view);
+}
+
+async function uploadChatFile(view, item) {
+	if (!item?.file) return;
+	item.status = "uploading";
+	item.error = "";
+	renderChatUploads(view);
+	try {
+		const base64 = await readChatFileBase64(item.file);
+		const data = await tonStdin(
+			[
+				"chat",
+				"upload",
+				"--name",
+				item.name,
+				"--mime",
+				item.mime || "application/octet-stream",
+				"--json",
+			],
+			base64,
+		);
+		if (!view.uploads.includes(item)) return;
+		const attachment = data?.attachment;
+		if (!attachment?.id) throw new Error("上传失败");
+		item.attachment = attachment;
+		item.status = "ready";
+	} catch (error) {
+		if (!view.uploads.includes(item)) return;
+		item.status = "error";
+		item.error = errorText(error);
+	}
+	if (chatView === view) renderChatUploads(view);
+}
+
+function addChatFiles(view, files) {
+	const list = [...(files || [])].filter(Boolean);
+	if (list.length === 0) return;
+	for (const file of list) {
+		if (view.uploads.length >= CHAT_ATTACHMENT_MAX_COUNT) {
+			view.ctx.toast(`最多添加 ${CHAT_ATTACHMENT_MAX_COUNT} 个附件`);
+			break;
+		}
+		if (Number(file.size) > CHAT_ATTACHMENT_MAX_BYTES) {
+			view.ctx.toast(
+				`文件太大：${file.name || "附件"}（最大 ${Math.floor(CHAT_ATTACHMENT_MAX_BYTES / (1024 * 1024))} MB）`,
+			);
+			continue;
+		}
+		const item = {
+			key: `up-${Date.now()}-${(view.uploadCounter = (view.uploadCounter || 0) + 1)}`,
+			name: file.name || "文件",
+			mime: file.type || "",
+			size: Number(file.size) || 0,
+			file,
+			status: "uploading",
+			attachment: null,
+			error: "",
+		};
+		view.uploads.push(item);
+		void uploadChatFile(view, item);
+	}
+	renderChatUploads(view);
+}
+
+function chatAttachmentLabel(attachments) {
+	return attachments.length > 0 ? `[附件：${attachments.map((item) => item.name).join("、")}]` : "";
 }
 
 function shuiAvatar(name, extraClass = "") {
@@ -1017,15 +1164,21 @@ async function refreshChatData(ctx, options = {}) {
 
 async function submitChatMessage(view, ctx, overrideText, questionId) {
 	if (view.sending) return;
-	const text = (overrideText ?? view.input.value).trim();
-	if (!text) return;
+	const override = overrideText !== undefined;
+	const text = (override ? overrideText : view.input.value).trim();
+	const attachments = override ? [] : readyChatAttachments(view);
+	if (!override && chatUploadsBusy(view)) return;
+	if (!text && attachments.length === 0) return;
 	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
-	const quote = overrideText === undefined && view.quote ? { ...view.quote } : null;
+	const quote = !override && view.quote ? { ...view.quote } : null;
+	const uploadsSnapshot = override ? null : (view.uploads || []).slice();
 	view.sending = true;
-	view.pending = { text, ...(quote ? { quote } : {}) };
-	if (overrideText === undefined) {
+	view.pending = { text: text || chatAttachmentLabel(attachments), ...(quote ? { quote } : {}) };
+	if (!override) {
 		view.input.value = "";
 		clearChatDraft();
+		view.uploads = [];
+		renderChatUploads(view);
 	}
 	autosize(view.input);
 	updateComposer(view);
@@ -1037,8 +1190,8 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 		result = await ton(
 			"chat",
 			"send",
-			"--text",
-			text,
+			...(text ? ["--text", text] : []),
+			...attachments.flatMap((attachment) => ["--attach", attachment.id]),
 			...(quote?.id ? ["--quote", quote.id] : []),
 			...(questionId ? ["--question", questionId] : []),
 			"--json",
@@ -1056,9 +1209,15 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 	} catch (error) {
 		view.pending = null;
 		view.sending = false;
-		if (overrideText === undefined && !view.input.value) {
-			view.input.value = text;
-			saveChatDraft(text);
+		if (!override) {
+			if (!view.input.value) {
+				view.input.value = text;
+				saveChatDraft(text);
+			}
+			if (uploadsSnapshot?.length && view.uploads.length === 0) {
+				view.uploads = uploadsSnapshot;
+				renderChatUploads(view);
+			}
 		}
 		autosize(view.input);
 		updateComposer(view);
@@ -1137,7 +1296,20 @@ async function renderChat(ctx) {
 		el("div.chat-quote-info", {}, quoteLabel, quotePreview),
 		iconButton("x", "取消引用", () => clearChatQuote(view)),
 	);
-	const form = el("form.chat-composer", {}, input, send);
+	const fileInput = el("input.chat-file-input", {
+		type: "file",
+		multiple: true,
+		hidden: true,
+		"aria-hidden": "true",
+		tabindex: "-1",
+	});
+	const attachButton = el(
+		"button.chat-attach",
+		{ type: "button", title: "添加图片或文件", "aria-label": "添加图片或文件" },
+		icon("paperclip", 16),
+	);
+	const uploadBar = el("div.chat-upload-bar", { hidden: true });
+	const form = el("form.chat-composer", {}, fileInput, attachButton, input, send);
 	const pendingQuestionLabel = el("span");
 	const pendingQuestionButton = el(
 		"button.chat-context-item.pending",
@@ -1202,6 +1374,10 @@ async function renderChat(ctx) {
 		search: null,
 		searchOpen: false,
 		searchToken: 0,
+		uploads: [],
+		uploadCounter: 0,
+		uploadBar,
+		attachButton,
 	};
 	jumpButton.addEventListener("click", () => {
 		view.pendingNew = 0;
@@ -1273,6 +1449,21 @@ async function renderChat(ctx) {
 		updateComposer(view);
 		saveChatDraft(input.value);
 	});
+	attachButton.addEventListener("click", () => fileInput.click());
+	fileInput.addEventListener("change", () => {
+		addChatFiles(view, fileInput.files);
+		try {
+			fileInput.value = "";
+		} catch {
+			// Some webviews do not allow resetting a file input.
+		}
+	});
+	input.addEventListener("paste", (event) => {
+		const files = [...(event.clipboardData?.files ?? [])];
+		if (files.length === 0) return;
+		event.preventDefault();
+		addChatFiles(view, files);
+	});
 	input.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
 		event.preventDefault();
@@ -1337,6 +1528,7 @@ async function renderChat(ctx) {
 				scroll,
 				jumpButton,
 				contextBar,
+				uploadBar,
 				quoteBar,
 				form,
 			),

@@ -506,6 +506,39 @@ describe("auto dispatch", () => {
 		expect(store.getItem(first.id)!.needs_answer).toBe(0);
 	});
 
+	it("uploads chat attachments through the CLI and rejects unknown attachment ids", async () => {
+		const agentDir = agentDirWith();
+		const service = serviceWith(agentDir, []);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		const source = join(agentDir, "日志.txt");
+		writeFileSync(source, "hello attachment");
+		const uploaded = await run(["chat", "upload", "--name", "日志.txt", "--file", source, "--json"]);
+		expect(uploaded.code).toBe(0);
+		const payload = JSON.parse(uploaded.lines.at(-1) ?? "{}") as {
+			ok?: boolean;
+			attachment?: { id: string; name: string; size: number; kind: string };
+		};
+		expect(payload.ok).toBe(true);
+		expect(payload.attachment).toMatchObject({ name: "日志.txt", size: 16, kind: "file" });
+		expect(existsSync(join(agentDir, "assistant", "chat-files", payload.attachment!.id, "file"))).toBe(true);
+
+		const rejected = await run(["chat", "send", "--text", "看看", "--attach", "att-0000000000000000", "--json"]);
+		expect(rejected.code).not.toBe(0);
+		expect(rejected.errors.join("\n")).toContain("找不到附件");
+		expect(chatHistory(agentDir).messages).toHaveLength(0);
+	});
+
 	it("starts a fresh occurrence when a closed item reopens", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);

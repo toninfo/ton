@@ -103,6 +103,19 @@ export function parseChatAttachments(raw: unknown): ChatAttachment[] | undefined
 	return out.length > 0 ? out : undefined;
 }
 
+/** Decode base64 payloads (plain base64 or a `data:` URL) from the CLI / desktop upload path. */
+export function decodeChatAttachmentBase64(raw: string): Buffer {
+	const text = raw.trim();
+	const payload = text.startsWith("data:") ? text.slice(text.indexOf(",") + 1) : text;
+	const clean = payload.replace(/\s+/g, "");
+	if (!clean) throw new Error("文件为空");
+	if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) throw new Error("文件内容格式不正确");
+	const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+	const bytes = (clean.length * 3) / 4 - padding;
+	if (bytes > CHAT_ATTACHMENT_MAX_BYTES) throw new Error("文件太大");
+	return Buffer.from(clean, "base64");
+}
+
 export function saveChatAttachment(
 	agentDir: string,
 	input: { name: string; mime: string; data: Buffer; deviceId?: string },

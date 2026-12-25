@@ -27,7 +27,11 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
-import { chatAttachmentFilePath, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
+import {
+	chatAttachmentFilePath,
+	decodeChatAttachmentBase64,
+	saveChatAttachment,
+} from "../src/extensions/assistant/chat-files.ts";
 
 const dirs: string[] = [];
 
@@ -135,6 +139,13 @@ describe("assistant chat", () => {
 		});
 		expect(onlyFiles.user.text).toBe("");
 		expect(onlyFiles.user.attachments?.[0]?.id).toBe(image.id);
+	});
+
+	it("decodes base64 upload payloads from plain text and data URLs", () => {
+		expect(decodeChatAttachmentBase64("aGVsbG8=").toString("utf8")).toBe("hello");
+		expect(decodeChatAttachmentBase64("data:image/png;base64,aGVs\nbG8=").toString("utf8")).toBe("hello");
+		expect(() => decodeChatAttachmentBase64("   ")).toThrow("文件为空");
+		expect(() => decodeChatAttachmentBase64("not base64!")).toThrow("文件内容格式不正确");
 	});
 
 	it("stores quoted replies and lets a message be deleted", async () => {

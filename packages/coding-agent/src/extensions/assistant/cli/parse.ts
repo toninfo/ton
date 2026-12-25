@@ -3,7 +3,7 @@ import { parseTime } from "../../time.ts";
 import { AssistantError } from "../service.ts";
 import { HELP_HINT } from "./help.ts";
 
-type Spec = Record<string, "flag" | "value">;
+type Spec = Record<string, "flag" | "value" | "multi">;
 
 export function parse(args: string[], spec: Spec): CliArgs {
 	return new CliArgs(args, spec, `\n${HELP_HINT}`);

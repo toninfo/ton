@@ -649,7 +649,7 @@ pub fn portrait_reset_base() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
+pub async fn ton(app: AppHandle, args: Vec<String>, stdin: Option<String>) -> Result<Value, String> {
     let command = args.first().cloned().unwrap_or_default();
     // Profile analysis is minutes long; the panel starts it and polls `profile status`.
     if command == "profile"
@@ -668,7 +668,7 @@ pub async fn ton(app: AppHandle, args: Vec<String>) -> Result<Value, String> {
     if matches!(command.as_str(), "ack" | "delete") {
         args.extend(["--actor".to_string(), "desktop".to_string()]);
     }
-    let json = run_ton(&app, "assistant", ALLOWED, args, None, limit).await?;
+    let json = run_ton(&app, "assistant", ALLOWED, args, stdin, limit).await?;
     if command == "inbox" {
         if let Some(counts) = json.get("counts") {
             let pending = counts.get("pending").and_then(Value::as_u64);

@@ -7,6 +7,8 @@ export const listen = (event, handler) => tauri.event.listen(event, handler);
 
 /** `ton assistant <args> --json` through the desktop shell (whitelisted subcommands only). */
 export const ton = (...args) => invoke("ton", { args });
+/** Same as `ton(...args)` but pipes `stdin` to the CLI (used by `chat upload`). */
+export const tonStdin = (args, stdin) => invoke("ton", { args, stdin });
 export const schedule = (args, stdin) => invoke("schedule", { args, stdin });
 
 const ASSISTANT_AVATAR_KEY = "ton-assistant-avatar";

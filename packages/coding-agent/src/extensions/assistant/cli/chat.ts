@@ -17,7 +17,15 @@ import {
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
-import { openChatAttachment } from "../chat-files.ts";
+import {
+	CHAT_ATTACHMENT_MAX_BYTES,
+	CHAT_ATTACHMENT_MAX_COUNT,
+	type ChatAttachment,
+	decodeChatAttachmentBase64,
+	loadChatAttachment,
+	openChatAttachment,
+	saveChatAttachment,
+} from "../chat-files.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
@@ -36,6 +44,10 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		query: "value",
 		quote: "value",
 		question: "value",
+		name: "value",
+		mime: "value",
+		file: "value",
+		attach: "multi",
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
@@ -94,9 +106,67 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		out({ schema: 1, ok: true, message: result }, () => `${name}：${result.text}`);
 		return 0;
 	}
+	if (action === "upload") {
+		const name = text(parsed, "name")?.trim();
+		if (!name) {
+			throw new Error(
+				"Usage: ton assistant chat upload --name <file> [--file <path> | base64 on stdin] [--mime <mime>]",
+			);
+		}
+		const filePath = text(parsed, "file")?.trim();
+		if (!filePath && process.stdin.isTTY) throw new AssistantError("请通过 --file 或 stdin 提供文件内容");
+		let data: Buffer;
+		try {
+			if (filePath) {
+				data = readFileSync(filePath);
+				if (data.length > CHAT_ATTACHMENT_MAX_BYTES) throw new Error("文件太大");
+			} else {
+				let raw = "";
+				try {
+					raw = readFileSync(0, "utf8");
+				} catch {
+					raw = "";
+				}
+				data = decodeChatAttachmentBase64(raw);
+			}
+		} catch (error) {
+			if (error instanceof Error && error.message.includes("太大")) {
+				throw new AssistantError(`文件太大（最大 ${Math.floor(CHAT_ATTACHMENT_MAX_BYTES / (1024 * 1024))} MB）`);
+			}
+			throw new AssistantError(error instanceof Error ? error.message : String(error));
+		}
+		let attachment: ChatAttachment;
+		try {
+			attachment = saveChatAttachment(service.agentDir, {
+				name,
+				mime: text(parsed, "mime")?.trim() || "",
+				data,
+				deviceId: "desktop",
+			});
+		} catch (error) {
+			throw new AssistantError(error instanceof Error ? error.message : String(error));
+		}
+		out({ schema: 1, ok: true, attachment }, () => `已上传附件：${attachment.name}（${attachment.size} 字节）`);
+		return 0;
+	}
 	if (action === "send") {
-		const message = text(parsed, "text")?.trim();
-		if (!message) throw new Error("--text 不能为空");
+		const message = text(parsed, "text")?.trim() ?? "";
+		const attachmentIds = [
+			...new Set(
+				parsed
+					.valuesOf("attach")
+					.map((id) => id.trim())
+					.filter(Boolean),
+			),
+		];
+		if (attachmentIds.length > CHAT_ATTACHMENT_MAX_COUNT) throw new AssistantError("附件太多");
+		const attachments: ChatAttachment[] = [];
+		for (const id of attachmentIds) {
+			const attachment = loadChatAttachment(service.agentDir, id);
+			if (!attachment) throw new AssistantError(`找不到附件：${id}`);
+			attachments.push(attachment);
+		}
+		if (!message && attachments.length === 0) throw new Error("--text 不能为空");
 		if (process.env.TON_AUTO_ITEM?.trim()) {
 			throw new AssistantError(
 				"后台自动任务不能以用户身份发送对话消息；请用 note 回写结果，或用 chat ask 向用户提问",
@@ -118,6 +188,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			text: message,
 			...(questionId ? { questionId } : {}),
 			...(quote ? { quote } : {}),
+			...(attachments.length > 0 ? { attachments } : {}),
 			now,
 		});
 		if (routed) {
@@ -128,6 +199,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			agentDir: service.agentDir,
 			cwd: homedir(),
 			text: message,
+			...(attachments.length > 0 ? { attachments } : {}),
 			...(quote ? { quote } : {}),
 			now,
 			triageModel: service.settings.triageModel,

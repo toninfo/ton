@@ -536,6 +536,10 @@ export const STATIC_EN = {
   "没有找到相关对话": "No matching messages",
   "载入更早的消息": "Load earlier messages",
   "载入中…": "Loading...",
+  "添加图片或文件": "Add image or file",
+  "上传中…": "Uploading...",
+  "上传失败，点击重试": "Upload failed, click to retry",
+  "移除附件": "Remove attachment",
   "更换头像": "Change avatar",
   "恢复默认头像": "Reset avatar",
   "已恢复默认头像": "Default avatar restored",
@@ -1470,5 +1474,17 @@ export const TEMPLATES = [
   {
     "pattern": "^找到\\ (\\d+)\\ 条相关对话（显示最近\\ (\\d+)\\ 条）$",
     "replacement": "Found $1 matching messages (showing latest $2)"
+  },
+  {
+    "pattern": "^附件\\ (\\d+)/(\\d+)$",
+    "replacement": "Attachments $1/$2"
+  },
+  {
+    "pattern": "^最多添加\\ (\\d+)\\ 个附件$",
+    "replacement": "Up to $1 attachments"
+  },
+  {
+    "pattern": "^文件太大：(.+?)（最大\\ (\\d+)\\ MB）$",
+    "replacement": "File too large: $1 (max $2 MB)"
   }
 ];

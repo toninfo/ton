@@ -30,6 +30,8 @@ const fixtureState = {
 	chatTasks: false,
 	chatReadCalls: 0,
 	chatSent: [],
+	chatUploads: [],
+	chatAttachSent: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
@@ -111,12 +113,52 @@ function fixture(command, payload) {
 					return { schema: 1, ok: true, count: 0, read_id: fixtureState.chatQuestion ? "c4" : "c2" };
 				}
 				if (args[1] === "unread") return { schema: 1, count: 0, unread: false };
-				if (args[1] === "send") {
-					fixtureState.chatSent.push(String(args[args.indexOf("--text") + 1] ?? ""));
+				if (args[1] === "upload") {
+					const name = String(args[args.indexOf("--name") + 1] ?? "file");
+					const mime = String(args[args.indexOf("--mime") + 1] ?? "");
+					fixtureState.chatUploads.push({ name, mime, base64: String(payload?.stdin ?? "") });
+					const id = `att-${fixtureState.chatUploads.length.toString(16).padStart(16, "0")}`;
 					return {
 						schema: 1,
 						ok: true,
-						user: { id: "c3", at: "2026-12-18T02:01:00.000Z", author: "user", text: "帮我看看" },
+						attachment: {
+							id,
+							name,
+							mime: mime || "application/octet-stream",
+							size: 4,
+							kind: mime.startsWith("image/") ? "image" : "file",
+						},
+					};
+				}
+				if (args[1] === "send") {
+					const textAt = args.indexOf("--text");
+					const text = textAt >= 0 ? String(args[textAt + 1] ?? "") : "";
+					fixtureState.chatSent.push(text);
+					const attachIds = [];
+					args.forEach((arg, index) => {
+						if (arg === "--attach") attachIds.push(String(args[index + 1] ?? ""));
+					});
+					if (attachIds.length > 0) fixtureState.chatAttachSent.push(attachIds);
+					return {
+						schema: 1,
+						ok: true,
+						user: {
+							id: "c3",
+							at: "2026-12-18T02:01:00.000Z",
+							author: "user",
+							text,
+							...(attachIds.length > 0
+								? {
+										attachments: attachIds.map((id) => ({
+											id,
+											name: "截图.png",
+											mime: "image/png",
+											size: 4,
+											kind: "image",
+										})),
+									}
+								: {}),
+						},
 						reply: { id: "c4", at: "2026-12-18T02:01:01.000Z", author: "shui", text: "好，我去看看。" },
 					};
 				}
@@ -507,6 +549,8 @@ async function bootPage(htmlFile, url, invokeImpl) {
 		"Image",
 		"DOMParser",
 		"FormData",
+		"File",
+		"FileReader",
 		"MutationObserver",
 		"ResizeObserver",
 		"IntersectionObserver",
@@ -1037,6 +1081,51 @@ async function runTab(tab) {
 			"chat: load-earlier should prepend archived messages",
 		);
 		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide once history is complete");
+		// Attach files: picker upload goes through `chat upload`, chips show status, send passes --attach.
+		const fileInput = window.document.querySelector(".chat-file-input");
+		assert(fileInput, "chat: attachment file input missing");
+		const shot = new window.File(["PNGDATA"], "截图.png", { type: "image/png" });
+		const logFile = new window.File(["hello"], "log.txt", { type: "text/plain" });
+		Object.defineProperty(fileInput, "files", { value: [shot, logFile], configurable: true });
+		fileInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+		const uploadDeadline = Date.now() + 3000;
+		while (Date.now() < uploadDeadline && window.document.querySelectorAll(".chat-upload-chip.ready").length < 2) {
+			await sleep(10);
+		}
+		assert(
+			window.document.querySelectorAll(".chat-upload-chip.ready").length === 2,
+			"chat: uploading files should show ready attachment chips",
+		);
+		assert(
+			fixtureState.chatUploads.some((upload) => upload.name === "截图.png" && upload.base64 === "UE5HREFUQQ=="),
+			"chat: upload should pipe base64 file contents to the CLI",
+		);
+		const sendButton = window.document.querySelector(".chat-send");
+		assert(!sendButton.disabled, "chat: ready attachments should enable send without text");
+		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
+		assert(
+			window.document.querySelectorAll(".chat-upload-chip").length === 1,
+			"chat: remove button should drop one attachment",
+		);
+		const attachSentBefore = fixtureState.chatAttachSent.length;
+		window.document
+			.querySelector(".chat-composer")
+			?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+		const attachDeadline = Date.now() + 3000;
+		while (
+			Date.now() < attachDeadline &&
+			(fixtureState.chatAttachSent.length === attachSentBefore ||
+				window.document.querySelector(".chat-typing-row") ||
+				!window.document.querySelector(".chat-upload-bar")?.hidden)
+		) {
+			await sleep(10);
+		}
+		assert(
+			fixtureState.chatAttachSent.length === attachSentBefore + 1 &&
+				fixtureState.chatAttachSent.at(-1)?.length === 1,
+			"chat: sending with attachments should pass one --attach id",
+		);
+		assert(window.document.querySelector(".chat-upload-bar")?.hidden, "chat: upload bar should hide after sending");
 		const lateApprovalButtons = [
 			...window.document.querySelectorAll('[data-message-id="c4"] .chat-question-action'),
 		];
