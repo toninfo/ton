@@ -1614,9 +1614,11 @@ async function loadHistory(options = {}) {
       state.total = typeof data.total === "number" ? data.total : state.messages.length;
       state.hasMore = data.has_more === true;
       state.working = data.working !== false;
+      state.unreadCount = Number.isFinite(Number(data.unread_count)) ? Number(data.unread_count) : 0;
+      setAppBadgeCount(state.unreadCount);
       $("chat-name").textContent = state.name;
       document.title = state.name;
-      if (Number(data.unread_count) > 0) void markRead();
+      if (state.unreadCount > 0) void markRead();
       return;
     }
     if (options.before) {
