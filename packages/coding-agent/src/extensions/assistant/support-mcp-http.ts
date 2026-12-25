@@ -33,6 +33,12 @@ interface SupportContext {
 	colleague: SupportColleague;
 }
 
+const WAIT_NEXT_ACTION =
+	"请求仍在等待审批，请继续调用 shui_wait 轮询（wait_seconds 可设 60–300 秒，视客户端超时限制），直到状态变为 done/failed/blocked/rejected；不要仅因当前仍是 pending_approval 就结束本轮或让用户事后通知。";
+
+const MCP_INSTRUCTIONS =
+	"使用 shui_request 提交需要 Shui/主人审批执行的请求后，如果返回 status=pending_approval 或 timed_out=true，必须继续调用 shui_wait 轮询（每次可等待较长，最大 300 秒），直到状态进入终态 done/failed/blocked/rejected，或你已确认无法继续等待；不要就此结束本轮让用户事后通知。shui_check 只用于立即查询，不能替代持续轮询。";
+
 const tools = [
 	{
 		name: "shui_profile",
@@ -51,7 +57,7 @@ const tools = [
 	{
 		name: "shui_request",
 		description:
-			"提交任何需要 Shui/主人执行的请求，包括写操作、发消息、改配置等。会创建待审批事项推给主人；默认最多等待 30 秒（wait_seconds 可调，最大 300，0 表示立即返回），主人同意或拒绝后返回结果；超时仍为 pending_approval 时可用 shui_wait 继续等。",
+			"提交任何需要 Shui/主人执行的请求（写操作、发消息、改配置等）。会创建审批事项推给主人并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 为 pending_approval 或 timed_out=true，只表示本次等待窗口到期、审批尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -59,7 +65,8 @@ const tools = [
 				title: { type: "string", description: "可选短标题" },
 				wait_seconds: {
 					type: "number",
-					description: "提交后等待审批结果的秒数，默认 30，最大 300；0 表示立即返回",
+					description:
+						"提交后阻塞等待结果的秒数，默认 30，最大 300（建议尽量设长）；0 表示立即返回。返回 pending_approval 时需继续调用 shui_wait 轮询",
 				},
 			},
 			required: ["request"],
@@ -67,14 +74,15 @@ const tools = [
 	},
 	{
 		name: "shui_wait",
-		description: "等待已提交请求的审批结果（approved/rejected）或后续状态；超时返回 pending_approval。",
+		description:
+			"等待并轮询已提交请求的审批/执行状态，可重复调用。每次 wait_seconds 默认 30、最大 300（建议尽量设长）。返回 status 为 pending_approval 且 timed_out=true 时表示本次等待到期、审批尚未结束：应立即再次调用 shui_wait 继续等待，不要就此结束本轮或让用户事后通知你；重复调用直到状态变为 done/failed/blocked/rejected 或你确认无法继续等待。",
 		inputSchema: {
 			type: "object",
 			properties: {
 				request_id: { type: "string", description: "shui_request 返回的 request_id" },
 				wait_seconds: {
 					type: "number",
-					description: "等待秒数，默认 30，最大 300；0 表示只查当前状态",
+					description: "每次等待秒数，默认 30，最大 300（建议尽量设长）；0 表示只查当前状态",
 				},
 			},
 			required: ["request_id"],
@@ -82,7 +90,8 @@ const tools = [
 	},
 	{
 		name: "shui_check",
-		description: "查询通过 shui_request 提交的请求状态与结果（立即返回，不等待）。",
+		description:
+			"立即查询通过 shui_request 提交的请求状态与结果（不等待）。适合恢复上下文或确认已有结果；刚提交后不要用 shui_check 代替 shui_wait 的持续轮询。",
 		inputSchema: {
 			type: "object",
 			properties: { request_id: { type: "string", description: "shui_request 返回的 request_id" } },
@@ -130,16 +139,17 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 				...(title ? { title } : {}),
 			});
 			const waitSeconds = supportWaitSeconds(args.wait_seconds);
-			if (waitSeconds <= 0) return json({ schema: 1, ...created });
+			if (waitSeconds <= 0) return json({ schema: 1, ...created, next_action: WAIT_NEXT_ACTION });
 			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, created.request_id, {
 				waitSeconds,
 			});
+			const pending = latest?.status === "pending_approval";
 			return json({
 				schema: 1,
 				...created,
 				status: latest?.status ?? created.status,
 				message: latest?.message ?? "等待主人审批",
-				...(latest?.status === "pending_approval" ? { timed_out: true } : {}),
+				...(pending ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}
 		case "shui_wait": {
@@ -152,7 +162,7 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			return json({
 				schema: 1,
 				...latest,
-				...(latest.status === "pending_approval" ? { timed_out: true } : {}),
+				...(latest.status === "pending_approval" ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}
 		case "shui_check": {
@@ -160,7 +170,11 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 			if (!requestId) return text("request_id 不能为空", true);
 			const status = await supportRequestStatus(ctx.agentDir, ctx.colleague.id, requestId);
 			if (!status) return text(`找不到请求：${requestId}`, true);
-			return json({ schema: 1, ...status });
+			return json({
+				schema: 1,
+				...status,
+				...(status.status === "pending_approval" ? { next_action: WAIT_NEXT_ACTION } : {}),
+			});
 		}
 		default:
 			return text(`unknown tool: ${name}`, true);
@@ -179,6 +193,7 @@ async function handleRpc(
 				protocolVersion: MCP_PROTOCOL_VERSION,
 				capabilities: { tools: {} },
 				serverInfo: { name: "shui-support", version: APP_NAME === "ton" ? "1.1.5" : APP_NAME },
+				instructions: MCP_INSTRUCTIONS,
 			});
 		case "notifications/initialized":
 			return undefined;

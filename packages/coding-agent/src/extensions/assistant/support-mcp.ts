@@ -751,9 +751,9 @@ export function supportPublicProfile(agentDir: string) {
 		intro: self?.intro?.trim().slice(0, 600) || "",
 		capabilities: [
 			"shui_ask：向 Shui 提问，直接返回回答",
-			"shui_request：提交任何需要执行的操作（写操作、发消息、改配置等），会先请主人审批；可用 wait_seconds 等待审批结果（默认 30 秒）",
-			"shui_wait：继续等待已提交请求的审批或执行状态",
-			"shui_check：查询请求的审批和执行结果",
+			"shui_request：提交需要执行的操作（写操作、发消息、改配置等），会先请主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回 pending_approval 或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
+			"shui_wait：继续等待/轮询已提交请求，可重复调用；每次 wait_seconds 可设 60–300 秒；超时返回 pending_approval 时应继续调用",
+			"shui_check：立即查询请求状态与结果，不等待（恢复上下文时使用，不替代持续轮询）",
 		],
 	};
 }

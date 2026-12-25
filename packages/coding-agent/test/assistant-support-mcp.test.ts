@@ -216,9 +216,13 @@ describe("support-mcp HTTP server", () => {
 			};
 			const init = await call("initialize");
 			expect(init.result?.protocolVersion).toBe("2025-06-18");
+			expect(String(init.result?.instructions)).toContain("shui_wait");
 			const listed = await call("tools/list", {}, 2);
-			const names = ((listed.result?.tools ?? []) as Array<{ name: string }>).map((tool) => tool.name);
+			const listedTools = (listed.result?.tools ?? []) as Array<{ name: string; description?: string }>;
+			const names = listedTools.map((tool) => tool.name);
 			expect(names).toEqual(["shui_profile", "shui_ask", "shui_request", "shui_wait", "shui_check"]);
+			expect(listedTools.find((tool) => tool.name === "shui_request")?.description).toContain("继续调用 shui_wait");
+			expect(listedTools.find((tool) => tool.name === "shui_wait")?.description).toContain("立即再次调用 shui_wait");
 			const profile = await call("tools/call", { name: "shui_profile", arguments: {} }, 3);
 			const content = (profile.result?.content ?? []) as Array<{ text: string }>;
 			expect(JSON.parse(content[0]?.text ?? "{}")).toMatchObject({ role: "特助" });
@@ -513,6 +517,17 @@ describe("support-mcp request waits", () => {
 			expect(waited.timed_out).toBeUndefined();
 			const checked = await call("shui_wait", { request_id: waited.request_id, wait_seconds: 5 }, 2);
 			expect(checked).toMatchObject({ status: "rejected" });
+
+			const immediate = await call(
+				"shui_request",
+				{ request: "只提交不等待", title: "立即返回", wait_seconds: 0 },
+				3,
+			);
+			expect(immediate).toMatchObject({ status: "pending_approval" });
+			expect(String(immediate.next_action)).toContain("shui_wait");
+			const pending = await call("shui_wait", { request_id: immediate.request_id, wait_seconds: 0 }, 4);
+			expect(pending).toMatchObject({ status: "pending_approval", timed_out: true });
+			expect(String(pending.next_action)).toContain("shui_wait");
 		} finally {
 			await handle.close();
 		}
