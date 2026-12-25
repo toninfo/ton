@@ -193,7 +193,7 @@ function escapeHtml(value: string): string {
 }
 
 function bootstrapPage(agentDir: string, httpsUrls: string[]): string {
-	const caUrl = "/ca.mobileconfig";
+	const caUrl = "/Shui-Local-CA.mobileconfig";
 	const links = httpsUrls.map((url) => `<li><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></li>`).join("");
 	return `<!doctype html>
 <html lang="zh-CN">
@@ -215,7 +215,7 @@ ol{padding-left:20px}code{background:rgba(0,0,0,.06);padding:2px 5px;border-radi
 <h1>${escapeHtml(assistantName(agentDir))} · iPhone 访问设置</h1>
 <p>仅在你家/局域网内使用。按下面顺序操作一次，之后直接点主屏幕图标即可。</p>
 <h2>1. 安装本地 HTTPS 证书</h2>
-<p><a class="button" href="${caUrl}">下载 Shui Local CA 描述文件</a> <a class="button" href="/ca.crt">下载证书文件 (.crt)</a></p>
+<p><a class="button" href="${caUrl}">下载 Shui Local CA 描述文件</a> <a class="button" href="/Shui-Local-CA.crt">下载证书文件 (.crt)</a></p>
 <ol>
 <li>下载后打开 <b>设置 → 通用 → VPN与设备管理</b>，安装 <b>Shui Local CA</b> 描述文件。</li>
 <li>再打开 <b>设置 → 通用 → 关于本机 → 证书信任设置</b>，开启 <b>Shui Local CA</b> 的完全信任。</li>
@@ -583,10 +583,10 @@ export async function startWebServer(
 				sendText(response, 405, "method not allowed", {});
 				return;
 			}
-			if (url.pathname === "/ca.crt") {
+			if (url.pathname === "/ca.crt" || url.pathname === "/Shui-Local-CA.crt") {
 				sendText(response, 200, tls.caPem, {
 					"Content-Type": "application/x-x509-ca-cert",
-					"Content-Disposition": 'inline; filename="shui-ca.crt"',
+					"Content-Disposition": 'inline; filename="Shui-Local-CA.crt"',
 					"Cache-Control": "no-store",
 				});
 				return;
@@ -599,9 +599,10 @@ export async function startWebServer(
 				});
 				return;
 			}
-			if (url.pathname === "/ca.mobileconfig") {
+			if (url.pathname === "/ca.mobileconfig" || url.pathname === "/Shui-Local-CA.mobileconfig") {
 				sendText(response, 200, tls.mobileConfig, {
 					"Content-Type": "application/x-apple-aspen-config",
+					"Content-Disposition": 'inline; filename="Shui-Local-CA.mobileconfig"',
 					"Cache-Control": "no-store",
 				});
 				return;

@@ -140,7 +140,7 @@ function mobileConfigFor(caDer: Buffer, fingerprint: string): string {
       <key>PayloadDisplayName</key>
       <string>Shui Local CA</string>
       <key>PayloadIdentifier</key>
-      <string>local.shui.ca.${payloadUuid}</string>
+      <string>local.shui.ca</string>
       <key>PayloadType</key>
       <string>com.apple.security.root</string>
       <key>PayloadUUID</key>
@@ -152,7 +152,7 @@ function mobileConfigFor(caDer: Buffer, fingerprint: string): string {
   <key>PayloadDisplayName</key>
   <string>Shui Local CA</string>
   <key>PayloadIdentifier</key>
-  <string>local.shui.profile.${profileUuid}</string>
+  <string>local.shui.profile</string>
   <key>PayloadType</key>
   <string>Configuration</string>
   <key>PayloadUUID</key>

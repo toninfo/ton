@@ -363,7 +363,7 @@ describe("LAN web server", () => {
 			const bootstrap = await request(server.bootstrapPort, { path: "/", http: true });
 			expect(bootstrap.status).toBe(200);
 			expect(bootstrap.body.toString()).toContain("Shui Local CA");
-			expect(bootstrap.body.toString()).toContain('href="/ca.mobileconfig"');
+			expect(bootstrap.body.toString()).toContain('href="/Shui-Local-CA.mobileconfig"');
 			expect(bootstrap.body.toString()).not.toContain("0.0.0.0");
 			const profile = await request(server.bootstrapPort, { path: "/ca.mobileconfig", http: true });
 			expect(profile.status).toBe(200);
