@@ -38,6 +38,7 @@ const state = {
   failedSend: null,
   viewer: null,
   menuText: "",
+  menuOpenedAt: 0,
 };
 
 const DRAFT_KEY = "ton-web-chat-draft";
@@ -118,6 +119,7 @@ async function copyText(text) {
 
 function showMessageMenu(text) {
   state.menuText = text;
+  state.menuOpenedAt = Date.now();
   const menu = $("message-menu");
   if (menu) menu.hidden = false;
 }
@@ -1982,8 +1984,11 @@ function wireEvents() {
     toast(ok ? "已复制" : "复制失败");
   });
   $("menu-cancel")?.addEventListener("click", hideMessageMenu);
-  $("message-menu")?.addEventListener("click", (event) => {
+  $("message-menu")?.addEventListener("pointerdown", (event) => {
     if (event.target === $("message-menu")) hideMessageMenu();
+  });
+  $("message-menu")?.addEventListener("click", (event) => {
+    if (event.target === $("message-menu") && Date.now() - state.menuOpenedAt > 350) hideMessageMenu();
   });
   $("viewer-close")?.addEventListener("click", closeImageViewer);
   $("viewer-save")?.addEventListener("click", () => void saveViewerImage());
