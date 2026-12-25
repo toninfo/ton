@@ -120,12 +120,16 @@ button, input, textarea { font: inherit; color: inherit; }
 .typing span:nth-child(3) { animation-delay: 0.3s; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 
-.composer { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
-html.keyboard-open .composer { padding-bottom: 8px; }
-.composer textarea { flex: 1; resize: none; max-height: 120px; min-height: 42px; border: 1px solid var(--border); border-radius: 20px; padding: 10px 14px; background: var(--panel); line-height: 1.4; outline: none; }
-.composer textarea:focus { border-color: var(--accent); }
-.composer button { flex: 0 0 auto; height: 42px; padding: 0 17px; border: 0; border-radius: 21px; background: var(--accent); color: var(--accent-ink); font-weight: 650; }
-.composer button:disabled { opacity: 0.45; }
+.composer { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 6px; margin: 8px 12px calc(10px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 8px; border: 1px solid var(--border); border-radius: 26px; background: var(--panel); box-shadow: var(--shadow); }
+html.keyboard-open .composer { margin-bottom: 8px; }
+.composer:focus-within { border-color: var(--accent); }
+.composer textarea { flex: 1; min-width: 0; resize: none; max-height: 120px; min-height: 40px; border: 0; border-radius: 0; padding: 10px 4px; background: transparent; color: var(--text); line-height: 1.4; outline: none; }
+.composer .attach-btn { flex: none; display: grid; place-items: center; width: 38px; height: 40px; padding: 0; border: 0; border-radius: 20px; background: transparent; color: var(--text-soft); }
+.composer .attach-btn:active { background: var(--panel-2); }
+.composer .send-btn { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin: 2px 0; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.composer .send-btn:disabled { opacity: 0.45; }
+.composer button svg { display: block; }
+.icon-btn svg { display: block; width: 20px; height: 20px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(30, 28, 26, 0.9); color: #fff; padding: 9px 15px; border-radius: 999px; font-size: 13px; max-width: 84vw; text-align: center; z-index: 10; }
 
@@ -197,9 +201,7 @@ html.keyboard-open .composer { padding-bottom: 8px; }
 .pending-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-status { flex: none; color: var(--muted); font-size: 10.5px; }
 .pending-remove { position: absolute; right: 3px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
-.attach-btn { flex: none; width: 38px; height: 42px; border: 0; border-radius: 21px; background: var(--panel); color: var(--muted); font-size: 22px; line-height: 1; }
-.attach-btn:active { background: var(--panel-2); }
-.composer textarea { min-width: 0; }
+
 
 .msg-attachments { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
 .msg-image { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; object-fit: contain; background: var(--panel-2); box-shadow: var(--shadow); }
