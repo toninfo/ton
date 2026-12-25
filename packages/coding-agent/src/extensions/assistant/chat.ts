@@ -79,6 +79,11 @@ export interface ChatMessage {
 	resolution?: ChatQuestionResolution;
 	/** For `item_result` messages: how the background work on `ref_item_id` ended. */
 	result_status?: ChatItemResultStatus;
+	/**
+	 * For `question` messages spawned by a support-MCP colleague request: the request id. Its
+	 * result is returned to the requester through MCP, so it must not be mirrored into this chat.
+	 */
+	support_request_id?: string;
 }
 
 export interface ChatTask {
@@ -255,6 +260,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		raw.result_status === "done" || raw.result_status === "failed" || raw.result_status === "blocked"
 			? raw.result_status
 			: undefined;
+	const supportRequestId =
+		typeof raw.support_request_id === "string" ? raw.support_request_id.slice(0, 80) : undefined;
 	return {
 		id,
 		at,
@@ -269,6 +276,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(answeredAt ? { answered_at: answeredAt } : {}),
 		...(resolvedAt && resolution ? { resolved_at: resolvedAt, resolution } : {}),
 		...(resultStatus ? { result_status: resultStatus } : {}),
+		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
 	};
 }
 
@@ -502,7 +510,7 @@ export function clearChat(agentDir: string): { ok: true } {
 /** Post a yes/no or open question from an inbox auto-task into Shui's direct chat. */
 export async function postChatQuestion(
 	agentDir: string,
-	options: { text: string; itemId: string; itemTitle: string; now: Date },
+	options: { text: string; itemId: string; itemTitle: string; now: Date; supportRequestId?: string },
 ): Promise<ChatMessage> {
 	const text = clipText(options.text.trim(), CHAT_MAX_REPLY);
 	if (!text) throw new Error("问题不能为空");
@@ -514,6 +522,7 @@ export async function postChatQuestion(
 		kind: "question",
 		ref_item_id: options.itemId,
 		ref_title: clipText(options.itemTitle.trim(), 120),
+		...(options.supportRequestId ? { support_request_id: options.supportRequestId } : {}),
 	};
 	await appendMessages(agentDir, [message]);
 	return message;
@@ -797,6 +806,9 @@ export async function postItemResult(
 			break;
 		}
 		if (questionIndex === -1) return { posted: false };
+		// A support-MCP request is answered to the requesting colleague via shui_check/shui_wait;
+		// the owner only needed the approval question above, not a copy of the execution result.
+		if (messages[questionIndex]?.support_request_id) return { posted: false };
 		let resultIndex = -1;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const entry = messages[i];

@@ -1021,12 +1021,13 @@ export class AssistantService {
 
 	/** Mirror a system-side terminal item result into chat; best-effort. */
 	private async postChatItemResult(
-		item: { id: string; title: string },
+		item: ItemRow,
 		status: "done" | "failed" | "blocked",
 		message: string,
 		evidence: string | undefined,
 		now: Date,
 	): Promise<void> {
+		if (parsePayload(item).origin === "shui-support") return;
 		try {
 			await postItemResult(this.agentDir, {
 				itemId: item.id,

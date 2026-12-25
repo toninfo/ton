@@ -225,7 +225,11 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 		},
 		now,
 	);
-	if (!wrapper && (result.status === "done" || result.status === "failed" || result.status === "blocked")) {
+	if (
+		!wrapper &&
+		result.item.origin !== "shui-support" &&
+		(result.status === "done" || result.status === "failed" || result.status === "blocked")
+	) {
 		try {
 			await postItemResult(service.agentDir, {
 				itemId: result.item.id,

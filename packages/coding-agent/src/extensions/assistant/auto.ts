@@ -277,6 +277,7 @@ async function syncChatResult(
 	evidence: string | undefined,
 	now: Date,
 ): Promise<void> {
+	if (parsePayload(item).origin === "shui-support") return;
 	try {
 		await postItemResult(agentDir, {
 			itemId: item.id,

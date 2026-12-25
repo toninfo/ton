@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
-import { chatHistory } from "../src/extensions/assistant/chat.ts";
+import { chatHistory, postItemResult } from "../src/extensions/assistant/chat.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
@@ -250,6 +250,49 @@ describe("support-mcp requests", () => {
 			await service.close();
 		}
 		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("rejected");
+	});
+
+	it("keeps the execution result on the MCP request instead of mirroring it into owner chat", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "孙八" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const created = await createSupportRequest(dir, colleague, {
+			title: "检查测试磁盘",
+			request: "请检查测试机的磁盘占用",
+		});
+		const question = chatHistory(dir).messages.find((message) => message.kind === "question");
+		expect(question?.support_request_id).toBe(created.request_id);
+
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			await service.approve(created.item_id, new Date());
+			const noted = service.note(
+				created.item_id,
+				{ status: "done", message: "检查完成：磁盘空间正常", evidence: "df -h" },
+				new Date(),
+			);
+			expect(noted.status).toBe("done");
+			const posted = await postItemResult(dir, {
+				itemId: created.item_id,
+				itemTitle: created.title,
+				status: "done",
+				message: "检查完成：磁盘空间正常",
+				evidence: "df -h",
+				now: new Date(),
+			});
+			expect(posted.posted).toBe(false);
+		} finally {
+			await service.close();
+		}
+
+		const messages = chatHistory(dir).messages;
+		expect(messages.some((message) => message.kind === "question" && message.ref_item_id === created.item_id)).toBe(
+			true,
+		);
+		expect(messages.some((message) => message.kind === "item_result")).toBe(false);
+		const status = await supportRequestStatus(dir, colleague.id, created.request_id);
+		expect(status?.status).toBe("done");
+		expect(status?.message).toContain("检查完成");
 	});
 
 	it("queues one approval bubble and does not re-notify it on the next tick", async () => {
