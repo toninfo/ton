@@ -330,7 +330,7 @@ describe("Web Push delivery watcher", () => {
 			}
 			expect(pushed).toHaveLength(1);
 			expect(pushed[0]).toMatchObject({
-				title: "新消息",
+				title: "Ton",
 				body: "新消息到了",
 				tag: "shui-cm-new",
 				data: { messageId: "cm-new" },

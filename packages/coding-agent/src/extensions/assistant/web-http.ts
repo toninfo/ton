@@ -790,7 +790,7 @@ export async function startWebServer(
 				return;
 			}
 			const payload = {
-				title: "新消息",
+				title: "Ton",
 				body: "锁屏通知测试",
 				tag: `test-${now().getTime()}`,
 				url: "/",
@@ -922,7 +922,7 @@ export async function startWebServer(
 		if (!latest) return;
 		const configNow = loadWebConfig(agentDir);
 		const payload = {
-			title: "新消息",
+			title: "Ton",
 			body: latest.text.replace(/\s+/g, " ").trim().slice(0, 180) || "有新消息",
 			tag: `shui-${latest.id}`,
 			url: "/",
