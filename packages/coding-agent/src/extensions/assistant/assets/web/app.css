@@ -122,8 +122,9 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .composer { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 6px; margin: 8px 12px calc(10px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 8px; border: 1px solid var(--border); border-radius: 26px; background: var(--panel); box-shadow: var(--shadow); }
 html.keyboard-open .composer { margin-bottom: 8px; }
+.composer textarea::-webkit-scrollbar { display: none; }
 .composer:focus-within { border-color: var(--accent); }
-.composer textarea { flex: 1; min-width: 0; resize: none; max-height: 120px; min-height: 40px; border: 0; border-radius: 0; padding: 10px 4px; background: transparent; color: var(--text); line-height: 1.4; outline: none; }
+.composer textarea { flex: 1; min-width: 0; scrollbar-width: none; resize: none; max-height: 120px; min-height: 40px; border: 0; border-radius: 0; padding: 10px 4px; background: transparent; color: var(--text); line-height: 1.4; outline: none; }
 .composer .attach-btn { flex: none; display: grid; place-items: center; width: 38px; height: 40px; padding: 0; border: 0; border-radius: 20px; background: transparent; color: var(--text-soft); }
 .composer .attach-btn:active { background: var(--panel-2); }
 .composer .send-btn { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin: 2px 0; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
