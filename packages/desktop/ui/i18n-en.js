@@ -515,6 +515,8 @@ export const STATIC_EN = {
   "下一条": "Next",
   "查看自述": "View self update",
   "此刻还没有自述": "No self update yet",
+  "形象日记 · 以下均为她的自由自述（非事实记录，不代表真实做过或已发出的工作）": "Self diary · Her free-form first-person notes (non-factual; not records of work actually done or sent)",
+  "形象日记自述（非事实记录）": "Self diary note (non-factual)",
   "昨天": "Yesterday",
   "↑ 回到最早": "↑ Back to start",
   "今日自述": "Today's self updates",

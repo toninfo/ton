@@ -478,7 +478,15 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 		"section.ov-group.ov-assistant",
 		{},
 		photoNode,
-		el("div.ov-assistant-content", {}, scroll, status),
+		el(
+			"div.ov-assistant-content",
+			{},
+			el("div.ov-moment-note", {
+				text: "形象日记 · 以下均为她的自由自述（非事实记录，不代表真实做过或已发出的工作）",
+			}),
+			scroll,
+			status,
+		),
 	);
 }
 

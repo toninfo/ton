@@ -750,6 +750,10 @@ async function runTab(tab) {
 			const avatar = window.document.querySelector(".ov-assistant-timeline .ov-moment-avatar");
 			assert(avatar && posts.length === 2, `overview: expected 2 timeline posts (current + history), got ${posts.length}`);
 			assert(window.document.querySelector(".ov-assistant-timeline.ov-moment-scroll"), "overview: timeline scroll container missing");
+			assert(
+				window.document.querySelector(".ov-moment-note")?.textContent?.includes("非事实"),
+				"overview: non-factual self narrative note missing",
+			);
 			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: current narrative missing");
 			assert(state.text.includes("放空中"), "overview: current mood missing");
 			assert(state.text.includes("上午把记录整理完了，泡了一杯茶。"), "overview: older moment missing");
@@ -860,6 +864,10 @@ async function runTab(tab) {
 		}
 		const selfBar = window.document.querySelector(".chat-self-bar");
 		assert(selfBar?.textContent?.includes("Shui"), "chat: self status bar missing");
+		assert(
+			selfBar.querySelector(".chat-self-line")?.getAttribute("title")?.includes("非事实"),
+			"chat: self status line should mark the diary as non-factual",
+		);
 		const profilePanel = window.document.querySelector(".chat-profile");
 		assert(profilePanel, "chat: assistant profile panel missing");
 		assert(profilePanel.textContent?.includes("Shui"), "chat: profile panel missing assistant name");

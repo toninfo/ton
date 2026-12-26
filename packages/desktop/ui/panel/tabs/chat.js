@@ -652,7 +652,7 @@ function selfBarNodes(name) {
 		{ caption: name, resolveImage: resolveCurrentSelfImage },
 	);
 	const mood = el("span.chat-self-mood");
-	const line = el("div.chat-self-line");
+	const line = el("div.chat-self-line", { title: "形象日记自述（非事实记录）" });
 	const searchButton = el(
 		"button.chat-self-icon.chat-search-toggle",
 		{ type: "button", title: "搜索对话", "aria-label": "搜索对话", "aria-expanded": "false" },

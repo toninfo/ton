@@ -685,6 +685,90 @@ function text(value: unknown, max: number): string {
 	return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+function momentPromptHistory(previous: MomentState | undefined): MomentHistoryEntry[] {
+	const history = [...(previous?.history ?? [])];
+	if (previous?.activity && previous.narrative) {
+		const previousId = previous.id ?? momentIdFor(previous.updated_at, previous.narrative);
+		if (!history.some((entry) => entry.id === previousId)) {
+			history.push({
+				id: previousId,
+				at: previous.updated_at,
+				duty: previous.duty,
+				activity: previous.activity,
+				mood: previous.mood,
+				narrative: previous.narrative,
+				scene: previous.scene,
+				...(previous.outfit ? { outfit: previous.outfit } : {}),
+				...(previous.phase ? { phase: previous.phase } : {}),
+			});
+		}
+	}
+	return history.slice(-5);
+}
+
+function normalizeMomentText(value: string): string {
+	return value.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+function longestCommonSubstring(a: string, b: string): string {
+	if (!a || !b) return "";
+	let bestLen = 0;
+	let bestEnd = 0;
+	let prev = new Array<number>(b.length + 1).fill(0);
+	let current = new Array<number>(b.length + 1).fill(0);
+	for (let i = 1; i <= a.length; i += 1) {
+		for (let j = 1; j <= b.length; j += 1) {
+			if (a[i - 1] !== b[j - 1]) {
+				current[j] = 0;
+				continue;
+			}
+			const length = prev[j - 1] + 1;
+			current[j] = length;
+			if (length > bestLen) {
+				bestLen = length;
+				bestEnd = i;
+			}
+		}
+		[prev, current] = [current, prev];
+	}
+	return a.slice(bestEnd - bestLen, bestEnd);
+}
+
+/** A phrase recurring across the last three activities means the diary is stuck in one scene. */
+function repeatedMomentPhrase(history: readonly MomentHistoryEntry[]): string {
+	const texts = history
+		.slice(-3)
+		.map((entry) => normalizeMomentText(entry.activity))
+		.filter((text) => text.length >= 4);
+	if (texts.length < 3) return "";
+	let common = longestCommonSubstring(texts[0], texts[1]);
+	for (let index = 2; index < texts.length && common.length >= 4; index += 1) {
+		common = longestCommonSubstring(common, texts[index]);
+	}
+	return common.length >= 4 ? common : "";
+}
+
+/** What the fresh draft repeats; an empty string means it broke out of the loop. */
+function momentRepetitionValue(
+	candidate: { activity: string; narrative: string; scene: string },
+	history: readonly MomentHistoryEntry[],
+	loopPhrase: string,
+): string {
+	const activity = normalizeMomentText(candidate.activity);
+	const narrative = normalizeMomentText(candidate.narrative);
+	const scene = normalizeMomentText(candidate.scene);
+	const phrase = normalizeMomentText(loopPhrase);
+	if (phrase && (activity.includes(phrase) || narrative.includes(phrase) || scene.includes(phrase))) {
+		return loopPhrase;
+	}
+	for (const entry of history.slice(-3)) {
+		if (activity && activity === normalizeMomentText(entry.activity)) return entry.activity;
+		if (narrative && narrative === normalizeMomentText(entry.narrative)) return entry.narrative;
+		if (scene && scene === normalizeMomentText(entry.scene)) return entry.scene;
+	}
+	return "";
+}
+
 function buildMomentPrompt(
 	agentDir: string,
 	now: Date,
@@ -699,27 +783,14 @@ function buildMomentPrompt(
 		duty === "on"
 			? "你此刻在上班，手头有需要留意的事情；不过这不束缚你，怎么安排、以什么状态度过这段时间仍然完全由你决定。"
 			: "你此刻不在岗，没有必须处理的工作，这段时间完全属于你。";
-	const history = [...(previous?.history ?? [])].slice(-5);
-	if (previous?.activity && previous.narrative) {
-		history.push({
-			id: previous.id ?? momentIdFor(previous.updated_at, previous.narrative),
-			at: previous.updated_at,
-			duty: previous.duty,
-			activity: previous.activity,
-			mood: previous.mood,
-			narrative: previous.narrative,
-			scene: previous.scene,
-			...(previous.outfit ? { outfit: previous.outfit } : {}),
-			...(previous.phase ? { phase: previous.phase } : {}),
-		});
-	}
+	const history = momentPromptHistory(previous);
 	const recent = history
-		.slice(-5)
 		.map((entry) => {
 			const outfit = entry.outfit ? `｜衣着：${entry.outfit.slice(0, 80)}` : "";
 			return `- ${entry.at}（${entry.duty === "on" ? "上班" : "不在岗"}）当时自述（非事实记录）：${entry.activity}｜心情：${entry.mood}${outfit}`;
 		})
 		.join("\n");
+	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const conversations = formatRecentRepliesForPrompt(agentDir);
 	const previousOutfit = previous?.outfit?.trim() || "";
 	const keepLine = options.keepOutfit
@@ -745,7 +816,10 @@ function buildMomentPrompt(
 		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		"",
 		recent
-			? `你最近的形象日记（非事实自述：只是当时写下的此刻状态、感受或念头，不是工作记录，也不代表真的做过；供参考，延续什么、改变什么都可以）：\n${recent}`
+			? `你最近的形象日记（非事实自述：只是当时写下的此刻状态、感受或念头，不是工作记录，也不代表真的做过；只用来避开重复和延续心情，不是必须续写的剧情）：\n${recent}`
+			: "",
+		loopPhrase
+			? `重复提醒（重要）：最近几条形象日记一直在同一个场景/话题里打转（连续出现「${loopPhrase}」）。这次请换一条线：换一个明显不同的场景、动作或念头，不要再用到「${loopPhrase}」，也不要续写最近那件事。`
 			: "",
 		"",
 		keepLine,
@@ -753,7 +827,7 @@ function buildMomentPrompt(
 		wishLine,
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
 		"",
-		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容。",
+		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容，也不要复读最近已经写过多次的场景、物件或句子。",
 		"时间只是让你知道此刻的语境；要不要在自述里写时间、怎么写，也完全随你。",
 		"activity 的硬边界（重要）：activity 只写你此刻的状态、感受，或你正在想/打算/准备做的事（可以用「在想」「打算」「准备」这类措辞）；禁止写「已发」「已提交」「已批准」「已办」「已处理」「已完成」「已联系」「已上报」等既成动作或工作回执，除非本次提示里明确附有 memory 台账或工具回执作为出处（本次没有提供任何这类出处）。narrative 是形象日记式的自由自述，不是工作记录；没有出处的事只能写成念头、计划或想象，不要写成已经做完。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
@@ -798,6 +872,8 @@ async function generateMoment(options: {
 	outfit?: string;
 	nextAfterMinutes?: number;
 }> {
+	const history = momentPromptHistory(options.previous);
+	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const user = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous, {
 		phase: options.phase,
 		keepOutfit: options.keepOutfit,
@@ -805,10 +881,11 @@ async function generateMoment(options: {
 		...(options.look ? { look: options.look } : {}),
 	});
 	const signal = AbortSignal.timeout(options.timeoutMs);
-	const prompts = [user, `${user}\n\n${MOMENT_RETRY}`];
+	let retryPrompt = MOMENT_RETRY;
 	let lastError = "model returned invalid moment JSON";
-	for (const prompt of prompts) {
+	for (let attempt = 0; attempt < 2; attempt += 1) {
 		if (signal.aborted) break;
+		const prompt = attempt === 0 ? user : `${user}\n\n${retryPrompt}`;
 		let raw: string;
 		try {
 			raw = await raceAbort(options.complete(momentSystemPrompt(options.agentDir), prompt, signal), signal);
@@ -817,7 +894,10 @@ async function generateMoment(options: {
 		}
 		try {
 			const record = extractJson(raw);
-			if (!isRecord(record)) continue;
+			if (!isRecord(record)) {
+				retryPrompt = MOMENT_RETRY;
+				continue;
+			}
 			const activity = text(record.activity, 200);
 			const mood = text(record.mood, 200);
 			const narrative = text(record.narrative, 4000);
@@ -832,7 +912,7 @@ async function generateMoment(options: {
 					? Math.round(rawNext)
 					: undefined;
 			if (activity && mood && narrative && scene) {
-				return {
+				const moment = {
 					activity,
 					mood,
 					narrative,
@@ -840,10 +920,17 @@ async function generateMoment(options: {
 					...(outfit ? { outfit } : {}),
 					...(nextAfterMinutes ? { nextAfterMinutes } : {}),
 				};
+				const repeated = momentRepetitionValue(moment, history, loopPhrase);
+				if (!repeated || attempt === 1) return moment;
+				lastError = "moment repeated a recent diary entry";
+				retryPrompt = `上一次写的内容和最近的形象日记重复了（重复了「${repeated.slice(0, 40)}」）。请换一个明显不同的场景、动作或念头重新写，不要续写同一条线。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene（outfit 可选）。`;
+				continue;
 			}
 			lastError = "moment JSON is missing required fields";
+			retryPrompt = MOMENT_RETRY;
 		} catch (error) {
 			lastError = error instanceof Error ? error.message : String(error);
+			retryPrompt = MOMENT_RETRY;
 		}
 	}
 	throw new Error(lastError);

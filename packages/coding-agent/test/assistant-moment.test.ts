@@ -108,6 +108,74 @@ describe("assistant moment", () => {
 		expect(onDuty.state?.activity).toContain("喝茶");
 	});
 
+	it("breaks a repeated diary loop and retries a repeated draft once", async () => {
+		const agentDir = setup();
+		const base = new Date(2026, 11, 16, 10, 0);
+		const activities = ["在工位上把便签又看了一遍", "在工位上把便签重新抄了一遍", "在工位上把便签摆开看了一眼"];
+		const history = activities.map((activity, index) => ({
+			id: `m-old-${index}`,
+			at: new Date(base.getTime() - (3 - index) * 3600_000).toISOString(),
+			duty: "on",
+			phase: "morning",
+			activity,
+			mood: "安静",
+			narrative: `在工位上整理便签。${index}`,
+			scene: `desk notes ${index}`,
+		}));
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		writeFileSync(
+			join(getAssistantDir(agentDir), "moment.json"),
+			JSON.stringify({
+				schema: 1,
+				id: "m-current",
+				updated_at: base.toISOString(),
+				duty: "on",
+				phase: "morning",
+				activity: "在工位上把便签又看了一遍",
+				mood: "安静",
+				narrative: "上午又把便签看了一遍。",
+				scene: "desk, notes",
+				history,
+			}),
+		);
+		const prompts: string[] = [];
+		let calls = 0;
+		const result = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(base.getTime() + 30 * 60_000),
+			duty: "on",
+			triageModel: "deepseek-flash",
+			force: true,
+			complete: async (_system: string, user: string) => {
+				prompts.push(user);
+				calls += 1;
+				if (calls === 1) {
+					return JSON.stringify({
+						activity: "在工位上把便签叠成一摞",
+						mood: "安静",
+						narrative: "还在工位上把便签理了理。",
+						scene: "desk, notes",
+					});
+				}
+				return JSON.stringify({
+					activity: "起身给窗台的绿萝浇水",
+					mood: "轻松",
+					narrative: "起身走到窗边，给绿萝浇了点水，肩膀松下来。",
+					scene: "standing by a sunny window watering a pothos plant",
+				});
+			},
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(result.ok).toBe(true);
+		expect(prompts).toHaveLength(2);
+		expect(prompts[0]).toContain("连续出现「在工位上把便签」");
+		expect(prompts[0]).toContain("不是必须续写的剧情");
+		expect(prompts[1]).toContain("重复了");
+		expect(result.state?.activity).toBe("起身给窗台的绿萝浇水");
+		expect(result.state?.narrative).toContain("绿萝");
+	});
+
 	it("retries a failed portrait without regenerating the story", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 15, 15, 0);

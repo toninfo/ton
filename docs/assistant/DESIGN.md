@@ -245,7 +245,7 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 
 ### 手机端助理介绍与最新自述
 
-点击手机端顶栏头像或消息头像打开助理介绍页：展示当前形象、姓名、岗位和 `self.intro` 简介，下方是自述时间轴（默认每页 5 条，可加载更早），每条支持与 PC 端相同的点赞（可重复）和留言回复（后台生成 Shui 的回复），缩略图走 `/api/profile/moment-image`。接口为 `/api/profile`、`/api/profile/image`、`/api/profile/moments`、`/api/profile/moment/like`、`/api/profile/moment/reply`，`WEB_API_VERSION` 已升到 2；聊天/介绍页可见时使用 Screen Wake Lock 保持常亮（支持的系统）。
+点击手机端顶栏头像或消息头像打开助理介绍页：展示当前形象、姓名、岗位和 `self.intro` 简介，下方是自述时间轴（默认每页 5 条，可加载更早），每条支持与 PC 端相同的点赞（可重复）和留言回复（后台生成 Shui 的回复），缩略图走 `/api/profile/moment-image`。接口为 `/api/profile`、`/api/profile/image`、`/api/profile/moments`、`/api/profile/moment/like`、`/api/profile/moment/reply`，`WEB_API_VERSION` 已升到 2；聊天/介绍页可见时使用 Screen Wake Lock 保持常亮（支持的系统）。自述是形象日记式的非事实记录：手机端介绍页和桌面端概况时间轴都显示「非事实自述」说明，桌面「Shui 此刻」状态条的自述行带非事实提示；生成时最近三条 activity 连续出现同一短语（≥4 字）会提示换场景/话题，仍复读最近条目或短语时自动重试一次。
 
 ### 自动降级
 
