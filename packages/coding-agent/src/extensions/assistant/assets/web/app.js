@@ -1762,7 +1762,7 @@ function renderPendingFiles() {
   box.replaceChildren(
     ...state.uploads.map((item) => {
       const chip = document.createElement("div");
-      chip.className = `pending-file${item.status === "error" ? " error" : ""}`;
+      chip.className = `pending-file${item.status === "error" ? " error" : item.status === "ready" ? " ready" : ""}`;
       if (item.previewUrl) {
         const image = document.createElement("img");
         image.className = "pending-thumb";

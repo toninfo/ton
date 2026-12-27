@@ -720,7 +720,7 @@ try {
     })()`);
     await cdp.waitFor("document.querySelector('.pending-file.error .pending-retry') !== null", "upload retry shown");
     await cdp.click(".pending-file.error .pending-retry");
-    await cdp.waitFor("document.querySelector('.pending-file:not(.error)') !== null", "upload retry success");
+    await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "upload retry success");
     await cdp.eval(`(() => {
       const input = document.getElementById('file-input');
       const dt = new DataTransfer();
@@ -728,7 +728,7 @@ try {
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await cdp.waitFor("document.querySelectorAll('.pending-file:not(.error)').length === 2", "two uploads ready");
+    await cdp.waitFor("document.querySelectorAll('.pending-file.ready').length === 2", "two uploads ready");
     eq(await cdp.eval("document.getElementById('send-btn').disabled"), false, "send enabled with attachments");
     await cdp.click("#send-btn");
     await cdp.waitFor("document.querySelector('.msg-image') !== null && document.querySelector('.msg-file') !== null", "attachments rendered");
