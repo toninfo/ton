@@ -268,6 +268,7 @@ function splitShell(command: string): string[] | undefined {
 			continue;
 		}
 		if (quote) {
+			if (quote === '"' && (ch === "`" || command.startsWith("$(", i))) return undefined;
 			if (ch === quote) quote = null;
 			continue;
 		}

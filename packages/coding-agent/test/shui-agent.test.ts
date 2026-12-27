@@ -85,6 +85,7 @@ describe("Shui shell/tool risk policy", () => {
 			"redis-cli SET foo bar",
 			"sort -o /tmp/x file",
 			"command rm -rf /tmp/x",
+			'echo "$(uptime)"',
 			"sudo ls",
 			"grep --pre=/bin/sh foo file",
 			"journalctl --vacuum-time=1d",
