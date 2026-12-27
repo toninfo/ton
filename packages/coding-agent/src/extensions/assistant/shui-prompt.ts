@@ -8,12 +8,14 @@ import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
+import { renderExperienceForPrompt } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
 import { assistantName, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { loadSettings } from "./settings.ts";
+import { renderShuiMemory } from "./shui-memory.ts";
 import { isRecord, str } from "./util.ts";
 
 function currentMomentLine(agentDir: string): string {
@@ -31,6 +33,64 @@ function currentMomentLine(agentDir: string): string {
 	}
 }
 
+function recentLessonsBlock(agentDir: string, maxLines = 6, maxBytes = 1000): string {
+	const path = join(getAssistantDir(agentDir), "lessons.md");
+	if (!existsSync(path)) return "";
+	try {
+		const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+		const picked = new Set<number>();
+		for (let index = lines.length - 1, count = 0; index >= 0 && count < maxLines; index -= 1) {
+			if (lines[index]?.startsWith("- ")) {
+				picked.add(index);
+				count += 1;
+			}
+		}
+		for (let index = lines.length - 1, count = 0; index >= 0 && count < 3; index -= 1) {
+			if (lines[index]?.includes("用户叮嘱：")) {
+				picked.add(index);
+				count += 1;
+			}
+		}
+		const selected = [...picked].sort((a, b) => a - b).map((index) => lines[index] ?? "");
+		const text = selected.join("\n");
+		if (Buffer.byteLength(text) <= maxBytes) return text;
+		let clipped = "";
+		for (const line of [...selected].reverse()) {
+			if (Buffer.byteLength([line, clipped].filter(Boolean).join("\n")) > maxBytes) break;
+			clipped = [line, clipped].filter(Boolean).join("\n");
+		}
+		return clipped;
+	} catch {
+		return "";
+	}
+}
+
+function recentChatBlock(agentDir: string, limit = 12, maxChars = 2400): string {
+	const path = join(getAssistantDir(agentDir), "chat.json");
+	if (!existsSync(path)) return "";
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw) || !Array.isArray(raw.messages)) return "";
+		const lines = raw.messages
+			.filter((entry): entry is Record<string, unknown> => isRecord(entry))
+			.slice(-limit)
+			.map((entry) => {
+				const who = entry.author === "user" ? "对方" : entry.author === "shui" ? "你" : "";
+				const text = str(entry.text).replace(/\s+/g, " ").trim().slice(0, 300);
+				if (!who || !text) return "";
+				const at = str(entry.at).slice(0, 16);
+				const kind = str(entry.kind);
+				const label = kind === "question" ? "（问题）" : kind === "item_result" ? "（事项结果）" : "";
+				return `- ${at ? `${at} ` : ""}${who}${label}：${text}`;
+			})
+			.filter(Boolean);
+		const text = lines.join("\n");
+		return text.length > maxChars ? text.slice(-maxChars) : text;
+	} catch {
+		return "";
+	}
+}
+
 function personaBlocks(agentDir: string): {
 	name: string;
 	role: string;
@@ -41,6 +101,9 @@ function personaBlocks(agentDir: string): {
 	momentLine: string;
 	workspaces: string;
 	agentActivity: string;
+	memory: string;
+	lessons: string;
+	experience: string;
 } {
 	let core = "";
 	let identity = "";
@@ -49,6 +112,9 @@ function personaBlocks(agentDir: string): {
 	let momentLine = "";
 	let workspaces = "";
 	let agentActivity = "";
+	let memory = "";
+	let lessons = "";
+	let experience = "";
 	try {
 		core = renderShuiCore(agentDir);
 	} catch {
@@ -65,7 +131,34 @@ function personaBlocks(agentDir: string): {
 		// Optional self-model.
 	}
 	try {
-		profile = readShuiContext(agentDir, { maxProfileBytes: 1400 }).profile;
+		const parts: string[] = [];
+		const overview = readShuiContext(agentDir, { maxProfileBytes: 1800 }).profile;
+		if (overview) parts.push(overview);
+		const people = readShuiContext(agentDir, {
+			maxProfileBytes: 2400,
+			sections: ["people"],
+			skipSummary: true,
+			skipHeader: true,
+			profileOnly: true,
+		}).profile;
+		if (people) parts.push(`### 人物与关系\n${people}`);
+		const work = readShuiContext(agentDir, {
+			maxProfileBytes: 1600,
+			sections: ["work", "projects", "basics"],
+			skipSummary: true,
+			skipHeader: true,
+			profileOnly: true,
+		}).profile;
+		if (work) parts.push(`### 工作与项目\n${work}`);
+		const prefs = readShuiContext(agentDir, {
+			maxProfileBytes: 900,
+			sections: ["communication", "preferences"],
+			skipSummary: true,
+			skipHeader: true,
+			profileOnly: true,
+		}).profile;
+		if (prefs) parts.push(`### 沟通与偏好\n${prefs}`);
+		profile = parts.join("\n\n");
 	} catch {
 		// Optional profile.
 	}
@@ -78,6 +171,21 @@ function personaBlocks(agentDir: string): {
 		agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
 	} catch {
 		// Optional recent agent activity.
+	}
+	try {
+		memory = renderShuiMemory(agentDir, { limit: 12, maxBytes: 1400 });
+	} catch {
+		// Optional long-term memory.
+	}
+	try {
+		lessons = recentLessonsBlock(agentDir);
+	} catch {
+		// Optional lessons.
+	}
+	try {
+		experience = renderExperienceForPrompt(agentDir, 8, 1200);
+	} catch {
+		// Optional experience.
 	}
 	try {
 		const settings = loadSettings(agentDir).settings;
@@ -113,6 +221,9 @@ function personaBlocks(agentDir: string): {
 		momentLine,
 		workspaces,
 		agentActivity,
+		memory,
+		lessons,
+		experience,
 	};
 }
 
@@ -138,6 +249,8 @@ export function buildShuiAgentSystemPrompt(options: {
 		"- 只读工具（read/grep/find/ls/shui_read_state）和只读 shell/ssh 查询可以直接调用。",
 		"- 有副作用的操作（write/edit 或写操作命令）会被系统拦住，自动向对方发起一次确认；被拦住后简短说明并停止，不要重复调用，等对方确认后再继续。",
 		"- 确认只会授权同一项操作一次；操作完成后就结束；不要自行扩大范围或修改参数绕过确认。",
+		"- 你自己的状态工具可以直接调用：shui_update_mood 更新心情/自述，shui_schedule_moment 安排稍后写新自述，shui_remember 记住长期事项或对方明确要求记住的事；普通聊天不要频繁改心情，确实有情绪变化或对方要求时才调用。",
+		"- 你拥有 ton 的知识库：遇到人物（家人、同事、客户）、项目、公司、历史决定、笔记、微信/邮件记录或不熟悉的背景时，先用 shui_knowledge_search 查，需要时用 shui_knowledge_read 读原文；不要直接说不知道。",
 		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
 		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
 		"",
@@ -147,6 +260,9 @@ export function buildShuiAgentSystemPrompt(options: {
 		...(blocks.identity ? [`### 身份设定\n${blocks.identity}`] : []),
 		...(blocks.self ? [`### 自我摘要\n${blocks.self}`] : []),
 		...(blocks.profile ? [`### 对对方的了解\n${blocks.profile}`] : []),
+		...(blocks.memory ? [`### 长期记忆\n${blocks.memory}`] : []),
+		...(blocks.lessons ? [`### 最近备忘\n${blocks.lessons}`] : []),
+		...(blocks.experience ? [`### 最近经验\n${blocks.experience}`] : []),
 		...(blocks.momentLine ? [`- 此刻状态：${blocks.momentLine}`] : []),
 		...(blocks.workspaces ? [`### 常用工作区\n${blocks.workspaces}`] : []),
 		...(blocks.agentActivity ? [`### 最近在其它编程 Agent\n${blocks.agentActivity}`] : []),
@@ -162,7 +278,9 @@ export function buildShuiAgentSystemPrompt(options: {
 		"",
 		"## 可用工具",
 		"- 只读：read、grep、find、ls、shui_read_state、只读 bash/ssh 查询",
+		"- 知识库：shui_knowledge_search、shui_knowledge_read（只读；搜 ton 知识/人物/项目/历史）",
 		"- 写/命令：bash、edit、write（有副作用时系统会自动向对方确认）",
+		"- 自己的状态：shui_update_mood、shui_schedule_moment、shui_remember",
 		"- 换装：shui_look（仅当对方明确要求换衣服/发型/造型/照片时调用）",
 	);
 	return lines.filter(Boolean).join("\n");
@@ -180,6 +298,7 @@ export function buildShuiMaintenanceSystemPrompt(options: {
 }): string {
 	const { agentDir, now } = options;
 	const blocks = personaBlocks(agentDir);
+	const recentChat = recentChatBlock(agentDir);
 	const toolLines = (options.tools ?? []).map(
 		(tool) => `- ${tool.name}${tool.description ? `：${tool.description}` : ""}`,
 	);
@@ -189,6 +308,7 @@ export function buildShuiMaintenanceSystemPrompt(options: {
 		"## 后台维护",
 		"你现在在自己的后台维护回合里，不直接和对方聊天。根据下面的任务自己思考和决定；需要改变自己的状态或提交结果时，调用本次提供的工具。",
 		"- 只调用本次提供的工具；不要编造工具结果，不要泄露密钥、密码或 token。",
+		"- 需要了解人物、项目、公司、历史决定或背景时，先用 shui_knowledge_search 查 ton 知识库，需要时用 shui_knowledge_read 读原文；不要直接说不知道。",
 		"- 后台维护不需要对方批准；按你自己的判断决定是否改变。",
 		"- 没有需要改变的内容时，可以不调用工具，保持原样即可。",
 		...(options.taskInstructions.trim() ? ["", "### 本次任务", options.taskInstructions.trim()] : []),
@@ -199,6 +319,10 @@ export function buildShuiMaintenanceSystemPrompt(options: {
 		...(blocks.identity ? [`### 身份设定\n${blocks.identity}`] : []),
 		...(blocks.self ? [`### 自我摘要\n${blocks.self}`] : []),
 		...(blocks.profile ? [`### 对对方的了解\n${blocks.profile}`] : []),
+		...(blocks.memory ? [`### 长期记忆\n${blocks.memory}`] : []),
+		...(blocks.lessons ? [`### 最近备忘\n${blocks.lessons}`] : []),
+		...(blocks.experience ? [`### 最近经验\n${blocks.experience}`] : []),
+		...(recentChat ? [`### 最近对话（供参考）\n${recentChat}`] : []),
 		...(blocks.momentLine ? [`- 此刻状态：${blocks.momentLine}`] : []),
 		...(blocks.workspaces ? [`### 常用工作区\n${blocks.workspaces}`] : []),
 		...(blocks.agentActivity ? [`### 最近在其它编程 Agent\n${blocks.agentActivity}`] : []),

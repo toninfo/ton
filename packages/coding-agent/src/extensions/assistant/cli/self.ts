@@ -10,11 +10,30 @@ import {
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
-import { parse } from "./parse.ts";
+import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
+import { parse, parsePositiveInt } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
+const TASK_LABEL: Record<string, string> = {
+	mood: "心情更新",
+	"self-review": "每日复盘",
+	moment: "此刻自述",
+	"moment-reply": "自述留言回复",
+	"portrait-direction": "形象方向",
+};
+
+function formatMaintenanceEntry(entry: ReturnType<typeof readShuiMaintenanceLog>[number]): string {
+	const when = new Date(entry.at);
+	const stamp = Number.isFinite(when.getTime()) ? when.toLocaleString("zh-CN", { hour12: false }) : entry.at;
+	const task = TASK_LABEL[entry.task] ?? entry.task;
+	const tools = entry.tools.map((call) => `${call.name}${call.ok ? "" : "(失败)"}`).join("、");
+	const result = entry.ok ? entry.reply || tools || "完成" : entry.error || "失败";
+	const detail = tools && entry.ok ? ` · ${tools}` : "";
+	return `${stamp} · ${task}${entry.ok ? "" : " · 失败"} · ${result.slice(0, 160)}${detail}`;
+}
+
 export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
-	const parsed = parse(rest, { json: "flag" });
+	const parsed = parse(rest, { json: "flag", limit: "value" });
 	const [action = "show"] = parsed.positionals;
 	if (action === "show") {
 		const self = loadSelf(service.agentDir);
@@ -22,6 +41,14 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out(
 			{ schema: 1, path: getSelfPath(service.agentDir), self, markdown },
 			() => markdown || "还没有自我模型；运行 `ton assistant self review` 生成。",
+		);
+		return 0;
+	}
+	if (action === "log") {
+		const limit = parsePositiveInt(parsed, "limit", 20);
+		const entries = readShuiMaintenanceLog(service.agentDir, limit);
+		out({ schema: 1, entries }, () =>
+			entries.length === 0 ? "还没有后台维护记录。" : entries.map(formatMaintenanceEntry).join("\n"),
 		);
 		return 0;
 	}

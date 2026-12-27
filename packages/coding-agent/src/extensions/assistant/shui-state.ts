@@ -4,8 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { renderExperienceForPrompt } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSelf } from "./self.ts";
+import { loadShuiMemory } from "./shui-memory.ts";
 import { isRecord, str } from "./util.ts";
 
 function readJson(path: string): unknown {
@@ -27,6 +29,21 @@ function recentReplies(agentDir: string, momentId?: string): unknown {
 		if (Array.isArray(list)) flat.push(...list);
 	}
 	return flat.slice(-8);
+}
+
+function recentChat(agentDir: string, limit = 12): Array<Record<string, unknown>> {
+	const raw = readJson(join(getAssistantDir(agentDir), "chat.json"));
+	if (!isRecord(raw) || !Array.isArray(raw.messages)) return [];
+	return raw.messages
+		.filter((entry): entry is Record<string, unknown> => isRecord(entry))
+		.slice(-limit)
+		.map((entry) => ({
+			at: str(entry.at),
+			author: entry.author === "user" ? "user" : "shui",
+			kind: str(entry.kind) || "reply",
+			text: str(entry.text).slice(0, 500),
+		}))
+		.filter((entry) => entry.text.trim().length > 0);
 }
 
 function readState(agentDir: string): Record<string, unknown> {
@@ -89,6 +106,15 @@ function readState(agentDir: string): Record<string, unknown> {
 				}
 			: null,
 		recent_lessons: lessons,
+		memory: loadShuiMemory(agentDir).slice(-12),
+		experience: (() => {
+			try {
+				return renderExperienceForPrompt(agentDir, 10, 1500);
+			} catch {
+				return "";
+			}
+		})(),
+		recent_chat: recentChat(agentDir),
 	};
 }
 
@@ -96,10 +122,11 @@ export function shuiReadStateTool(agentDir: string): ToolDefinition {
 	return defineTool({
 		name: "shui_read_state",
 		label: "读取自身状态",
-		description: "只读查看 Shui 当前的自我、心情、此刻自述、最近自述与留言、形象状态和最近备忘。",
+		description:
+			"只读查看 Shui 当前的自我、心情、长期记忆、此刻自述、最近自述与留言、最近对话、经验、形象状态和最近备忘。",
 		parameters: Type.Object({}),
 		execute: async () => {
-			const text = JSON.stringify(readState(agentDir), null, 2).slice(0, 8000);
+			const text = JSON.stringify(readState(agentDir), null, 2).slice(0, 12000);
 			return { content: [{ type: "text" as const, text }], details: {} };
 		},
 	});

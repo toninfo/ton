@@ -18,6 +18,7 @@ import {
 	type ShuiMaintenanceRunner,
 	type ShuiMaintenanceTurnOptions,
 } from "./shui-maintenance.ts";
+import { shuiRememberTool } from "./shui-memory.ts";
 import type { AssistantStore } from "./store.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
@@ -32,6 +33,7 @@ const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不
 - 其它性格、爱好、审美、口吻、价值观、边界和说话方式都可以随经历与反馈自然成长；narrative、intro、hobbies、voice 以及各个条目怎么写由你自己决定，保持连续性即可。
 - intro 是给对话侧栏展示的两三句自然自我介绍，融合你当前的爱好、性格和说话方式；要像自己说话，不要列点、不要标签、不要写性别/年龄/岗位。
 - 需要修改时，调用一次 shui_update_self 提交你想更新的字段（可只传要改的字段）；不想改变时可以不调用。
+- 如果这次复盘产生了值得长期保留的近期摘要、长期偏好或待跟进事项，可调用 shui_remember 记 1–2 条精炼的长期记忆。
 - 数组字段最多 12 项，每项 <= 120 字（只是存储上限）。`;
 
 export interface SelfReviewResult {
@@ -205,8 +207,12 @@ export async function runSelfReview(options: {
 		agentDir: options.agentDir,
 		now: options.now,
 		prompt,
+		task: "self-review",
 		taskInstructions: SELF_REVIEW_TASK,
-		customTools: [createSelfUpdateTool(options.agentDir, current, options.now, capture)],
+		customTools: [
+			createSelfUpdateTool(options.agentDir, current, options.now, capture),
+			shuiRememberTool(options.agentDir, { now: options.now }),
+		],
 		timeoutMs: Math.max(10_000, options.timeoutMs ?? 60_000),
 	};
 	try {

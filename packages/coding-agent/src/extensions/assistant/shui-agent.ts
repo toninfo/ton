@@ -11,10 +11,13 @@ import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
-import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
+import { createMomentScheduleTool, refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
+import { createMoodUpdateTool } from "./mood.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
+import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
+import { shuiRememberTool } from "./shui-memory.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
@@ -39,6 +42,11 @@ const SHUI_AGENT_TOOLS = [
 	"write",
 	"shui_look",
 	"shui_read_state",
+	"shui_knowledge_search",
+	"shui_knowledge_read",
+	"shui_update_mood",
+	"shui_schedule_moment",
+	"shui_remember",
 ] as const;
 
 export type ToolApprovalStatus = "open" | "approved" | "rejected" | "consumed" | "expired";
@@ -526,6 +534,10 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 				options.momentRefresh ?? defaultRefreshMoment,
 			),
 			shuiReadStateTool(agentDir),
+			...createShuiKnowledgeTools(agentDir, cwd),
+			createMoodUpdateTool(agentDir),
+			createMomentScheduleTool(agentDir),
+			shuiRememberTool(agentDir),
 		],
 		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],
 		timeoutMs: options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS,

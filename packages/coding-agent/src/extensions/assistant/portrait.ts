@@ -175,6 +175,7 @@ async function choosePortraitDirection(options: {
 	const turnOptions: ShuiMaintenanceTurnOptions = {
 		agentDir: options.agentDir,
 		now: options.now,
+		task: "portrait-direction",
 		prompt,
 		taskInstructions,
 		customTools: [createPortraitDirectionTool(capture)],

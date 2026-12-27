@@ -18,8 +18,9 @@ import {
 	expireApprovedApprovalIfUnused,
 	openToolApprovals,
 	rejectToolApproval,
+	runShuiAgentTurn,
 } from "../src/extensions/assistant/shui-agent.ts";
-import { runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
+import { readShuiMaintenanceLog, runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
 
 const dirs: string[] = [];
@@ -107,6 +108,11 @@ describe("Shui shell/tool risk policy", () => {
 		expect(classifyShuiToolCall("read", { path: "/tmp/a" }).safe).toBe(true);
 		expect(classifyShuiToolCall("grep", { pattern: "x" }).safe).toBe(true);
 		expect(classifyShuiToolCall("shui_look", { direction: "换一身" }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_knowledge_search", { query: "高尚" }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_knowledge_read", { path: "/tmp/a" }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_update_mood", { mood: "平静" }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_schedule_moment", { after_minutes: 30 }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_remember", { text: "记住" }).safe).toBe(true);
 		expect(classifyShuiToolCall("bash", { command: "uptime" }).safe).toBe(true);
 		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }).safe).toBe(false);
 		expect(classifyShuiToolCall("write", { path: "/tmp/a", content: "x" }).safe).toBe(false);
@@ -203,6 +209,7 @@ describe("Shui tool approvals", () => {
 		const result = await runShuiMaintenanceTurn({
 			agentDir: dir,
 			now,
+			task: "test",
 			prompt: "现在开始后台任务",
 			taskInstructions: "只调用本次提供的工具。",
 			customTools: [taskTool],
@@ -215,12 +222,65 @@ describe("Shui tool approvals", () => {
 		expect(systemPrompt).toContain("后台维护");
 		expect(systemPrompt).toContain("固定起点（不可更改）");
 		expect(systemPrompt).toContain("shui_read_state");
+		expect(systemPrompt).toContain("shui_knowledge_search");
 		expect(systemPrompt).toContain("shui_update_self");
-		expect(captured?.tools).toEqual(["shui_read_state", "shui_update_self"]);
-		expect((captured?.customTools as Array<{ name: string }>).map((tool) => tool.name)).toEqual([
+		expect(captured?.tools).toEqual([
 			"shui_read_state",
+			"shui_knowledge_search",
+			"shui_knowledge_read",
 			"shui_update_self",
 		]);
+		expect((captured?.customTools as Array<{ name: string }>).map((tool) => tool.name)).toEqual([
+			"shui_read_state",
+			"shui_knowledge_search",
+			"shui_knowledge_read",
+			"shui_update_self",
+		]);
+		const log = readShuiMaintenanceLog(dir, 5);
+		expect(log).toHaveLength(1);
+		expect(log[0]).toMatchObject({ task: "test", ok: true });
+	});
+
+	it("gives main chat its own state and ton knowledge tools", async () => {
+		const dir = setup();
+		let captured: Record<string, unknown> | undefined;
+		const fakeSession = {
+			setAutoCompactionEnabled() {},
+			subscribe() {
+				return () => {};
+			},
+			async prompt() {},
+			getLastAssistantText() {
+				return "在。";
+			},
+			dispose() {},
+		};
+		const createSession = (async (options: Record<string, unknown>) => {
+			captured = options;
+			return { session: fakeSession, extensionsResult: {} };
+		}) as never;
+		const result = await runShuiAgentTurn({
+			agentDir: dir,
+			cwd: dir,
+			prompt: "高尚是谁",
+			createSession,
+		});
+		expect(result.reply).toBe("在。");
+		const tools = (captured?.tools as string[]) ?? [];
+		expect(tools).toEqual(
+			expect.arrayContaining([
+				"shui_knowledge_search",
+				"shui_knowledge_read",
+				"shui_update_mood",
+				"shui_schedule_moment",
+				"shui_remember",
+				"shui_read_state",
+			]),
+		);
+		const resourceLoader = captured?.resourceLoader as { getSystemPrompt?: () => string | undefined } | undefined;
+		const systemPrompt = String(resourceLoader?.getSystemPrompt?.() ?? "");
+		expect(systemPrompt).toContain("ton 的知识库");
+		expect(systemPrompt).toContain("shui_knowledge_search");
 	});
 });
 

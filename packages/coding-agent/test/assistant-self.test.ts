@@ -55,6 +55,8 @@ describe("Shui self-model", () => {
 				seenTask = options.taskInstructions;
 				const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
 				expect(tool).toBeDefined();
+				expect(options.customTools.some((entry) => entry.name === "shui_remember")).toBe(true);
+				expect(options.task).toBe("self-review");
 				await tool?.execute(
 					"tool-1",
 					{

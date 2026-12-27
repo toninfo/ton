@@ -17,6 +17,13 @@ import { AGENT_STATUS_LABEL, AGENT_STATUS_TONE } from "../items.js";
 import { usageSection } from "./usage.js";
 
 const RUNNING_STATUS = new Set(["launched", "running", "progress"]);
+const MAINTENANCE_TASK_LABEL = {
+	mood: "心情更新",
+	"self-review": "每日复盘",
+	moment: "此刻自述",
+	"moment-reply": "自述留言回复",
+	"portrait-direction": "形象方向",
+};
 
 function elapsedSince(ts) {
 	const ms = Date.now() - Date.parse(ts);
@@ -548,12 +555,13 @@ function pollReplyWatch(ctx) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, momentData] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData, maintenanceLog] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
 		ton("moment", "show").catch(() => null),
+		ton("self", "log", "--limit", "5").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
@@ -603,6 +611,39 @@ async function renderOverview(ctx) {
 						"div.ov-links",
 						{},
 						el("button.link", { type: "button", text: "查看汇报", onclick: () => void ctx.navigate("activity") }),
+					),
+				)
+			: null;
+	const maintenanceEntries = Array.isArray(maintenanceLog?.entries) ? maintenanceLog.entries : [];
+	const maintenanceGroup =
+		maintenanceEntries.length > 0
+			? el(
+					"details.ov-group.ov-fold",
+					{ open: true },
+					el("summary.ov-summary", {}, el("h3", { text: "最近维护" })),
+					el(
+						"div.ov-runs",
+						{},
+						maintenanceEntries.map((entry) => {
+							const when = new Date(entry.at);
+							const time = Number.isFinite(when.getTime()) ? shortTime(entry.at) : entry.at || "";
+							const tools = (entry.tools ?? [])
+								.map((call) => `${call.name}${call.ok === false ? "（失败）" : ""}`)
+								.join("、");
+							const note = entry.ok ? entry.reply || "" : entry.error || "失败";
+							return el(
+								"article.ov-run",
+								{},
+								el(
+									"div.ov-run-head",
+									{},
+									el("span.ov-run-title", { text: MAINTENANCE_TASK_LABEL[entry.task] ?? entry.task ?? "维护" }),
+									el("span.ov-run-meta", { text: entry.ok ? time : `${time} · 失败` }),
+								),
+								tools ? el("div.ov-run-meta", { text: `工具：${tools}` }) : null,
+								note ? el("div.ov-run-note", { text: note }) : null,
+							);
+						}),
 					),
 				)
 			: null;
@@ -688,6 +729,7 @@ async function renderOverview(ctx) {
 		{},
 		assistant,
 		usageSection(ctx),
+		maintenanceGroup,
 		statusGroup,
 		infraGroup,
 		runningGroup,

@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import { defineTool } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
+import { requestMomentRefresh } from "./moment.ts";
 import { loadSelf } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
 import {
@@ -34,12 +35,18 @@ export interface MoodCheckResult {
 	reason?: string;
 	momentRefresh?: boolean;
 	momentAfterMinutes?: number;
+	momentScheduled?: boolean;
 	conflict?: boolean;
 	error?: string;
 }
 
-interface MoodCapture {
-	result?: MoodCheckResult;
+export interface MoodUpdateToolOptions {
+	now?: Date;
+	/** When provided, the revision check uses this snapshot; otherwise the latest self is read at call time. */
+	current?: { revision: number; mood: string; narrative: string };
+	onResult?: (result: MoodCheckResult) => void;
+	/** Defaults to true: changed mood/narrative schedules a future moment when requested. */
+	scheduleMoment?: boolean;
 }
 
 function followupMinutes(value: unknown): number | undefined {
@@ -48,11 +55,7 @@ function followupMinutes(value: unknown): number | undefined {
 	return Math.round(raw);
 }
 
-function createMoodTool(
-	agentDir: string,
-	current: { revision: number; mood: string; narrative: string },
-	capture: MoodCapture,
-): ToolDefinition {
+export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOptions = {}): ToolDefinition {
 	return defineTool({
 		name: "shui_update_mood",
 		label: "更新心情与自述",
@@ -67,6 +70,16 @@ function createMoodTool(
 			),
 		}),
 		execute: async (_toolCallId, params) => {
+			const now = options.now ?? new Date();
+			const current = options.current ?? loadSelf(agentDir);
+			if (!current) {
+				const failure: MoodCheckResult = { ok: false, calls: 1, error: "self.json 不存在" };
+				options.onResult?.(failure);
+				return {
+					content: [{ type: "text" as const, text: "更新失败：self.json 不存在。" }],
+					details: {},
+				};
+			}
 			const reason = typeof params.reason === "string" ? params.reason.trim().slice(0, 200) : "";
 			const rawMood = typeof params.mood === "string" ? params.mood.trim().slice(0, 80) : "";
 			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 2000) : "";
@@ -91,7 +104,7 @@ function createMoodTool(
 						details: {},
 					};
 				}
-				capture.result = base;
+				options.onResult?.(base);
 				return { content: [{ type: "text" as const, text: "保持原样。" }], details: {} };
 			}
 			const update = await updateSelf(agentDir, {
@@ -103,23 +116,38 @@ function createMoodTool(
 				},
 			});
 			if (!update.ok) {
-				capture.result = {
+				const failure: MoodCheckResult = {
 					ok: false,
 					calls: 1,
 					conflict: update.conflict,
 					error: update.error,
 				};
+				options.onResult?.(failure);
 				return {
 					content: [{ type: "text" as const, text: `更新失败：${update.error ?? "未知错误"}` }],
 					details: {},
 				};
 			}
-			capture.result = {
+			let momentScheduled = false;
+			if (momentRefresh && momentAfterMinutes !== undefined && options.scheduleMoment !== false) {
+				requestMomentRefresh(agentDir, { now, reason: "mood", afterMinutes: momentAfterMinutes });
+				momentScheduled = true;
+			}
+			options.onResult?.({
 				...base,
 				previousMood: update.previous?.mood ?? current.mood,
 				narrative: update.model?.narrative ?? rawNarrative,
+				...(momentScheduled ? { momentScheduled: true } : {}),
+			});
+			return {
+				content: [
+					{
+						type: "text" as const,
+						text: momentScheduled ? "已更新心情与自述，并安排稍后再写新自述。" : "已更新心情与自述。",
+					},
+				],
+				details: {},
 			};
-			return { content: [{ type: "text" as const, text: "已更新心情与自述。" }], details: {} };
 		},
 	});
 }
@@ -137,7 +165,7 @@ export async function runMoodCheck(options: {
 }): Promise<MoodCheckResult> {
 	const current = loadSelf(options.agentDir);
 	if (!current) return { ok: false, calls: 0, error: "self.json 不存在" };
-	const capture: MoodCapture = {};
+	const capture: { result?: MoodCheckResult } = {};
 	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		"",
@@ -153,8 +181,17 @@ export async function runMoodCheck(options: {
 		agentDir: options.agentDir,
 		now: options.now,
 		prompt,
+		task: "mood",
 		taskInstructions: MOOD_TASK,
-		customTools: [createMoodTool(options.agentDir, current, capture)],
+		customTools: [
+			createMoodUpdateTool(options.agentDir, {
+				now: options.now,
+				current,
+				onResult: (result) => {
+					capture.result = result;
+				},
+			}),
+		],
 		timeoutMs: options.timeoutMs ?? 45_000,
 	};
 	try {

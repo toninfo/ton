@@ -4,24 +4,48 @@
  * not pollute or block the main chat transcript.
  */
 
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { getAssistantDir } from "./paths.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
+import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { buildShuiMaintenanceSystemPrompt } from "./shui-prompt.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 
 export const SHUI_MAINTENANCE_SESSION_FILENAME = "shui-maintenance.jsonl";
+export const SHUI_MAINTENANCE_LOG_FILENAME = "shui-maintenance-log.jsonl";
 const MAINTENANCE_LOCK = "shui-maintenance-turn";
-const MAINTENANCE_LOCK_WAIT_MS = 15_000;
+const MAINTENANCE_LOCK_WAIT_MS = 60_000;
 const MAINTENANCE_LOCK_MAX_AGE_MS = 10 * 60_000;
 const MAINTENANCE_TIMEOUT_MS = 90_000;
+
+export interface MaintenanceToolCall {
+	name: string;
+	ok: boolean;
+	args?: string;
+	result?: string;
+	error?: string;
+}
+
+export interface MaintenanceLogEntry {
+	schema: 1;
+	at: string;
+	task: string;
+	ok: boolean;
+	duration_ms: number;
+	tools: MaintenanceToolCall[];
+	reply?: string;
+	error?: string;
+}
 
 export interface ShuiMaintenanceTurnOptions {
 	agentDir: string;
 	cwd?: string;
 	now?: Date;
+	/** Short task label for logs: mood, self-review, moment, moment-reply, portrait-direction, ... */
+	task: string;
 	prompt: string;
 	taskInstructions: string;
 	customTools: readonly ToolDefinition[];
@@ -36,36 +60,165 @@ export interface ShuiMaintenanceTurnResult {
 
 export type ShuiMaintenanceRunner = (options: ShuiMaintenanceTurnOptions) => Promise<ShuiMaintenanceTurnResult>;
 
+function clipText(value: string, max: number): string {
+	return [...value].slice(0, max).join("");
+}
+
+function summarizeArgs(params: unknown): string {
+	try {
+		return clipText(JSON.stringify(params ?? {}), 600);
+	} catch {
+		return "";
+	}
+}
+
+function resultText(result: unknown): string {
+	if (!result || typeof result !== "object") return "";
+	const content = (result as { content?: unknown }).content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((block) =>
+			block && typeof block === "object" && (block as { type?: string }).type === "text"
+				? String((block as { text?: unknown }).text ?? "")
+				: "",
+		)
+		.filter(Boolean)
+		.join(" ");
+}
+
+function instrumentTool(tool: ToolDefinition, calls: MaintenanceToolCall[]): ToolDefinition {
+	return {
+		...tool,
+		execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+			const args = summarizeArgs(params);
+			try {
+				const result = await tool.execute(toolCallId, params, signal, onUpdate, ctx);
+				calls.push({
+					name: tool.name,
+					ok: true,
+					args,
+					result: clipText(resultText(result), 300),
+				});
+				return result;
+			} catch (error) {
+				calls.push({
+					name: tool.name,
+					ok: false,
+					args,
+					error: clipText(error instanceof Error ? error.message : String(error), 300),
+				});
+				throw error;
+			}
+		},
+	} as ToolDefinition;
+}
+
+export function shuiMaintenanceLogPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), SHUI_MAINTENANCE_LOG_FILENAME);
+}
+
+function appendMaintenanceLog(agentDir: string, entry: MaintenanceLogEntry): void {
+	try {
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		appendFileSync(shuiMaintenanceLogPath(agentDir), `${JSON.stringify(entry)}\n`, {
+			encoding: "utf8",
+			mode: 0o600,
+		});
+	} catch {
+		// Logging must never break a background turn.
+	}
+}
+
+export function readShuiMaintenanceLog(agentDir: string, limit = 20): MaintenanceLogEntry[] {
+	const path = shuiMaintenanceLogPath(agentDir);
+	if (!existsSync(path)) return [];
+	let lines: string[];
+	try {
+		lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+	} catch {
+		return [];
+	}
+	const entries: MaintenanceLogEntry[] = [];
+	for (const line of lines.slice(-Math.max(1, Math.min(limit, 200))).reverse()) {
+		try {
+			const raw = JSON.parse(line) as Partial<MaintenanceLogEntry>;
+			if (!raw || typeof raw !== "object" || typeof raw.at !== "string") continue;
+			entries.push({
+				schema: 1,
+				at: raw.at,
+				task: typeof raw.task === "string" ? raw.task : "unknown",
+				ok: raw.ok === true,
+				duration_ms: typeof raw.duration_ms === "number" ? raw.duration_ms : 0,
+				tools: Array.isArray(raw.tools) ? raw.tools : [],
+				...(typeof raw.reply === "string" && raw.reply ? { reply: raw.reply } : {}),
+				...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
+			});
+		} catch {
+			// Ignore malformed log lines.
+		}
+	}
+	return entries;
+}
+
 export function shuiMaintenanceSessionPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), SHUI_MAINTENANCE_SESSION_FILENAME);
 }
 
 export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions): Promise<ShuiMaintenanceTurnResult> {
+	const started = Date.now();
 	const now = options.now ?? new Date();
-	const customTools = [shuiReadStateTool(options.agentDir), ...options.customTools];
+	const toolList = [
+		shuiReadStateTool(options.agentDir),
+		...createShuiKnowledgeTools(options.agentDir, options.cwd),
+		...options.customTools,
+	];
+	const calls: MaintenanceToolCall[] = [];
+	const instrumentedTools = toolList.map((tool) => instrumentTool(tool, calls));
 	const systemPrompt = buildShuiMaintenanceSystemPrompt({
 		agentDir: options.agentDir,
 		now,
 		taskInstructions: options.taskInstructions,
-		tools: customTools.map((tool) => ({ name: tool.name, description: tool.description })),
+		tools: toolList.map((tool) => ({ name: tool.name, description: tool.description })),
 	});
-	const result = await runShuiAgentSession({
-		agentDir: options.agentDir,
-		...(options.cwd ? { cwd: options.cwd } : {}),
-		systemPrompt,
-		prompt: options.prompt,
-		sessionPath: shuiMaintenanceSessionPath(options.agentDir),
-		tools: [],
-		customTools,
-		timeoutMs: options.timeoutMs ?? MAINTENANCE_TIMEOUT_MS,
-		lock: {
-			name: MAINTENANCE_LOCK,
-			waitMs: options.lockWaitMs ?? MAINTENANCE_LOCK_WAIT_MS,
-			maxAgeMs: MAINTENANCE_LOCK_MAX_AGE_MS,
-		},
-		...(options.createSession ? { createSession: options.createSession } : {}),
-	});
-	return { reply: result.assistantText };
+	try {
+		const result = await runShuiAgentSession({
+			agentDir: options.agentDir,
+			...(options.cwd ? { cwd: options.cwd } : {}),
+			systemPrompt,
+			prompt: options.prompt,
+			sessionPath: shuiMaintenanceSessionPath(options.agentDir),
+			tools: [],
+			customTools: instrumentedTools,
+			timeoutMs: options.timeoutMs ?? MAINTENANCE_TIMEOUT_MS,
+			lock: {
+				name: MAINTENANCE_LOCK,
+				waitMs: options.lockWaitMs ?? MAINTENANCE_LOCK_WAIT_MS,
+				maxAgeMs: MAINTENANCE_LOCK_MAX_AGE_MS,
+			},
+			...(options.createSession ? { createSession: options.createSession } : {}),
+		});
+		appendMaintenanceLog(options.agentDir, {
+			schema: 1,
+			at: new Date().toISOString(),
+			task: options.task,
+			ok: true,
+			duration_ms: Date.now() - started,
+			tools: calls,
+			...(result.assistantText ? { reply: clipText(result.assistantText, 500) } : {}),
+		});
+		return { reply: result.assistantText };
+	} catch (error) {
+		appendMaintenanceLog(options.agentDir, {
+			schema: 1,
+			at: new Date().toISOString(),
+			task: options.task,
+			ok: false,
+			duration_ms: Date.now() - started,
+			tools: calls,
+			error: clipText(error instanceof Error ? error.message : String(error), 500),
+		});
+		throw error;
+	}
 }
 
 export function shuiSupportSessionPath(agentDir: string, colleagueId: string): string {
@@ -79,6 +232,7 @@ export async function runShuiSupportTurn(options: {
 	colleagueId: string;
 	systemPrompt: string;
 	prompt: string;
+	customTools?: readonly ToolDefinition[];
 	timeoutMs?: number;
 	createSession?: typeof createAgentSession;
 }): Promise<{ reply: string }> {
@@ -89,7 +243,7 @@ export async function runShuiSupportTurn(options: {
 		prompt: options.prompt,
 		sessionPath: shuiSupportSessionPath(options.agentDir, options.colleagueId),
 		tools: [],
-		customTools: [],
+		customTools: options.customTools ?? [],
 		timeoutMs: options.timeoutMs ?? 60_000,
 		lock: {
 			name: `shui-support-${options.colleagueId}`,

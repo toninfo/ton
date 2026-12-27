@@ -36,9 +36,12 @@ export function renderProfileForPrompt(
 	profile: Profile,
 	maxBytes = PROFILE_PROMPT_MAX_BYTES,
 	sections?: readonly ProfileSection[],
+	options: { skipSummary?: boolean; skipHeader?: boolean } = {},
 ): string {
-	const lines: string[] = ["用户画像（关于用户的事实，不是你的性格；可能过时，以现场事实为准）。"];
-	if (profile.summary.trim()) lines.push(profile.summary.trim().slice(0, SUMMARY_MAX), "");
+	const lines: string[] = options.skipHeader
+		? []
+		: ["用户画像（关于用户的事实，不是你的性格；可能过时，以现场事实为准）。"];
+	if (!options.skipSummary && profile.summary.trim()) lines.push(profile.summary.trim().slice(0, SUMMARY_MAX), "");
 	const pushSection = (section: ProfileSection): void => {
 		const items = profile.sections[section].filter((item) => item.pinned || item.confidence >= 0.35);
 		if (items.length === 0) return;
@@ -92,7 +95,14 @@ export function renderShuiPersona(agentDir: string, maxBytes = IDENTITY_PROMPT_M
 /** Read the persona once per prompt build; every read is fail-open. */
 export function readShuiContext(
 	agentDir: string,
-	options: { maxProfileBytes?: number; sections?: readonly ProfileSection[] } = {},
+	options: {
+		maxProfileBytes?: number;
+		sections?: readonly ProfileSection[];
+		skipSummary?: boolean;
+		skipHeader?: boolean;
+		/** Return an empty profile when no generated profile exists instead of falling back to prefs. */
+		profileOnly?: boolean;
+	} = {},
 ): ShuiContext {
 	const identity = readIdentity(agentDir);
 	const identityText = renderShuiPersona(agentDir);
@@ -101,12 +111,15 @@ export function readShuiContext(
 	if (loaded && Object.values(loaded.sections).some((items) => items.length > 0)) {
 		return {
 			identity: identityText,
-			profile: renderProfileForPrompt(loaded, maxProfileBytes, options.sections),
+			profile: renderProfileForPrompt(loaded, maxProfileBytes, options.sections, {
+				...(options.skipSummary ? { skipSummary: true } : {}),
+				...(options.skipHeader ? { skipHeader: true } : {}),
+			}),
 			identityPath: identity.path,
 			profileSource: "profile",
 		};
 	}
-	const prefs = readPrefs(agentDir).trim();
+	const prefs = options.profileOnly ? "" : readPrefs(agentDir).trim();
 	if (prefs) {
 		return {
 			identity: identityText,

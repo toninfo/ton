@@ -162,6 +162,38 @@ export function requestMomentRefresh(
 	return wish;
 }
 
+export function createMomentScheduleTool(agentDir: string): ToolDefinition {
+	return defineTool({
+		name: "shui_schedule_moment",
+		label: "安排稍后写自述",
+		description: "安排在 20–180 分钟后的某个时间写一条新的此刻自述并换一张照片；只在确实想稍后再记录时调用。",
+		parameters: Type.Object({
+			after_minutes: Type.Number({ description: "20–180 的整数分钟" }),
+			reason: Type.Optional(Type.String({ description: "mood | delight；默认 mood" })),
+		}),
+		execute: async (_toolCallId, params) => {
+			const raw = typeof params.after_minutes === "number" ? params.after_minutes : Number(params.after_minutes);
+			if (!Number.isFinite(raw) || raw < MIN_FOLLOWUP_MINUTES || raw > MAX_FOLLOWUP_MINUTES) {
+				return {
+					content: [{ type: "text" as const, text: "after_minutes 必须是 20–180 之间的整数。" }],
+					details: {},
+				};
+			}
+			const reason = params.reason === "delight" ? "delight" : "mood";
+			const wish = requestMomentRefresh(agentDir, {
+				now: new Date(),
+				reason,
+				afterMinutes: Math.round(raw),
+			});
+			const at = wish.not_before ? formatLocalIso(new Date(wish.not_before)) : `${Math.round(raw)} 分钟后`;
+			return {
+				content: [{ type: "text" as const, text: `已安排在 ${at} 之后记录新的自述。` }],
+				details: {},
+			};
+		},
+	});
+}
+
 function clearMomentWish(agentDir: string, upToAt?: string): void {
 	const wish = loadMomentWish(agentDir);
 	if (!wish) return;
@@ -923,10 +955,12 @@ async function generateMoment(options: {
 			agentDir: options.agentDir,
 			...(options.cwd ? { cwd: options.cwd } : {}),
 			now: options.now,
+			task: "moment",
 			prompt,
 			taskInstructions: momentTaskInstructions(options.agentDir),
 			customTools: [momentTool],
 			timeoutMs: Math.max(1_000, Math.min(options.timeoutMs, 120_000)),
+			...(options.look ? { lockWaitMs: 120_000 } : {}),
 		};
 		await agentTurn(turnOptions);
 		if (!capture.moment) {
@@ -1147,6 +1181,9 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 				}
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
+				if (message === "Shui 正在处理另一项后台事务，请稍后再试") {
+					return { ok: false, skipped: true, state, error: message };
+				}
 				const failed: MomentState = {
 					schema: 1,
 					...(state?.id ? { id: state.id } : {}),
@@ -1443,6 +1480,7 @@ async function generateMomentReply(options: {
 			agentDir: options.agentDir,
 			...(options.cwd ? { cwd: options.cwd } : {}),
 			now: options.now,
+			task: "moment-reply",
 			prompt: attempt === 0 ? basePrompt : `${basePrompt}\n\n${retry}`,
 			taskInstructions,
 			customTools: [replyTool],

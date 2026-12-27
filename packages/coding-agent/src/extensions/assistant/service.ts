@@ -442,9 +442,9 @@ export class AssistantService {
 				detail: { mood: result.mood ?? "", reason: result.reason ?? "" },
 			});
 		}
-		// Mood updates stay responsive; a new moment is only queued when the model explicitly
-		// marks this as a rare notable beat and chooses when it should happen.
-		if ((moodChanged || result.narrativeChanged) && result.momentRefresh) {
+		// Mood updates stay responsive; the tool usually queues the future moment itself. Keep this
+		// fallback for custom/injected mood turns that only return the result.
+		if ((moodChanged || result.narrativeChanged) && result.momentRefresh && !result.momentScheduled) {
 			requestMomentRefresh(this.agentDir, {
 				now,
 				reason: "mood",

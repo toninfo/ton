@@ -18,6 +18,7 @@ import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
 import { runShuiSupportTurn, shuiSupportSessionPath } from "./shui-maintenance.ts";
+import { supportPublicDocsTool } from "./support-docs.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
 import { toView } from "./view.ts";
@@ -45,7 +46,7 @@ export interface SupportMcpConfig {
 }
 
 /** Bumped when the detached server needs a restart to pick up new request handling. */
-export const SUPPORT_MCP_API_VERSION = 4;
+export const SUPPORT_MCP_API_VERSION = 5;
 
 export interface SupportRequestRecord {
 	id: string;
@@ -814,7 +815,7 @@ export async function askSupportShui(
 	const recent = history.slice(-12);
 	const system = `你是 ${profile.name}，用户的助理，现在通过 Shui Support MCP 为同事 ${colleague.name} 提供工作支持。
 ${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
-回答要基于事实和已有上下文；不知道就直说，不要编造。不要访问或透露任何人的信息、私人对话、私人画像、密码、令牌或其他敏感信息。
+回答要基于事实和已有上下文；不知道就直说，不要编造。需要查公开资料时可以调用 shui_support_lookup（只读搜索公开资料目录，不含个人数据）；找不到就说没有相关资料。不要访问或透露任何人的信息、私人对话、私人画像、密码、令牌或其他敏感信息。
 涉及需要实际写入系统、发送消息、修改配置、删除数据等有副作用的操作时，不要声称已经执行；请提示对方用 shui_request 提交，由用户审批后再执行。`;
 	const lines = recent.map(
 		(message) => `${message.role === "user" ? `同事 ${colleague.name}` : profile.name}：${message.text}`,
@@ -829,6 +830,7 @@ ${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
 		colleagueId: colleague.id,
 		systemPrompt: system,
 		prompt,
+		customTools: [supportPublicDocsTool(agentDir)],
 		timeoutMs: 60_000,
 	});
 	const reply = clip(raw.trim(), 4000);

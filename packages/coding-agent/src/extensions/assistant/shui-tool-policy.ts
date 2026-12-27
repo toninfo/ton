@@ -1075,7 +1075,19 @@ export function checkBashCommand(command: string): ShuiBashDecision {
 	return { safe: true };
 }
 
-const SAFE_TOOL_NAMES = new Set(["read", "grep", "find", "ls", "shui_look", "shui_read_state"]);
+const SAFE_TOOL_NAMES = new Set([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"shui_look",
+	"shui_read_state",
+	"shui_knowledge_search",
+	"shui_knowledge_read",
+	"shui_update_mood",
+	"shui_schedule_moment",
+	"shui_remember",
+]);
 
 function inputRecord(input: unknown): Record<string, unknown> {
 	return input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
