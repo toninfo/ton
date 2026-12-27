@@ -2503,6 +2503,12 @@ details.origin .origin-path {
   font-size: 12px;
 }
 
+.ov-memory-text {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* 图标按钮：默认无边框无底色，悬浮显示底色与即时 tooltip */
 button.icon-button,
 button.small.icon-button,

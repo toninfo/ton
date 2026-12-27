@@ -4,10 +4,12 @@
  * evolving self-model, the user profile, and `lessons.md` (auto-task instructions).
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { ulid } from "../time.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { isRecord, str } from "./util.ts";
@@ -18,8 +20,11 @@ const MAX_TEXT = 600;
 
 export type ShuiMemoryKind = "summary" | "preference" | "followup" | "fact" | "note";
 const KINDS: readonly ShuiMemoryKind[] = ["summary", "preference", "followup", "fact", "note"];
+/** Durable kinds stay in the prompt even when daily summaries fill the recent window. */
+const DURABLE_KINDS = new Set<ShuiMemoryKind>(["preference", "followup", "fact"]);
 
 export interface ShuiMemoryEntry {
+	id: string;
 	at: string;
 	kind: ShuiMemoryKind;
 	text: string;
@@ -35,6 +40,15 @@ function normalizeKind(value: unknown): ShuiMemoryKind {
 		: "note";
 }
 
+/** Stable ids for hand-edited or legacy entries that were written without one. */
+function fallbackMemoryId(entry: { at: string; kind: string; text: string }): string {
+	const hash = createHash("sha1")
+		.update(`${entry.at}\u0000${entry.kind}\u0000${entry.text}`)
+		.digest("hex")
+		.slice(0, 16);
+	return `mem_${hash}`;
+}
+
 export function loadShuiMemory(agentDir: string): ShuiMemoryEntry[] {
 	const path = shuiMemoryPath(agentDir);
 	if (!existsSync(path)) return [];
@@ -43,11 +57,13 @@ export function loadShuiMemory(agentDir: string): ShuiMemoryEntry[] {
 		if (!isRecord(raw) || !Array.isArray(raw.entries)) return [];
 		return raw.entries
 			.filter((entry): entry is Record<string, unknown> => isRecord(entry))
-			.map((entry) => ({
-				at: str(entry.at) || new Date(0).toISOString(),
-				kind: normalizeKind(entry.kind),
-				text: str(entry.text).trim().slice(0, MAX_TEXT),
-			}))
+			.map((entry) => {
+				const at = str(entry.at) || new Date(0).toISOString();
+				const kind = normalizeKind(entry.kind);
+				const text = str(entry.text).replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+				const id = str(entry.id).trim() || fallbackMemoryId({ at, kind, text });
+				return { id, at, kind, text };
+			})
 			.filter((entry) => entry.text.length > 0)
 			.slice(-MAX_ENTRIES);
 	} catch {
@@ -71,19 +87,42 @@ export function appendShuiMemory(
 	const kind = normalizeKind(input.kind);
 	const now = input.now ?? new Date();
 	const entries = loadShuiMemory(agentDir);
-	const duplicate = entries.slice(-20).find((entry) => entry.text === text && entry.kind === kind);
+	const duplicate = entries.slice(-20).find((entry) => entry.text === text);
 	if (duplicate) return { entry: duplicate, added: false };
-	const entry: ShuiMemoryEntry = { at: now.toISOString(), kind, text };
+	const entry: ShuiMemoryEntry = { id: `mem_${ulid(now)}`, at: now.toISOString(), kind, text };
 	entries.push(entry);
 	saveShuiMemory(agentDir, entries);
 	return { entry, added: true };
 }
 
+/** Remove one long-term memory entry by its stable id. */
+export function removeShuiMemory(agentDir: string, id: string): ShuiMemoryEntry | null {
+	const key = id.trim();
+	if (!key) return null;
+	const entries = loadShuiMemory(agentDir);
+	const index = entries.findIndex((entry) => entry.id === key);
+	if (index < 0) return null;
+	const [removed] = entries.splice(index, 1);
+	saveShuiMemory(agentDir, entries);
+	return removed ?? null;
+}
+
 export function renderShuiMemory(agentDir: string, options: { limit?: number; maxBytes?: number } = {}): string {
-	const entries = loadShuiMemory(agentDir).slice(-(options.limit ?? 12));
+	const limit = Math.max(1, options.limit ?? 12);
 	const maxBytes = options.maxBytes ?? 1600;
+	const entries = loadShuiMemory(agentDir);
+	const selected = new Set<string>();
+	for (let index = entries.length - 1; index >= 0 && selected.size < limit; index -= 1) {
+		const entry = entries[index];
+		if (entry && DURABLE_KINDS.has(entry.kind)) selected.add(entry.id);
+	}
+	for (let index = entries.length - 1; index >= 0 && selected.size < limit; index -= 1) {
+		const entry = entries[index];
+		if (entry) selected.add(entry.id);
+	}
 	const lines: string[] = [];
 	for (const entry of [...entries].reverse()) {
+		if (!selected.has(entry.id)) continue;
 		const line = `- [${entry.kind}] ${entry.at.slice(0, 10)} ${entry.text}`;
 		if (Buffer.byteLength([line, ...lines].join("\n")) > maxBytes) break;
 		lines.push(line);

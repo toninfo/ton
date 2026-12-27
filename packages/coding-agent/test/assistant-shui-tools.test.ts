@@ -2,14 +2,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
 import { createMomentScheduleTool, loadMomentWish } from "../src/extensions/assistant/moment.ts";
 import { createMoodUpdateTool } from "../src/extensions/assistant/mood.ts";
 import { emptyProfile, saveProfile } from "../src/extensions/assistant/profile/store.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+import type { AssistantService } from "../src/extensions/assistant/service.ts";
 import { createShuiKnowledgeTools } from "../src/extensions/assistant/shui-knowledge.ts";
 import {
 	appendShuiMemory,
 	loadShuiMemory,
+	removeShuiMemory,
 	renderShuiMemory,
 	shuiRememberTool,
 } from "../src/extensions/assistant/shui-memory.ts";
@@ -53,8 +56,12 @@ describe("Shui long-term memory", () => {
 	it("appends, dedupes and renders newest entries", async () => {
 		const dir = setup();
 		const now = new Date("2026-12-27T10:00:00Z");
-		expect(appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "preference", now }).added).toBe(true);
+		const first = appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "preference", now });
+		expect(first.added).toBe(true);
+		expect(first.entry.id).toMatch(/^mem_/);
 		expect(appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "preference", now }).added).toBe(false);
+		// Same text with a different kind is still the same memory.
+		expect(appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "note", now }).added).toBe(false);
 		expect(appendShuiMemory(dir, { text: "周五前跟进发布", kind: "followup", now }).added).toBe(true);
 		expect(loadShuiMemory(dir)).toHaveLength(2);
 		const rendered = renderShuiMemory(dir);
@@ -72,6 +79,52 @@ describe("Shui long-term memory", () => {
 		);
 		expect(JSON.stringify(result)).toContain("已记入长期记忆");
 		expect(loadShuiMemory(dir).at(-1)?.text).toBe("以后用中文回复");
+	});
+
+	it("removes entries by id and keeps durable kinds when summaries fill the window", () => {
+		const dir = setup();
+		const base = Date.parse("2026-12-01T00:00:00Z");
+		const preference = appendShuiMemory(dir, {
+			text: "用户喜欢简短回复",
+			kind: "preference",
+			now: new Date(base),
+		});
+		for (let index = 0; index < 14; index += 1) {
+			appendShuiMemory(dir, {
+				text: `阶段摘要 ${index}`,
+				kind: "summary",
+				now: new Date(base + (index + 1) * 60_000),
+			});
+		}
+		const rendered = renderShuiMemory(dir, { limit: 6 });
+		expect(rendered).toContain("用户喜欢简短回复");
+		expect(rendered).toContain("阶段摘要 13");
+		expect(rendered).not.toContain("阶段摘要 0");
+		expect(removeShuiMemory(dir, preference.entry.id)?.text).toBe("用户喜欢简短回复");
+		expect(loadShuiMemory(dir).some((entry) => entry.id === preference.entry.id)).toBe(false);
+		expect(removeShuiMemory(dir, preference.entry.id)).toBeNull();
+	});
+
+	it("exposes memory listing, remembering and forgetting through the self CLI", async () => {
+		const dir = setup();
+		const service = { agentDir: dir } as unknown as AssistantService;
+		const values: Array<{ value: unknown; human: () => string }> = [];
+		const out = (value: unknown, human: () => string) => values.push({ value, human });
+		await runSelfCommand(["remember", "--text", "记住周五跟进发布", "--kind", "followup", "--json"], service, out);
+		expect(values.at(-1)?.value).toMatchObject({ ok: true, added: true, entry: { kind: "followup" } });
+		const entryId = (values.at(-1)?.value as { entry: { id: string } }).entry.id;
+		await runSelfCommand(["memory", "--json"], service, out);
+		expect(values.at(-1)?.value).toMatchObject({
+			schema: 1,
+			entries: [{ id: entryId, kind: "followup", text: "记住周五跟进发布" }],
+		});
+		expect(values.at(-1)?.human()).toContain("记住周五跟进发布");
+		await runSelfCommand(["forget", "--id", entryId, "--json"], service, out);
+		expect(values.at(-1)?.value).toMatchObject({ ok: true, removed: { id: entryId } });
+		await runSelfCommand(["memory", "--json"], service, out);
+		expect(values.at(-1)?.value).toMatchObject({ entries: [] });
+		await expect(runSelfCommand(["remember"], service, out)).rejects.toThrow("--text");
+		await expect(runSelfCommand(["forget", "--id", "missing"], service, out)).rejects.toThrow("未找到");
 	});
 });
 

@@ -311,6 +311,7 @@ ton assistant doctor [--json]
 - 主会话长期保存在 `assistant/shui-session.jsonl`，开启自动压缩；首次创建时导入最近聊天记录，其它入口写入聊天的新消息（事项提问/结果、离机通知等）会在下一轮同步进会话。
 - 工具权限：`read/grep/find/ls`、只读 shell/ssh 查询直接执行；`bash` 中的写操作命令、`edit`、`write` 会被 `shui-tool-policy.ts` 拦截，生成聊天确认问题（`kind=question, approval=true, tool_approval_id=pa-…`）。同一操作只授权一次；多个待确认操作必须由用户指明编号或引用对应消息，禁止默认绑定。
 - Shui 自己的状态工具无需审批：`shui_read_state`（自身/长期记忆/最近对话）、`shui_update_mood`（对话有真实情绪变化时更新心情/自述并可按需安排稍后自述）、`shui_schedule_moment`（安排稍后写新自述）、`shui_remember`（长期记忆）、`shui_look`（明确要求换装时更新形象照和此刻照片）。
+- 长期记忆存 `assistant/shui-memory.json`（最多 40 条，按正文去重，每条带稳定 `id`；手写/旧条目缺 id 时按内容派生）。Prompt 注入时先保留 `preference` / `followup` / `fact` 等长期条目，再用最近条目补足，避免被每日自查的 `summary` 挤出上下文。`ton assistant self memory [--json]` 查看、`self remember --text <text> [--kind <kind>]` 手工添加、`self forget --id <id>` 删除；桌面概况「长期记忆」列出条目并可逐条删除。
 - 知识库工具（只读）：`shui_knowledge_search` / `shui_knowledge_read` 搜索 ton 个人知识库（笔记、文档、微信/邮件归档、长期记忆、其它编程 Agent 会话摘要）；问人物、项目、公司、历史决定时先查再答。Prompt 同时注入用户画像摘要、人物与关系、工作与项目、沟通偏好、长期记忆、`lessons.md` 用户叮嘱和 experience，避免只靠 1.4KB 摘要截断人物信息。
 - 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录，但保留 `self.json`、长期记忆、维护会话和对外 Support 会话。
 

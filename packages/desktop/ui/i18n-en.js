@@ -516,6 +516,14 @@ export const STATIC_EN = {
   "查看自述": "View self update",
   "此刻还没有自述": "No self update yet",
   "形象日记 · 以下均为她的自由自述（非事实记录，不代表真实做过或已发出的工作）": "Self diary · Her free-form first-person notes (non-factual; not records of work actually done or sent)",
+  "长期记忆": "Long-term memory",
+  "摘要": "Summary",
+  "偏好": "Preference",
+  "跟进": "Follow-up",
+  "事实": "Fact",
+  "备注": "Note",
+  "删除这条记忆": "Delete this memory",
+  "已删除这条长期记忆": "Long-term memory deleted",
   "形象日记自述（非事实记录）": "Self diary note (non-factual)",
   "昨天": "Yesterday",
   "↑ 回到最早": "↑ Back to start",
@@ -665,6 +673,10 @@ export const STATIC_EN = {
 };
 
 export const TEMPLATES = [
+  {
+    "pattern": "^删除失败：(.+)$",
+    "replacement": "Delete failed: $1"
+  },
   {
     "pattern": "^向量 (.+?)（(.+?) 块）$",
     "replacement": "Vector $1 ($2 chunks)"

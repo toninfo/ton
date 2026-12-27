@@ -11,7 +11,8 @@ import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
-import { parse, parsePositiveInt } from "./parse.ts";
+import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
+import { parse, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
 const TASK_LABEL: Record<string, string> = {
@@ -21,6 +22,20 @@ const TASK_LABEL: Record<string, string> = {
 	"moment-reply": "自述留言回复",
 	"portrait-direction": "形象方向",
 };
+
+const MEMORY_KIND_LABEL: Record<string, string> = {
+	summary: "摘要",
+	preference: "偏好",
+	followup: "跟进",
+	fact: "事实",
+	note: "备注",
+};
+
+function formatMemoryEntry(entry: ReturnType<typeof loadShuiMemory>[number]): string {
+	const when = entry.at.slice(0, 10);
+	const kind = MEMORY_KIND_LABEL[entry.kind] ?? entry.kind;
+	return `${entry.id} · ${when} · ${kind} · ${entry.text}`;
+}
 
 function formatMaintenanceEntry(entry: ReturnType<typeof readShuiMaintenanceLog>[number]): string {
 	const when = new Date(entry.at);
@@ -33,7 +48,13 @@ function formatMaintenanceEntry(entry: ReturnType<typeof readShuiMaintenanceLog>
 }
 
 export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
-	const parsed = parse(rest, { json: "flag", limit: "value" });
+	const parsed = parse(rest, {
+		json: "flag",
+		limit: "value",
+		text: "value",
+		kind: "value",
+		id: "value",
+	});
 	const [action = "show"] = parsed.positionals;
 	if (action === "show") {
 		const self = loadSelf(service.agentDir);
@@ -50,6 +71,30 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out({ schema: 1, entries }, () =>
 			entries.length === 0 ? "还没有后台维护记录。" : entries.map(formatMaintenanceEntry).join("\n"),
 		);
+		return 0;
+	}
+	if (action === "memory") {
+		const entries = loadShuiMemory(service.agentDir).reverse();
+		out({ schema: 1, path: shuiMemoryPath(service.agentDir), entries }, () =>
+			entries.length === 0 ? "她还没有记下长期事项。" : entries.map(formatMemoryEntry).join("\n"),
+		);
+		return 0;
+	}
+	if (action === "remember") {
+		const content = text(parsed, "text")?.trim() ?? "";
+		if (!content) throw new AssistantError("memory text is required (--text <text>)");
+		const stored = appendShuiMemory(service.agentDir, { text: content, kind: text(parsed, "kind") });
+		out({ schema: 1, ok: true, added: stored.added, entry: stored.entry }, () =>
+			stored.added ? `已记下：${stored.entry.text}` : "这条长期记忆已经存在。",
+		);
+		return 0;
+	}
+	if (action === "forget") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("memory id is required (--id <id>)");
+		const removed = removeShuiMemory(service.agentDir, id);
+		if (!removed) throw new AssistantError(`未找到长期记忆：${id}`);
+		out({ schema: 1, ok: true, removed }, () => `已删除长期记忆：${removed.text}`);
 		return 0;
 	}
 	if (action === "review") {

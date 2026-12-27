@@ -12,7 +12,7 @@ import {
 	ton,
 } from "../../common.js";
 import { icon } from "../../icons.js";
-import { formatBytes, healthRow } from "../../ui-kit.js";
+import { confirmIconButton, formatBytes, healthRow } from "../../ui-kit.js";
 import { AGENT_STATUS_LABEL, AGENT_STATUS_TONE } from "../items.js";
 import { usageSection } from "./usage.js";
 
@@ -23,6 +23,13 @@ const MAINTENANCE_TASK_LABEL = {
 	moment: "此刻自述",
 	"moment-reply": "自述留言回复",
 	"portrait-direction": "形象方向",
+};
+const MEMORY_KIND_LABEL = {
+	summary: "摘要",
+	preference: "偏好",
+	followup: "跟进",
+	fact: "事实",
+	note: "备注",
 };
 
 function elapsedSince(ts) {
@@ -555,13 +562,14 @@ function pollReplyWatch(ctx) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, momentData, maintenanceLog] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData, maintenanceLog, memoryData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
 		ton("moment", "show").catch(() => null),
 		ton("self", "log", "--limit", "5").catch(() => null),
+		ton("self", "memory").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
@@ -614,6 +622,43 @@ async function renderOverview(ctx) {
 					),
 				)
 			: null;
+	const memoryEntries = Array.isArray(memoryData?.entries) ? memoryData.entries : [];
+	const memoryList = el("div.ov-runs", {});
+	const memoryGroup =
+		memoryEntries.length > 0
+			? el(
+					"details.ov-group.ov-fold",
+					{ open: true },
+					el("summary.ov-summary", {}, el("h3", { text: "长期记忆" })),
+					memoryList,
+				)
+			: null;
+	for (const entry of memoryEntries) {
+		const when = new Date(entry.at);
+		const time = Number.isFinite(when.getTime()) ? shortTime(entry.at) : entry.at || "";
+		const article = el("article.ov-run.ov-memory");
+		const remove = confirmIconButton("trash", "删除这条记忆", () => {
+			void ton("self", "memory", "forget", "--id", entry.id)
+				.then(() => {
+					article.remove();
+					if (!memoryList.querySelector(".ov-run")) memoryGroup?.remove();
+					ctx.toast("已删除这条长期记忆");
+				})
+				.catch((error) => ctx.toast(`删除失败：${errorText(error)}`));
+		});
+		article.append(
+			el(
+				"div.ov-run-head",
+				{},
+				el("span.badge.muted", { text: MEMORY_KIND_LABEL[entry.kind] ?? entry.kind ?? "备注" }),
+				el("span.spacer"),
+				el("span.ov-run-meta", { text: time }),
+				remove,
+			),
+			el("div.ov-run-note.ov-memory-text", { text: entry.text || "" }),
+		);
+		memoryList.append(article);
+	}
 	const maintenanceEntries = Array.isArray(maintenanceLog?.entries) ? maintenanceLog.entries : [];
 	const maintenanceGroup =
 		maintenanceEntries.length > 0
@@ -729,6 +774,7 @@ async function renderOverview(ctx) {
 		{},
 		assistant,
 		usageSection(ctx),
+		memoryGroup,
 		maintenanceGroup,
 		statusGroup,
 		infraGroup,

@@ -34,6 +34,7 @@ const fixtureState = {
 	chatAttachSent: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
+	memoryForgotten: [],
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
 
@@ -238,6 +239,20 @@ function fixture(command, payload) {
 					].join("\n"),
 				};
 			case "self":
+				if (args[1] === "memory") {
+					if (args[2] === "forget") {
+						const id = String(args[args.indexOf("--id") + 1] ?? "");
+						fixtureState.memoryForgotten.push(id);
+						return { schema: 1, ok: true };
+					}
+					return {
+						schema: 1,
+						entries: [
+							{ id: "mem_1", at: "2026-12-27T10:00:00.000Z", kind: "preference", text: "喜欢简短回复" },
+							{ id: "mem_2", at: "2026-12-26T10:00:00.000Z", kind: "followup", text: "周五前跟进发布" },
+						],
+					};
+				}
 				return {
 					self: {
 						mood: "平静",
@@ -740,6 +755,21 @@ async function runTab(tab) {
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
 		assert(photo, "overview: current assistant photo missing");
+		const memoryGroup = [...window.document.querySelectorAll(".ov-group")].find(
+			(group) => group.querySelector("h3")?.textContent === "长期记忆",
+		);
+		assert(memoryGroup, "overview: long-term memory group missing");
+		assert(
+			memoryGroup.textContent?.includes("喜欢简短回复") && memoryGroup.textContent?.includes("偏好"),
+			"overview: long-term memory entries missing",
+		);
+		const forgetButton = memoryGroup.querySelector('button[aria-label="删除这条记忆"]');
+		assert(forgetButton, "overview: memory delete button missing");
+		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		await sleep(20);
+		assert(fixtureState.memoryForgotten.includes("mem_1"), "overview: deleting memory should call self forget");
+		assert(!memoryGroup.textContent?.includes("喜欢简短回复"), "overview: deleted memory should disappear");
 		const withMoment = process.env.TON_DOM_MOMENT === "1";
 		assert(
 			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === withMoment,
