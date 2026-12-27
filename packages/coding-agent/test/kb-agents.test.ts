@@ -13,7 +13,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatAutoContext, gatherAutoContext } from "../src/extensions/assistant/auto-context.ts";
-import { buildChatPrompt } from "../src/extensions/assistant/chat.ts";
+import { buildShuiAgentSystemPrompt } from "../src/extensions/assistant/shui-agent.ts";
 import { loadAgentsConfig, patchAgentsConfig } from "../src/extensions/kb/agents/config.ts";
 import { formatRecentAgentContext, readRecentAgentSessions } from "../src/extensions/kb/agents/recent.ts";
 import { redactSecrets } from "../src/extensions/kb/agents/redact.ts";
@@ -366,12 +366,10 @@ describe("agent knowledge sources", () => {
 		expect(root?.docs).toBeGreaterThan(0);
 
 		// Shui 对话与自动任务上下文都能看到最近活跃
-		const prompt = buildChatPrompt(
+		const prompt = buildShuiAgentSystemPrompt({
 			agentDir,
-			[],
-			"把我在 Claude Code 做的事交给 work agent 继续",
-			new Date("2026-12-22T00:00:00.000Z"),
-		);
+			now: new Date("2026-12-22T00:00:00.000Z"),
+		});
 		expect(prompt).toContain("最近在其它编程 Agent");
 		expect(prompt).toContain("修复部署");
 		const autoContext = await gatherAutoContext(

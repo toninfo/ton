@@ -493,7 +493,6 @@ describe("support-mcp request waits", () => {
 			agentDir: dir,
 			text: "同意",
 			now: new Date(),
-			triageModel: "deepseek-flash",
 			serviceOptions: { spawnAuto: () => {} },
 			sendChat: (async () => {
 				chatCalls += 1;
@@ -594,7 +593,6 @@ describe("support-mcp request waits", () => {
 			text: "拒绝",
 			questionId: firstQuestion?.id,
 			now: new Date(),
-			triageModel: "deepseek-flash",
 			serviceOptions: { spawnAuto: () => {} },
 			sendChat: (async () => {
 				throw new Error("should not start a chat task");

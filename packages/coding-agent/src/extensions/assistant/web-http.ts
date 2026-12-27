@@ -45,7 +45,6 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantError } from "./service.ts";
-import { loadSettings } from "./settings.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import { isRecord } from "./util.ts";
 import {
@@ -817,7 +816,6 @@ export async function startWebServer(
 				return;
 			}
 			try {
-				const settings = loadSettings(agentDir).settings;
 				const result = await submitUserChatMessage({
 					agentDir,
 					cwd: homedir(),
@@ -826,7 +824,6 @@ export async function startWebServer(
 					...(questionId ? { questionId } : {}),
 					...(quote ? { quote } : {}),
 					now: now(),
-					triageModel: settings.triageModel,
 					sendChat,
 				});
 				await pollChat();

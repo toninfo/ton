@@ -293,7 +293,7 @@ ton assistant identity [show] | identity set --text <text>|--file <path> | ident
 ton assistant profile [show] | status | analyze [--full] [--detach] [--json]
 ton assistant profile history | rollback <id> | pause | resume
 ton assistant settings [--json]
-ton assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> [--limit <n>] | send --text <text> [--attach <id>]... | upload --name <file> [--file <path>] [--mime <mime>] | clear | run-task --id <id> [--json]
+ton assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> [--limit <n>] | send --text <text> [--attach <id>]... | upload --name <file> [--file <path>] [--mime <mime>] | clear [--json]
 ton assistant settings set key=value ...
 ton assistant doctor [--json]
 ```
@@ -304,6 +304,13 @@ ton assistant doctor [--json]
 - `duration` 支持 `30m` / `2h` / `3d` / `today` / `tomorrow`。
 - 幂等：`ack` 对同一 id 重复执行不报错。
 - 退出码：`0` 正常；`2` 降级（部分数据源失败，但仍产出了结果）；`1` 致命错误（DB 打不开、配置非法）；`3` 被暂停/静默时段跳过（`tick` 专用，桌面端据此不弹窗）。
+
+### 直接对话（pi AgentSession）
+
+- Shui 的日常对话直接运行在 pi 的 `AgentSession` 上（`shui-agent.ts`），不再使用一次性的 JSON 分类模型，也不再从对话派发后台 Ton/Work 任务。
+- 主会话长期保存在 `assistant/shui-session.jsonl`，开启自动压缩；首次创建时导入最近聊天记录，其它入口写入聊天的新消息（事项提问/结果、离机通知等）会在下一轮同步进会话。
+- 工具权限：`read/grep/find/ls`、只读 shell/ssh 查询直接执行；`bash` 中的写操作命令、`edit`、`write` 会被 `shui-tool-policy.ts` 拦截，生成聊天确认问题（`kind=question, approval=true, tool_approval_id=pa-…`）。同一操作只授权一次；多个待确认操作必须由用户指明编号或引用对应消息，禁止默认绑定。`shui_look` 工具负责形象照/此刻照片更新。
+- 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录。
 
 ### 身份与用户画像
 

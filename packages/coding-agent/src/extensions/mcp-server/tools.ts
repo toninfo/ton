@@ -603,7 +603,6 @@ export function createMcpTools(): McpTool[] {
 				cwd: ctx.cwd,
 				text: message,
 				now,
-				triageModel: service.settings.triageModel,
 			});
 			return json({ schema: 1, ...result });
 		},

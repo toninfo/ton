@@ -13,7 +13,6 @@ import {
 	postChatQuestion,
 	postShuiNotice,
 	readArchivedChatMessages,
-	runChatTask,
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
@@ -203,12 +202,8 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			...(attachments.length > 0 ? { attachments } : {}),
 			...(quote ? { quote } : {}),
 			now,
-			triageModel: service.settings.triageModel,
 		});
-		out(
-			{ schema: 1, ...result },
-			() => `${name}：${result.reply.text}${result.task ? `\n[后台任务 ${result.task.executor} 已开始]` : ""}`,
-		);
+		out({ schema: 1, ...result }, () => `${name}：${result.reply.text}`);
 		return 0;
 	}
 	if (action === "delete") {
@@ -282,17 +277,6 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		copyFileSync(opened.filePath, target);
 		out({ schema: 1, ok: true, path: target, attachment: opened.attachment }, () => `已保存到 ${target}`);
 		return 0;
-	}
-	if (action === "run-task") {
-		const id = text(parsed, "id")?.trim();
-		if (!id) throw new Error("--id 不能为空");
-		const result = await runChatTask({
-			agentDir: service.agentDir,
-			id,
-			...(parsed.has("now") ? { now: parseNow(parsed) } : {}),
-		});
-		out({ schema: 1, ...result }, () => result.text);
-		return result.ok ? 0 : 1;
 	}
 	throw new Error(`unknown chat action "${action}"`);
 }

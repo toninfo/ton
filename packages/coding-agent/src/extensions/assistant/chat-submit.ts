@@ -117,7 +117,6 @@ export interface SubmitUserChatMessageOptions {
 	quote?: ChatQuote;
 	now: Date;
 	cwd?: string;
-	triageModel: string;
 	sendChat?: typeof sendChatMessage;
 	serviceOptions?: { spawnAuto?: (itemId: string) => void };
 }
@@ -164,7 +163,6 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 		...(options.attachments?.length ? { attachments: options.attachments } : {}),
 		...(options.quote ? { quote: options.quote } : {}),
 		now: options.now,
-		triageModel: options.triageModel,
 	});
 	return { ...result };
 }

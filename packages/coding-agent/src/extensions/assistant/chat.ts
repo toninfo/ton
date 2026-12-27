@@ -1,34 +1,18 @@
 /**
- * Direct conversation with Shui, and the background handoff that backs it.
+ * Direct conversation storage and inbox question bridging for Shui.
  *
- * The chat completer is not another agent: it only sees Shui's persona/context and decides whether
- * to answer directly or hand a task to an existing executor (Ton Agent or the configured Work
- * Agent). Tasks run detached through the shared `runAutoTask` runner and append their result
- * back into the same conversation.
+ * Normal chat turns run through Shui's pi AgentSession (`shui-agent.ts`); this module owns the
+ * visible chat transcript, attachments/quotes, questions asked by inbox tasks, and read state.
  */
 
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { tonCommand } from "../../utils/ton-command.ts";
-import { type AutoTaskResult, runAutoTask } from "../auto-task.ts";
-import { formatRecentAgentContext } from "../kb/agents/recent.ts";
-import { formatLocalIso } from "../time.ts";
-import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
 import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
-import { createAssistantCompleter } from "./model.ts";
-import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
-import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
-import { renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
-import { readIdentity } from "./profile/identity.ts";
-import { readShuiContext } from "./profile/prompt.ts";
-import { renderSelfForPrompt } from "./self.ts";
-import { loadSettings } from "./settings.ts";
 import {
 	appendShuiAgentNote,
 	approvalQuestionText,
@@ -44,7 +28,6 @@ import {
 	type ShuiSeedMessage,
 	type ToolApprovalRecord,
 } from "./shui-agent.ts";
-import { type Completer, extractJson, raceAbort } from "./triage.ts";
 import { isRecord } from "./util.ts";
 
 const CHAT_LOCK = "chat";
@@ -54,13 +37,8 @@ const CHAT_STATE_LIMIT = 500;
 const CHAT_ACTIVE_LIMIT = 80;
 const CHAT_HISTORY_DEFAULT = 100;
 const CHAT_HISTORY_MAX = 200;
-const CHAT_RECENT_TURNS = 16;
 const CHAT_MAX_INPUT = 2000;
 const CHAT_MAX_REPLY = 4000;
-const CHAT_MAX_TASK = 6000;
-const CHAT_TIMEOUT_MS = 45_000;
-const CHAT_TASK_STALE_MS = 30 * 60_000;
-const CHAT_TASK_TIMEOUT_SECONDS = 1200;
 
 export type ChatAuthor = "user" | "shui";
 export type ChatMessageKind =
@@ -116,20 +94,6 @@ export interface ChatMessage {
 	quote?: ChatQuote;
 }
 
-export interface ChatTask {
-	schema: 1;
-	id: string;
-	at: string;
-	kind: "task" | "look";
-	status: ChatTaskStatus;
-	executor: ChatTaskExecutor;
-	cwd: string;
-	user_text: string;
-	prompt: string;
-	context: string[];
-	started_at?: string;
-}
-
 export interface ChatTaskSummary {
 	id: string;
 	at: string;
@@ -173,10 +137,6 @@ export interface ChatSendOptions {
 	quote?: ChatQuote;
 	questionId?: string;
 	now?: Date;
-	triageModel: string;
-	timeoutMs?: number;
-	complete?: Completer;
-	spawnTask?: (taskId: string) => void;
 	/** Tests can inject a fake Shui agent turn. */
 	agentTurn?: typeof runShuiAgentTurn;
 }
@@ -185,42 +145,10 @@ export interface ChatSendResult {
 	ok: true;
 	user: ChatMessage;
 	reply: ChatMessage;
-	task?: { id: string; kind: "task" | "look"; executor: ChatTaskExecutor; status: ChatTaskStatus };
-}
-
-export interface ChatTaskRunOptions {
-	agentDir: string;
-	id: string;
-	now?: Date;
-	timeoutSeconds?: number;
-	run?: typeof runAutoTask;
-	resolveAgent?: (choice: CodingAgentChoice) => ResolvedAgent;
-	/** Tests can inject the look-refresh implementations. */
-	portraitRefresh?: (
-		agentDir: string,
-		options?: Parameters<typeof defaultRefreshPortrait>[1],
-	) => Promise<{ ok: boolean; error?: string }>;
-	momentRefresh?: (
-		options: Parameters<typeof defaultRefreshMoment>[0],
-	) => Promise<{ ok: boolean; error?: string; state?: { outfit?: string } }>;
-}
-
-export interface ChatTaskRunResult {
-	ok: boolean;
-	id: string;
-	status: string;
-	text: string;
-	executor?: ChatTaskExecutor;
-	agent?: string;
-	error?: string;
 }
 
 function newChatId(prefix: string, now: Date): string {
 	return `${prefix}-${now.getTime().toString(36)}-${randomBytes(3).toString("hex")}`;
-}
-
-function oneLine(value: string): string {
-	return value.replace(/\s+/g, " ").trim();
 }
 
 function clipText(value: string, max: number): string {
@@ -241,23 +169,6 @@ export function chatUnreadPath(agentDir: string): string {
 
 export function chatArchiveDir(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "chat-archive");
-}
-
-export function chatTasksDir(agentDir: string): string {
-	return join(getAssistantDir(agentDir), "chat-tasks");
-}
-
-function chatTaskPath(agentDir: string, id: string): string {
-	if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error("invalid chat task id");
-	return join(chatTasksDir(agentDir), `${id}.json`);
-}
-
-function chatRunsDir(agentDir: string): string {
-	return join(getAssistantDir(agentDir), "chat-runs");
-}
-
-function chatTaskLogPath(agentDir: string, id: string): string {
-	return join(chatRunsDir(agentDir), `${id}.log`);
 }
 
 function parseChatQuote(raw: unknown): ChatQuote | undefined {
@@ -1043,92 +954,6 @@ export async function postItemResult(
 	}
 }
 
-function parseChatTask(raw: unknown): ChatTask | undefined {
-	if (!isRecord(raw)) return undefined;
-	const id = typeof raw.id === "string" ? raw.id.trim() : "";
-	const at = typeof raw.at === "string" ? raw.at : "";
-	const executor: ChatTaskExecutor = raw.executor === "work" ? "work" : "ton";
-	const status: ChatTaskStatus = raw.status === "running" ? "running" : "queued";
-	const kind: "task" | "look" = raw.kind === "look" ? "look" : "task";
-	const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : homedir();
-	const userText = typeof raw.user_text === "string" ? raw.user_text.slice(0, CHAT_MAX_INPUT) : "";
-	const prompt = typeof raw.prompt === "string" ? raw.prompt.slice(0, CHAT_MAX_TASK) : "";
-	if (!id || !prompt) return undefined;
-	const context = Array.isArray(raw.context)
-		? raw.context
-				.filter((line): line is string => typeof line === "string")
-				.map((line) => line.slice(0, 600))
-				.slice(-10)
-		: [];
-	return {
-		schema: 1,
-		id,
-		at,
-		kind,
-		status,
-		executor,
-		cwd,
-		user_text: userText,
-		prompt,
-		context,
-		...(typeof raw.started_at === "string" ? { started_at: raw.started_at } : {}),
-	};
-}
-
-function saveChatTask(agentDir: string, task: ChatTask): void {
-	const dir = chatTasksDir(agentDir);
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	atomicWriteFile(chatTaskPath(agentDir, task.id), `${JSON.stringify(task, null, 2)}\n`);
-}
-
-function loadChatTask(agentDir: string, id: string): ChatTask | undefined {
-	let path: string;
-	try {
-		path = chatTaskPath(agentDir, id);
-	} catch {
-		return undefined;
-	}
-	if (!existsSync(path)) return undefined;
-	try {
-		return parseChatTask(JSON.parse(readFileSync(path, "utf8")));
-	} catch {
-		return undefined;
-	}
-}
-
-function deleteChatTask(agentDir: string, id: string): void {
-	try {
-		unlinkSync(chatTaskPath(agentDir, id));
-	} catch {
-		// Already gone.
-	}
-}
-
-export function activeChatTasks(agentDir: string, now = new Date()): ChatTask[] {
-	const dir = chatTasksDir(agentDir);
-	if (!existsSync(dir)) return [];
-	let names: string[] = [];
-	try {
-		names = readdirSync(dir).filter((name) => name.endsWith(".json"));
-	} catch {
-		return [];
-	}
-	const tasks: ChatTask[] = [];
-	for (const name of names) {
-		try {
-			const task = parseChatTask(JSON.parse(readFileSync(join(dir, name), "utf8")));
-			if (!task || (task.status !== "queued" && task.status !== "running")) continue;
-			const stamp = Date.parse(task.started_at ?? task.at);
-			if (!Number.isFinite(stamp) || now.getTime() - stamp > CHAT_TASK_STALE_MS) continue;
-			tasks.push(task);
-		} catch {
-			// A half-written task is ignored.
-		}
-	}
-	tasks.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-	return tasks;
-}
-
 export function chatHistory(
 	agentDir: string,
 	options: { limit?: number; before?: string; now?: Date } = {},
@@ -1143,203 +968,16 @@ export function chatHistory(
 	}
 	const start = Math.max(0, end - limit);
 	const messages = all.slice(start, end);
-	const tasks = activeChatTasks(agentDir, options.now).map(
-		(task): ChatTaskSummary => ({
-			id: task.id,
-			at: task.at,
-			kind: task.kind,
-			status: task.status,
-			executor: task.executor,
-			...(task.started_at ? { started_at: task.started_at } : {}),
-			user_text: task.user_text.slice(0, 200),
-		}),
-	);
 	const unreadCount = unreadMessages(loadChatMessages(agentDir), loadChatRead(agentDir)).length;
 	return {
 		schema: 1,
 		messages,
-		tasks,
-		pending: tasks.length > 0,
+		tasks: [],
+		pending: false,
 		unread_count: unreadCount,
 		total: all.length,
 		has_more: start > 0,
 	};
-}
-
-const CHAT_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。现在你在 Ton Desk 的「对话」里和对方直接说话。
-用你自己的性格和说话方式自然回应；称呼、语气、长短和结构都随语境和你自己，没有固定格式，也不必固定开头。
-你能看到下面的设定、你对对方的了解、你此刻的状态、最近的对话，以及最近在其它编程 Agent（Claude Code / Codex / OpenCode）里的活动摘要。需要事实时以现场证据为准，不知道就直说，或者交给后台去查，不要编造；参考其它 Agent 的活动时只依据摘要，不要编造没写的内容。
-
-桌面概况页的大照片、时间轴和「对话」头像都会展示你此刻的形象。对方明确让你换一身衣服、换发型、摘戴眼镜、换造型或更新照片时，用 reply 自然回应，并把要求写进 look，后台会根据 look 更新你的形象照、此刻照片和此刻状态。
-你可以自己直接回答，也可以把需要实际动手的事交给后台执行代理。只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"直接对对方说的话","task":"需要后台执行时填完整任务说明，否则空字符串","executor":"ton"或"work","look":"可选：对方明确让你换衣服/发型/眼镜/造型/照片时，写完整的造型和场景要求；否则空字符串"}
-
-什么时候交给后台：
-- 闲聊、问答、观点、建议、你从上下文就能回答的，task 留空，直接 reply；不要什么都丢给后台。
-- 对方让你去查或办具体的事（例如某台机器/服务怎么了、有没有报警、查文件/日志/仓库/资料、跑命令、改代码、处理部署等），或者你判断要实际动手才能给出可靠结果：reply 先自然回应一句（不要假装已经查过或做完），task 写清楚目标、范围、对象（机器名/IP/仓库/时间/告警等线索）、要核实什么、最后要回报什么。后台代理看不到聊天记录（下面附了少量上下文），task 要尽量自包含。
-- executor：轻量只读检查、一两条命令、查状态/日志/资料选 "ton"（Ton Agent）；需要完整编码工具链、改代码/多文件、跑测试构建、复杂多步排查或修复选 "work"（Work Agent）。对方明确指定了用哪个就按对方说的。
-- 高风险动作（重启/停止生产服务、改生产配置、删除数据、force push、对外发送消息、权限或凭证变更等）不要擅自执行：在 task 里告诉后台代理先停下核实，并把需要对方确认的内容带回来；只有对方在本对话里明确确认后才继续。
-- look：只用于对方明确要求改变你的衣着、发型、眼镜、整体造型或形象照片时。写清楚对方的要求（风格、颜色、单品、配饰、发型、是否戴眼镜、场景等）；reply 先自然回应一句，不要假装已经换好，后台更新完成后会有结果回到对话。如果只是普通聊天，look 留空；只是换装时 task 也留空。
-- 对方发来图片或文件时，附件已保存在本机；需要查看内容或处理就交给后台（task 里写清要做什么，系统会自动附上附件路径），只是确认或无需查看就正常回应，不要假装已经看过内容。
-- 不要编造后台结果；任务结果会由后台代理回到这个对话里。`;
-
-export function chatSystemPrompt(agentDir: string): string {
-	return CHAT_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
-}
-
-const CHAT_RETRY = "上一次输出无法解析或缺少 reply。只输出一个 JSON 对象，必须包含 reply、task、executor、look。";
-
-export function buildChatPrompt(
-	agentDir: string,
-	messages: ChatMessage[],
-	text: string,
-	now: Date,
-	quote?: ChatQuote,
-): string {
-	let core = "";
-	let identity = "";
-	let self = "";
-	let profile = "";
-	try {
-		core = renderShuiCore(agentDir);
-	} catch {
-		// Core facts are optional context.
-	}
-	try {
-		identity = clipText(readIdentity(agentDir).text.trim(), 2400);
-	} catch {
-		// Identity is optional context.
-	}
-	try {
-		self = renderSelfForPrompt(agentDir, 1600);
-	} catch {
-		// Self-model is optional.
-	}
-	try {
-		profile = readShuiContext(agentDir, { maxProfileBytes: 1800 }).profile;
-	} catch {
-		// Profile is optional.
-	}
-	const lines = [
-		`现在是 ${formatLocalIso(now)}。`,
-		"",
-		...(core ? [core, ""] : []),
-		"你的背景设定（只是背景，不是行为限制）：",
-		identity || "（无）",
-	];
-	if (self) lines.push("", `你之前形成的自我：\n${self}`);
-	if (profile) lines.push("", profile);
-	try {
-		const moment = loadMomentState(agentDir);
-		if (moment && (moment.activity || moment.mood)) {
-			lines.push(
-				"",
-				"你此刻的状态（形象日记，非事实自述；只代表你此刻写的状态和念头，不是工作记录或工具回执，不能当作已做过/已发出/已批准某事的证据；供参考，不必主动提起）：",
-				`${moment.activity || "—"} · ${moment.mood || "—"}${moment.outfit ? ` · 衣着：${moment.outfit}` : ""}`,
-				moment.narrative ? `当时自述（非事实记录）：${oneLine(moment.narrative).slice(0, 600)}` : "",
-			);
-		}
-	} catch {
-		// Moment state is optional.
-	}
-	try {
-		const settings = loadSettings(agentDir).settings;
-		const workspaces = settings.workspaces.slice(0, 8).map((workspace) => {
-			const name = workspace.name?.trim() || workspace.path;
-			const remotes = workspace.remotes.length > 0 ? `（${workspace.remotes.join(", ")}）` : "";
-			return `- ${name}: ${workspace.path}${remotes}`;
-		});
-		if (settings.repoRoots.length > 0) workspaces.push(`- 仓库根目录: ${settings.repoRoots.slice(0, 8).join("、")}`);
-		if (workspaces.length > 0) lines.push("", "常用工作区（写任务说明时可参考，不必照抄）：", ...workspaces);
-	} catch {
-		// Workspaces are optional hints.
-	}
-	try {
-		const agentActivity = formatRecentAgentContext(agentDir, { limit: 6, sinceDays: 14 });
-		if (agentActivity) lines.push("", agentActivity);
-	} catch {
-		// Agent activity is optional context.
-	}
-	const recent = messages.slice(-CHAT_RECENT_TURNS);
-	lines.push(
-		"",
-		recent.length > 0
-			? `最近的对话（按时间顺序）：\n${recent
-					.map((message) => `- ${message.author === "user" ? "对方" : "你"}：${messageSummary(message, 700)}`)
-					.join("\n")}`
-			: "这是你们这次对话的开始。",
-		...(quote ? ["", `对方引用了${quote.author === "user" ? "自己" : "你"}之前的一条消息：\n「${quote.text}」`] : []),
-		"",
-		`对方刚刚说：\n${text}`,
-	);
-	return lines.filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
-}
-
-function textOf(value: unknown, max: number): string {
-	return typeof value === "string" ? clipText(value.trim(), max) : "";
-}
-
-async function generateChatTurn(options: {
-	agentDir: string;
-	history: ChatMessage[];
-	text: string;
-	quote?: ChatQuote;
-	now: Date;
-	complete: Completer;
-	timeoutMs: number;
-}): Promise<{ reply: string; task: string; executor: ChatTaskExecutor; look: string }> {
-	const userPrompt = buildChatPrompt(options.agentDir, options.history, options.text, options.now, options.quote);
-	const signal = AbortSignal.timeout(Math.max(1_000, Math.min(options.timeoutMs, 120_000)));
-	let lastError = "model returned invalid chat JSON";
-	for (const prompt of [userPrompt, `${userPrompt}\n\n${CHAT_RETRY}`]) {
-		if (signal.aborted) break;
-		let raw: string;
-		try {
-			raw = await raceAbort(options.complete(chatSystemPrompt(options.agentDir), prompt, signal), signal);
-		} catch (error) {
-			throw new Error(error instanceof Error ? error.message : String(error));
-		}
-		try {
-			const record = extractJson(raw);
-			if (!isRecord(record)) {
-				lastError = "chat JSON is not an object";
-				continue;
-			}
-			const reply = textOf(record.reply, CHAT_MAX_REPLY);
-			const task = textOf(record.task, CHAT_MAX_TASK);
-			const look = textOf(record.look, 1200);
-			const executor: ChatTaskExecutor = record.executor === "work" ? "work" : "ton";
-			if (reply) return { reply, task, executor, look };
-			if (look) return { reply: "好，我去换个造型，等我看一眼效果。", task, executor, look };
-			if (task) return { reply: "好，我去处理一下，回来告诉你。", task, executor, look };
-			lastError = "chat JSON has neither reply, task nor look";
-		} catch (error) {
-			const plain = raw.trim();
-			if (plain && !plain.startsWith("{")) {
-				return { reply: clipText(plain, CHAT_MAX_REPLY), task: "", executor: "ton", look: "" };
-			}
-			lastError = error instanceof Error ? error.message : String(error);
-		}
-	}
-	throw new Error(lastError);
-}
-
-function attachmentSummary(message: ChatMessage): string {
-	const attachments = message.attachments ?? [];
-	if (attachments.length === 0) return "";
-	return `[附件：${attachments.map((a) => a.name).join("、")}]`;
-}
-
-function messageSummary(message: ChatMessage, max = 500): string {
-	const text = oneLine(message.text).slice(0, max);
-	const files = attachmentSummary(message);
-	return [text, files].filter(Boolean).join(" ");
-}
-
-function taskContext(messages: ChatMessage[]): string[] {
-	return messages.slice(-8).map((message) => {
-		return `- ${message.author === "user" ? "对方" : "你"}：${messageSummary(message)}`;
-	});
 }
 
 const SHUI_TURN_LOCK = "shui-chat-turn";
@@ -1669,378 +1307,12 @@ async function sendShuiAgentChatMessage(
 	}
 }
 
-/** Send one message; answer directly or hand a task to Ton/Work Agent in the background. */
+/** Send one user message through Shui's pi AgentSession and store the visible turn. */
 export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSendResult> {
 	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
 	const attachments = parseChatAttachments(options.attachments) ?? [];
 	const quote = parseChatQuote(options.quote);
 	if (!text && attachments.length === 0) throw new Error("消息不能为空");
-	const attachmentLines = attachments
-		.map((attachment) => {
-			const path = chatAttachmentFilePath(options.agentDir, attachment.id);
-			return `- ${attachment.kind === "image" ? "图片" : "文件"}「${attachment.name}」（${attachment.mime}，${attachment.size} 字节）${path ? `：${path}` : ""}`;
-		})
-		.filter(Boolean);
-	const attachmentBlock = attachmentLines.length ? `对方发来的附件：\n${attachmentLines.join("\n")}` : "";
-	const promptText = [text, attachmentBlock].filter(Boolean).join("\n\n");
 	const now = options.now ?? new Date();
-	if (!options.complete && process.env.TON_CHAT_LEGACY !== "1") {
-		return sendShuiAgentChatMessage(options, { text, attachments, quote, now });
-	}
-	const history = loadChatMessages(options.agentDir);
-	let complete = options.complete;
-	if (!complete) {
-		const runner = await createAssistantCompleter({
-			agentDir: options.agentDir,
-			cwd: options.cwd ?? homedir(),
-			modelRef: options.triageModel,
-			maxTokens: 1600,
-		});
-		complete = runner.complete;
-	}
-	const turn = await generateChatTurn({
-		agentDir: options.agentDir,
-		history,
-		text: promptText,
-		...(quote ? { quote } : {}),
-		now,
-		complete,
-		timeoutMs: options.timeoutMs ?? CHAT_TIMEOUT_MS,
-	});
-	const stamp = now.toISOString();
-	const userMessage: ChatMessage = {
-		id: newChatId("cm", now),
-		at: stamp,
-		author: "user",
-		text,
-		...(attachments.length > 0 ? { attachments } : {}),
-		...(quote ? { quote } : {}),
-	};
-	let taskRecord: ChatTask | undefined;
-	let replyMessage: ChatMessage;
-	if (turn.look || turn.task) {
-		const taskId = newChatId("ct", now);
-		const kind: "task" | "look" = turn.look ? "look" : "task";
-		const executor: ChatTaskExecutor = kind === "look" ? "ton" : turn.executor;
-		const taskPrompt = [
-			kind === "look" ? turn.look : turn.task,
-			quote ? `\n\n对方引用的消息：\n「${quote.text}」` : "",
-			attachmentLines.length > 0 ? `\n\n附件：\n${attachmentLines.join("\n")}` : "",
-		]
-			.join("")
-			.trim();
-		taskRecord = {
-			schema: 1,
-			id: taskId,
-			at: stamp,
-			kind,
-			status: "queued",
-			executor,
-			cwd: options.cwd?.trim() || homedir(),
-			user_text: text || (attachments.length > 0 ? `[附件：${attachments.map((a) => a.name).join("、")}]` : ""),
-			prompt: taskPrompt,
-			context: taskContext(history),
-		};
-		saveChatTask(options.agentDir, taskRecord);
-		replyMessage = {
-			id: newChatId("cm", now),
-			at: stamp,
-			author: "shui",
-			text: turn.reply,
-			kind: "task_ack",
-			task_id: taskId,
-			task_executor: executor,
-		};
-	} else {
-		replyMessage = {
-			id: newChatId("cm", now),
-			at: stamp,
-			author: "shui",
-			text: turn.reply,
-		};
-	}
-	try {
-		await appendMessages(options.agentDir, [userMessage, replyMessage]);
-	} catch (error) {
-		if (taskRecord) deleteChatTask(options.agentDir, taskRecord.id);
-		throw error;
-	}
-	if (!taskRecord) return { ok: true, user: userMessage, reply: replyMessage };
-	try {
-		(options.spawnTask ?? ((taskId: string) => spawnDetachedChatTask(options.agentDir, taskId)))(taskRecord.id);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		deleteChatTask(options.agentDir, taskRecord.id);
-		const failedAt = options.now ?? new Date();
-		const failure: ChatMessage = {
-			id: newChatId("cm", failedAt),
-			at: failedAt.toISOString(),
-			author: "shui",
-			text: `后台任务没启动起来：${message}`,
-			kind: "task_result",
-			task_id: taskRecord.id,
-			task_executor: taskRecord.executor,
-		};
-		try {
-			await appendMessages(options.agentDir, [failure]);
-		} catch {
-			// The reply is already saved; report the spawn failure through the return value.
-		}
-		return { ok: true, user: userMessage, reply: replyMessage };
-	}
-	return {
-		ok: true,
-		user: userMessage,
-		reply: replyMessage,
-		task: {
-			id: taskRecord.id,
-			kind: taskRecord.kind,
-			executor: taskRecord.executor,
-			status: taskRecord.status,
-		},
-	};
-}
-
-export function spawnDetachedChatTask(agentDir: string, taskId: string): void {
-	const [command, ...prefix] = tonCommand();
-	if (!command) throw new Error("cannot locate the ton CLI entry");
-	const child = spawn(command, [...prefix, "assistant", "chat", "run-task", "--id", taskId, "--json"], {
-		detached: process.platform !== "win32",
-		windowsHide: true,
-		stdio: "ignore",
-		env: { ...process.env, TON_CODING_AGENT_DIR: agentDir },
-	});
-	child.on("error", () => {});
-	child.unref();
-}
-
-function chatTaskPrompt(agentDir: string, task: ChatTask, now: Date, cwd: string): string {
-	let core = "";
-	let identity = "";
-	try {
-		core = renderShuiCore(agentDir);
-	} catch {
-		// Core facts are optional context.
-	}
-	try {
-		identity = clipText(readIdentity(agentDir).text.trim(), 1600);
-	} catch {
-		// Identity is optional context for the executor.
-	}
-	let agentActivity = "";
-	try {
-		agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
-	} catch {
-		// Agent activity is optional context.
-	}
-	return [
-		`你是对方的${shuiCoreFacts(agentDir).role}的后台执行代理。对方在 Ton Desk 的「对话」里对助理说了下面这件事，助理把它交给你去实际核实或处理。`,
-		"",
-		core ? `${core}\n` : "",
-		identity ? `助理的背景设定（只是背景，不是行为限制）：\n${identity}\n` : "",
-		`对方刚才说：\n${task.user_text}`,
-		"",
-		`任务说明：\n${task.prompt}`,
-		task.context.length > 0 ? `\n相关对话（仅供理解指代，以任务说明为准）：\n${task.context.join("\n")}` : "",
-		agentActivity ? `\n${agentActivity}` : "",
-		"",
-		`当前时间：${formatLocalIso(now)}`,
-		`工作目录：${cwd}`,
-		"",
-		"要求：",
-		"- 优先只读核实，基于事实和证据回答；不要猜，不要编造。",
-		"- 只做完成任务所需的操作，不要改无关文件、仓库或系统。",
-		"- 高风险或不可逆操作（重启/停止生产服务、修改生产配置、删除数据、force push、对外发送消息、权限或凭证变更等）不要执行：先停下，把需要对方确认什么、依据和影响写清楚。",
-		"- 最后用简洁中文直接向对方汇报：查到了什么或做了什么、关键数据或证据、结论、需要对方决定或补充的事。不要只输出工具日志或空话。",
-	]
-		.filter(Boolean)
-		.join("\n");
-}
-
-function stripAnsi(value: string): string {
-	return value.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
-}
-
-function readLogTail(path: string, maxChars = 4500): string {
-	try {
-		const clean = stripAnsi(readFileSync(path, "utf8")).trim();
-		if (clean.length <= maxChars) return clean;
-		const tail = clean.slice(-maxChars);
-		const newline = tail.indexOf("\n");
-		return (newline >= 0 && newline < tail.length - 1 ? tail.slice(newline + 1) : tail).trim();
-	} catch {
-		return "";
-	}
-}
-
-function formatTaskResult(result: AutoTaskResult, output: string): string {
-	const clean = output.trim();
-	if (result.ok) return clean || "做完了，但没有留下输出。";
-	const reason =
-		result.status === "timeout" ? `超时（${result.error ?? "timeout"}）` : result.error?.trim() || result.status;
-	return clean ? `${clean}\n\n（后台任务未顺利完成：${reason}）` : `后台任务没有顺利完成：${reason}`;
-}
-
-async function runChatLookTask(
-	options: ChatTaskRunOptions,
-	task: ChatTask,
-	finishedAt: Date,
-): Promise<ChatTaskRunResult> {
-	const look = task.prompt.trim();
-	const cwd = task.cwd.trim() || homedir();
-	let triageModel = "deepseek-flash";
-	try {
-		triageModel = loadSettings(options.agentDir).settings.triageModel || triageModel;
-	} catch {
-		// Default model falls back to the runtime's configured default.
-	}
-	const duty = loadMomentState(options.agentDir)?.duty ?? "on";
-	const portraitRefresh = options.portraitRefresh ?? defaultRefreshPortrait;
-	const momentRefresh = options.momentRefresh ?? defaultRefreshMoment;
-	const safePortrait = async (): Promise<{ ok: boolean; error?: string }> => {
-		try {
-			return await portraitRefresh(options.agentDir, {
-				now: finishedAt,
-				reason: "chat-look",
-				direction: look,
-				fresh: true,
-				timeoutMs: 180_000,
-			});
-		} catch (error) {
-			return { ok: false, error: error instanceof Error ? error.message : String(error) };
-		}
-	};
-	const safeMoment = async (): Promise<{ ok: boolean; error?: string; state?: { outfit?: string } }> => {
-		try {
-			return await momentRefresh({
-				agentDir: options.agentDir,
-				cwd,
-				now: finishedAt,
-				duty,
-				triageModel,
-				look,
-				force: true,
-				timeoutMs: 180_000,
-			});
-		} catch (error) {
-			return { ok: false, error: error instanceof Error ? error.message : String(error) };
-		}
-	};
-	const [portrait, moment] = await Promise.all([safePortrait(), safeMoment()]);
-	let text: string;
-	if (portrait.ok && moment.ok) {
-		const outfit = moment.state?.outfit?.trim();
-		text = outfit
-			? `换好了，已经换成「${outfit}」这一身，头像和此刻的照片都更新了。`
-			: "换好了，已经按你的要求更新了形象照和此刻的照片。";
-	} else if (portrait.ok) {
-		text = `形象照换好了，不过此刻的照片没更新成功：${moment.error ?? "未知错误"}`;
-	} else if (moment.ok) {
-		text = `此刻的照片换好了，不过形象照没更新成功：${portrait.error ?? "未知错误"}`;
-	} else {
-		const reasons = [portrait.error, moment.error].filter(Boolean).join("；");
-		text = `这次换装没成功：${reasons || "未知错误"}`;
-	}
-	const resultMessage: ChatMessage = {
-		id: newChatId("cm", finishedAt),
-		at: finishedAt.toISOString(),
-		author: "shui",
-		text,
-		kind: "look_result",
-		task_id: task.id,
-		task_executor: task.executor,
-	};
-	let saveError: string | undefined;
-	try {
-		await appendMessages(options.agentDir, [resultMessage]);
-	} catch (error) {
-		saveError = error instanceof Error ? error.message : String(error);
-	} finally {
-		deleteChatTask(options.agentDir, task.id);
-	}
-	const ok = portrait.ok && moment.ok && !saveError;
-	return {
-		ok,
-		id: task.id,
-		status: saveError ? "save-failed" : ok ? "ok" : "look-failed",
-		text,
-		executor: task.executor,
-		...(saveError ? { error: saveError } : !ok ? { error: text } : {}),
-	};
-}
-
-/** Run a delegated chat task and append its result back into the conversation. */
-export async function runChatTask(options: ChatTaskRunOptions): Promise<ChatTaskRunResult> {
-	const task = loadChatTask(options.agentDir, options.id);
-	if (!task) {
-		return { ok: false, id: options.id, status: "missing", text: "没有找到这个后台任务。", error: "task not found" };
-	}
-	const startedAt = options.now ?? new Date();
-	task.status = "running";
-	task.started_at = startedAt.toISOString();
-	saveChatTask(options.agentDir, task);
-	if (task.kind === "look") return runChatLookTask(options, task, startedAt);
-	const logPath = chatTaskLogPath(options.agentDir, task.id);
-	const cwd = task.cwd.trim() || homedir();
-	const prompt = chatTaskPrompt(options.agentDir, task, startedAt, cwd);
-	let agentLabel = task.executor === "work" ? "Work Agent" : "Ton Agent";
-	let result: AutoTaskResult;
-	try {
-		let command: { file: string; args: string[] } | undefined;
-		let commandEnv: Record<string, string> | undefined;
-		if (task.executor === "work") {
-			const choice = loadSettings(options.agentDir).settings.codingAgent;
-			const agent = (options.resolveAgent ?? resolveCodingAgent)(choice);
-			if (!agent.info.available) throw new Error(`配置的工作 Agent「${agent.label}」不可用`);
-			agentLabel = agent.label;
-			if (agent.id !== "ton") {
-				const invocation = agentInvocation(agent.id, prompt, { agentDir: options.agentDir });
-				command = { file: invocation.file, args: invocation.args };
-				commandEnv = invocation.env;
-			}
-		}
-		const run = options.run ?? runAutoTask;
-		result = await run({
-			name: `chat:${task.id}`.slice(0, 60),
-			agentDir: options.agentDir,
-			cwd,
-			prompt,
-			timeoutSeconds: options.timeoutSeconds ?? CHAT_TASK_TIMEOUT_SECONDS,
-			logPath,
-			...(commandEnv ? { env: commandEnv } : {}),
-			...(command ? { command: { ...command, promptMode: "arg" as const } } : {}),
-		});
-	} catch (error) {
-		result = { ok: false, status: "error", error: error instanceof Error ? error.message : String(error) };
-	}
-	const text = formatTaskResult(result, readLogTail(logPath));
-	const finishedAt = options.now ?? new Date();
-	const resultMessage: ChatMessage = {
-		id: newChatId("cm", finishedAt),
-		at: finishedAt.toISOString(),
-		author: "shui",
-		text,
-		kind: "task_result",
-		task_id: task.id,
-		task_executor: task.executor,
-		task_agent: agentLabel,
-	};
-	let saveError: string | undefined;
-	try {
-		await appendMessages(options.agentDir, [resultMessage]);
-	} catch (error) {
-		saveError = error instanceof Error ? error.message : String(error);
-	} finally {
-		deleteChatTask(options.agentDir, task.id);
-	}
-	return {
-		ok: result.ok && !saveError,
-		id: task.id,
-		status: saveError ? "save-failed" : result.status,
-		text,
-		executor: task.executor,
-		agent: agentLabel,
-		...(result.error ? { error: result.error } : {}),
-		...(saveError ? { error: saveError } : {}),
-	};
+	return sendShuiAgentChatMessage(options, { text, attachments, quote, now });
 }

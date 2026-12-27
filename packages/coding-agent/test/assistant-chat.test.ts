@@ -1,15 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-	activeChatTasks,
 	allChatMessages,
 	answerChatQuestion,
 	approvalVerdict,
 	chatArchiveDir,
 	chatHistory,
-	chatSystemPrompt,
 	chatUnread,
 	chatUnreadPath,
 	clearChat,
@@ -23,15 +21,11 @@ import {
 	readArchivedChatMessages,
 	reconcileOpenQuestions,
 	resolveItemQuestions,
-	runChatTask,
 	searchChatMessages,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
-import {
-	chatAttachmentFilePath,
-	decodeChatAttachmentBase64,
-	saveChatAttachment,
-} from "../src/extensions/assistant/chat-files.ts";
+import { decodeChatAttachmentBase64, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
+import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
 
 const dirs: string[] = [];
 
@@ -45,6 +39,10 @@ function setup() {
 	return dir;
 }
 
+function fakeTurn(reply: string) {
+	return async (): Promise<{ reply: string }> => ({ reply });
+}
+
 describe("assistant chat", () => {
 	it("appends a Shui-authored away notice without calling the model", async () => {
 		const agentDir = setup();
@@ -56,31 +54,22 @@ describe("assistant chat", () => {
 		expect(history.messages[0]).toMatchObject({ author: "shui", text: "你离开电脑时有 1 条新提醒" });
 	});
 
-	it("answers directly with Shui's context and stores both turns", async () => {
+	it("stores both turns from Shui's agent turn", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 18, 10, 0);
-		let seenSystem = "";
-		let seenUser = "";
-		const complete = async (system: string, user: string) => {
-			seenSystem = system;
-			seenUser = user;
-			return JSON.stringify({ reply: "在呢，怎么了？", task: "", executor: "ton" });
-		};
+		let seenPrompt = "";
 		const result = await sendChatMessage({
 			agentDir,
 			cwd: agentDir,
 			text: "在吗",
 			now,
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: async (options: ShuiAgentTurnOptions) => {
+				seenPrompt = options.prompt;
+				return { reply: "在呢，怎么了？" };
+			},
 		});
+		expect(seenPrompt).toBe("在吗");
 		expect(result.reply.text).toBe("在呢，怎么了？");
-		expect(result.task).toBeUndefined();
-		expect(seenSystem).toBe(chatSystemPrompt(agentDir));
-		expect(seenUser).toContain("对方刚刚说：\n在吗");
-		expect(seenUser).toContain("固定起点");
-		expect(seenUser).toContain("年龄：18 岁");
-		expect(seenUser).not.toContain("亮哥");
 		const history = chatHistory(agentDir);
 		expect(history.messages.map((message) => [message.author, message.text])).toEqual([
 			["user", "在吗"],
@@ -90,7 +79,7 @@ describe("assistant chat", () => {
 		expect(history.pending).toBe(false);
 	});
 
-	it("stores chat attachments and includes their paths in the prompt and task", async () => {
+	it("stores chat attachments and includes their paths in the agent prompt", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 25, 10, 0);
 		const image = saveChatAttachment(agentDir, {
@@ -105,23 +94,20 @@ describe("assistant chat", () => {
 			data: Buffer.from("hello"),
 			deviceId: "dev-1",
 		});
-		let seenUser = "";
+		let seenPrompt = "";
 		const result = await sendChatMessage({
 			agentDir,
 			cwd: agentDir,
 			text: "看下这些附件",
 			attachments: [image, file],
 			now,
-			triageModel: "deepseek-flash",
-			complete: async (_system, user) => {
-				seenUser = user;
-				return JSON.stringify({ reply: "我交给后台看看", task: "检查附件内容", executor: "ton" });
+			agentTurn: async (options: ShuiAgentTurnOptions) => {
+				seenPrompt = options.prompt;
+				return { reply: "我看看" };
 			},
-			spawnTask: () => {},
 		});
-		expect(seenUser).toContain("截图.png");
-		expect(seenUser).toContain("日志.txt");
-		expect(seenUser).toContain(chatAttachmentFilePath(agentDir, image.id)!);
+		expect(seenPrompt).toContain("截图.png");
+		expect(seenPrompt).toContain("日志.txt");
 		expect(result.user.attachments).toEqual([image, file]);
 		expect(chatHistory(agentDir).messages.find((message) => message.id === result.user.id)?.attachments).toEqual([
 			image,
@@ -134,8 +120,7 @@ describe("assistant chat", () => {
 			text: "",
 			attachments: [image],
 			now: new Date(now.getTime() + 1000),
-			triageModel: "deepseek-flash",
-			complete: async () => JSON.stringify({ reply: "收到图片", task: "", executor: "ton" }),
+			agentTurn: fakeTurn("收到图片"),
 		});
 		expect(onlyFiles.user.text).toBe("");
 		expect(onlyFiles.user.attachments?.[0]?.id).toBe(image.id);
@@ -156,24 +141,21 @@ describe("assistant chat", () => {
 			cwd: agentDir,
 			text: "先看第一句",
 			now,
-			triageModel: "deepseek-flash",
-			complete: async () => JSON.stringify({ reply: "第一句回复", task: "", executor: "ton" }),
+			agentTurn: fakeTurn("第一句回复"),
 		});
-		let seenUser = "";
+		let seenPrompt = "";
 		const quoted = await sendChatMessage({
 			agentDir,
 			cwd: agentDir,
 			text: "这句是针对第一句的",
 			quote: { id: first.reply.id, author: "shui", text: first.reply.text },
 			now: new Date(now.getTime() + 1000),
-			triageModel: "deepseek-flash",
-			complete: async (_system, user) => {
-				seenUser = user;
-				return JSON.stringify({ reply: "好的", task: "", executor: "ton" });
+			agentTurn: async (options: ShuiAgentTurnOptions) => {
+				seenPrompt = options.prompt;
+				return { reply: "好的" };
 			},
 		});
-		expect(seenUser).toContain("对方引用了你之前的一条消息");
-		expect(seenUser).toContain("第一句回复");
+		expect(seenPrompt).toContain("第一句回复");
 		expect(chatHistory(agentDir).messages.find((message) => message.id === quoted.user.id)?.quote).toEqual({
 			id: first.reply.id,
 			author: "shui",
@@ -184,170 +166,14 @@ describe("assistant chat", () => {
 		expect(chatHistory(agentDir).messages.some((message) => message.id === quoted.user.id)).toBe(false);
 	});
 
-	it("hands a diagnostic request to Ton Agent and appends its result to the chat", async () => {
-		const agentDir = setup();
-		const now = new Date(2026, 11, 18, 10, 0);
-		const spawned: string[] = [];
-		const result = await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "你看看 192.168.1.14 什么情况，好像报警了",
-			now,
-			triageModel: "deepseek-flash",
-			complete: async () =>
-				JSON.stringify({
-					reply: "我去看看 14 怎么回事。",
-					task: "只读检查 192.168.1.14 是否有报警：查看最近监控告警和关键服务状态，回报发现。",
-					executor: "ton",
-				}),
-			spawnTask: (id) => spawned.push(id),
-		});
-		expect(result.task).toMatchObject({ executor: "ton", status: "queued" });
-		expect(spawned).toEqual([result.task?.id]);
-		let history = chatHistory(agentDir, { now });
-		expect(history.tasks).toHaveLength(1);
-		expect(history.tasks[0]).toMatchObject({ id: result.task?.id, status: "queued", executor: "ton" });
-		expect(history.messages.at(-1)).toMatchObject({
-			author: "shui",
-			kind: "task_ack",
-			task_id: result.task?.id,
-		});
-
-		let captured: { prompt: string; command?: unknown; cwd: string; timeoutSeconds: number } | undefined;
-		const taskId = result.task?.id ?? "";
-		const runResult = await runChatTask({
-			agentDir,
-			id: taskId,
-			now: new Date(2026, 11, 18, 10, 5),
-			run: async (task) => {
-				captured = task;
-				mkdirSync(dirname(task.logPath), { recursive: true });
-				writeFileSync(task.logPath, "14 机器 CPU 正常，但磁盘告警：/data 使用率 96%。\n");
-				return { ok: true, status: "ok" };
-			},
-		});
-		expect(runResult.ok).toBe(true);
-		expect(captured?.command).toBeUndefined();
-		expect(captured?.cwd).toBe(agentDir);
-		expect(captured?.timeoutSeconds).toBe(1200);
-		expect(captured?.prompt).toContain("任务说明：");
-		expect(captured?.prompt).toContain("192.168.1.14");
-		expect(captured?.prompt).toContain("高风险或不可逆操作");
-		expect(runResult.text).toContain("磁盘告警");
-		history = chatHistory(agentDir);
-		expect(history.tasks).toEqual([]);
-		expect(history.messages).toHaveLength(3);
-		expect(history.messages.at(-1)).toMatchObject({
-			author: "shui",
-			kind: "task_result",
-			task_id: taskId,
-			task_executor: "ton",
-			task_agent: "Ton Agent",
-		});
-		expect(history.messages.at(-1)?.text).toContain("/data 使用率 96%");
-	});
-
-	it("runs Work Agent with auto mode and records a failed command back into the chat", async () => {
-		const agentDir = setup();
-		mkdirSync(join(agentDir, "assistant"), { recursive: true });
-		writeFileSync(join(agentDir, "assistant", "settings.json"), JSON.stringify({ codingAgent: "claude" }));
-		const result = await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "帮我把 ton 的 README 改一下",
-			now: new Date(2026, 11, 18, 11, 0),
-			triageModel: "deepseek-flash",
-			complete: async () =>
-				JSON.stringify({
-					reply: "行，我交给工作 Agent 去改。",
-					task: "修改 /home/work/github/ton 的 README.md 中过期链接，运行检查并汇报改动。",
-					executor: "work",
-				}),
-			spawnTask: () => {},
-		});
-		const taskId = result.task?.id ?? "";
-		let captured: { command?: { file: string; args: string[]; promptMode?: string }; prompt: string } | undefined;
-		const failed = await runChatTask({
-			agentDir,
-			id: taskId,
-			now: new Date(2026, 11, 18, 11, 10),
-			resolveAgent: () => ({
-				choice: "claude",
-				id: "claude",
-				label: "Claude Code",
-				auto: false,
-				info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
-			}),
-			run: async (task) => {
-				captured = task;
-				mkdirSync(dirname(task.logPath), { recursive: true });
-				writeFileSync(task.logPath, "改到一半发现测试挂了。\n");
-				return { ok: false, status: "exit 1", error: "exit 1" };
-			},
-		});
-		expect(captured?.command?.file).toBe("claude");
-		expect(captured?.command?.args).toContain("--permission-mode");
-		expect(captured?.command?.args).toContain("auto");
-		expect(captured?.command?.args).toContain(captured?.prompt);
-		expect(failed.ok).toBe(false);
-		expect(failed.agent).toBe("Claude Code");
-		expect(failed.text).toContain("改到一半发现测试挂了。");
-		expect(failed.text).toContain("后台任务未顺利完成");
-		const history = chatHistory(agentDir);
-		expect(activeChatTasks(agentDir)).toEqual([]);
-		expect(history.messages.at(-1)).toMatchObject({
-			kind: "task_result",
-			task_executor: "work",
-			task_agent: "Claude Code",
-		});
-	});
-
-	it("reports an unavailable Work Agent as a task result instead of throwing", async () => {
-		const agentDir = setup();
-		const result = await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "改下代码",
-			now: new Date(2026, 11, 18, 12, 0),
-			triageModel: "deepseek-flash",
-			complete: async () =>
-				JSON.stringify({ reply: "好，我让工作 Agent 去。", task: "改前端样式", executor: "work" }),
-			spawnTask: () => {},
-		});
-		let ran = false;
-		const outcome = await runChatTask({
-			agentDir,
-			id: result.task?.id ?? "",
-			resolveAgent: () => ({
-				choice: "claude",
-				id: "claude",
-				label: "Claude Code",
-				auto: false,
-				info: { id: "claude", label: "Claude Code", binary: "claude", available: false },
-			}),
-			run: async () => {
-				ran = true;
-				return { ok: true, status: "ok" };
-			},
-		});
-		expect(ran).toBe(false);
-		expect(outcome.ok).toBe(false);
-		expect(outcome.text).toContain("Claude Code");
-		expect(outcome.text).toContain("不可用");
-		const history = chatHistory(agentDir);
-		expect(history.messages.at(-1)?.kind).toBe("task_result");
-		expect(history.tasks).toEqual([]);
-	});
-
-	it("accepts a plain-text reply, rejects empty input and clears history", async () => {
+	it("rejects empty input and clears history", async () => {
 		const agentDir = setup();
 		const result = await sendChatMessage({
 			agentDir,
 			cwd: agentDir,
 			text: "你好",
 			now: new Date(2026, 11, 18, 13, 0),
-			triageModel: "deepseek-flash",
-			complete: async () => "  嗨，我在。  ",
+			agentTurn: fakeTurn("嗨，我在。"),
 		});
 		expect(result.reply.text).toBe("嗨，我在。");
 		expect(result.reply.kind).toBeUndefined();
@@ -357,8 +183,7 @@ describe("assistant chat", () => {
 				cwd: agentDir,
 				text: "   ",
 				now: new Date(),
-				triageModel: "deepseek-flash",
-				complete: async () => "",
+				agentTurn: fakeTurn(""),
 			}),
 		).rejects.toThrow("消息不能为空");
 		clearChat(agentDir);
@@ -367,13 +192,8 @@ describe("assistant chat", () => {
 
 	it("tracks unread Shui messages and clears them when marked read", async () => {
 		const agentDir = setup();
-		let reply = 0;
-		const complete = async () => {
-			reply += 1;
-			return JSON.stringify({ reply: `回复 ${reply}`, task: "", executor: "ton" });
-		};
 		const send = (text: string, now: Date) =>
-			sendChatMessage({ agentDir, cwd: agentDir, text, now, triageModel: "deepseek-flash", complete });
+			sendChatMessage({ agentDir, cwd: agentDir, text, now, agentTurn: fakeTurn("回复") });
 		await send("第一条", new Date(2026, 11, 18, 15, 0));
 		expect(chatHistory(agentDir).unread_count).toBe(1);
 		expect(chatUnread(agentDir)).toMatchObject({ count: 1, unread: true });
@@ -381,27 +201,7 @@ describe("assistant chat", () => {
 		expect(chatUnread(agentDir)).toMatchObject({ count: 0, unread: false });
 		expect(JSON.parse(readFileSync(chatUnreadPath(agentDir), "utf8")).count).toBe(0);
 
-		const withTask = await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "查一下状态",
-			now: new Date(2026, 11, 18, 15, 1),
-			triageModel: "deepseek-flash",
-			complete: async () => JSON.stringify({ reply: "我去查。", task: "只读检查状态", executor: "ton" }),
-			spawnTask: () => {},
-		});
-		await markChatRead(agentDir);
-		expect(chatUnread(agentDir).unread).toBe(false);
-		await runChatTask({
-			agentDir,
-			id: withTask.task?.id ?? "",
-			now: new Date(2026, 11, 18, 15, 2),
-			run: async (task) => {
-				mkdirSync(dirname(task.logPath), { recursive: true });
-				writeFileSync(task.logPath, "状态正常。\n");
-				return { ok: true, status: "ok" };
-			},
-		});
+		await postShuiNotice(agentDir, { text: "系统通知", now: new Date(2026, 11, 18, 15, 2) });
 		expect(chatUnread(agentDir)).toMatchObject({ count: 1, unread: true });
 		expect(JSON.parse(readFileSync(chatUnreadPath(agentDir), "utf8")).count).toBe(1);
 		await markChatRead(agentDir);
@@ -464,8 +264,7 @@ describe("assistant chat", () => {
 				cwd: agentDir,
 				text: `message ${index}`,
 				now: new Date(base + index * 1000),
-				triageModel: "deepseek-flash",
-				complete: async () => JSON.stringify({ reply: `reply ${index}`, task: "", executor: "ton" }),
+				agentTurn: fakeTurn(`reply ${index}`),
 			});
 		}
 		const history = chatHistory(agentDir, { limit: 200 });
@@ -479,7 +278,6 @@ describe("assistant chat", () => {
 		expect(existsSync(chatArchiveDir(agentDir))).toBe(true);
 		expect(allChatMessages(agentDir)).toHaveLength(82);
 
-		// The latest page stops at the newest message and reports older history.
 		const latest = chatHistory(agentDir, { limit: 10 });
 		expect(latest.messages.map((message) => message.text)).toEqual([
 			"message 36",
@@ -495,7 +293,6 @@ describe("assistant chat", () => {
 		]);
 		expect(latest.total).toBe(82);
 		expect(latest.has_more).toBe(true);
-		// Paging before the oldest loaded id crosses from the active file into the archive.
 		const older = chatHistory(agentDir, { limit: 5, before: latest.messages[0]?.id });
 		expect(older.messages.map((message) => message.text)).toEqual([
 			"reply 33",
@@ -520,13 +317,7 @@ describe("assistant chat", () => {
 				cwd: agentDir,
 				text: index === 0 ? "查一下 MySQL 备份" : `message ${index}`,
 				now: new Date(base + index * 1000),
-				triageModel: "deepseek-flash",
-				complete: async () =>
-					JSON.stringify({
-						reply: index === 0 ? "旧备份查过了" : `reply ${index}`,
-						task: "",
-						executor: "ton",
-					}),
+				agentTurn: fakeTurn(index === 0 ? "旧备份查过了" : `reply ${index}`),
 			});
 		}
 		const archivedMatch = searchChatMessages(agentDir, { query: "mysql" });
@@ -545,91 +336,6 @@ describe("assistant chat", () => {
 		const titleMatch = searchChatMessages(agentDir, { query: "修复构建" });
 		expect(titleMatch.total).toBe(1);
 		expect(titleMatch.messages[0]).toMatchObject({ kind: "question", ref_item_id: "itm_title" });
-	});
-
-	it("lets Shui change outfit/image through a look request and reports completion", async () => {
-		const agentDir = setup();
-		const spawned: string[] = [];
-		const result = await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "你去换一身衣服吧，青春一些的，尽量别戴眼镜",
-			now: new Date(2026, 11, 18, 15, 30),
-			triageModel: "deepseek-flash",
-			complete: async () =>
-				JSON.stringify({
-					reply: "好，我去换一身青春点的，眼镜也摘掉。",
-					task: "",
-					executor: "ton",
-					look: "青春一些的衣服，不戴眼镜，发型清爽",
-				}),
-			spawnTask: (id) => spawned.push(id),
-		});
-		expect(result.task).toMatchObject({ kind: "look", executor: "ton", status: "queued" });
-		expect(spawned).toEqual([result.task?.id]);
-		let history = chatHistory(agentDir, { now: new Date(2026, 11, 18, 15, 31) });
-		expect(history.tasks[0]).toMatchObject({ kind: "look", status: "queued" });
-		let portraitOptions: { direction?: string; fresh?: boolean } | undefined;
-		let momentOptions: { look?: string; force?: boolean } | undefined;
-		const done = await runChatTask({
-			agentDir,
-			id: result.task?.id ?? "",
-			now: new Date(2026, 11, 18, 15, 35),
-			portraitRefresh: async (_agentDir, options) => {
-				portraitOptions = options;
-				return { ok: true };
-			},
-			momentRefresh: async (options) => {
-				momentOptions = options;
-				return { ok: true, state: { outfit: "浅色卫衣，不戴眼镜" } };
-			},
-		});
-		expect(portraitOptions?.direction).toContain("不戴眼镜");
-		expect(portraitOptions?.fresh).toBe(true);
-		expect(momentOptions?.look).toContain("不戴眼镜");
-		expect(momentOptions?.force).toBe(true);
-		expect(done.ok).toBe(true);
-		expect(done.text).toContain("浅色卫衣");
-		history = chatHistory(agentDir, { now: new Date(2026, 11, 18, 15, 36) });
-		expect(history.tasks).toEqual([]);
-		expect(history.messages.at(-1)).toMatchObject({
-			author: "shui",
-			kind: "look_result",
-			task_id: result.task?.id,
-		});
-		expect(history.messages.at(-1)?.text).toContain("换好了");
-	});
-
-	it("keeps both exchanges when two messages are sent concurrently", async () => {
-		const agentDir = setup();
-		let replyCount = 0;
-		const complete = async () => {
-			await new Promise((resolve) => setTimeout(resolve, 15));
-			replyCount += 1;
-			return JSON.stringify({ reply: `回复 ${replyCount}`, task: "", executor: "ton" });
-		};
-		await Promise.all([
-			sendChatMessage({
-				agentDir,
-				cwd: agentDir,
-				text: "第一句",
-				now: new Date(2026, 11, 18, 14, 0),
-				triageModel: "deepseek-flash",
-				complete,
-			}),
-			sendChatMessage({
-				agentDir,
-				cwd: agentDir,
-				text: "第二句",
-				now: new Date(2026, 11, 18, 14, 0),
-				triageModel: "deepseek-flash",
-				complete,
-			}),
-		]);
-		const history = chatHistory(agentDir);
-		expect(history.messages).toHaveLength(4);
-		expect(history.messages.filter((message) => message.author === "user")).toHaveLength(2);
-		expect(history.messages.filter((message) => message.author === "shui")).toHaveLength(2);
 	});
 
 	it("syncs answers made outside chat and posts the item result once", async () => {
@@ -714,10 +420,8 @@ describe("assistant chat", () => {
 		expect(pendingChatQuestion(agentDir, (itemId) => itemId === "itm_a" || itemId === "itm_b")?.ref_item_id).toBe(
 			"itm_b",
 		);
-		// Settling an already settled question changes nothing.
 		expect((await resolveItemQuestions(agentDir, { itemId: "itm_a", resolution: "closed", now })).updated).toBe(0);
 
-		// An approved question is treated like an answer: its terminal result still comes back.
 		const approvedResult = await postItemResult(agentDir, {
 			itemId: "itm_a",
 			status: "done",
@@ -816,35 +520,6 @@ describe("assistant chat", () => {
 		});
 		expect(answered.ack.kind).toBe("question_ack");
 		expect(allChatMessages(agentDir).find((message) => message.id === question.id)?.answered_at).toBeTruthy();
-	});
-
-	it("keeps quoted messages and attachment paths on look tasks", async () => {
-		const agentDir = setup();
-		const attachment = saveChatAttachment(agentDir, {
-			name: "参考.png",
-			mime: "image/png",
-			data: Buffer.from([1, 2, 3]),
-		});
-		let seenPrompt = "";
-		await sendChatMessage({
-			agentDir,
-			cwd: agentDir,
-			text: "换成这个造型",
-			attachments: [attachment],
-			quote: { author: "shui", text: "上次那套造型" },
-			now: new Date("2026-12-20T03:00:00Z"),
-			triageModel: "deepseek-flash",
-			complete: async (_system, prompt) => {
-				seenPrompt = prompt;
-				return JSON.stringify({ reply: "好", task: "", executor: "ton", look: "换成参考图里的造型" });
-			},
-			spawnTask: () => {},
-		});
-		expect(seenPrompt).toContain("参考.png");
-		const task = activeChatTasks(agentDir, new Date("2026-12-20T03:00:01Z"))[0];
-		expect(task?.kind).toBe("look");
-		expect(task?.prompt).toContain("上次那套造型");
-		expect(task?.prompt).toContain("参考.png");
 	});
 
 	it("does not post an item result unless a chat question was answered", async () => {

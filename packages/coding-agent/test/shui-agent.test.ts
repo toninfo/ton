@@ -185,11 +185,9 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "在吗",
 			now: new Date("2026-12-27T10:00:00Z"),
-			triageModel: "deepseek-flash",
 			agentTurn,
 		});
 		expect(result.reply.text).toBe("在。");
-		expect(result.task).toBeUndefined();
 		expect(calls).toHaveLength(1);
 		expect(calls[0]?.prompt).toBe("在吗");
 		expect(chatHistory(dir).messages.map((m) => [m.author, m.text])).toEqual([
@@ -226,7 +224,6 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "重启一下 nginx",
 			now,
-			triageModel: "deepseek-flash",
 			agentTurn,
 		});
 		expect(first.reply.kind).toBe("question");
@@ -241,7 +238,6 @@ describe("Shui agent chat routing", () => {
 			text: "同意",
 			questionId: first.reply.id,
 			now: new Date(now.getTime() + 1000),
-			triageModel: "deepseek-flash",
 			agentTurn,
 		});
 		expect(approvedResult.reply.text).toBe("已经重启好了。");
@@ -277,7 +273,6 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "写文件",
 			now,
-			triageModel: "deepseek-flash",
 			agentTurn: async () => ({ reply: question.text, pendingApproval: approval }),
 		});
 		let called = 0;
@@ -287,7 +282,6 @@ describe("Shui agent chat routing", () => {
 			text: "拒绝",
 			questionId: first.reply.id,
 			now: new Date(now.getTime() + 1000),
-			triageModel: "deepseek-flash",
 			agentTurn: async () => {
 				called += 1;
 				return { reply: "不该执行" };
@@ -312,7 +306,6 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "写文件",
 			now,
-			triageModel: "deepseek-flash",
 			agentTurn: async () => ({ reply: approvalQuestionText(approval), pendingApproval: approval }),
 		});
 		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
@@ -334,7 +327,6 @@ describe("Shui agent chat routing", () => {
 			text: "同意",
 			questionId: first.reply.id,
 			now: late,
-			triageModel: "deepseek-flash",
 			agentTurn: async () => {
 				throw new Error("should not run");
 			},
@@ -363,7 +355,6 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "同意",
 			now,
-			triageModel: "deepseek-flash",
 			agentTurn: async () => {
 				throw new Error("should not run");
 			},
@@ -379,7 +370,6 @@ describe("Shui agent chat routing", () => {
 			cwd: dir,
 			text: "同意 1",
 			now: new Date(now.getTime() + 1000),
-			triageModel: "deepseek-flash",
 			agentTurn: async (options) => {
 				calls.push(options);
 				return { reply: "处理好了" };

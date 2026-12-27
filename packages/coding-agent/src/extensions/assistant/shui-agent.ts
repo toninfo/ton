@@ -14,6 +14,7 @@ import { DefaultResourceLoader } from "../../core/resource-loader.ts";
 import { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
@@ -301,6 +302,7 @@ export function buildShuiAgentSystemPrompt(options: {
 	let profile = "";
 	let momentLine = "";
 	let workspaces = "";
+	let agentActivity = "";
 	try {
 		core = renderShuiCore(agentDir);
 	} catch {
@@ -328,6 +330,11 @@ export function buildShuiAgentSystemPrompt(options: {
 		}
 	} catch {
 		// Optional moment state.
+	}
+	try {
+		agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
+	} catch {
+		// Optional recent agent activity.
 	}
 	try {
 		const settings = loadSettings(agentDir).settings;
@@ -379,6 +386,7 @@ export function buildShuiAgentSystemPrompt(options: {
 		...(profile ? [`### 对对方的了解\n${profile}`] : []),
 		...(momentLine ? [`- 此刻状态：${momentLine}`] : []),
 		...(workspaces ? [`### 常用工作区\n${workspaces}`] : []),
+		...(agentActivity ? [`### 最近在其它编程 Agent\n${agentActivity}`] : []),
 	];
 	if (options.openApprovals && options.openApprovals.length > 0) {
 		lines.push(
