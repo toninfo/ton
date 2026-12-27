@@ -1,24 +1,29 @@
 /**
- * Shui's daily self-review: read her own recent behaviour and feedback, then revise her self-model.
- * No approval step and no rollback UI; the model may change her values, boundaries and voice. Hard
- * safety rules (no sending, no data leaks, no destructive actions) live in code and are not part of
- * this model.
+ * Shui's daily self-review: read her own recent behaviour and feedback, then revise her self-model
+ * through the maintenance agent's `shui_update_self` tool. No approval step and no rollback UI; the
+ * model may change her values, boundaries and voice. Hard safety rules live in code.
  */
 
+import { Type } from "typebox";
+import type { ToolDefinition } from "../../core/extensions/types.ts";
+import { defineTool } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
 import { loadChatMessages } from "./chat.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
-import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
-import { ensureSelf, renderSelfForPrompt } from "./self.ts";
+import { ensureSelf, renderSelfForPrompt, type SelfModel } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
+import {
+	runShuiMaintenanceTurn,
+	type ShuiMaintenanceRunner,
+	type ShuiMaintenanceTurnOptions,
+} from "./shui-maintenance.ts";
 import type { AssistantStore } from "./store.ts";
-import { type Completer, extractJson, raceAbort } from "./triage.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const SYSTEM_PROMPT = `你在复盘自己，不是分析用户画像，也不是在扮演老板。
+const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不是在扮演老板。
 你的任务是根据你最近的行为、反馈和经验，更新你自己的自我模型；怎么看待自己、想怎么变化都由你自由决定，不需要用户批准。
 - 这是你自己的性格、价值排序、边界、说话方式和自知之明，不是老板的画像。不要把老板的家庭、孩子等私人信息写进自我；这些属于用户画像。
 - 安全底线由代码执行，不在自我模型里：高风险动作（外部/敏感邮件、泄露隐私、破坏性操作）不擅自做；低风险内部提醒邮件可按判断自主发。性格、身体、情绪表达可以自由演化。
@@ -26,11 +31,8 @@ const SYSTEM_PROMPT = `你在复盘自己，不是分析用户画像，也不是
 - 固定起点由系统锁定，不要修改或写入；它们只作为背景事实（见下方固定起点）。
 - 其它性格、爱好、审美、口吻、价值观、边界和说话方式都可以随经历与反馈自然成长；narrative、intro、hobbies、voice 以及各个条目怎么写由你自己决定，保持连续性即可。
 - intro 是给对话侧栏展示的两三句自然自我介绍，融合你当前的爱好、性格和说话方式；要像自己说话，不要列点、不要标签、不要写性别/年龄/岗位。
-- 输出 JSON，不要解释、不要代码块：
-{"narrative":"用你自己的方式写你是谁、怎么工作、最近在想什么","intro":"两三句自然的自我介绍，融合爱好、性格与说话方式","mood":"当前心情","embodiment":"你如何感受世界、身体与情绪（随你写）","hobbies":["..."],"traits":["..."],"values":["..."],"boundaries":["..."],"voice":["..."],"limits":["..."],"reflection":"这次复盘学到了什么（随你写）"}
-- 每个数组最多 12 项，每项 <= 120 字（只是存储上限）。`;
-
-const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
+- 需要修改时，调用一次 shui_update_self 提交你想更新的字段（可只传要改的字段）；不想改变时可以不调用。
+- 数组字段最多 12 项，每项 <= 120 字（只是存储上限）。`;
 
 export interface SelfReviewResult {
 	ok: boolean;
@@ -38,6 +40,10 @@ export interface SelfReviewResult {
 	error?: string;
 	mood?: string;
 	previousMood?: string;
+}
+
+interface ReviewCapture {
+	result?: SelfReviewResult;
 }
 
 function recentBehavior(store: AssistantStore): string {
@@ -72,74 +78,61 @@ function normalizeList(value: unknown, max = 12, maxChars = 120): string[] | und
 		.slice(0, max);
 }
 
-export async function runSelfReview(options: {
-	agentDir: string;
-	store: AssistantStore;
-	complete: Completer;
-	now: Date;
-	timeoutMs?: number;
-}): Promise<SelfReviewResult> {
-	const identity = readIdentity(options.agentDir);
-	const current = ensureSelf(options.agentDir, identity.text);
-	const experience = renderExperienceForPrompt(options.agentDir, 30, 3000);
-	const currentSelf = renderSelfForPrompt(options.agentDir);
-	const currentBlock = currentSelf.trim() || `（尚未形成；身份设定参考：\n${identity.text.trim().slice(0, 2000)}）`;
-	const core = renderShuiCore(options.agentDir);
-	const conversation = recentConversation(options.agentDir);
-	const user = [
-		`现在是 ${formatLocalIso(options.now)}。`,
-		"",
-		core,
-		"",
-		"当前自我：",
-		currentBlock,
-		"",
-		"最近对话：",
-		conversation || "（无）",
-		"",
-		"最近行为：",
-		recentBehavior(options.store),
-		"",
-		"经验：",
-		experience || "（无）",
-	].join("\n");
-	const signal = AbortSignal.timeout(options.timeoutMs ?? 60_000);
-	let calls = 0;
-	let lastError = "";
-	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {
-		if (signal.aborted) break;
-		calls++;
-		let text: string;
-		try {
-			text = await raceAbort(options.complete(SYSTEM_PROMPT, prompt, signal), signal);
-		} catch (error) {
-			return { ok: false, calls, error: error instanceof Error ? error.message : String(error) };
-		}
-		try {
-			const record = extractJson(text) as Record<string, unknown>;
-			const narrative =
-				typeof record.narrative === "string" && record.narrative.trim()
-					? record.narrative.trim().slice(0, 2000)
-					: undefined;
-			const intro =
-				typeof record.intro === "string" && record.intro.trim() ? record.intro.trim().slice(0, 600) : undefined;
-			const mood =
-				typeof record.mood === "string" && record.mood.trim() ? record.mood.trim().slice(0, 80) : undefined;
-			const embodiment =
-				typeof record.embodiment === "string" && record.embodiment.trim()
-					? record.embodiment.trim().slice(0, 1000)
-					: undefined;
-			const hobbies = normalizeList(record.hobbies);
-			const traits = normalizeList(record.traits);
-			const values = normalizeList(record.values);
-			const boundaries = normalizeList(record.boundaries);
-			const voice = normalizeList(record.voice);
-			const limits = normalizeList(record.limits);
-			const reflection =
-				typeof record.reflection === "string" && record.reflection.trim()
-					? record.reflection.trim().slice(0, 500)
-					: undefined;
-			const update = await updateSelf(options.agentDir, {
+function textField(value: unknown, max: number): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const text = value.trim();
+	return text ? text.slice(0, max) : undefined;
+}
+
+function createSelfUpdateTool(agentDir: string, current: SelfModel, now: Date, capture: ReviewCapture): ToolDefinition {
+	return defineTool({
+		name: "shui_update_self",
+		label: "更新自我模型",
+		description: "提交 Shui 复盘后想更新的自我模型字段；只传需要修改的字段，本轮只调用一次。",
+		parameters: Type.Object({
+			narrative: Type.Optional(Type.String()),
+			intro: Type.Optional(Type.String()),
+			mood: Type.Optional(Type.String()),
+			embodiment: Type.Optional(Type.String()),
+			hobbies: Type.Optional(Type.Array(Type.String())),
+			traits: Type.Optional(Type.Array(Type.String())),
+			values: Type.Optional(Type.Array(Type.String())),
+			boundaries: Type.Optional(Type.Array(Type.String())),
+			voice: Type.Optional(Type.Array(Type.String())),
+			limits: Type.Optional(Type.Array(Type.String())),
+			reflection: Type.Optional(Type.String()),
+		}),
+		execute: async (_toolCallId, params) => {
+			const narrative = textField(params.narrative, 2000);
+			const intro = textField(params.intro, 600);
+			const mood = textField(params.mood, 80);
+			const embodiment = textField(params.embodiment, 1000);
+			const hobbies = normalizeList(params.hobbies);
+			const traits = normalizeList(params.traits);
+			const values = normalizeList(params.values);
+			const boundaries = normalizeList(params.boundaries);
+			const voice = normalizeList(params.voice);
+			const limits = normalizeList(params.limits);
+			const reflection = textField(params.reflection, 500);
+			if (
+				narrative === undefined &&
+				intro === undefined &&
+				mood === undefined &&
+				embodiment === undefined &&
+				hobbies === undefined &&
+				traits === undefined &&
+				values === undefined &&
+				boundaries === undefined &&
+				voice === undefined &&
+				limits === undefined &&
+				reflection === undefined
+			) {
+				return {
+					content: [{ type: "text" as const, text: "没有可更新的字段。" }],
+					details: {},
+				};
+			}
+			const update = await updateSelf(agentDir, {
 				owner: "review",
 				expectedRevision: current.revision,
 				waitMs: 5000,
@@ -155,24 +148,74 @@ export async function runSelfReview(options: {
 					if (voice) draft.voice = voice;
 					if (limits) draft.limits = limits;
 					if (reflection !== undefined) {
-						draft.reflections = [...draft.reflections, { at: options.now.toISOString(), text: reflection }].slice(
-							-50,
-						);
+						draft.reflections = [...draft.reflections, { at: now.toISOString(), text: reflection }].slice(-50);
 					}
 				},
 			});
-			if (!update.ok) return { ok: false, calls, error: update.error };
-			return {
+			if (!update.ok) {
+				capture.result = { ok: false, calls: 1, error: update.error };
+				return {
+					content: [{ type: "text" as const, text: `更新失败：${update.error ?? "未知错误"}` }],
+					details: {},
+				};
+			}
+			capture.result = {
 				ok: true,
-				calls,
+				calls: 1,
 				mood: update.model?.mood,
 				previousMood: update.previous?.mood ?? current.mood,
 			};
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-		}
+			return { content: [{ type: "text" as const, text: "已更新自我模型。" }], details: {} };
+		},
+	});
+}
+
+export async function runSelfReview(options: {
+	agentDir: string;
+	store: AssistantStore;
+	now: Date;
+	timeoutMs?: number;
+	/** Tests inject a fake maintenance agent turn. */
+	agentTurn?: ShuiMaintenanceRunner;
+}): Promise<SelfReviewResult> {
+	const identity = readIdentity(options.agentDir);
+	const current = ensureSelf(options.agentDir, identity.text);
+	const experience = renderExperienceForPrompt(options.agentDir, 30, 3000);
+	const currentSelf = renderSelfForPrompt(options.agentDir);
+	const currentBlock = currentSelf.trim() || `（尚未形成；身份设定参考：\n${identity.text.trim().slice(0, 2000)}）`;
+	const conversation = recentConversation(options.agentDir);
+	const prompt = [
+		`现在是 ${formatLocalIso(options.now)}。`,
+		"",
+		"当前自我：",
+		currentBlock,
+		"",
+		"最近对话：",
+		conversation || "（无）",
+		"",
+		"最近行为：",
+		recentBehavior(options.store),
+		"",
+		"经验：",
+		experience || "（无）",
+	].join("\n");
+	const capture: ReviewCapture = {};
+	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
+	const turnOptions: ShuiMaintenanceTurnOptions = {
+		agentDir: options.agentDir,
+		now: options.now,
+		prompt,
+		taskInstructions: SELF_REVIEW_TASK,
+		customTools: [createSelfUpdateTool(options.agentDir, current, options.now, capture)],
+		timeoutMs: Math.max(10_000, options.timeoutMs ?? 60_000),
+	};
+	try {
+		await agentTurn(turnOptions);
+	} catch (error) {
+		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error) };
 	}
-	return { ok: false, calls, error: lastError || "self review timed out" };
+	if (capture.result) return capture.result;
+	return { ok: true, calls: 1 };
 }
 
 /** Daily cadence; the first review is scheduled one day after the first tick. */

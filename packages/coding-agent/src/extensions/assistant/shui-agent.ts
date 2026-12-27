@@ -7,26 +7,20 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
-import type { AgentSession } from "../../core/agent-session.ts";
-import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
-import { DefaultResourceLoader } from "../../core/resource-loader.ts";
-import { createAgentSession } from "../../core/sdk.ts";
+import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
-import { SettingsManager } from "../../core/settings-manager.ts";
-import { formatRecentAgentContext } from "../kb/agents/recent.ts";
-import { formatLocalIso } from "../time.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
-import { assistantName, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
-import { readIdentity } from "./profile/identity.ts";
-import { readShuiContext } from "./profile/prompt.ts";
-import { renderSelfForPrompt } from "./self.ts";
-import { loadSettings } from "./settings.ts";
+import { runShuiAgentSession } from "./shui-agent-session.ts";
+import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
+import { shuiReadStateTool } from "./shui-state.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
 import { isRecord, str } from "./util.ts";
+
+export { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
 
 export const SHUI_SESSION_FILENAME = "shui-session.jsonl";
 const SHUI_SYNC_FILENAME = "shui-session-sync.json";
@@ -35,7 +29,17 @@ const APPROVAL_TTL_MS = 30 * 60_000;
 const APPROVED_EXECUTION_TTL_MS = 10 * 60_000;
 const MAX_APPROVALS = 100;
 const SHUI_AGENT_TIMEOUT_MS = 5 * 60_000;
-const SHUI_AGENT_TOOLS = ["read", "grep", "find", "ls", "bash", "edit", "write", "shui_look"] as const;
+const SHUI_AGENT_TOOLS = [
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"bash",
+	"edit",
+	"write",
+	"shui_look",
+	"shui_read_state",
+] as const;
 
 export type ToolApprovalStatus = "open" | "approved" | "rejected" | "consumed" | "expired";
 
@@ -290,121 +294,6 @@ export function approvalQuestionText(record: ToolApprovalRecord): string {
 	return `需要你确认：${record.summary}${showDetail}\n回复「同意」执行，回复「拒绝」取消。`;
 }
 
-export function buildShuiAgentSystemPrompt(options: {
-	agentDir: string;
-	now: Date;
-	openApprovals?: readonly ToolApprovalRecord[];
-}): string {
-	const { agentDir, now } = options;
-	let core = "";
-	let identity = "";
-	let self = "";
-	let profile = "";
-	let momentLine = "";
-	let workspaces = "";
-	let agentActivity = "";
-	try {
-		core = renderShuiCore(agentDir);
-	} catch {
-		// Optional persona facts.
-	}
-	try {
-		identity = readIdentity(agentDir).text.trim();
-	} catch {
-		// Optional identity.
-	}
-	try {
-		self = renderSelfForPrompt(agentDir, 1200);
-	} catch {
-		// Optional self-model.
-	}
-	try {
-		profile = readShuiContext(agentDir, { maxProfileBytes: 1400 }).profile;
-	} catch {
-		// Optional profile.
-	}
-	try {
-		const moment = loadMomentState(agentDir);
-		if (moment && (moment.activity || moment.mood)) {
-			momentLine = `${moment.activity || "—"} · ${moment.mood || "—"}（只是此刻的自述，不是事实记录）`;
-		}
-	} catch {
-		// Optional moment state.
-	}
-	try {
-		agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
-	} catch {
-		// Optional recent agent activity.
-	}
-	try {
-		const settings = loadSettings(agentDir).settings;
-		const lines = settings.workspaces.slice(0, 6).map((workspace) => {
-			const name = workspace.name?.trim() || workspace.path;
-			return `- ${name}: ${workspace.path}`;
-		});
-		if (settings.repoRoots.length > 0) lines.push(`- 仓库根目录: ${settings.repoRoots.slice(0, 4).join("、")}`);
-		workspaces = lines.join("\n");
-	} catch {
-		// Optional workspaces.
-	}
-	const role = (() => {
-		try {
-			return shuiCoreFacts(agentDir).role;
-		} catch {
-			return "特助";
-		}
-	})();
-	let name = "Shui";
-	try {
-		name = assistantName(agentDir) || name;
-	} catch {
-		// Default name.
-	}
-	const lines = [
-		`你是 ${name}，对方的${role}。现在是 ${formatLocalIso(now)}。你在 Ton Desk 的「对话」里直接和对方说话，也可以调用工具实际查事情、改文件或执行命令。`,
-		"",
-		"## 说话方式（必须遵守）",
-		"- 中文回复，先说结论，再给必要细节。对方话很短时，你也尽量短；普通聊天一般 1–3 句。",
-		"- 不要写长篇自我检讨、不要反复说「我认」「是我弄错了」；被纠正时一句认下并给出正确结果或下一步即可。",
-		"- 不要复述你接下来打算怎么交代给别人，不要加收尾客套话，不要重复确认已经确认过的事情。",
-		"- 不要替用户给工作代理加步骤或边界；只办用户要求的事。用户说「不用管了/停止」就立即停止相关动作和确认。",
-		"- 事实必须以工具结果或上下文为准，不确定就直说。工具输出只提炼结论和关键证据，不要把原始报告或日志整段贴回去。",
-		"- 不要主动提起你的形象日记/自述；那些不是事实记录，也不能当作已做过某事的依据。",
-		"",
-		"## 工具与确认",
-		"- 只读工具（read/grep/find/ls）和只读 shell/ssh 查询可以直接调用。",
-		"- 有副作用的操作（write/edit 或写操作命令）会被系统拦住，自动向对方发起一次确认；被拦住后简短说明并停止，不要重复调用，等对方确认后再继续。",
-		"- 确认只会授权同一项操作一次；操作完成后就结束；不要自行扩大范围或修改参数绕过确认。",
-		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
-		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
-		"",
-		"## 当前背景",
-		`- 工作时间：${formatLocalIso(now)}`,
-		...(core ? [core] : []),
-		...(identity ? [`### 身份设定\n${identity}`] : []),
-		...(self ? [`### 自我摘要\n${self}`] : []),
-		...(profile ? [`### 对对方的了解\n${profile}`] : []),
-		...(momentLine ? [`- 此刻状态：${momentLine}`] : []),
-		...(workspaces ? [`### 常用工作区\n${workspaces}`] : []),
-		...(agentActivity ? [`### 最近在其它编程 Agent\n${agentActivity}`] : []),
-	];
-	if (options.openApprovals && options.openApprovals.length > 0) {
-		lines.push(
-			"",
-			"当前还有操作在等待对方确认（不要重复发起，也不要假设已经允许）：",
-			...options.openApprovals.map((entry) => `- ${entry.id}：${entry.summary}`),
-		);
-	}
-	lines.push(
-		"",
-		"## 可用工具",
-		"- 只读：read、grep、find、ls、只读 bash/ssh 查询",
-		"- 写/命令：bash、edit、write（有副作用时系统会自动向对方确认）",
-		"- 换装：shui_look（仅当对方明确要求换衣服/发型/造型/照片时调用）",
-	);
-	return lines.filter(Boolean).join("\n");
-}
-
 export interface ShuiSeedMessage {
 	id?: string;
 	author: "user" | "shui";
@@ -495,12 +384,6 @@ function createLookTool(
 				return { content: [{ type: "text" as const, text: "缺少造型要求。" }], details: {} };
 			}
 			const now = new Date();
-			let triageModel = "deepseek-flash";
-			try {
-				triageModel = loadSettings(agentDir).settings.triageModel || triageModel;
-			} catch {
-				// Use default.
-			}
 			const duty = loadMomentState(agentDir)?.duty ?? "on";
 			const safePortrait = async () => {
 				try {
@@ -522,7 +405,6 @@ function createLookTool(
 						cwd,
 						now,
 						duty,
-						triageModel,
 						look,
 						force: true,
 						timeoutMs: 180_000,
@@ -579,26 +461,10 @@ export interface ShuiAgentTurnResult {
 	reusedApprovalQuestion?: boolean;
 }
 
-function lastAssistantText(session: AgentSession, currentTurnText: string): string {
-	const captured = currentTurnText.trim();
-	if (captured) return captured.slice(0, 6000);
-	try {
-		const text = session.getLastAssistantText()?.trim();
-		if (text) return text.slice(0, 6000);
-	} catch {
-		// Fall through to the fallback.
-	}
-	return "好了。";
-}
-
 export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<ShuiAgentTurnResult> {
 	const agentDir = options.agentDir;
 	const cwd = options.cwd?.trim() || homedir();
 	const now = options.now ?? new Date();
-	const sessionPath = shuiSessionPath(agentDir);
-	const sessionManager = SessionManager.open(sessionPath, undefined, cwd);
-	if (options.seedMessages?.length) syncChatContext(sessionManager, agentDir, options.seedMessages);
-
 	const turnState: {
 		pendingApproval?: ToolApprovalRecord;
 		reusedQuestion?: boolean;
@@ -645,30 +511,13 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		now,
 		openApprovals: openToolApprovals(agentDir, now),
 	});
-	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-	const resourceLoader = new DefaultResourceLoader({
-		cwd,
+	const result = await runShuiAgentSession({
 		agentDir,
-		settingsManager,
-		noExtensions: true,
-		noSkills: true,
-		noPromptTemplates: true,
-		noThemes: true,
-		noContextFiles: true,
+		cwd,
 		systemPrompt,
-		appendSystemPromptOverride: () => [],
-		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],
-	});
-	await resourceLoader.reload();
-
-	const createSession = options.createSession ?? createAgentSession;
-	const created = await createSession({
-		cwd,
-		agentDir,
-		settingsManager,
-		resourceLoader,
-		sessionManager,
-		tools: [...SHUI_AGENT_TOOLS],
+		prompt: options.prompt,
+		sessionPath: shuiSessionPath(agentDir),
+		tools: SHUI_AGENT_TOOLS,
 		customTools: [
 			createLookTool(
 				agentDir,
@@ -676,57 +525,28 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 				options.portraitRefresh ?? defaultRefreshPortrait,
 				options.momentRefresh ?? defaultRefreshMoment,
 			),
+			shuiReadStateTool(agentDir),
 		],
+		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],
+		timeoutMs: options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS,
+		...(options.seedMessages?.length
+			? {
+					prepareSession: (sessionManager) => {
+						syncChatContext(sessionManager, agentDir, options.seedMessages ?? []);
+					},
+				}
+			: {}),
+		...(options.createSession ? { createSession: options.createSession } : {}),
 	});
-	const session = created.session;
-	let assistantText = "";
-	let timedOut = false;
-	try {
-		session.setAutoCompactionEnabled(true);
-		const beforeCount = session.messages.length;
-		const unsubscribe = session.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role === "assistant") {
-				const content = Array.isArray((event.message as { content?: unknown }).content)
-					? ((event.message as { content: Array<{ type?: string; text?: string }> }).content ?? [])
-					: [];
-				const text = content
-					.filter((block) => block.type === "text" && typeof block.text === "string")
-					.map((block) => block.text ?? "")
-					.join("")
-					.trim();
-				if (text) assistantText = text;
-			}
-			if (event.type === "agent_settled") {
-				// Session is idle.
-			}
-		});
-		const timeoutMs = Math.max(10_000, options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS);
-		const timer = setTimeout(() => {
-			timedOut = true;
-			void session.abort();
-		}, timeoutMs);
-		try {
-			await session.prompt(options.prompt, { expandPromptTemplates: false });
-		} finally {
-			clearTimeout(timer);
-			unsubscribe();
-		}
-		void beforeCount;
-		if (timedOut) {
-			throw new Error(`Shui 处理超时（${Math.round(timeoutMs / 1000)} 秒）`);
-		}
-		if (turnState.pendingApproval) {
-			return {
-				reply: approvalQuestionText(turnState.pendingApproval),
-				pendingApproval: turnState.pendingApproval,
-				reusedApprovalQuestion: Boolean(turnState.reusedQuestion),
-			};
-		}
-		const reply = lastAssistantText(session, assistantText);
-		return { reply };
-	} finally {
-		session.dispose();
+	if (turnState.pendingApproval) {
+		return {
+			reply: approvalQuestionText(turnState.pendingApproval),
+			pendingApproval: turnState.pendingApproval,
+			reusedApprovalQuestion: Boolean(turnState.reusedQuestion),
+		};
 	}
+	const reply = result.assistantText.trim().slice(0, 6000) || "好了。";
+	return { reply };
 }
 
 /** Add a passive system note into the pi session after a rejected approval, without an LLM call. */

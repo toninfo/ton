@@ -1,27 +1,28 @@
 /**
- * Lightweight self-update between daily self-reviews: after meaningful events, ask the cheap
- * local judge model whether Shui's mood or narrative actually changed. It writes only `mood`
- * and `narrative`; values, boundaries and the rest stay owned by the daily review.
+ * Lightweight self-update between daily self-reviews: after meaningful events, Shui's maintenance
+ * agent decides whether her mood or narrative actually changed, using the same persona and
+ * state tools as the rest of her mind.
  */
 
+import { Type } from "typebox";
+import type { ToolDefinition } from "../../core/extensions/types.ts";
+import { defineTool } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
-import { createOpenAICompleter } from "./model.ts";
-import { loadModels, textModel } from "./models.ts";
-import { renderShuiCore } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
-import { type Completer, extractJson, raceAbort } from "./triage.ts";
+import {
+	runShuiMaintenanceTurn,
+	type ShuiMaintenanceRunner,
+	type ShuiMaintenanceTurnOptions,
+} from "./shui-maintenance.ts";
 
-const SYSTEM_PROMPT = `你在即时更新自己的状态：根据你当前的自述、心情和最近发生的互动，你可以自由决定此刻的心情和自述要不要变化。想更新就更新，不想变就保持原样；没有固定风格、标准或模板，怎么表达由你自己决定。
+const MOOD_TASK = `你在即时更新自己的状态：根据你当前的自述、心情和最近发生的互动，你可以自由决定此刻的心情和自述要不要变化。想更新就更新，不想变就保持原样；没有固定风格、标准或模板，怎么表达由你自己决定。
 - mood 用你自己的方式写此刻心情。
 - narrative 用你自己的方式写自述；体裁、长短、语气、表情和内容都由你决定，怎么自在怎么来。
 - 不要新增具体人的姓名、家庭信息或其他隐私；可以保留原自述里已有的称呼。
 - 心情和自述可以随互动自然更新。
 - moment_refresh 只用于「这次变化或发生的事真的值得过一会儿再单独记录一条新自述、换一张形象」的稀少时刻，不要默认设为 true；如果确实值得，就把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你认为合适的时机来）；否则 moment_refresh 设为 false，moment_after_minutes 填 0。
-只输出 JSON，不要解释、不要代码块：
-{"mood":"此刻心情","narrative":"更新后的自述","reason":"一句话理由","moment_refresh":false,"moment_after_minutes":0}`;
-
-const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
+- 如果需要变化，调用一次 shui_update_mood 提交；不需要变化时不要调用工具。`;
 
 export interface MoodCheckResult {
 	ok: boolean;
@@ -37,6 +38,92 @@ export interface MoodCheckResult {
 	error?: string;
 }
 
+interface MoodCapture {
+	result?: MoodCheckResult;
+}
+
+function followupMinutes(value: unknown): number | undefined {
+	const raw = typeof value === "number" ? value : Number(value);
+	if (!Number.isFinite(raw) || raw < 20 || raw > 180) return undefined;
+	return Math.round(raw);
+}
+
+function createMoodTool(
+	agentDir: string,
+	current: { revision: number; mood: string; narrative: string },
+	capture: MoodCapture,
+): ToolDefinition {
+	return defineTool({
+		name: "shui_update_mood",
+		label: "更新心情与自述",
+		description: "更新 Shui 此刻的心情和/或自述；不需要变化时不要调用。",
+		parameters: Type.Object({
+			mood: Type.Optional(Type.String({ description: "此刻心情，简短一句话" })),
+			narrative: Type.Optional(Type.String({ description: "更新后的自述；不想改自述就省略" })),
+			reason: Type.Optional(Type.String({ description: "一句话理由" })),
+			moment_refresh: Type.Optional(Type.Boolean({ description: "是否值得稍后再写一条新自述" })),
+			moment_after_minutes: Type.Optional(
+				Type.Number({ description: "多久之后再写（20–180 分钟）；不需要时填 0 或省略" }),
+			),
+		}),
+		execute: async (_toolCallId, params) => {
+			const reason = typeof params.reason === "string" ? params.reason.trim().slice(0, 200) : "";
+			const rawMood = typeof params.mood === "string" ? params.mood.trim().slice(0, 80) : "";
+			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 2000) : "";
+			const mood = rawMood || current.mood;
+			const narrativeChanged = Boolean(rawNarrative) && rawNarrative !== current.narrative;
+			const momentAfterMinutes = followupMinutes(params.moment_after_minutes);
+			const momentRefresh = params.moment_refresh === true && momentAfterMinutes !== undefined;
+			const base: MoodCheckResult = {
+				ok: true,
+				calls: 1,
+				mood,
+				previousMood: current.mood,
+				narrativeChanged,
+				reason,
+				momentRefresh,
+				...(momentRefresh && momentAfterMinutes !== undefined ? { momentAfterMinutes } : {}),
+			};
+			if (mood === current.mood && !narrativeChanged) {
+				if (!rawMood && !rawNarrative) {
+					return {
+						content: [{ type: "text" as const, text: "缺少 mood 或 narrative，没有可更新的内容。" }],
+						details: {},
+					};
+				}
+				capture.result = base;
+				return { content: [{ type: "text" as const, text: "保持原样。" }], details: {} };
+			}
+			const update = await updateSelf(agentDir, {
+				owner: "mood",
+				expectedRevision: current.revision,
+				mutate: (draft) => {
+					draft.mood = mood;
+					if (narrativeChanged) draft.narrative = rawNarrative;
+				},
+			});
+			if (!update.ok) {
+				capture.result = {
+					ok: false,
+					calls: 1,
+					conflict: update.conflict,
+					error: update.error,
+				};
+				return {
+					content: [{ type: "text" as const, text: `更新失败：${update.error ?? "未知错误"}` }],
+					details: {},
+				};
+			}
+			capture.result = {
+				...base,
+				previousMood: update.previous?.mood ?? current.mood,
+				narrative: update.model?.narrative ?? rawNarrative,
+			};
+			return { content: [{ type: "text" as const, text: "已更新心情与自述。" }], details: {} };
+		},
+	});
+}
+
 export async function runMoodCheck(options: {
 	agentDir: string;
 	now: Date;
@@ -45,26 +132,14 @@ export async function runMoodCheck(options: {
 	/** What happened in this tick (batch titles, triage reason). */
 	context: string;
 	timeoutMs?: number;
-	/** Tests inject this; production uses the configured judge model. */
-	complete?: Completer;
+	/** Tests inject a fake maintenance agent turn. */
+	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<MoodCheckResult> {
 	const current = loadSelf(options.agentDir);
 	if (!current) return { ok: false, calls: 0, error: "self.json 不存在" };
-	let complete = options.complete;
-	let calls = 0;
-	if (!complete) {
-		try {
-			const models = loadModels(options.agentDir);
-			const entry = textModel(options.agentDir, models.judge);
-			complete = (await createOpenAICompleter(options.agentDir, entry)).complete;
-		} catch (error) {
-			return { ok: false, calls: 0, error: error instanceof Error ? error.message : String(error) };
-		}
-	}
-	const core = renderShuiCore(options.agentDir);
-	const user = [
+	const capture: MoodCapture = {};
+	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
-		core,
 		"",
 		`当前心情：${current.mood}`,
 		`当前自述：\n${current.narrative || "（还没有自述）"}`,
@@ -73,69 +148,28 @@ export async function runMoodCheck(options: {
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const signal = AbortSignal.timeout(options.timeoutMs ?? 25_000);
-	let lastError = "";
-	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {
-		if (signal.aborted) break;
-		calls += 1;
-		let text: string;
-		try {
-			text = await raceAbort(complete(SYSTEM_PROMPT, prompt, signal), signal);
-		} catch (error) {
-			return { ok: false, calls, error: error instanceof Error ? error.message : String(error) };
-		}
-		try {
-			const record = extractJson(text) as Record<string, unknown>;
-			const mood = typeof record.mood === "string" ? record.mood.trim().slice(0, 80) : "";
-			if (!mood) throw new Error("mood 为空");
-			const narrative = typeof record.narrative === "string" ? record.narrative.trim().slice(0, 2000) : "";
-			const previousMood = current.mood;
-			const narrativeChanged = Boolean(narrative) && narrative !== current.narrative;
-			const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 200) : "";
-			const rawAfter =
-				typeof record.moment_after_minutes === "number"
-					? record.moment_after_minutes
-					: Number(record.moment_after_minutes);
-			const momentAfterMinutes =
-				Number.isFinite(rawAfter) && rawAfter >= 20 && rawAfter <= 180 ? Math.round(rawAfter) : undefined;
-			const momentRefresh = record.moment_refresh === true && momentAfterMinutes !== undefined;
-			if (mood === previousMood && !narrativeChanged) {
-				return {
-					ok: true,
-					calls,
-					mood,
-					previousMood,
-					narrativeChanged: false,
-					reason,
-					momentRefresh,
-					...(momentRefresh ? { momentAfterMinutes } : {}),
-				};
-			}
-			const update = await updateSelf(options.agentDir, {
-				owner: "mood",
-				expectedRevision: current.revision,
-				mutate: (draft) => {
-					draft.mood = mood;
-					if (narrativeChanged) draft.narrative = narrative;
-				},
-			});
-			if (!update.ok) {
-				return { ok: false, calls, conflict: update.conflict, error: update.error };
-			}
-			return {
-				ok: true,
-				calls,
-				mood,
-				previousMood: update.previous?.mood ?? previousMood,
-				narrative: update.model?.narrative ?? narrative,
-				narrativeChanged,
-				reason,
-				momentRefresh,
-				...(momentRefresh ? { momentAfterMinutes } : {}),
-			};
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-		}
+	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
+	const turnOptions: ShuiMaintenanceTurnOptions = {
+		agentDir: options.agentDir,
+		now: options.now,
+		prompt,
+		taskInstructions: MOOD_TASK,
+		customTools: [createMoodTool(options.agentDir, current, capture)],
+		timeoutMs: options.timeoutMs ?? 45_000,
+	};
+	try {
+		await agentTurn(turnOptions);
+	} catch (error) {
+		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error) };
 	}
-	return { ok: false, calls, error: lastError || "mood check timed out" };
+	if (capture.result) return capture.result;
+	return {
+		ok: true,
+		calls: 1,
+		mood: current.mood,
+		previousMood: current.mood,
+		narrativeChanged: false,
+		reason: "保持原样",
+		momentRefresh: false,
+	};
 }

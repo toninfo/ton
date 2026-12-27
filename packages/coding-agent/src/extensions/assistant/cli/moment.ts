@@ -163,7 +163,6 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 			cwd: service.cwd,
 			momentId,
 			now,
-			triageModel: service.settings.triageModel,
 		});
 		out({ schema: 1, moment_id: momentId, ...result }, () =>
 			result.ok
@@ -214,7 +213,6 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 			cwd: service.cwd,
 			now,
 			duty,
-			triageModel: service.settings.triageModel,
 		});
 		out({ schema: 1, ...result }, () =>
 			result.ok

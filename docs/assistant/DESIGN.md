@@ -309,8 +309,15 @@ ton assistant doctor [--json]
 
 - Shui 的日常对话直接运行在 pi 的 `AgentSession` 上（`shui-agent.ts`），不再使用一次性的 JSON 分类模型，也不再从对话派发后台 Ton/Work 任务。
 - 主会话长期保存在 `assistant/shui-session.jsonl`，开启自动压缩；首次创建时导入最近聊天记录，其它入口写入聊天的新消息（事项提问/结果、离机通知等）会在下一轮同步进会话。
-- 工具权限：`read/grep/find/ls`、只读 shell/ssh 查询直接执行；`bash` 中的写操作命令、`edit`、`write` 会被 `shui-tool-policy.ts` 拦截，生成聊天确认问题（`kind=question, approval=true, tool_approval_id=pa-…`）。同一操作只授权一次；多个待确认操作必须由用户指明编号或引用对应消息，禁止默认绑定。`shui_look` 工具负责形象照/此刻照片更新。
+- 工具权限：`read/grep/find/ls`、只读 shell/ssh 查询直接执行；`bash` 中的写操作命令、`edit`、`write` 会被 `shui-tool-policy.ts` 拦截，生成聊天确认问题（`kind=question, approval=true, tool_approval_id=pa-…`）。同一操作只授权一次；多个待确认操作必须由用户指明编号或引用对应消息，禁止默认绑定。`shui_look` 工具负责形象照/此刻照片更新，`shui_read_state` 只读查看自身状态。
 - 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录。
+
+### 后台维护（同一 Shui Agent 引擎）
+
+- 心情更新、每日自查、此刻自述与留言回复、自动换形象方向、对外 `shui_ask` 都运行在同一 pi `AgentSession` 引擎和同一套人设/状态上下文上（`shui-agent-session.ts`、`shui-prompt.ts`、`shui-maintenance.ts`），不再各自直接调用一次性文本模型。
+- 后台维护使用独立会话 `assistant/shui-maintenance.jsonl`（自动压缩、命名锁单飞），不阻塞也不污染主聊天会话；任务工具为 `shui_update_mood`、`shui_update_self`、`shui_save_moment`、`shui_reply_moment`、`shui_portrait_direction`，另有通用只读 `shui_read_state`。所有状态写入仍由代码校验、加锁并落盘；图片生成仍由图片模型完成。
+- 对外 Support MCP 的 `shui_ask` 使用无工具的独立会话 `assistant/support-sessions/shui-support-<colleague>.jsonl`，只注入公开资料与安全约束，避免读取私有文件。
+- triage、草稿起草、用户画像抽取等结构化/机械模型调用不属于 Shui 的自我决策，仍保留专用提示与模型。
 
 ### 身份与用户画像
 

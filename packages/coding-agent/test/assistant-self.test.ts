@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
 import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../src/extensions/assistant/self-review.ts";
+import type {
+	ShuiMaintenanceRunner,
+	ShuiMaintenanceTurnOptions,
+} from "../src/extensions/assistant/shui-maintenance.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 function tempAgentDir(): string {
@@ -39,34 +43,44 @@ describe("Shui self-model", () => {
 		expect(text).toContain("保护注意力");
 	});
 
-	it("applies a self-review without an approval step", async () => {
+	it("applies a self-review through the maintenance tool without an approval step", async () => {
 		const agentDir = tempAgentDir();
 		seed(agentDir);
 		const store = AssistantStore.open(agentDir);
 		try {
-			let seenUser = "";
-			const complete = async (_system: string, user: string) => {
-				seenUser = user;
-				return JSON.stringify({
-					narrative: "我比昨天更克制。",
-					intro: "喜欢看展，做事克制。",
-					mood: "有点累但满足",
-					embodiment: "我有自己的身体和情绪。",
-					hobbies: ["看展", "散步"],
-					traits: ["克制"],
-					values: ["先证据后结论"],
-					boundaries: ["不擅自发消息", "不假装人类"],
-					voice: ["更短"],
-					limits: ["容易把上下文当点名"],
-					reflection: "我学会了先看 thread。",
-				});
+			let seenPrompt = "";
+			let seenTask = "";
+			const agentTurn: ShuiMaintenanceRunner = async (options: ShuiMaintenanceTurnOptions) => {
+				seenPrompt = options.prompt;
+				seenTask = options.taskInstructions;
+				const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
+				expect(tool).toBeDefined();
+				await tool?.execute(
+					"tool-1",
+					{
+						narrative: "我比昨天更克制。",
+						intro: "喜欢看展，做事克制。",
+						mood: "有点累但满足",
+						embodiment: "我有自己的身体和情绪。",
+						hobbies: ["看展", "散步"],
+						traits: ["克制"],
+						values: ["先证据后结论"],
+						boundaries: ["不擅自发消息", "不假装人类"],
+						voice: ["更短"],
+						limits: ["容易把上下文当点名"],
+						reflection: "我学会了先看 thread。",
+					} as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				return { reply: "" };
 			};
-			const result = await runSelfReview({ agentDir, store, complete, now: new Date("2026-12-10T00:00:00Z") });
+			const result = await runSelfReview({ agentDir, store, agentTurn, now: new Date("2026-12-10T00:00:00Z") });
 			expect(result.ok).toBe(true);
-			expect(seenUser).toContain("固定起点（不可更改）");
-			expect(seenUser).toContain("年龄：18 岁");
-			expect(seenUser).toContain("2026 年加入 ton");
-			expect(seenUser).toContain("岗位：特助");
+			expect(seenTask).toContain("shui_update_self");
+			expect(seenPrompt).toContain("当前自我");
+			expect(seenPrompt).toContain("最近对话");
 			const self = loadSelf(agentDir);
 			expect(self?.revision).toBe(2);
 			expect(self?.narrative).toBe("我比昨天更克制。");

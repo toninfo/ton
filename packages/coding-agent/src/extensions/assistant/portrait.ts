@@ -6,16 +6,20 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Type } from "typebox";
 import { getPackageDir } from "../../config.ts";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
 import { assistantFetch } from "./http.ts";
-import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
-import { renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
-import { readIdentity } from "./profile/identity.ts";
-import { loadSelf, renderSelfForPrompt } from "./self.ts";
-import { type Completer, extractJson, raceAbort } from "./triage.ts";
+import { shuiCoreFacts } from "./profile/core.ts";
+import { loadSelf } from "./self.ts";
+import {
+	runShuiMaintenanceTurn,
+	type ShuiMaintenanceRunner,
+	type ShuiMaintenanceTurnOptions,
+} from "./shui-maintenance.ts";
 
 export interface PortraitState {
 	schema: 1;
@@ -116,28 +120,46 @@ export function portraitDue(agentDir: string, now: Date): boolean {
 	return day(now) - day(new Date(at)) >= models.portrait.maxDays;
 }
 
+function createPortraitDirectionTool(capture: { direction?: string }): ToolDefinition {
+	return defineTool({
+		name: "shui_portrait_direction",
+		label: "决定形象方向",
+		description: "提交 Shui 新形象照的完整造型方向；本轮只调用一次。",
+		parameters: Type.Object({
+			direction: Type.String({
+				description:
+					"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、光线和氛围，用你自己的话写，语言随你",
+			}),
+		}),
+		execute: async (_toolCallId, params) => {
+			const direction = typeof params.direction === "string" ? params.direction.trim().slice(0, 3000) : "";
+			if (!direction) {
+				return { content: [{ type: "text" as const, text: "缺少 direction。" }], details: {} };
+			}
+			if (capture.direction) {
+				return {
+					content: [{ type: "text" as const, text: "本轮已经提交过形象方向，不要重复调用。" }],
+					details: {},
+				};
+			}
+			capture.direction = direction;
+			return { content: [{ type: "text" as const, text: "已记下新的形象方向。" }], details: {} };
+		},
+	});
+}
+
 async function choosePortraitDirection(options: {
 	agentDir: string;
 	now: Date;
 	mood: string;
 	previousLook?: string;
-	complete: Completer;
 	timeoutMs: number;
+	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<string> {
-	const core = renderShuiCore(options.agentDir);
 	const facts = shuiCoreFacts(options.agentDir);
-	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
-	const self = renderSelfForPrompt(options.agentDir, 1500);
-	const user = [
+	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		`你此刻的心情：${options.mood || "平静"}。`,
-		"",
-		core,
-		"",
-		"你的背景设定（背景，不是限制）：",
-		identity,
-		"",
-		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		options.previousLook
 			? `你上一次的形象描述（可以延续一部分，也可以完全换掉）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
@@ -146,32 +168,21 @@ async function choosePortraitDirection(options: {
 	]
 		.filter(Boolean)
 		.join("\n");
-	const system = `你是对方的${facts.role}。这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
-只输出一个 JSON 对象，不要解释、不要代码块：
-{"direction":"给生图模型的完整形象描述：你此刻想呈现的发型、妆容、服装、配饰、表情、姿态、光线和氛围，用你自己的话写，语言随你"}`;
-	const signal = AbortSignal.timeout(Math.max(1_000, options.timeoutMs));
-	const retry = "上一次输出无法解析或缺少 direction。只输出一个 JSON 对象，必须包含 direction。";
-	let lastError = "形象方向生成失败";
-	for (const prompt of [user, `${user}\n\n${retry}`]) {
-		if (signal.aborted) break;
-		let raw: string;
-		try {
-			raw = await raceAbort(options.complete(system, prompt, signal), signal);
-		} catch (error) {
-			throw new Error(error instanceof Error ? error.message : String(error));
-		}
-		try {
-			const record = extractJson(raw) as Record<string, unknown>;
-			const text = [record.direction, record.scene, record.look, record.prompt].find(
-				(value): value is string => typeof value === "string" && value.trim().length > 0,
-			);
-			if (text) return text.trim().slice(0, 3000);
-			lastError = "形象方向为空";
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-		}
-	}
-	throw new Error(lastError);
+	const taskInstructions = `这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
+请调用一次 shui_portrait_direction 提交完整 direction。`;
+	const capture: { direction?: string } = {};
+	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
+	const turnOptions: ShuiMaintenanceTurnOptions = {
+		agentDir: options.agentDir,
+		now: options.now,
+		prompt,
+		taskInstructions,
+		customTools: [createPortraitDirectionTool(capture)],
+		timeoutMs: Math.max(1_000, Math.min(options.timeoutMs, 60_000)),
+	};
+	await agentTurn(turnOptions);
+	if (!capture.direction) throw new Error("形象方向为空");
+	return capture.direction;
 }
 
 export function buildPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
@@ -284,8 +295,8 @@ export async function refreshPortrait(
 		fresh?: boolean;
 		direction?: string;
 		cwd?: string;
-		triageModel?: string;
-		complete?: Completer;
+		/** Tests inject a fake maintenance agent turn. */
+		agentTurn?: ShuiMaintenanceRunner;
 	} = {},
 ): Promise<PortraitRefreshResult> {
 	const models = loadModels(agentDir);
@@ -303,15 +314,6 @@ export async function refreshPortrait(
 	let direction = options.direction?.trim() ?? "";
 	if (!direction) {
 		try {
-			const complete =
-				options.complete ??
-				(
-					await createAssistantCompleter({
-						agentDir,
-						cwd: options.cwd ?? process.cwd(),
-						modelRef: options.triageModel ?? "",
-					})
-				).complete;
 			const previous = loadPortraitState(agentDir)?.look?.trim() ?? "";
 			// Old versions stored "mood=...; look=hairstyle: ...; outfit: ..." here; those fixed
 			// pool strings must not anchor her free choices.
@@ -321,11 +323,11 @@ export async function refreshPortrait(
 				now: options.now ?? new Date(),
 				mood,
 				previousLook,
-				complete,
 				timeoutMs: Math.min(options.timeoutMs ?? 60_000, 60_000),
+				...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),
 			});
 		} catch {
-			// If her text model is unavailable, still let the image model render her freely.
+			// If her agent turn is unavailable, still let the image model render her freely.
 			direction = "";
 		}
 	}

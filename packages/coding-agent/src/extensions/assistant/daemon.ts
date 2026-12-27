@@ -329,7 +329,6 @@ export async function runAssistantDaemon(
 					cwd: service.cwd,
 					now: clock(),
 					duty,
-					triageModel: service.settings.triageModel,
 				});
 				appendLog(
 					agentDir,

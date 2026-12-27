@@ -29,6 +29,7 @@ import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { AssistantRuntime } from "./runtime.ts";
 import { readPrefs } from "./settings.ts";
+import type { ShuiMaintenanceRunner } from "./shui-maintenance.ts";
 import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
 import { runSources } from "./sources/index.ts";
@@ -89,8 +90,8 @@ export interface ServiceOptions {
 	spawnAuto?: (itemId: string) => void;
 	/** Tests inject a fixed registry so agent availability does not depend on the host PATH. */
 	agents?: CodingAgentInfo[];
-	/** Tests inject the mood judge completion; production uses the configured judge model. */
-	moodComplete?: Completer;
+	/** Tests inject the mood maintenance turn; production runs Shui's maintenance agent. */
+	moodAgentTurn?: ShuiMaintenanceRunner;
 }
 
 /** A dispatched agent run (the attempt count), regardless of whether it later succeeded. */
@@ -164,7 +165,7 @@ export class AssistantService {
 	private readonly spawnAuto: (itemId: string) => void;
 	private launch: ((command: string, args: string[]) => void) | undefined;
 	private readonly agents: CodingAgentInfo[] | undefined;
-	private readonly moodComplete: Completer | undefined;
+	private readonly moodAgentTurn: ShuiMaintenanceRunner | undefined;
 
 	constructor(options: ServiceOptions) {
 		this.agentDir = options.agentDir;
@@ -181,7 +182,7 @@ export class AssistantService {
 		this.store = this.runtime.store;
 		this.launch = options.launch;
 		this.agents = options.agents;
-		this.moodComplete = options.moodComplete;
+		this.moodAgentTurn = options.moodAgentTurn;
 		this.spawnAuto = options.spawnAuto ?? ((itemId: string) => spawnDetachedAuto(this.agentDir, itemId));
 	}
 
@@ -392,7 +393,7 @@ export class AssistantService {
 	/**
 	 * Immediate self updates: the daily review still owns the full self model, but an emotional
 	 * event (a new message, a user correction, a failed agent run) should also refresh the
-	 * narrative and portrait sooner. The local judge model writes only mood/narrative.
+	 * narrative and portrait sooner. Shui's maintenance agent writes only mood/narrative.
 	 */
 	private async updateMood(output: TickOutput, now: Date): Promise<number> {
 		const models = this.runtime.models();
@@ -427,8 +428,8 @@ export class AssistantService {
 			now,
 			events: lines,
 			context,
-			timeoutMs: 25_000,
-			...(this.moodComplete ? { complete: this.moodComplete } : {}),
+			timeoutMs: 45_000,
+			...(this.moodAgentTurn ? { agentTurn: this.moodAgentTurn } : {}),
 		});
 		if (!result.ok) return result.calls;
 		const moodChanged = Boolean(result.mood) && result.mood !== result.previousMood;

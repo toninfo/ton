@@ -1,0 +1,106 @@
+/** Read-only snapshot tool for Shui's own state (self, moment, portrait, recent lessons). */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { getAssistantDir } from "./paths.ts";
+import { loadSelf } from "./self.ts";
+import { isRecord, str } from "./util.ts";
+
+function readJson(path: string): unknown {
+	if (!existsSync(path)) return undefined;
+	try {
+		return JSON.parse(readFileSync(path, "utf8")) as unknown;
+	} catch {
+		return undefined;
+	}
+}
+
+function recentReplies(agentDir: string, momentId?: string): unknown {
+	const raw = readJson(join(getAssistantDir(agentDir), "moment-replies.json"));
+	if (!isRecord(raw) || !isRecord(raw.by_moment)) return [];
+	const map = raw.by_moment;
+	if (momentId && Array.isArray(map[momentId])) return map[momentId];
+	const flat: unknown[] = [];
+	for (const list of Object.values(map)) {
+		if (Array.isArray(list)) flat.push(...list);
+	}
+	return flat.slice(-8);
+}
+
+function readState(agentDir: string): Record<string, unknown> {
+	const self = loadSelf(agentDir);
+	const momentRaw = readJson(join(getAssistantDir(agentDir), "moment.json"));
+	const moment = isRecord(momentRaw) ? momentRaw : undefined;
+	const momentId = str(moment?.id).trim() || undefined;
+	const history = Array.isArray(moment?.history) ? moment.history.slice(-5) : [];
+	const portraitRaw = readJson(join(getAssistantDir(agentDir), "portrait.json"));
+	const portrait = isRecord(portraitRaw) ? portraitRaw : undefined;
+	let lessons = "";
+	const lessonsFile = join(getAssistantDir(agentDir), "lessons.md");
+	if (existsSync(lessonsFile)) {
+		try {
+			lessons = readFileSync(lessonsFile, "utf8").split("\n").filter(Boolean).slice(-8).join("\n");
+		} catch {
+			lessons = "";
+		}
+	}
+	return {
+		self: self
+			? {
+					revision: self.revision,
+					updated_at: self.updated_at,
+					mood: self.mood,
+					narrative: self.narrative.slice(0, 2000),
+					intro: self.intro.slice(0, 600),
+					embodiment: self.embodiment.slice(0, 1000),
+					hobbies: self.hobbies,
+					traits: self.traits,
+					values: self.values,
+					boundaries: self.boundaries,
+					voice: self.voice,
+					limits: self.limits,
+					reflections: self.reflections.slice(-5),
+				}
+			: null,
+		moment: moment
+			? {
+					id: momentId,
+					updated_at: str(moment.updated_at),
+					duty: moment.duty,
+					phase: moment.phase,
+					activity: moment.activity,
+					mood: moment.mood,
+					narrative: moment.narrative,
+					scene: moment.scene,
+					outfit: moment.outfit,
+					next_at: moment.next_at,
+					recent_history: history,
+					recent_replies: recentReplies(agentDir, momentId),
+				}
+			: null,
+		portrait: portrait
+			? {
+					updated_at: portrait.updated_at,
+					mood: portrait.mood,
+					reason: portrait.reason,
+					look: portrait.look,
+				}
+			: null,
+		recent_lessons: lessons,
+	};
+}
+
+export function shuiReadStateTool(agentDir: string): ToolDefinition {
+	return defineTool({
+		name: "shui_read_state",
+		label: "读取自身状态",
+		description: "只读查看 Shui 当前的自我、心情、此刻自述、最近自述与留言、形象状态和最近备忘。",
+		parameters: Type.Object({}),
+		execute: async () => {
+			const text = JSON.stringify(readState(agentDir), null, 2).slice(0, 8000);
+			return { content: [{ type: "text" as const, text }], details: {} };
+		},
+	});
+}

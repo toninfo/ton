@@ -1,26 +1,29 @@
 /**
  * Shui's moment: whether she is on duty or off duty, she decides what she is doing, her mood,
- * her first-person narrative and the scene for a freshly generated look. A text model chooses
- * freely (work is allowed and so is tea, a walk, staying home or overtime by choice); an image
- * model paints the scene from her identity base. Nothing here is a fixed list of activities.
+ * her first-person narrative and the scene for a freshly generated look. Her maintenance agent
+ * chooses freely (work is allowed and so is tea, a walk, staying home or overtime by choice);
+ * an image model paints the scene from her identity base. Nothing here is a fixed list of activities.
  */
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { resizeImageInProcess } from "../../utils/image-resize-core.ts";
 import { formatLocalIso } from "../time.ts";
 import { appendLesson } from "./auto-context.ts";
 import { assistantFetch } from "./http.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
-import { createAssistantCompleter } from "./model.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { ensurePortraitBase } from "./portrait.ts";
-import { assistantName, DEFAULT_ASSISTANT_NAME, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
-import { readIdentity } from "./profile/identity.ts";
-import { renderSelfForPrompt } from "./self.ts";
-import { type Completer, extractJson, raceAbort } from "./triage.ts";
+import { assistantName, DEFAULT_ASSISTANT_NAME, shuiCoreFacts } from "./profile/core.ts";
+import {
+	runShuiMaintenanceTurn,
+	type ShuiMaintenanceRunner,
+	type ShuiMaintenanceTurnOptions,
+} from "./shui-maintenance.ts";
 
 const RETRY_BACKOFF_MS = 5 * 60_000;
 const LOCK_MAX_AGE_MS = 10 * 60_000;
@@ -677,10 +680,6 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 	return { due: false, textDue, imageDue, reason: "fresh", phase, keepOutfit };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function text(value: unknown, max: number): string {
 	return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
@@ -769,6 +768,25 @@ function momentRepetitionValue(
 	return "";
 }
 
+interface MomentDraft {
+	activity: string;
+	mood: string;
+	narrative: string;
+	scene: string;
+	outfit?: string;
+	nextAfterMinutes?: number;
+}
+
+function momentTaskInstructions(agentDir: string): string {
+	return `你是对方的${shuiCoreFacts(agentDir).role}，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单、没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
+每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
+shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
+但有一条硬边界（形象日记不是工作记录）：
+- activity 只能写你此刻的状态、感受，或你正在想/打算/准备做的事；禁止写「已发」「已提交」「已批准」「已办」「已处理」「已完成」「已联系」「已上报」等既成动作或工作回执，除非本次输入里明确提供了 memory 台账或工具回执作为出处（通常没有；没有出处就一律不要写成既成动作）。
+- narrative 是自由自述，不是事实记录；没出处的事只能写成想法、打算、想象或感受，不能写成已经做完、已经发出或已经批准。
+需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（20–180 的整数，表示过多久值得再记录新时刻；没有就省略或填 0）。`;
+}
+
 function buildMomentPrompt(
 	agentDir: string,
 	now: Date,
@@ -776,9 +794,6 @@ function buildMomentPrompt(
 	previous: MomentState | undefined,
 	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish; look?: string },
 ): string {
-	const core = renderShuiCore(agentDir);
-	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
-	const self = renderSelfForPrompt(agentDir, 1500);
 	const dutyLine =
 		duty === "on"
 			? "你此刻在上班，手头有需要留意的事情；不过这不束缚你，怎么安排、以什么状态度过这段时间仍然完全由你决定。"
@@ -808,13 +823,6 @@ function buildMomentPrompt(
 		`此刻的时段感：${PHASE_GUIDE[options.phase]}`,
 		dutyLine,
 		"",
-		core,
-		"",
-		"你的背景设定（只是你的背景，不是行为限制）：",
-		identity,
-		"",
-		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
-		"",
 		recent
 			? `你最近的形象日记（非事实自述：只是当时写下的此刻状态、感受或念头，不是工作记录，也不代表真的做过；只用来避开重复和延续心情，不是必须续写的剧情）：\n${recent}`
 			: "",
@@ -836,26 +844,54 @@ function buildMomentPrompt(
 	return lines.join("\n");
 }
 
-const MOMENT_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单，没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
-每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
-下面的 JSON 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
-但有一条硬边界（形象日记不是工作记录）：
-- activity 只能写你此刻的状态、感受，或你正在想/打算/准备做的事；禁止写「已发」「已提交」「已批准」「已办」「已处理」「已完成」「已联系」「已上报」等既成动作或工作回执，除非本次输入里明确提供了 memory 台账或工具回执作为出处（通常没有；没有出处就一律不要写成既成动作）。
-- narrative 是自由自述，不是事实记录；没出处的事只能写成想法、打算、想象或感受，不能写成已经做完、已经发出或已经批准。这些文本会被下游当作形象日记（非事实自述）使用，下游不会再替你核对事实。
-只输出一个 JSON 对象，不要解释、不要代码块：
-{"activity":"你自己写的此刻在做什么或此刻状态（只写状态/感受/计划/念头，不写没出处的已办动作）","mood":"你自己的心情","narrative":"你自己的自述，体例长短随你（非事实记录，不写没出处的既成动作）","scene":"你自己给生图模型的完整形象描述：你此刻想呈现的样子、妆造、服装、姿态、场域、光线和氛围，都可以由你决定","outfit":"此刻的衣服、配饰和发型简述（若需要延续上一套就保持一致）"}
-如果你预计过一会儿还会有值得再记录的新时刻，可以额外加上可选字段 "next_after_minutes"（20–180 的整数）；没有就省略。`;
-
-export function momentSystemPrompt(agentDir: string): string {
-	return MOMENT_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
+function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
+	return defineTool({
+		name: "shui_save_moment",
+		label: "提交此刻自述",
+		description: "提交 Shui 此刻的自述、心情、场景和衣着；系统随后生成此刻照片。每轮只调用一次。",
+		parameters: Type.Object({
+			activity: Type.String({ description: "此刻在做什么或此刻状态（只写状态/感受/计划/念头）" }),
+			mood: Type.String({ description: "你自己的心情" }),
+			narrative: Type.String({ description: "你自己的自述，体例长短随你" }),
+			scene: Type.String({ description: "给生图模型的完整形象描述：妆造、服装、姿态、场域、光线和氛围" }),
+			outfit: Type.Optional(Type.String({ description: "此刻的衣服、配饰和发型简述" })),
+			next_after_minutes: Type.Optional(Type.Number({ description: "20–180 的整数；没有就省略或填 0" })),
+		}),
+		execute: async (_toolCallId, params) => {
+			const activity = text(params.activity, 200);
+			const mood = text(params.mood, 200);
+			const narrative = text(params.narrative, 4000);
+			const scene = text(params.scene, 4000);
+			const outfit = text(params.outfit, 500);
+			if (!activity || !mood || !narrative || !scene) {
+				return {
+					content: [{ type: "text" as const, text: "缺少 activity、mood、narrative 或 scene。" }],
+					details: {},
+				};
+			}
+			if (capture.moment) {
+				return {
+					content: [{ type: "text" as const, text: "本轮已经提交过此刻状态，不要重复调用。" }],
+					details: {},
+				};
+			}
+			const nextAfterMinutes = followupMinutes(params.next_after_minutes);
+			capture.moment = {
+				activity,
+				mood,
+				narrative,
+				scene,
+				...(outfit ? { outfit } : {}),
+				...(nextAfterMinutes ? { nextAfterMinutes } : {}),
+			};
+			return { content: [{ type: "text" as const, text: "已提交此刻状态。" }], details: {} };
+		},
+	});
 }
-
-const MOMENT_RETRY =
-	"上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene（outfit 可选）。";
 
 async function generateMoment(options: {
 	agentDir: string;
-	complete: Completer;
+	cwd?: string;
 	now: Date;
 	duty: MomentDuty;
 	previous?: MomentState;
@@ -864,74 +900,44 @@ async function generateMoment(options: {
 	keepOutfit: boolean;
 	wish?: MomentWish;
 	look?: string;
-}): Promise<{
-	activity: string;
-	mood: string;
-	narrative: string;
-	scene: string;
-	outfit?: string;
-	nextAfterMinutes?: number;
-}> {
+	agentTurn?: ShuiMaintenanceRunner;
+}): Promise<MomentDraft> {
 	const history = momentPromptHistory(options.previous);
 	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
-	const user = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous, {
+	const basePrompt = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous, {
 		phase: options.phase,
 		keepOutfit: options.keepOutfit,
 		...(options.wish ? { wish: options.wish } : {}),
 		...(options.look ? { look: options.look } : {}),
 	});
-	const signal = AbortSignal.timeout(options.timeoutMs);
-	let retryPrompt = MOMENT_RETRY;
-	let lastError = "model returned invalid moment JSON";
+	const capture: { moment?: MomentDraft } = {};
+	const momentTool = createMomentTool(capture);
+	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
+	let retryPrompt =
+		"上一次没有提交此刻状态。请调用 shui_save_moment 提交 activity、mood、narrative、scene（outfit、next_after_minutes 可选）。";
+	let lastError = "没有提交此刻状态";
 	for (let attempt = 0; attempt < 2; attempt += 1) {
-		if (signal.aborted) break;
-		const prompt = attempt === 0 ? user : `${user}\n\n${retryPrompt}`;
-		let raw: string;
-		try {
-			raw = await raceAbort(options.complete(momentSystemPrompt(options.agentDir), prompt, signal), signal);
-		} catch (error) {
-			throw new Error(error instanceof Error ? error.message : String(error));
+		capture.moment = undefined;
+		const prompt = attempt === 0 ? basePrompt : `${basePrompt}\n\n${retryPrompt}`;
+		const turnOptions: ShuiMaintenanceTurnOptions = {
+			agentDir: options.agentDir,
+			...(options.cwd ? { cwd: options.cwd } : {}),
+			now: options.now,
+			prompt,
+			taskInstructions: momentTaskInstructions(options.agentDir),
+			customTools: [momentTool],
+			timeoutMs: Math.max(1_000, Math.min(options.timeoutMs, 120_000)),
+		};
+		await agentTurn(turnOptions);
+		if (!capture.moment) {
+			lastError = "没有提交此刻状态";
+			continue;
 		}
-		try {
-			const record = extractJson(raw);
-			if (!isRecord(record)) {
-				retryPrompt = MOMENT_RETRY;
-				continue;
-			}
-			const activity = text(record.activity, 200);
-			const mood = text(record.mood, 200);
-			const narrative = text(record.narrative, 4000);
-			const scene = text(record.scene, 4000);
-			const outfit = text(record.outfit, 500);
-			const rawNext =
-				typeof record.next_after_minutes === "number"
-					? record.next_after_minutes
-					: Number(record.next_after_minutes);
-			const nextAfterMinutes =
-				Number.isFinite(rawNext) && rawNext >= MIN_FOLLOWUP_MINUTES && rawNext <= MAX_FOLLOWUP_MINUTES
-					? Math.round(rawNext)
-					: undefined;
-			if (activity && mood && narrative && scene) {
-				const moment = {
-					activity,
-					mood,
-					narrative,
-					scene,
-					...(outfit ? { outfit } : {}),
-					...(nextAfterMinutes ? { nextAfterMinutes } : {}),
-				};
-				const repeated = momentRepetitionValue(moment, history, loopPhrase);
-				if (!repeated || attempt === 1) return moment;
-				lastError = "moment repeated a recent diary entry";
-				retryPrompt = `上一次写的内容和最近的形象日记重复了（重复了「${repeated.slice(0, 40)}」）。请换一个明显不同的场景、动作或念头重新写，不要续写同一条线。只输出一个 JSON 对象，必须包含 activity、mood、narrative、scene（outfit 可选）。`;
-				continue;
-			}
-			lastError = "moment JSON is missing required fields";
-			retryPrompt = MOMENT_RETRY;
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-			retryPrompt = MOMENT_RETRY;
-		}
+		const moment = capture.moment;
+		const repeated = momentRepetitionValue(moment, history, loopPhrase);
+		if (!repeated || attempt === 1) return moment;
+		lastError = "moment repeated a recent diary entry";
+		retryPrompt = `上一次写的内容和最近的形象日记重复了（重复了「${repeated.slice(0, 40)}」）。请换一个明显不同的场景、动作或念头重新写，不要续写同一条线。调用 shui_save_moment 提交一次。`;
 	}
 	throw new Error(lastError);
 }
@@ -1035,13 +1041,13 @@ export interface MomentRefreshOptions {
 	cwd: string;
 	now: Date;
 	duty: MomentDuty;
-	triageModel: string;
 	/** Explicit chat request to change outfit / look; bypasses the normal cadence and outfit continuity. */
 	look?: string;
 	/** Force a fresh moment even when momentDue() says it is not due. */
 	force?: boolean;
 	timeoutMs?: number;
-	complete?: Completer;
+	/** Tests inject a fake maintenance agent turn. */
+	agentTurn?: ShuiMaintenanceRunner;
 	imageBytes?: (agentDir: string, scene: string, timeoutMs: number) => Promise<Buffer>;
 }
 
@@ -1085,18 +1091,9 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 		}
 		if (forced || due.textDue) {
 			try {
-				const complete =
-					options.complete ??
-					(
-						await createAssistantCompleter({
-							agentDir: options.agentDir,
-							cwd: options.cwd,
-							modelRef: options.triageModel,
-						})
-					).complete;
 				const moment = await generateMoment({
 					agentDir: options.agentDir,
-					complete,
+					cwd: options.cwd,
 					now: options.now,
 					duty: options.duty,
 					previous: state,
@@ -1105,6 +1102,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					keepOutfit,
 					...(reasonWish ? { wish: reasonWish } : {}),
 					...(look ? { look } : {}),
+					...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),
 				});
 				const outfit = moment.outfit ?? (keepOutfit ? state?.outfit : undefined);
 				const nextAt =
@@ -1323,21 +1321,72 @@ export async function momentHistoryPage(
 	};
 }
 
-const REPLY_SYSTEM_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
+const REPLY_TASK_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方在你的一条自述下留言了，用你自己的口吻接话。
 要求：
 - 用你自己的口吻、长短和方式自然接话；可以有自己的情绪、态度和幽默。
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。那条自述是形象日记式的自由自述、非事实记录，只代表当时的状态和念头；不要把它当成已做过/已发出/已批准的依据，也不要顺着它把没出处的事续写成既成事实。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
-- 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
+- 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 shui_reply_moment 的 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
 - 如果这次交流让你有明显的心情变化、真的值得过一会儿再记录一条新的自述或换一张形象，才把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你觉得合适的时机来）；普通聊天、小幅波动或没有明显变化就设为 false，moment_after_minutes 填 0。不要默认设为 true。
-只输出一个 JSON 对象，不要解释、不要代码块：
-{"reply":"你的回复","mood":"这句交流之后你此刻的心情","mood_shift":"none|small|noticeable|big","moment_refresh":false,"moment_after_minutes":0,"remember":"可选：对方交代的以后要记住的事"}`;
+需要回复时，调用一次 shui_reply_moment 提交 reply（必填）、mood，以及可选的 mood_shift、moment_refresh、moment_after_minutes、remember。`;
 
-function momentReplySystemPrompt(agentDir: string): string {
-	return REPLY_SYSTEM_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
+function momentReplyTaskInstructions(agentDir: string): string {
+	return REPLY_TASK_TEMPLATE.replaceAll("{{ROLE}}", shuiCoreFacts(agentDir).role);
 }
 
-const REPLY_RETRY = "上一次输出无法解析或缺少字段。只输出一个 JSON 对象，必须包含 reply 和 mood。";
+interface MomentReplyDraft {
+	reply: string;
+	mood: string;
+	momentRefresh: boolean;
+	momentAfterMinutes?: number;
+	remember?: string;
+}
+
+function createMomentReplyTool(capture: { result?: MomentReplyDraft }): ToolDefinition {
+	return defineTool({
+		name: "shui_reply_moment",
+		label: "回复自述留言",
+		description: "回复对方在你自述下的留言，并提交这次交流后的心情；本轮只调用一次。",
+		parameters: Type.Object({
+			reply: Type.String({ description: "给对方留言的回复" }),
+			mood: Type.Optional(Type.String({ description: "这句交流之后你此刻的心情" })),
+			mood_shift: Type.Optional(Type.String({ description: "none|small|noticeable|big" })),
+			moment_refresh: Type.Optional(Type.Boolean({ description: "是否稍后再写一条新自述" })),
+			moment_after_minutes: Type.Optional(Type.Number({ description: "20–180 分钟；不需要就填 0 或省略" })),
+			remember: Type.Optional(Type.String({ description: "对方交代的以后要记住的事；无需记住就省略" })),
+		}),
+		execute: async (_toolCallId, params) => {
+			const reply = text(params.reply, 800);
+			if (!reply) {
+				return {
+					content: [{ type: "text" as const, text: "缺少 reply。" }],
+					details: {},
+				};
+			}
+			if (capture.result) {
+				return {
+					content: [{ type: "text" as const, text: "本轮已经提交过回复，不要重复调用。" }],
+					details: {},
+				};
+			}
+			const mood = text(params.mood, 200);
+			const moodShift = typeof params.mood_shift === "string" ? params.mood_shift : "";
+			const momentAfterMinutes = followupMinutes(params.moment_after_minutes);
+			const momentRefresh =
+				momentAfterMinutes !== undefined &&
+				(params.moment_refresh === true || moodShift === "noticeable" || moodShift === "big");
+			const remember = text(params.remember, 300);
+			capture.result = {
+				reply,
+				mood,
+				momentRefresh,
+				...(momentRefresh && momentAfterMinutes !== undefined ? { momentAfterMinutes } : {}),
+				...(remember ? { remember } : {}),
+			};
+			return { content: [{ type: "text" as const, text: "已提交回复。" }], details: {} };
+		},
+	});
+}
 
 function replyTimeOfDay(now: Date): string {
 	const hour = now.getHours();
@@ -1362,25 +1411,16 @@ function waitMs(ms: number): Promise<void> {
 
 async function generateMomentReply(options: {
 	agentDir: string;
+	cwd?: string;
 	target: { at: string; duty: MomentDuty; activity: string; mood: string; narrative: string };
 	replies: MomentReply[];
 	now: Date;
-	complete: Completer;
 	timeoutMs: number;
-}): Promise<{ reply: string; mood: string; momentRefresh: boolean; momentAfterMinutes?: number; remember?: string }> {
-	const core = renderShuiCore(options.agentDir);
-	const identity = readIdentity(options.agentDir).text.trim().slice(0, 2000);
-	const self = renderSelfForPrompt(options.agentDir, 1500);
-	const lines = [
+	agentTurn?: ShuiMaintenanceRunner;
+}): Promise<MomentReplyDraft> {
+	const basePrompt = [
 		`现在是 ${formatLocalIso(options.now)}（${replyTimeOfDay(options.now)}）。回复必须符合当前时刻和当前日期。`,
 		"注意：下面那条自述是之前写的，里面提到的时间（如零点、明早、今天）都是当时的语境，不代表现在；不要沿用错误的时段，也不要说「等早上起来看」之类不符合当前时间的话，除非现在确实还没到早上。",
-		"",
-		core,
-		"",
-		"你的背景设定（只是你的背景，不是行为限制）：",
-		identity,
-		"",
-		self ? `你之前形成的自我（持续成长）：\n${self}` : "",
 		"",
 		"你之前发的一条自述（形象日记，非事实自述：只代表当时的状态和念头，不是工作记录，也不是已做过某事的证据）：",
 		`- 时间：${options.target.at}`,
@@ -1390,45 +1430,28 @@ async function generateMomentReply(options: {
 		"这条自述下的平级留言（按时间顺序）：",
 		...options.replies.map((reply) => `- ${reply.at} ${reply.author === "user" ? "对方" : "你"}：${reply.text}`),
 		"",
-		"请回复对方最后一条留言（称呼随语境自然决定，不必固定用某个称呼），并给出这次交流后你此刻的心情。对方若交代了以后要记住的事，务必写进 remember。",
-	].filter(Boolean);
-	const user = lines.join("\n");
-	const signal = AbortSignal.timeout(options.timeoutMs);
-	let lastError = "model returned invalid moment reply JSON";
-	for (const prompt of [user, `${user}\n\n${REPLY_RETRY}`]) {
-		if (signal.aborted) break;
-		let raw: string;
-		try {
-			raw = await raceAbort(options.complete(momentReplySystemPrompt(options.agentDir), prompt, signal), signal);
-		} catch (error) {
-			throw new Error(error instanceof Error ? error.message : String(error));
-		}
-		try {
-			const record = extractJson(raw);
-			if (!isRecord(record)) continue;
-			const reply = text(record.reply, 800);
-			const mood = text(record.mood, 200);
-			const moodShift = typeof record.mood_shift === "string" ? record.mood_shift : "";
-			const momentAfterMinutes = followupMinutes(record.moment_after_minutes);
-			const momentRefresh =
-				momentAfterMinutes !== undefined &&
-				(record.moment_refresh === true || moodShift === "noticeable" || moodShift === "big");
-			const remember = text(record.remember, 300);
-			if (reply) {
-				return {
-					reply,
-					mood,
-					momentRefresh,
-					...(momentRefresh && momentAfterMinutes !== undefined ? { momentAfterMinutes } : {}),
-					...(remember ? { remember } : {}),
-				};
-			}
-			lastError = "moment reply JSON is missing reply";
-		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error);
-		}
+		"请回复对方最后一条留言（称呼随语境自然决定，不必固定用某个称呼），并给出这次交流后你此刻的心情。对方若交代了以后要记住的事，务必写进 remember（调用 shui_reply_moment 提交）。",
+	].join("\n");
+	const capture: { result?: MomentReplyDraft } = {};
+	const replyTool = createMomentReplyTool(capture);
+	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
+	const taskInstructions = momentReplyTaskInstructions(options.agentDir);
+	const retry = "上一次没有提交回复。请调用 shui_reply_moment 提交 reply 和 mood。";
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		capture.result = undefined;
+		const turnOptions: ShuiMaintenanceTurnOptions = {
+			agentDir: options.agentDir,
+			...(options.cwd ? { cwd: options.cwd } : {}),
+			now: options.now,
+			prompt: attempt === 0 ? basePrompt : `${basePrompt}\n\n${retry}`,
+			taskInstructions,
+			customTools: [replyTool],
+			timeoutMs: Math.max(1_000, Math.min(options.timeoutMs, 120_000)),
+		};
+		await agentTurn(turnOptions);
+		if (capture.result) return capture.result;
 	}
-	throw new Error(lastError);
+	throw new Error("没有提交自述回复");
 }
 
 async function updateCurrentMomentMood(agentDir: string, mood: string, now: Date): Promise<boolean> {
@@ -1458,11 +1481,11 @@ export interface MomentReplyRefreshOptions {
 	cwd: string;
 	momentId: string;
 	now: Date;
-	triageModel: string;
 	timeoutMs?: number;
 	/** Tests can set 0; production waits like a person reading and typing. */
 	delayMs?: number;
-	complete?: Completer;
+	/** Tests inject a fake maintenance agent turn. */
+	agentTurn?: ShuiMaintenanceRunner;
 }
 
 export interface MomentReplyRefreshResult {
@@ -1486,7 +1509,6 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 	);
 	if (!lock) return { ok: true, skipped: true, replies: repliesForMoment(options.agentDir, options.momentId) };
 	try {
-		let complete = options.complete;
 		let lastMood = "";
 		let momentRequestedAt: Date | undefined;
 		let momentRequestedAfter: number | undefined;
@@ -1506,24 +1528,16 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 				};
 			replies = repliesForMoment(options.agentDir, options.momentId);
 			if (replies.at(-1)?.author !== "user") break;
-			if (!complete) {
-				complete = (
-					await createAssistantCompleter({
-						agentDir: options.agentDir,
-						cwd: options.cwd,
-						modelRef: options.triageModel,
-					})
-				).complete;
-			}
 			const generatedAt = options.delayMs === 0 ? options.now : new Date();
 			try {
 				const result = await generateMomentReply({
 					agentDir: options.agentDir,
+					cwd: options.cwd,
 					target,
 					replies,
 					now: generatedAt,
-					complete,
 					timeoutMs: Math.max(1_000, Math.min(options.timeoutMs ?? 45_000, 120_000)),
+					...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),
 				});
 				if (result.mood) {
 					lastMood = result.mood;

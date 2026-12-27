@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runMoodCheck } from "../src/extensions/assistant/mood.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+import type {
+	ShuiMaintenanceRunner,
+	ShuiMaintenanceTurnOptions,
+} from "../src/extensions/assistant/shui-maintenance.ts";
 
 const cleanup: string[] = [];
 
@@ -33,17 +37,35 @@ function setup(mood = "平静") {
 	return agentDir;
 }
 
+function moodAgent(input: Record<string, unknown> | null): ShuiMaintenanceRunner {
+	return async (options: ShuiMaintenanceTurnOptions) => {
+		if (!input) return { reply: "" };
+		const tool = options.customTools.find((entry) => entry.name === "shui_update_mood");
+		if (!tool) throw new Error("missing shui_update_mood tool");
+		await tool.execute("tool-1", input as never, undefined, undefined, {} as never);
+		return { reply: "" };
+	};
+}
+
 describe("mood check", () => {
-	it("updates only the mood when the local model reports a change", async () => {
+	it("updates only the mood when the agent submits a change", async () => {
 		const agentDir = setup();
+		let seenPrompt = "";
+		let seenTask = "";
 		const result = await runMoodCheck({
 			agentDir,
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: ["- user/ack: 完成了一件事"],
 			context: "这一轮提醒：\\n- 一件事",
-			complete: async () => '{"mood":"有点开心","reason":"事情顺利"}',
+			agentTurn: async (options) => {
+				seenPrompt = options.prompt;
+				seenTask = options.taskInstructions;
+				return moodAgent({ mood: "有点开心", reason: "事情顺利" })(options);
+			},
 		});
 		expect(result).toMatchObject({ ok: true, mood: "有点开心", previousMood: "平静" });
+		expect(seenPrompt).toContain("完成了一件事");
+		expect(seenTask).toContain("shui_update_mood");
 		const self = loadSelf(agentDir);
 		expect(self?.mood).toBe("有点开心");
 		expect(self?.revision).toBe(4);
@@ -57,8 +79,11 @@ describe("mood check", () => {
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: ["- user/ack: 刚处理完一件事"],
 			context: "这一轮提醒：\n- 一件事",
-			complete: async () =>
-				'{"mood":"平静","narrative":"今天把该收的尾巴都收了，心里踏实了一点 ✨","reason":"事情收尾"}',
+			agentTurn: moodAgent({
+				mood: "平静",
+				narrative: "今天把该收的尾巴都收了，心里踏实了一点 ✨",
+				reason: "事情收尾",
+			}),
 		});
 		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静", narrativeChanged: true });
 		const self = loadSelf(agentDir);
@@ -67,16 +92,29 @@ describe("mood check", () => {
 		expect(self?.revision).toBe(4);
 	});
 
-	it("keeps the same mood when the model has no new evidence", async () => {
+	it("keeps the same mood when the agent leaves state unchanged", async () => {
 		const agentDir = setup();
 		const result = await runMoodCheck({
 			agentDir,
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: [],
 			context: "",
-			complete: async () => '{"mood":"平静","reason":"没有新变化"}',
+			agentTurn: moodAgent({ mood: "平静", reason: "没有新变化" }),
 		});
 		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静" });
+		expect(loadSelf(agentDir)?.revision).toBe(3);
+	});
+
+	it("treats no tool call as no change", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: [],
+			context: "",
+			agentTurn: moodAgent(null),
+		});
+		expect(result).toMatchObject({ ok: true, mood: "平静", previousMood: "平静", narrativeChanged: false });
 		expect(loadSelf(agentDir)?.revision).toBe(3);
 	});
 
@@ -87,8 +125,12 @@ describe("mood check", () => {
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: ["- user/ack: 收到一封很暖的反馈"],
 			context: "这一轮提醒：\n- 一封反馈",
-			complete: async () =>
-				'{"mood":"心里亮了一下","reason":"收到很暖的反馈","moment_refresh":true,"moment_after_minutes":45}',
+			agentTurn: moodAgent({
+				mood: "心里亮了一下",
+				reason: "收到很暖的反馈",
+				moment_refresh: true,
+				moment_after_minutes: 45,
+			}),
 		});
 		expect(result).toMatchObject({
 			ok: true,
@@ -105,7 +147,7 @@ describe("mood check", () => {
 			now: new Date("2026-12-10T10:00:00.000Z"),
 			events: ["- user/ack: 一件小事"],
 			context: "",
-			complete: async () => '{"mood":"有点开心","reason":"小事","moment_refresh":true}',
+			agentTurn: moodAgent({ mood: "有点开心", reason: "小事", moment_refresh: true }),
 		});
 		expect(result).toMatchObject({ ok: true, mood: "有点开心", momentRefresh: false });
 		expect(result.momentAfterMinutes).toBeUndefined();

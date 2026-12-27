@@ -17,6 +17,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
+import { runShuiSupportTurn, shuiSupportSessionPath } from "./shui-maintenance.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
 import { toView } from "./view.ts";
@@ -44,7 +45,7 @@ export interface SupportMcpConfig {
 }
 
 /** Bumped when the detached server needs a restart to pick up new request handling. */
-export const SUPPORT_MCP_API_VERSION = 3;
+export const SUPPORT_MCP_API_VERSION = 4;
 
 export interface SupportRequestRecord {
 	id: string;
@@ -806,12 +807,8 @@ export async function askSupportShui(
 	colleague: SupportColleague,
 	question: string,
 ): Promise<{ reply: string }> {
-	// Import lazily so the HTTP server and CLI remain light when only managing tokens.
-	const { createAssistantCompleter } = await import("./model.ts");
-	const { raceAbort } = await import("./triage.ts");
 	const text = question.trim().slice(0, 4000);
 	if (!text) throw new Error("question 不能为空");
-	const settings = loadSettings(agentDir).settings;
 	const profile = supportPublicProfile(agentDir);
 	const history = loadSupportChat(agentDir, colleague.id);
 	const recent = history.slice(-12);
@@ -822,15 +819,19 @@ ${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
 	const lines = recent.map(
 		(message) => `${message.role === "user" ? `同事 ${colleague.name}` : profile.name}：${message.text}`,
 	);
-	const user = [...lines, `同事 ${colleague.name}：${text}`].join("\n");
-	const runner = await createAssistantCompleter({
+	const firstTurn = !existsSync(shuiSupportSessionPath(agentDir, colleague.id));
+	const prompt = firstTurn
+		? [...lines, `同事 ${colleague.name}：${text}`].join("\n")
+		: `同事 ${colleague.name}：${text}`;
+	const { reply: raw } = await runShuiSupportTurn({
 		agentDir,
 		cwd: homedir(),
-		modelRef: settings.triageModel,
-		maxTokens: 1200,
+		colleagueId: colleague.id,
+		systemPrompt: system,
+		prompt,
+		timeoutMs: 60_000,
 	});
-	const signal = AbortSignal.timeout(45_000);
-	const reply = clip((await raceAbort(runner.complete(system, user, signal), signal)).trim(), 4000);
+	const reply = clip(raw.trim(), 4000);
 	if (!reply) throw new Error("Shui 没有返回内容");
 	const now = new Date().toISOString();
 	saveSupportChat(agentDir, colleague.id, [

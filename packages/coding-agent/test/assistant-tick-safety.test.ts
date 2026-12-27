@@ -122,14 +122,23 @@ describe("mood updates", () => {
 				enabledServers: () => [],
 				async close() {},
 			},
-			moodComplete: async () =>
-				JSON.stringify({
-					mood: "有点开心",
-					narrative: "今天把最后一件收尾了，心里轻了一点。",
-					reason: "收尾顺利",
-					moment_refresh: true,
-					moment_after_minutes: 30,
-				}),
+			moodAgentTurn: async (options) => {
+				const tool = options.customTools.find((entry) => entry.name === "shui_update_mood");
+				await tool?.execute(
+					"tool-1",
+					{
+						mood: "有点开心",
+						narrative: "今天把最后一件收尾了，心里轻了一点。",
+						reason: "收尾顺利",
+						moment_refresh: true,
+						moment_after_minutes: 30,
+					} as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				return { reply: "" };
+			},
 		});
 		try {
 			const now = new Date("2026-12-14T05:00:00.000Z");

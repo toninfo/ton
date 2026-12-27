@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ToolDefinition } from "../src/core/extensions/types.ts";
 import { extractTerms, lessonsPath, recentLessons } from "../src/extensions/assistant/auto-context.ts";
 import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import {
@@ -24,6 +25,22 @@ import {
 	requestMomentRefresh,
 } from "../src/extensions/assistant/moment.ts";
 import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
+import type {
+	ShuiMaintenanceRunner,
+	ShuiMaintenanceTurnOptions,
+} from "../src/extensions/assistant/shui-maintenance.ts";
+
+function fromComplete(complete: (system: string, user: string) => Promise<string> | string): ShuiMaintenanceRunner {
+	return async (options: ShuiMaintenanceTurnOptions) => {
+		const raw = String(await complete(options.taskInstructions, options.prompt));
+		const tool = options.customTools.find(
+			(entry: ToolDefinition) => entry.name === "shui_save_moment" || entry.name === "shui_reply_moment",
+		);
+		if (!tool) throw new Error("missing moment maintenance tool");
+		await tool.execute("tool-1", JSON.parse(raw) as never, undefined, undefined, {} as never);
+		return { reply: "" };
+	};
+}
 
 const TINY_PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -62,8 +79,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now,
 			duty: "off",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => Buffer.from("fake-png"),
 		});
 		expect(result.ok).toBe(true);
@@ -80,8 +96,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 15, 16, 0),
 			duty: "off",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => Buffer.from("fake-png"),
 		});
 		expect(later.skipped).toBe(true);
@@ -90,8 +105,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 15, 17, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async (_system: string, user: string) => {
+			agentTurn: fromComplete(async (_system: string, user: string) => {
 				promptSeen = user;
 				return JSON.stringify({
 					activity: "边喝茶边把简历里的错字改了",
@@ -99,7 +113,7 @@ describe("assistant moment", () => {
 					narrative: "上班时间，先泡了杯茶，顺手把该改的东西改完。",
 					scene: "at a tidy desk with a cup of tea, checking notes",
 				});
-			},
+			}),
 			imageBytes: async () => Buffer.from("fake-png-on"),
 		});
 		expect(onDuty.ok).toBe(true);
@@ -145,9 +159,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(base.getTime() + 30 * 60_000),
 			duty: "on",
-			triageModel: "deepseek-flash",
 			force: true,
-			complete: async (_system: string, user: string) => {
+			agentTurn: fromComplete(async (_system: string, user: string) => {
 				prompts.push(user);
 				calls += 1;
 				if (calls === 1) {
@@ -164,7 +177,7 @@ describe("assistant moment", () => {
 					narrative: "起身走到窗边，给绿萝浇了点水，肩膀松下来。",
 					scene: "standing by a sunny window watering a pothos plant",
 				});
-			},
+			}),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(result.ok).toBe(true);
@@ -194,8 +207,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => {
 				throw new Error("image down");
 			},
@@ -215,8 +227,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: retryAt,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => Buffer.from("fake-png"),
 		});
 		expect(retried.ok).toBe(true);
@@ -241,8 +252,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 15, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(first.ok).toBe(true);
@@ -253,8 +263,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 15, 17, 0),
 			duty: "off",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		const page1 = await momentHistoryPage(agentDir, { limit: 1, offset: 0 });
@@ -276,8 +285,9 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 15, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async () => JSON.stringify({ activity: "活动", mood: "开心", narrative: "自述", scene: "场景" }),
+			agentTurn: fromComplete(async () =>
+				JSON.stringify({ activity: "活动", mood: "开心", narrative: "自述", scene: "场景" }),
+			),
 			imageBytes: async () => TINY_PNG,
 		});
 		const id = first.state!.id!;
@@ -296,14 +306,14 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 16, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async () =>
+			agentTurn: fromComplete(async () =>
 				JSON.stringify({
 					activity: "在窗边喝茶",
 					mood: "平静",
 					narrative: "下午在窗边喝茶。",
 					scene: "window seat, tea",
 				}),
+			),
 			imageBytes: async () => TINY_PNG,
 		});
 		const momentId = first.state!.id!;
@@ -371,8 +381,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 16, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		const momentId = first.state!.id!;
@@ -382,12 +391,11 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			momentId,
 			now: new Date(2026, 11, 16, 15, 6),
-			triageModel: "deepseek-flash",
 			delayMs: 0,
-			complete: async (_system: string, prompt: string) => {
+			agentTurn: fromComplete(async (_system: string, prompt: string) => {
 				expect(prompt).toContain("回复必须符合当前时刻和当前日期");
 				return JSON.stringify({ reply: "知道啦，等忙完就歇会儿。", mood: "被关心后有点开心" });
-			},
+			}),
 		});
 		expect(replied.ok).toBe(true);
 		expect(replied.replies?.map((reply) => reply.author)).toEqual(["user", "shui"]);
@@ -403,9 +411,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			momentId,
 			now: new Date(2026, 11, 16, 15, 8),
-			triageModel: "deepseek-flash",
 			delayMs: 0,
-			complete: async () => JSON.stringify({ reply: "好，这就去倒。", mood: "轻快" }),
+			agentTurn: fromComplete(async () => JSON.stringify({ reply: "好，这就去倒。", mood: "轻快" })),
 		});
 		expect(second.replies?.map((reply) => reply.author)).toEqual(["user", "shui", "user", "shui"]);
 		expect(loadMomentState(agentDir)?.mood).toBe("轻快");
@@ -415,8 +422,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 17, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(promptSeen).toContain("你最近的留言交流");
@@ -433,14 +439,14 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: at,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async () =>
+			agentTurn: fromComplete(async () =>
 				JSON.stringify({
 					activity: "在工位上整理清单",
 					mood: "平静",
 					narrative: "下午在工位上整理清单。",
 					scene: "desk, checklist",
 				}),
+			),
 			imageBytes: async () => TINY_PNG,
 		});
 		const momentId = first.state!.id!;
@@ -457,9 +463,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			momentId,
 			now: new Date(at.getTime() + 120_000),
-			triageModel: "deepseek-flash",
 			delayMs: 0,
-			complete: async (system: string) => {
+			agentTurn: fromComplete(async (system: string) => {
 				systemSeen = system;
 				return JSON.stringify({
 					reply: "记下了，下次 214 上 customize 报错就按这套来。",
@@ -467,7 +472,7 @@ describe("assistant moment", () => {
 					remember:
 						"Jenkins 构建失败或 214（win-14）customize/CBDT_P_ZUIWEN 报错时找 claudecode 修复：先 reset --hard HEAD + clean -fd，删 index.lock，保留 build-super 走增量构建。",
 				});
-			},
+			}),
 		});
 		expect(systemSeen).toContain("remember");
 		expect(replied.ok).toBe(true);
@@ -484,9 +489,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			momentId,
 			now: new Date(at.getTime() + 240_000),
-			triageModel: "deepseek-flash",
 			delayMs: 0,
-			complete: async () => JSON.stringify({ reply: "不辛苦，应该的。", mood: "轻松" }),
+			agentTurn: fromComplete(async () => JSON.stringify({ reply: "不辛苦，应该的。", mood: "轻松" })),
 		});
 		expect(casual.ok).toBe(true);
 		expect(casual.remembered).toBeUndefined();
@@ -512,8 +516,7 @@ describe("assistant moment", () => {
 				cwd: agentDir,
 				now,
 				duty: "on",
-				triageModel: "deepseek-flash",
-				complete,
+				agentTurn: fromComplete(complete),
 				imageBytes: async () => TINY_PNG,
 			});
 		const morning = new Date(2026, 11, 17, 9, 0);
@@ -557,8 +560,7 @@ describe("assistant moment", () => {
 				cwd: agentDir,
 				now,
 				duty: "on",
-				triageModel: "deepseek-flash",
-				complete,
+				agentTurn: fromComplete(complete),
 				imageBytes: async () => TINY_PNG,
 			});
 		await refreshAt(new Date(2026, 11, 17, 9, 0));
@@ -616,8 +618,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: lunch,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(first.state?.next_at).toBe(new Date(lunch.getTime() + 45 * 60_000).toISOString());
@@ -634,8 +635,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: later,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete,
+			agentTurn: fromComplete(complete),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(second.ok).toBe(true);
@@ -653,8 +653,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: at,
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async () =>
+			agentTurn: fromComplete(async () =>
 				JSON.stringify({
 					activity: "在窗边喝茶",
 					mood: "平静",
@@ -662,6 +661,7 @@ describe("assistant moment", () => {
 					scene: "window seat, tea",
 					outfit: "白色衬衫",
 				}),
+			),
 			imageBytes: async () => TINY_PNG,
 		});
 		const momentId = first.state!.id!;
@@ -671,9 +671,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			momentId,
 			now: new Date(at.getTime() + 60_000),
-			triageModel: "deepseek-flash",
 			delayMs: 0,
-			complete: async () =>
+			agentTurn: fromComplete(async () =>
 				JSON.stringify({
 					reply: "吃到超好吃的小笼包，心情一下亮了。",
 					mood: "像被小笼包点亮了",
@@ -681,6 +680,7 @@ describe("assistant moment", () => {
 					moment_refresh: true,
 					moment_after_minutes: 30,
 				}),
+			),
 		});
 		expect(replied.moment_requested).toBe(true);
 		expect(loadMomentWish(agentDir)).toMatchObject({
@@ -697,8 +697,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(at.getTime() + 32 * 60_000),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async (_system: string, user: string) => {
+			agentTurn: fromComplete(async (_system: string, user: string) => {
 				promptSeen = user;
 				return JSON.stringify({
 					activity: "吃到小笼包后心情很好",
@@ -706,7 +705,7 @@ describe("assistant moment", () => {
 					narrative: "吃到超好吃的小笼包，开心。",
 					scene: "happy at a small restaurant",
 				});
-			},
+			}),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(refreshed.ok).toBe(true);
@@ -723,8 +722,7 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 18, 15, 0),
 			duty: "on",
-			triageModel: "deepseek-flash",
-			complete: async () =>
+			agentTurn: fromComplete(async () =>
 				JSON.stringify({
 					activity: "在工位上改稿",
 					mood: "平静",
@@ -732,6 +730,7 @@ describe("assistant moment", () => {
 					scene: "desk, grey cardigan, glasses",
 					outfit: "灰色开衫，细框眼镜",
 				}),
+			),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(first.ok).toBe(true);
@@ -742,9 +741,8 @@ describe("assistant moment", () => {
 			cwd: agentDir,
 			now: new Date(2026, 11, 18, 15, 5),
 			duty: "on",
-			triageModel: "deepseek-flash",
 			look: "青春一些的衣服，不戴眼镜",
-			complete: async (_system: string, user: string) => {
+			agentTurn: fromComplete(async (_system: string, user: string) => {
 				promptSeen = user;
 				return JSON.stringify({
 					activity: "换了新衣服在工位",
@@ -753,7 +751,7 @@ describe("assistant moment", () => {
 					scene: "bright casual hoodie, no glasses, office desk",
 					outfit: "浅色卫衣，不戴眼镜",
 				});
-			},
+			}),
 			imageBytes: async () => TINY_PNG,
 		});
 		expect(changed.ok).toBe(true);

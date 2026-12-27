@@ -43,11 +43,9 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 	// 0c. Daily self-review: Shui revises her own self-model, no approval step.
 	if (!options.snapshots && !options.mockTriage && selfReviewDue(store, now)) {
 		try {
-			const complete = await options.completer();
 			const review = await runSelfReview({
 				agentDir: options.agentDir,
 				store,
-				complete,
 				now,
 				timeoutMs: settings.maxTriageMs,
 			});

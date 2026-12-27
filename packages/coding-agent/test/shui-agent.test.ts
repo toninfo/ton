@@ -1,7 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { defineTool } from "../src/core/extensions/types.ts";
 import { chatHistory, sendChatMessage } from "../src/extensions/assistant/chat.ts";
 import { routePendingChatReply } from "../src/extensions/assistant/chat-submit.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
@@ -17,6 +19,7 @@ import {
 	openToolApprovals,
 	rejectToolApproval,
 } from "../src/extensions/assistant/shui-agent.ts";
+import { runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
 
 const dirs: string[] = [];
@@ -169,6 +172,55 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("只读工具");
 		expect(prompt).toContain("自动向对方发起一次确认");
 		expect(prompt).toContain(approval.summary);
+	});
+
+	it("wires maintenance turns onto the same persona with only state tools", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		let captured: Record<string, unknown> | undefined;
+		const fakeSession = {
+			setAutoCompactionEnabled() {},
+			subscribe() {
+				return () => {};
+			},
+			async prompt() {},
+			getLastAssistantText() {
+				return "处理完了";
+			},
+			dispose() {},
+		};
+		const createSession = (async (options: Record<string, unknown>) => {
+			captured = options;
+			return { session: fakeSession, extensionsResult: {} };
+		}) as never;
+		const taskTool = defineTool({
+			name: "shui_update_self",
+			label: "测试工具",
+			description: "测试用状态工具",
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }], details: {} }),
+		});
+		const result = await runShuiMaintenanceTurn({
+			agentDir: dir,
+			now,
+			prompt: "现在开始后台任务",
+			taskInstructions: "只调用本次提供的工具。",
+			customTools: [taskTool],
+			createSession,
+		});
+		expect(result.reply).toBe("处理完了");
+		expect(captured).toBeDefined();
+		const resourceLoader = captured?.resourceLoader as { getSystemPrompt?: () => string | undefined } | undefined;
+		const systemPrompt = String(resourceLoader?.getSystemPrompt?.() ?? "");
+		expect(systemPrompt).toContain("后台维护");
+		expect(systemPrompt).toContain("固定起点（不可更改）");
+		expect(systemPrompt).toContain("shui_read_state");
+		expect(systemPrompt).toContain("shui_update_self");
+		expect(captured?.tools).toEqual(["shui_read_state", "shui_update_self"]);
+		expect((captured?.customTools as Array<{ name: string }>).map((tool) => tool.name)).toEqual([
+			"shui_read_state",
+			"shui_update_self",
+		]);
 	});
 });
 

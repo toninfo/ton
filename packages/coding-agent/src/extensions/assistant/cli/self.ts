@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createAssistantCompleter } from "../model.ts";
 import {
 	buildPortraitPrompt,
 	loadPortraitState,
@@ -27,16 +26,10 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		return 0;
 	}
 	if (action === "review") {
-		const { complete } = await createAssistantCompleter({
-			agentDir: service.agentDir,
-			cwd: service.cwd,
-			modelRef: service.settings.triageModel,
-		});
 		const now = new Date();
 		const result = await runSelfReview({
 			agentDir: service.agentDir,
 			store: service.store,
-			complete,
 			now,
 			timeoutMs: service.settings.maxTriageMs,
 		});
