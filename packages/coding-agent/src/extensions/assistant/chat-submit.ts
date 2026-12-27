@@ -34,6 +34,13 @@ export async function routePendingChatReply(
 	},
 ): Promise<PendingChatRouteResult | undefined> {
 	await service.reconcileChatQuestions(input.now);
+	if (input.questionId) {
+		const candidate = allChatMessages(service.agentDir).find(
+			(message) => message.id === input.questionId && message.kind === "question",
+		);
+		// Shui's own pi tool-approval questions are handled by sendChatMessage, not inbox items.
+		if (candidate && !candidate.ref_item_id) return undefined;
+	}
 	if (!input.questionId && (input.quote || (input.attachments?.length ?? 0) > 0)) return undefined;
 	const isPending = (itemId: string): boolean => {
 		try {
@@ -153,6 +160,7 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 		agentDir: options.agentDir,
 		cwd,
 		text: options.text,
+		...(options.questionId ? { questionId: options.questionId } : {}),
 		...(options.attachments?.length ? { attachments: options.attachments } : {}),
 		...(options.quote ? { quote: options.quote } : {}),
 		now: options.now,

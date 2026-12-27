@@ -1,0 +1,398 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { chatHistory, sendChatMessage } from "../src/extensions/assistant/chat.ts";
+import { routePendingChatReply } from "../src/extensions/assistant/chat-submit.ts";
+import { AssistantService } from "../src/extensions/assistant/service.ts";
+import type { ShuiAgentTurnOptions, ShuiAgentTurnResult } from "../src/extensions/assistant/shui-agent.ts";
+import {
+	approvalQuestionText,
+	approveToolApproval,
+	attachApprovalQuestion,
+	buildShuiAgentSystemPrompt,
+	consumeApprovedToolApproval,
+	createOrGetPendingApproval,
+	expireApprovedApprovalIfUnused,
+	openToolApprovals,
+	rejectToolApproval,
+} from "../src/extensions/assistant/shui-agent.ts";
+import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function setup(): string {
+	const dir = mkdtempSync(join(tmpdir(), "ton-shui-agent-"));
+	dirs.push(dir);
+	return dir;
+}
+
+describe("Shui shell/tool risk policy", () => {
+	it("allows read-only shell and ssh inspections without approval", () => {
+		for (const command of [
+			"uptime",
+			"ls -la /tmp",
+			"ps aux | grep nginx",
+			"free -m && df -h",
+			"tail -n 20 /var/log/syslog",
+			"systemctl status nginx --no-pager",
+			"ssh root@192.168.1.116 uptime",
+			'ssh root@192.168.1.116 "df -h"',
+			'ssh root@host "systemctl status nginx"',
+			"curl -s https://example.com/health",
+			"git status",
+			"git diff --stat",
+			"find /tmp -name x",
+			"echo hi > /dev/null",
+			"echo hi 2>&1",
+			"ton assistant inbox --json",
+			"ton assistant self show",
+			"ton assistant settings --json",
+			"ton kb search mysql",
+			'mysql -e "SELECT 1"',
+			'psql -c "select now()"',
+			"redis-cli GET foo",
+			"sort file",
+			"journalctl -u nginx -n 50 --no-pager",
+			"docker ps",
+			"ip addr show",
+			"hostname",
+			"date +%s",
+		]) {
+			expect(checkBashCommand(command).safe, command).toBe(true);
+		}
+	});
+
+	it("requires approval for mutations and risky wrappers", () => {
+		for (const command of [
+			"tail -f /var/log/syslog",
+			"systemctl restart nginx",
+			"ssh root@192.168.1.116 'systemctl restart mysql'",
+			"ssh root@192.168.1.116",
+			"curl -X POST https://example.com/health",
+			"curl -o /tmp/a https://example.com",
+			"git diff --output=/tmp/x",
+			"git push",
+			"find /tmp -name x -delete",
+			"rm -rf /tmp/x",
+			"echo hi > /tmp/x",
+			"ton assistant approve itm_1",
+			"ton kb reindex",
+			'mysql -e "DELETE FROM x"',
+			'psql -c "select now()" -o /tmp/out',
+			"redis-cli SET foo bar",
+			"sort -o /tmp/x file",
+			"command rm -rf /tmp/x",
+			"sudo ls",
+			"grep --pre=/bin/sh foo file",
+			"journalctl --vacuum-time=1d",
+			"dmesg -C",
+			"docker logs -f nginx",
+			"docker restart nginx",
+			"ip addr add 1.2.3.4/24 dev eth0",
+			"hostname newname",
+			'date -s "2026-01-01"',
+		]) {
+			expect(checkBashCommand(command).safe, command).toBe(false);
+		}
+	});
+
+	it("classifies tools and generates distinct fingerprints", () => {
+		expect(classifyShuiToolCall("read", { path: "/tmp/a" }).safe).toBe(true);
+		expect(classifyShuiToolCall("grep", { pattern: "x" }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_look", { direction: "换一身" }).safe).toBe(true);
+		expect(classifyShuiToolCall("bash", { command: "uptime" }).safe).toBe(true);
+		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }).safe).toBe(false);
+		expect(classifyShuiToolCall("write", { path: "/tmp/a", content: "x" }).safe).toBe(false);
+		expect(classifyShuiToolCall("edit", { path: "/tmp/a" }).safe).toBe(false);
+		expect(classifyShuiToolCall("mcp_unknown", {}).safe).toBe(false);
+		expect(classifyShuiToolCall("bash", { command: "uptime" }).fingerprint).not.toBe(
+			classifyShuiToolCall("bash", { command: "df -h" }).fingerprint,
+		);
+	});
+});
+
+describe("Shui tool approvals", () => {
+	it("stores, approves once, and expires approvals", () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const ticket = {
+			toolName: "bash",
+			fingerprint: "fp-1",
+			summary: "执行命令：systemctl restart nginx",
+			scope: "本机",
+		};
+		const first = createOrGetPendingApproval(dir, ticket, now);
+		expect(first.id).toMatch(/^pa-/);
+		expect(createOrGetPendingApproval(dir, ticket, now).id).toBe(first.id);
+		const second = createOrGetPendingApproval(
+			dir,
+			{ ...ticket, fingerprint: "fp-2", summary: "写入文件：/tmp/a" },
+			now,
+		);
+		expect(second.id).not.toBe(first.id);
+		expect(openToolApprovals(dir, now).map((entry) => entry.id)).toEqual([first.id, second.id]);
+
+		const approved = approveToolApproval(dir, first.id, now);
+		expect(approved?.status).toBe("approved");
+		expect(openToolApprovals(dir, now).map((entry) => entry.id)).toEqual([second.id]);
+		expect(consumeApprovedToolApproval(dir, ticket, now)?.id).toBe(first.id);
+		expect(consumeApprovedToolApproval(dir, ticket, now)).toBeUndefined();
+		expect(rejectToolApproval(dir, second.id, now)?.status).toBe("rejected");
+
+		const third = createOrGetPendingApproval(dir, { ...ticket, fingerprint: "fp-3" }, now);
+		attachApprovalQuestion(dir, third.id, "cm-q", now);
+		expect(openToolApprovals(dir, now).find((entry) => entry.id === third.id)?.questionMessageId).toBe("cm-q");
+		const later = new Date(now.getTime() + 31 * 60_000);
+		expect(openToolApprovals(dir, later)).toEqual([]);
+		expect(approvalQuestionText(third)).toContain("回复「同意」执行");
+
+		const fourth = createOrGetPendingApproval(dir, { ...ticket, fingerprint: "fp-4" }, now);
+		approveToolApproval(dir, fourth.id, now);
+		expect(expireApprovedApprovalIfUnused(dir, fourth.id, now)?.status).toBe("expired");
+	});
+
+	it("renders Shui's prompt with concise behavior and open approvals", () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const approval = createOrGetPendingApproval(
+			dir,
+			{ toolName: "bash", fingerprint: "fp-x", summary: "执行命令：systemctl restart nginx", scope: "本机" },
+			now,
+		);
+		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now, openApprovals: [approval] });
+		expect(prompt).toContain("说话方式");
+		expect(prompt).toContain("1–3 句");
+		expect(prompt).toContain("只读工具");
+		expect(prompt).toContain("自动向对方发起一次确认");
+		expect(prompt).toContain(approval.summary);
+	});
+});
+
+describe("Shui agent chat routing", () => {
+	it("appends a normal agent reply and passes conversation seed", async () => {
+		const dir = setup();
+		const calls: ShuiAgentTurnOptions[] = [];
+		const agentTurn = async (options: ShuiAgentTurnOptions): Promise<ShuiAgentTurnResult> => {
+			calls.push(options);
+			return { reply: "在。" };
+		};
+		const result = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "在吗",
+			now: new Date("2026-12-27T10:00:00Z"),
+			triageModel: "deepseek-flash",
+			agentTurn,
+		});
+		expect(result.reply.text).toBe("在。");
+		expect(result.task).toBeUndefined();
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.prompt).toBe("在吗");
+		expect(chatHistory(dir).messages.map((m) => [m.author, m.text])).toEqual([
+			["user", "在吗"],
+			["shui", "在。"],
+		]);
+	});
+
+	it("turns a blocked risky tool into an approval question and executes once confirmed", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const calls: ShuiAgentTurnOptions[] = [];
+		let turn = 0;
+		const agentTurn = async (options: ShuiAgentTurnOptions): Promise<ShuiAgentTurnResult> => {
+			calls.push(options);
+			turn += 1;
+			if (turn === 1) {
+				const pendingApproval = createOrGetPendingApproval(
+					dir,
+					{
+						toolName: "bash",
+						fingerprint: "fp-restart",
+						summary: "执行命令：systemctl restart nginx",
+						scope: "本机",
+					},
+					now,
+				);
+				return { reply: "需要确认", pendingApproval };
+			}
+			return { reply: "已经重启好了。" };
+		};
+		const first = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "重启一下 nginx",
+			now,
+			triageModel: "deepseek-flash",
+			agentTurn,
+		});
+		expect(first.reply.kind).toBe("question");
+		expect(first.reply.approval).toBe(true);
+		expect(first.reply.tool_approval_id).toBeTruthy();
+		expect(first.reply.text).toContain("systemctl restart nginx");
+		expect(openToolApprovals(dir, now).length).toBe(1);
+
+		const approvedResult = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "同意",
+			questionId: first.reply.id,
+			now: new Date(now.getTime() + 1000),
+			triageModel: "deepseek-flash",
+			agentTurn,
+		});
+		expect(approvedResult.reply.text).toBe("已经重启好了。");
+		expect(calls).toHaveLength(2);
+		expect(calls[1]?.prompt).toContain("用户已同意操作");
+		const history = chatHistory(dir);
+		const question = history.messages.find((m) => m.id === first.reply.id);
+		expect(question?.answered_at).toBeTruthy();
+		expect(question?.resolution).toBe("approved");
+		expect(history.messages.at(-1)?.text).toBe("已经重启好了。");
+	});
+
+	it("rejects a pending tool approval without running the agent", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const approval = createOrGetPendingApproval(
+			dir,
+			{ toolName: "write", fingerprint: "fp-write", summary: "写入文件：/tmp/a", scope: "/tmp/a" },
+			now,
+		);
+		const question = {
+			id: "cm-q-reject",
+			at: now.toISOString(),
+			author: "shui" as const,
+			text: approvalQuestionText(approval),
+			kind: "question" as const,
+			approval: true,
+			tool_approval_id: approval.id,
+		};
+		// Seed the question via an initial agent turn so chat state is realistic.
+		const first = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "写文件",
+			now,
+			triageModel: "deepseek-flash",
+			agentTurn: async () => ({ reply: question.text, pendingApproval: approval }),
+		});
+		let called = 0;
+		const result = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "拒绝",
+			questionId: first.reply.id,
+			now: new Date(now.getTime() + 1000),
+			triageModel: "deepseek-flash",
+			agentTurn: async () => {
+				called += 1;
+				return { reply: "不该执行" };
+			},
+		});
+		expect(called).toBe(0);
+		expect(result.reply.text).toBe("已拒绝。");
+		expect(openToolApprovals(dir, new Date(now.getTime() + 1000))).toEqual([]);
+		expect(loadRejected(dir)).toBe(true);
+	});
+
+	it("lets tool approval question ids bypass inbox routing and settles expired questions", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const approval = createOrGetPendingApproval(
+			dir,
+			{ toolName: "write", fingerprint: "fp-expire", summary: "写入文件：/tmp/x", scope: "/tmp/x" },
+			now,
+		);
+		const first = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "写文件",
+			now,
+			triageModel: "deepseek-flash",
+			agentTurn: async () => ({ reply: approvalQuestionText(approval), pendingApproval: approval }),
+		});
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			const routed = await routePendingChatReply(service, {
+				text: "同意",
+				questionId: first.reply.id,
+				now: new Date(now.getTime() + 1000),
+			});
+			expect(routed).toBeUndefined();
+		} finally {
+			await service.close();
+		}
+		// Expire the approval, then the next reply closes the stale question and clears pending state.
+		const late = new Date(now.getTime() + 40 * 60_000);
+		const stale = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "同意",
+			questionId: first.reply.id,
+			now: late,
+			triageModel: "deepseek-flash",
+			agentTurn: async () => {
+				throw new Error("should not run");
+			},
+		});
+		expect(stale.reply.text).toContain("失效");
+		const question = chatHistory(dir).messages.find((m) => m.id === first.reply.id);
+		expect(question?.resolved_at).toBeTruthy();
+		expect(question?.resolution).toBe("closed");
+	});
+
+	it("asks which approval when several are open and honors an ordinal binding", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		const a = createOrGetPendingApproval(
+			dir,
+			{ toolName: "bash", fingerprint: "fp-a", summary: "执行命令：systemctl restart a", scope: "本机" },
+			now,
+		);
+		const b = createOrGetPendingApproval(
+			dir,
+			{ toolName: "bash", fingerprint: "fp-b", summary: "执行命令：systemctl restart b", scope: "本机" },
+			now,
+		);
+		const asked = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "同意",
+			now,
+			triageModel: "deepseek-flash",
+			agentTurn: async () => {
+				throw new Error("should not run");
+			},
+		});
+		expect(asked.reply.text).toContain("现在有 2 个待确认操作");
+		expect(asked.reply.text).toContain(a.id);
+		expect(asked.reply.text).toContain(b.id);
+		expect(openToolApprovals(dir, now).length).toBe(2);
+
+		const calls: ShuiAgentTurnOptions[] = [];
+		const picked = await sendChatMessage({
+			agentDir: dir,
+			cwd: dir,
+			text: "同意 1",
+			now: new Date(now.getTime() + 1000),
+			triageModel: "deepseek-flash",
+			agentTurn: async (options) => {
+				calls.push(options);
+				return { reply: "处理好了" };
+			},
+		});
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.prompt).toContain(a.id);
+		expect(picked.reply.text).toBe("处理好了");
+	});
+});
+
+function loadRejected(dir: string): boolean {
+	const raw = JSON.parse(readFileSync(join(dir, "assistant", "chat-tool-approvals.json"), "utf8")) as {
+		approvals?: Array<{ status?: string }>;
+	};
+	return Boolean(raw.approvals?.some((entry) => entry.status === "rejected"));
+}

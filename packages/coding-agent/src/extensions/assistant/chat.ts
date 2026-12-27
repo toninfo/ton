@@ -29,6 +29,21 @@ import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { loadSettings } from "./settings.ts";
+import {
+	appendShuiAgentNote,
+	approvalQuestionText,
+	approveToolApproval,
+	attachApprovalQuestion,
+	expireApprovedApprovalIfUnused,
+	markShuiChatSeen,
+	openToolApprovals,
+	rejectToolApproval,
+	resetShuiAgentState,
+	runShuiAgentTurn,
+	type ShuiAgentTurnResult,
+	type ShuiSeedMessage,
+	type ToolApprovalRecord,
+} from "./shui-agent.ts";
 import { type Completer, extractJson, raceAbort } from "./triage.ts";
 import { isRecord } from "./util.ts";
 
@@ -93,6 +108,8 @@ export interface ChatMessage {
 	support_request_id?: string;
 	/** A yes/no approval question that can be answered with 同意 / 拒绝. */
 	approval?: boolean;
+	/** Tool approval question produced by Shui's own pi AgentSession. */
+	tool_approval_id?: string;
 	/** Images or files attached to this message. */
 	attachments?: ChatAttachment[];
 	/** A previously quoted message. */
@@ -154,11 +171,14 @@ export interface ChatSendOptions {
 	text: string;
 	attachments?: ChatAttachment[];
 	quote?: ChatQuote;
+	questionId?: string;
 	now?: Date;
 	triageModel: string;
 	timeoutMs?: number;
 	complete?: Completer;
 	spawnTask?: (taskId: string) => void;
+	/** Tests can inject a fake Shui agent turn. */
+	agentTurn?: typeof runShuiAgentTurn;
 }
 
 export interface ChatSendResult {
@@ -289,6 +309,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const supportRequestId =
 		typeof raw.support_request_id === "string" ? raw.support_request_id.slice(0, 80) : undefined;
 	const approval = raw.approval === true ? true : undefined;
+	const toolApprovalId = typeof raw.tool_approval_id === "string" ? raw.tool_approval_id.slice(0, 120) : undefined;
 	return {
 		id,
 		at,
@@ -305,6 +326,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(resultStatus ? { result_status: resultStatus } : {}),
 		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
 		...(approval ? { approval: true } : {}),
+		...(toolApprovalId ? { tool_approval_id: toolApprovalId } : {}),
 		...(attachments ? { attachments } : {}),
 		...(quote ? { quote } : {}),
 	};
@@ -631,8 +653,11 @@ export async function deleteChatMessage(agentDir: string, messageId: string): Pr
 		const messages = loadChatMessages(agentDir);
 		const index = messages.findIndex((message) => message.id === messageId);
 		if (index >= 0) {
+			const [removed] = messages.splice(index, 1);
+			if (removed?.kind === "question" && removed.tool_approval_id) {
+				rejectToolApproval(agentDir, removed.tool_approval_id, new Date());
+			}
 			const read = loadChatRead(agentDir);
-			messages.splice(index, 1);
 			if (read?.read_id === messageId) saveChatRead(agentDir, messages[index - 1]?.id ?? "");
 			saveChatMessages(agentDir, messages);
 			deleteArchivedChatMessage(agentDir, messageId);
@@ -658,6 +683,11 @@ export function clearChat(agentDir: string): { ok: true } {
 		syncChatUnread(agentDir, []);
 	} catch {
 		// Clearing the conversation itself already succeeded.
+	}
+	try {
+		resetShuiAgentState(agentDir);
+	} catch {
+		// Clearing chat.json already succeeded.
 	}
 	return { ok: true };
 }
@@ -1312,6 +1342,333 @@ function taskContext(messages: ChatMessage[]): string[] {
 	});
 }
 
+const SHUI_TURN_LOCK = "shui-chat-turn";
+const SHUI_TURN_LOCK_WAIT_MS = 20_000;
+const SHUI_TURN_LOCK_MAX_AGE_MS = 15 * 60_000;
+
+async function resolveToolApprovalQuestion(
+	agentDir: string,
+	questionId: string | undefined,
+	resolution: "approved" | "rejected" | "closed",
+	now: Date,
+): Promise<boolean> {
+	if (!questionId) return false;
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const question = messages.find((message) => message.id === questionId && message.kind === "question");
+		if (!question || question.answered_at || question.resolved_at) return false;
+		const stamp = now.toISOString();
+		question.answered_at = stamp;
+		question.resolved_at = stamp;
+		question.resolution = resolution;
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return true;
+	} finally {
+		lock.release();
+	}
+}
+
+function seedMessagesForAgent(history: readonly ChatMessage[]): ShuiSeedMessage[] {
+	return history
+		.filter((message) => message.author === "user" || message.author === "shui")
+		.filter(
+			(message) =>
+				message.kind !== "task_result" ||
+				(!message.text.includes("unrecognized_model") && message.text.length <= 1200),
+		)
+		.slice(-60)
+		.map((message) => ({
+			id: message.id,
+			author: message.author,
+			text: message.text.slice(0, 900),
+			...(message.at ? { at: message.at } : {}),
+			...(message.kind ? { kind: message.kind } : {}),
+		}));
+}
+
+function approvalQuestionMessage(approval: ToolApprovalRecord, now: Date): ChatMessage {
+	return {
+		id: newChatId("cm", now),
+		at: now.toISOString(),
+		author: "shui",
+		text: approvalQuestionText(approval),
+		kind: "question",
+		approval: true,
+		tool_approval_id: approval.id,
+	};
+}
+
+function approvalOrdinalIndex(text: string, count: number): number {
+	const match = /^(?:同意|确认|批准|拒绝|执行)?\s*(?:第)?\s*([1-9一二三四五六七八九])\s*(?:个|条)?$/.exec(text.trim());
+	if (!match) return -1;
+	const raw = match[1] ?? "";
+	const map: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+	const index = /^[1-9]$/.test(raw) ? Number(raw) - 1 : (map[raw] ?? 0) - 1;
+	return index >= 0 && index < count ? index : -1;
+}
+
+async function appendAgentTurnReply(options: {
+	agentDir: string;
+	userMessage: ChatMessage;
+	reply: ChatMessage;
+}): Promise<ChatSendResult> {
+	await appendMessages(options.agentDir, [options.userMessage, options.reply]);
+	markShuiChatSeen(options.agentDir, [options.userMessage.id, options.reply.id]);
+	return { ok: true, user: options.userMessage, reply: options.reply };
+}
+
+async function sendShuiAgentChatMessage(
+	options: ChatSendOptions,
+	input: {
+		text: string;
+		attachments: ChatAttachment[];
+		quote: ChatQuote | undefined;
+		now: Date;
+	},
+): Promise<ChatSendResult> {
+	const { text, attachments, quote, now } = input;
+	const agentDir = options.agentDir;
+	const cwd = options.cwd?.trim() || homedir();
+	const lock = await acquireNamedLock(
+		agentDir,
+		SHUI_TURN_LOCK,
+		{ kind: "assistant-chat" },
+		SHUI_TURN_LOCK_WAIT_MS,
+		SHUI_TURN_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("上一条消息还在处理中，请稍后再试");
+	try {
+		const allMessages = allChatMessages(agentDir);
+		const stamp = now.toISOString();
+		const attachmentLines = attachments
+			.map((attachment) => {
+				const path = chatAttachmentFilePath(agentDir, attachment.id);
+				return `- ${attachment.kind === "image" ? "图片" : "文件"}「${attachment.name}」（${attachment.mime}，${attachment.size} 字节）${path ? `：${path}` : ""}`;
+			})
+			.filter(Boolean);
+		const promptContext = [
+			text || "（对方发来了附件）",
+			...(quote ? [`对方引用的消息：\n「${quote.text}」`] : []),
+			...(attachmentLines.length > 0 ? [`对方发来的附件：\n${attachmentLines.join("\n")}`] : []),
+		].join("\n\n");
+		const makeUserMessage = (): ChatMessage => ({
+			id: newChatId("cm", now),
+			at: stamp,
+			author: "user",
+			text,
+			...(attachments.length > 0 ? { attachments } : {}),
+			...(quote ? { quote } : {}),
+		});
+		const makeSimpleReply = (replyText: string): ChatMessage => ({
+			id: newChatId("cm", now),
+			at: stamp,
+			author: "shui",
+			text: replyText,
+		});
+		const approvals = openToolApprovals(agentDir, now);
+		const openApprovalIds = new Set(approvals.map((entry) => entry.id));
+		for (const message of allMessages) {
+			if (
+				message.kind === "question" &&
+				message.tool_approval_id &&
+				!message.answered_at &&
+				!message.resolved_at &&
+				!openApprovalIds.has(message.tool_approval_id)
+			) {
+				await resolveToolApprovalQuestion(agentDir, message.id, "closed", now);
+			}
+		}
+		const verdict = approvalVerdict(text);
+		let target: ToolApprovalRecord | undefined;
+		let targeted = false;
+		const questionId = options.questionId?.trim();
+		if (questionId) {
+			const question = allMessages.find((message) => message.id === questionId && message.kind === "question");
+			if (question?.tool_approval_id) {
+				targeted = true;
+				target = approvals.find((entry) => entry.id === question.tool_approval_id);
+				if (!target && question.answered_at) {
+					return appendAgentTurnReply({
+						agentDir,
+						userMessage: makeUserMessage(),
+						reply: makeSimpleReply("这条待确认操作已经处理过了。"),
+					});
+				}
+				if (!target && question) {
+					await resolveToolApprovalQuestion(agentDir, question.id, "closed", now);
+					return appendAgentTurnReply({
+						agentDir,
+						userMessage: makeUserMessage(),
+						reply: makeSimpleReply("这条待确认操作已经失效了。"),
+					});
+				}
+			}
+		}
+		if (!targeted && quote?.id) {
+			const quoted = allMessages.find((message) => message.id === quote.id && message.kind === "question");
+			if (quoted?.tool_approval_id) {
+				targeted = true;
+				target = approvals.find((entry) => entry.id === quoted.tool_approval_id);
+			}
+		}
+		if (!targeted) {
+			const explicit = /\b(pa-[a-z0-9-]+)\b/i.exec(text)?.[1];
+			if (explicit) {
+				const match = approvals.find((entry) => entry.id === explicit);
+				if (match) {
+					targeted = true;
+					target = match;
+				}
+			}
+		}
+		if (!targeted && verdict && approvals.length > 0) {
+			if (approvals.length > 1) {
+				const ordinal = approvalOrdinalIndex(text, approvals.length);
+				if (ordinal >= 0) {
+					target = approvals[ordinal];
+				} else {
+					const listing = approvals
+						.map((entry, index) => `${index + 1}. ${entry.summary}（${entry.id}）`)
+						.join("\n");
+					return appendAgentTurnReply({
+						agentDir,
+						userMessage: makeUserMessage(),
+						reply: makeSimpleReply(
+							`现在有 ${approvals.length} 个待确认操作，你要确认的是哪一个？\n${listing}\n请回复「同意 编号」或引用对应消息，我不会默认绑定。`,
+						),
+					});
+				}
+			} else {
+				target = approvals[0];
+			}
+		}
+		if (targeted && !target) {
+			return appendAgentTurnReply({
+				agentDir,
+				userMessage: makeUserMessage(),
+				reply: makeSimpleReply("这条待确认操作已经失效或处理过了。"),
+			});
+		}
+		const agentTurn = options.agentTurn ?? runShuiAgentTurn;
+		if (target) {
+			if (!verdict) throw new Error("请直接回复「同意」或「拒绝」");
+			if (verdict === "reject") {
+				rejectToolApproval(agentDir, target.id, now);
+				await resolveToolApprovalQuestion(agentDir, target.questionMessageId, "rejected", now);
+				try {
+					appendShuiAgentNote(agentDir, cwd, `用户拒绝了操作 ${target.id}（${target.summary}），不要执行该操作。`);
+				} catch {
+					// The rejection still stands if the session note cannot be written.
+				}
+				return appendAgentTurnReply({
+					agentDir,
+					userMessage: makeUserMessage(),
+					reply: makeSimpleReply("已拒绝。"),
+				});
+			}
+			approveToolApproval(agentDir, target.id, now);
+			await resolveToolApprovalQuestion(agentDir, target.questionMessageId, "approved", now);
+			let turn: ShuiAgentTurnResult;
+			try {
+				turn = await agentTurn({
+					agentDir,
+					cwd,
+					now,
+					prompt: `${text || "（同意）"}\n\n[系统] 用户已同意操作 ${target.id}（${target.summary}）。请立即继续执行刚才被拦截的同一操作，参数不要改；这只是一次性授权。`,
+					seedMessages: seedMessagesForAgent(allMessages),
+				});
+			} catch (error) {
+				expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
+				return appendAgentTurnReply({
+					agentDir,
+					userMessage: makeUserMessage(),
+					reply: makeSimpleReply(`执行失败：${error instanceof Error ? error.message : String(error)}`),
+				});
+			}
+			expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
+			const userMessage = makeUserMessage();
+			if (turn.pendingApproval) {
+				const approval = turn.pendingApproval;
+				const existingQuestion = approval.questionMessageId
+					? allMessages.find(
+							(message) =>
+								message.id === approval.questionMessageId &&
+								message.kind === "question" &&
+								!message.answered_at &&
+								!message.resolved_at,
+						)
+					: undefined;
+				if (existingQuestion) {
+					return appendAgentTurnReply({
+						agentDir,
+						userMessage,
+						reply: makeSimpleReply(approvalQuestionText(approval)),
+					});
+				}
+				const question = approvalQuestionMessage(approval, now);
+				attachApprovalQuestion(agentDir, approval.id, question.id, now);
+				return appendAgentTurnReply({ agentDir, userMessage, reply: question });
+			}
+			return appendAgentTurnReply({
+				agentDir,
+				userMessage,
+				reply: makeSimpleReply(turn.reply),
+			});
+		}
+		let turn: ShuiAgentTurnResult;
+		try {
+			turn = await agentTurn({
+				agentDir,
+				cwd,
+				now,
+				prompt: promptContext,
+				seedMessages: seedMessagesForAgent(allMessages),
+			});
+		} catch (error) {
+			throw new Error(`Shui 处理失败：${error instanceof Error ? error.message : String(error)}`);
+		}
+		const userMessage = makeUserMessage();
+		if (turn.pendingApproval) {
+			const approval = turn.pendingApproval;
+			const existingQuestion = approval.questionMessageId
+				? allMessages.find(
+						(message) =>
+							message.id === approval.questionMessageId &&
+							message.kind === "question" &&
+							!message.answered_at &&
+							!message.resolved_at,
+					)
+				: undefined;
+			if (existingQuestion) {
+				return appendAgentTurnReply({
+					agentDir,
+					userMessage,
+					reply: makeSimpleReply(`还有一步等你确认：${approval.summary}\n回复「同意」执行，回复「拒绝」取消。`),
+				});
+			}
+			const question = approvalQuestionMessage(approval, now);
+			attachApprovalQuestion(agentDir, approval.id, question.id, now);
+			return appendAgentTurnReply({ agentDir, userMessage, reply: question });
+		}
+		return appendAgentTurnReply({
+			agentDir,
+			userMessage,
+			reply: makeSimpleReply(turn.reply),
+		});
+	} finally {
+		lock.release();
+	}
+}
+
 /** Send one message; answer directly or hand a task to Ton/Work Agent in the background. */
 export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSendResult> {
 	const text = clipText(options.text.trim(), CHAT_MAX_INPUT);
@@ -1327,6 +1684,9 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	const attachmentBlock = attachmentLines.length ? `对方发来的附件：\n${attachmentLines.join("\n")}` : "";
 	const promptText = [text, attachmentBlock].filter(Boolean).join("\n\n");
 	const now = options.now ?? new Date();
+	if (!options.complete && process.env.TON_CHAT_LEGACY !== "1") {
+		return sendShuiAgentChatMessage(options, { text, attachments, quote, now });
+	}
 	const history = loadChatMessages(options.agentDir);
 	let complete = options.complete;
 	if (!complete) {

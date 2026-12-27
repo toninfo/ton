@@ -857,7 +857,11 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	} else if (message.kind === "question") {
-		const title = message.ref_title ? `关于「${message.ref_title}」` : "待办询问";
+		const title = message.ref_title
+			? `关于「${message.ref_title}」`
+			: message.tool_approval_id
+				? "操作确认"
+				: "待办询问";
 		const status = message.answered_at
 			? "已回复"
 			: message.resolved_at
