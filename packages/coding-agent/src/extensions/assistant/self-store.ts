@@ -5,8 +5,9 @@
  * revision check keeps one producer from overwriting another producer's field changes.
  */
 
+import { snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { acquireNamedLock } from "./locks.ts";
-import { loadSelf, type SelfModel, saveSelf } from "./self.ts";
+import { getSelfPath, loadSelf, type SelfModel, saveSelf } from "./self.ts";
 
 export type SelfWriter = "review" | "mood" | "manual" | "seed";
 
@@ -46,6 +47,13 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		options.mutate(draft, current);
 		draft.revision = current.revision + 1;
 		draft.updated_at = new Date().toISOString();
+		if (draft.narrative !== current.narrative && draft.narrative.trim()) {
+			draft.narrative_history = [
+				...(draft.narrative_history ?? current.narrative_history ?? []),
+				{ at: draft.updated_at, text: draft.narrative.slice(0, 2000) },
+			].slice(-12);
+		}
+		snapshotAssistantFile(agentDir, "self", getSelfPath(agentDir), `rev${current.revision}`);
 		saveSelf(agentDir, draft);
 		return { ok: true, model: draft, previous: current };
 	} catch (error) {

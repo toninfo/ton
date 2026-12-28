@@ -107,6 +107,7 @@ export function autoTaskPrompt(
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
 			"- 只读动作可以直接做，不需要确认：查 ton 知识库、禅道、Jenkins/CI、git log/status、只读 SQL、SSH 上去做只读排查、curl GET。",
+			"- Shui 的自我、长期记忆和经验随时可查：`ton assistant self show --json`、`ton assistant self memory --json`、`ton kb search '<query>' --json`；处理完若得到值得长期保留的事实/偏好，用 `ton assistant self remember --text '<...>' --kind fact|preference|followup` 写回她的长期记忆。",
 			"- 可回滚的对外动作可以直接做：发布可回滚的升级包、创建/更新内部工单、推送有测试保护的代码。",
 			"- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
 			`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体命令/接口、目标、影响、回滚方式>'`,
@@ -553,14 +554,21 @@ export async function executeAutoItem(
 					await syncChatResult(agentDir, item, "blocked", noResult, undefined, noResultAt);
 					bubbleNotify(agentDir, settings, item, "finished", item.title, noResult, "P3");
 				}
-				appendLesson(agentDir, `ended ${item.title}${workspace ? ` @ ${workspace.path}` : ""}`);
+				const summary = final?.message?.replace(/\s+/g, " ").trim().slice(0, 140) ?? "";
+				appendLesson(
+					agentDir,
+					`ended ${item.title}${summary ? `：${summary}` : ""}${workspace ? ` @ ${workspace.path}` : ""}`,
+				);
 			} else {
 				const failed = `自动处理失败：${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`;
 				const failedAt = new Date();
 				wrapperNote(store, item, "failed", failed, failedAt);
 				await syncChatResult(agentDir, item, "failed", failed, undefined, failedAt);
 				bubbleNotify(agentDir, settings, item, "failed", item.title, failed, "P2");
-				appendLesson(agentDir, `failed ${item.title}：${result.status}`);
+				appendLesson(
+					agentDir,
+					`failed ${item.title}：${result.status}${result.error ? ` · ${result.error.slice(0, 100)}` : ""}`,
+				);
 			}
 			return result;
 		} finally {

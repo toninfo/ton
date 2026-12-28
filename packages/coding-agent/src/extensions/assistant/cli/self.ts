@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { runMemoryConsolidation } from "../memory-consolidation.ts";
 import {
 	buildPortraitPrompt,
 	loadPortraitState,
@@ -8,7 +9,7 @@ import {
 	refreshPortrait,
 } from "../portrait.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
-import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
+import { runMicroReview, runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
@@ -19,6 +20,8 @@ import type { CommandOutput } from "./types.ts";
 const TASK_LABEL: Record<string, string> = {
 	mood: "心情更新",
 	"self-review": "每日复盘",
+	"feedback-review": "反馈复盘",
+	"memory-consolidation": "记忆整理",
 	moment: "此刻自述",
 	"moment-reply": "自述留言回复",
 	"portrait-direction": "形象方向",
@@ -76,6 +79,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		text: "value",
 		kind: "value",
 		id: "value",
+		reply: "value",
 	});
 	const [action = "show"] = parsed.positionals;
 	if (action === "show") {
@@ -126,6 +130,39 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		if (!removed) throw new AssistantError(`未找到长期记忆：${id}`);
 		out({ schema: 1, ok: true, removed }, () => `已删除长期记忆：${removed.text}`);
 		return 0;
+	}
+	if (action === "consolidate") {
+		const now = new Date();
+		const result = await runMemoryConsolidation({
+			agentDir: service.agentDir,
+			store: service.store,
+			now,
+			timeoutMs: service.settings.maxTriageMs,
+		});
+		out({ schema: 1, ...result }, () =>
+			result.ok
+				? `记忆整理完成（lessons ${result.lessons?.before ?? 0}→${result.lessons?.after ?? 0}，记忆 ${result.memory?.total ?? "未改"}，经验 ${result.experience?.removed ?? 0} 删/${result.experience?.added ?? 0} 增）`
+				: `记忆整理失败：${result.error}`,
+		);
+		return result.ok ? 0 : 1;
+	}
+	if (action === "micro-review") {
+		const feedback = text(parsed, "text")?.trim() ?? "";
+		if (!feedback) throw new AssistantError("feedback text is required (--text <text>)");
+		const now = new Date();
+		const result = await runMicroReview({
+			agentDir: service.agentDir,
+			store: service.store,
+			now,
+			feedback,
+			reply: text(parsed, "reply") ?? "",
+			timeoutMs: service.settings.maxTriageMs,
+		});
+		out(
+			{ schema: 1, ok: result.ok, calls: result.calls, error: result.error, self: loadSelf(service.agentDir) },
+			() => (result.ok ? `反馈复盘完成（${result.calls} 次调用）` : `反馈复盘失败：${result.error}`),
+		);
+		return result.ok ? 0 : 1;
 	}
 	if (action === "review") {
 		const now = new Date();

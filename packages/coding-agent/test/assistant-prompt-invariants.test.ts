@@ -1,0 +1,143 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { listEvolutionSnapshots } from "../src/extensions/assistant/evolution-snapshots.ts";
+import { buildMomentImagePrompt } from "../src/extensions/assistant/moment.ts";
+import { buildOverviewPortraitPrompt, buildPortraitPrompt } from "../src/extensions/assistant/portrait.ts";
+import { renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
+import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+import { runSelfReview } from "../src/extensions/assistant/self-review.ts";
+import { detectUserFeedback } from "../src/extensions/assistant/shui-feedback.ts";
+import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
+import { buildShuiAgentSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
+import { createShuiUpdateSelfTool } from "../src/extensions/assistant/shui-self-tools.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function setup(): string {
+	const dir = mkdtempSync(join(tmpdir(), "ton-prompt-invariants-"));
+	dirs.push(dir);
+	return dir;
+}
+
+describe("assistant prompt invariants", () => {
+	it("keeps fixed identity facts while exposing chat self-evolution tools", () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T10:00:00Z");
+		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now });
+		expect(prompt).toContain("固定身份与起点");
+		expect(prompt).toContain("出生年");
+		expect(prompt).toContain("这些事实不可更改");
+		expect(prompt).not.toContain("固定起点（不可更改）");
+		expect(prompt).toContain("shui_update_self");
+		expect(renderShuiCore(dir)).toContain("固定身份与起点");
+		expect(renderShuiCore(dir)).toMatch(/年龄：\d+ 岁/);
+	});
+
+	it("includes identity, reflections and moments in self-review and allows goals", async () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			saveSelf(dir, {
+				schema: 1,
+				revision: 2,
+				updated_at: new Date("2026-12-27T00:00:00Z").toISOString(),
+				narrative: "我是 Shui。",
+				intro: "",
+				mood: "平静",
+				embodiment: "",
+				hobbies: [],
+				traits: [],
+				values: [],
+				boundaries: [],
+				voice: [],
+				limits: [],
+				goals: ["持续成长"],
+				reflections: [{ at: "2026-12-27T00:00:00Z", text: "我学到了先查再答" }],
+			});
+			let seenPrompt = "";
+			let seenTask = "";
+			await runSelfReview({
+				agentDir: dir,
+				store,
+				now: new Date("2026-12-28T10:00:00Z"),
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					seenPrompt = options.prompt;
+					seenTask = options.taskInstructions;
+					const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
+					await tool?.execute("t", { goals: ["成为更可靠的特助"] } as never, undefined, undefined, {} as never);
+					return { reply: "" };
+				},
+			});
+			expect(seenPrompt).toContain("固定身份事实");
+			expect(seenPrompt).toContain("当前身份设定");
+			expect(seenPrompt).toContain("我学到了先查再答");
+			expect(seenPrompt).toContain("最近形象日记与留言");
+			expect(seenTask).toContain("固定身份事实不可改写");
+			expect(seenTask).toContain("goals");
+			expect(loadSelf(dir)?.goals).toEqual(["成为更可靠的特助"]);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("preserves face identity in portraits/moments while leaving styling free", () => {
+		const dir = setup();
+		const portrait = buildPortraitPrompt(dir);
+		expect(portrait).toContain("canonical base face identity reference");
+		expect(portrait).toContain("Fixed identity facts");
+		expect(portrait).toContain("face transplant");
+		expect(portrait).not.toContain("Half-body portrait.");
+		expect(portrait).not.toContain("Dark background.");
+		expect(buildOverviewPortraitPrompt(dir)).toContain("canonical base face identity reference");
+		const moment = buildMomentImagePrompt("窗边", {
+			name: "Shui",
+			ageText: "18 岁",
+			gender: "女",
+			birthYear: "2008",
+		});
+		expect(moment).toContain("canonical base face identity reference");
+		expect(moment).toContain("no face transplant");
+		expect(moment).not.toContain("Clothing continuity");
+	});
+
+	it("detects feedback phrases and exposes self-update tool with fixed-fact validation", async () => {
+		expect(detectUserFeedback("啥好了?")).toBe(true);
+		expect(detectUserFeedback("别老找我确认")).toBe(true);
+		expect(detectUserFeedback("在吗")).toBe(false);
+		const dir = setup();
+		saveSelf(dir, {
+			schema: 1,
+			revision: 1,
+			updated_at: new Date().toISOString(),
+			narrative: "",
+			intro: "",
+			mood: "平静",
+			embodiment: "",
+			hobbies: [],
+			traits: [],
+			values: [],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		const tool = createShuiUpdateSelfTool(dir);
+		const bad = await tool.execute(
+			"t",
+			{ identity: "# Shui\n\n性别：男" } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(bad)).toContain("性别必须保持为 女");
+		const good = await tool.execute("t", { goals: ["写好代码"] } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(good)).toContain("已更新自我模型");
+		expect(loadSelf(dir)?.goals).toEqual(["写好代码"]);
+		expect(listEvolutionSnapshots(dir, "self").length).toBeGreaterThan(0);
+	});
+});

@@ -16,7 +16,7 @@ import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { isRecord, str } from "./util.ts";
 
 export const SHUI_MEMORY_FILENAME = "shui-memory.json";
-const MAX_ENTRIES = 40;
+const MAX_ENTRIES = 80;
 const MAX_TEXT = 600;
 
 export type ShuiMemoryKind = "summary" | "preference" | "followup" | "fact" | "note";
@@ -94,6 +94,73 @@ export function appendShuiMemory(
 	entries.push(entry);
 	saveShuiMemory(agentDir, entries);
 	return { entry, added: true };
+}
+
+export interface MemoryConsolidationOps {
+	remove_ids?: string[];
+	replacements?: { id: string; kind?: string; text: string }[];
+	additions?: { kind?: string; text: string }[];
+}
+
+export interface MemoryConsolidationResult {
+	removed: number;
+	replaced: number;
+	added: number;
+	total: number;
+}
+
+/** Apply a batch of consolidation edits atomically, preserving ids/timestamps and deduping text. */
+export function applyShuiMemoryConsolidation(
+	agentDir: string,
+	ops: MemoryConsolidationOps,
+	now = new Date(),
+): MemoryConsolidationResult {
+	const removeIds = new Set((ops.remove_ids ?? []).map((id) => id.trim()).filter(Boolean));
+	let removed = 0;
+	let replaced = 0;
+	let added = 0;
+	const entries = loadShuiMemory(agentDir).filter((entry) => {
+		if (!removeIds.has(entry.id)) return true;
+		removed += 1;
+		return false;
+	});
+	for (const change of ops.replacements ?? []) {
+		const entry = entries.find((item) => item.id === change.id);
+		const text = change.text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+		if (!entry || !text) continue;
+		entry.kind = normalizeKind(change.kind ?? entry.kind);
+		entry.text = text;
+		entry.at = now.toISOString();
+		replaced += 1;
+	}
+	// Deduplicate exact normalized texts after edits (keep the newest occurrence).
+	const seen = new Set<string>();
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (!entry) continue;
+		const key = entry.text.replace(/\s+/g, " ").trim().toLowerCase();
+		if (!key || seen.has(key)) {
+			entries.splice(index, 1);
+			continue;
+		}
+		seen.add(key);
+	}
+	for (const addition of ops.additions ?? []) {
+		const text = addition.text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+		if (!text) continue;
+		const key = text.toLowerCase();
+		if (seen.has(key)) continue;
+		entries.push({
+			id: `mem_${ulid(now)}`,
+			at: now.toISOString(),
+			kind: normalizeKind(addition.kind),
+			text,
+		});
+		seen.add(key);
+		added += 1;
+	}
+	saveShuiMemory(agentDir, entries);
+	return { removed, replaced, added, total: Math.min(entries.length, MAX_ENTRIES) };
 }
 
 /** Remove one long-term memory entry by its stable id. */

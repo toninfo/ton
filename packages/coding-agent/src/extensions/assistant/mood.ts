@@ -47,12 +47,43 @@ export interface MoodUpdateToolOptions {
 	onResult?: (result: MoodCheckResult) => void;
 	/** Defaults to true: changed mood/narrative schedules a future moment when requested. */
 	scheduleMoment?: boolean;
+	/** Called when a submitted narrative repeats recent ones and needs a retry. */
+	onRepeat?: (reason: string) => void;
 }
 
 function followupMinutes(value: unknown): number | undefined {
 	const raw = typeof value === "number" ? value : Number(value);
 	if (!Number.isFinite(raw) || raw < 20 || raw > 180) return undefined;
 	return Math.round(raw);
+}
+
+function narrativeBigrams(text: string): Set<string> {
+	const clean = text.replace(/\s+/g, "").trim();
+	const set = new Set<string>();
+	for (let index = 0; index + 2 <= clean.length; index += 1) set.add(clean.slice(index, index + 2));
+	return set;
+}
+
+function repeatedMoodNarrative(
+	candidate: string,
+	current: { narrative: string; narrative_history?: { text: string }[] },
+): string | undefined {
+	const clean = candidate.trim();
+	if (clean.length < 12) return undefined;
+	const unique = [
+		...new Set([current.narrative.trim(), ...(current.narrative_history ?? []).map((entry) => entry.text.trim())]),
+	].filter((text) => text.length >= 12);
+	const candidateGrams = narrativeBigrams(clean);
+	if (candidateGrams.size === 0) return undefined;
+	for (const previousText of unique) {
+		if (previousText === clean) return clean.slice(0, 24);
+		const previousGrams = narrativeBigrams(previousText);
+		let overlap = 0;
+		for (const gram of candidateGrams) if (previousGrams.has(gram)) overlap += 1;
+		const union = candidateGrams.size + previousGrams.size - overlap;
+		if (union > 0 && overlap / union >= 0.62) return clean.slice(0, 24);
+	}
+	return undefined;
 }
 
 export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOptions = {}): ToolDefinition {
@@ -85,6 +116,14 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 8000) : "";
 			const mood = rawMood || current.mood;
 			const narrativeChanged = Boolean(rawNarrative) && rawNarrative !== current.narrative;
+			if (narrativeChanged) {
+				const repeated = repeatedMoodNarrative(rawNarrative, current);
+				if (repeated) {
+					const reason = `新自述与最近的自述太相似（重复了「${repeated}」），请换一个明显不同的角度或表达重新写；如果确实不想改自述，可以不传 narrative。`;
+					options.onRepeat?.(reason);
+					return { content: [{ type: "text" as const, text: reason }], details: {} };
+				}
+			}
 			const momentAfterMinutes = followupMinutes(params.moment_after_minutes);
 			const momentRefresh = params.moment_refresh === true && momentAfterMinutes !== undefined;
 			const base: MoodCheckResult = {
@@ -166,36 +205,48 @@ export async function runMoodCheck(options: {
 	const current = loadSelf(options.agentDir);
 	if (!current) return { ok: false, calls: 0, error: "self.json 不存在" };
 	const capture: { result?: MoodCheckResult } = {};
-	const prompt = [
+	const recentNarratives = (current.narrative_history ?? [])
+		.slice(-5)
+		.map((entry) => `- ${entry.at.slice(0, 16)} ${entry.text.slice(0, 240)}`);
+	const basePrompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		"",
 		`当前心情：${current.mood}`,
 		`当前自述：\n${current.narrative || "（还没有自述）"}`,
+		recentNarratives.length > 0 ? `最近自述历史（只用来避免复读，不是限制）：\n${recentNarratives.join("\n")}` : "",
 		options.context ? `刚刚这一轮：\n${options.context}` : "",
 		options.events.length ? `最近的互动：\n${options.events.join("\n")}` : "",
 	]
 		.filter(Boolean)
 		.join("\n\n");
 	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
-	const turnOptions: ShuiMaintenanceTurnOptions = {
-		agentDir: options.agentDir,
+	let repeatReason = "";
+	const customTool = createMoodUpdateTool(options.agentDir, {
 		now: options.now,
-		prompt,
-		task: "mood",
-		taskInstructions: MOOD_TASK,
-		customTools: [
-			createMoodUpdateTool(options.agentDir, {
-				now: options.now,
-				current,
-				onResult: (result) => {
-					capture.result = result;
-				},
-			}),
-		],
-		timeoutMs: options.timeoutMs ?? 45_000,
-	};
+		current,
+		onResult: (result) => {
+			capture.result = result;
+		},
+		onRepeat: (reason) => {
+			repeatReason = reason;
+		},
+	});
 	try {
-		await agentTurn(turnOptions);
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			capture.result = undefined;
+			const prompt = attempt === 0 ? basePrompt : `${basePrompt}\n\n${repeatReason}`;
+			const turnOptions: ShuiMaintenanceTurnOptions = {
+				agentDir: options.agentDir,
+				now: options.now,
+				prompt,
+				task: "mood",
+				taskInstructions: MOOD_TASK,
+				customTools: [customTool],
+				timeoutMs: options.timeoutMs ?? 45_000,
+			};
+			await agentTurn(turnOptions);
+			if (capture.result || !repeatReason) break;
+		}
 	} catch (error) {
 		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error) };
 	}

@@ -20,6 +20,7 @@ import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-s
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
+import { createShuiUpdateSelfTool } from "./shui-self-tools.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 import { createShuiTaskTools } from "./shui-task-tools.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
@@ -664,6 +665,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),
+			createShuiUpdateSelfTool(agentDir),
 		],
 		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],
 		...(approvedResume

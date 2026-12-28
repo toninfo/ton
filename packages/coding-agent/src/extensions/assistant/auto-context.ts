@@ -11,8 +11,11 @@ import { expandTildePath } from "../../config.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { KbService } from "../kb/service.ts";
 import { createMemoryService } from "../memory/service.ts";
+import { snapshotAssistantFile } from "./evolution-snapshots.ts";
+import { renderExperienceForPrompt } from "./experience.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
 import type { WorkspaceConfig } from "./repo-match.ts";
+import { renderShuiMemory } from "./shui-memory.ts";
 
 export interface AutoContextSettings {
 	repoRoots: readonly string[];
@@ -25,6 +28,9 @@ export interface AutoContext {
 	kb: { path: string; snippet: string }[];
 	skills: { name: string; path: string }[];
 	lessons: string[];
+	/** Shui 的长期记忆摘要与经验摘要（只读线索） */
+	shuiMemory?: string;
+	experience?: string;
 	/** 最近其它编程 Agent 的活动（只读线索） */
 	agentActivity?: string;
 }
@@ -172,6 +178,52 @@ function appendLessonLine(agentDir: string, line: string): void {
 	writeFileSync(path, `${prefix}${line}\n`);
 }
 
+/** Compact lessons.md: keep user instructions and the newest lines, dedupe, snapshot first. */
+export function compactLessons(
+	agentDir: string,
+	keepRecent = 60,
+	keepUserLines = 40,
+): {
+	before: number;
+	after: number;
+	removed: number;
+} {
+	const path = lessonsPath(agentDir);
+	if (!existsSync(path)) return { before: 0, after: 0, removed: 0 };
+	let lines: string[];
+	try {
+		lines = readFileSync(path, "utf8")
+			.split("\n")
+			.map((line) => line.trimEnd())
+			.filter((line) => line.startsWith("- "));
+	} catch {
+		return { before: 0, after: 0, removed: 0 };
+	}
+	const before = lines.length;
+	const userLines = lines.filter((line) => line.includes("用户叮嘱：")).slice(-keepUserLines);
+	const recent = lines.filter((line) => !line.includes("用户叮嘱：")).slice(-keepRecent);
+	const merged = [...userLines, ...recent];
+	const seen = new Set<string>();
+	const unique: string[] = [];
+	for (let index = merged.length - 1; index >= 0; index -= 1) {
+		const line = merged[index];
+		if (!line) continue;
+		const key = line
+			.replace(/^[-*]\s*\d{4}-\d{2}-\d{2}\s+/, "")
+			.replace(/\s+/g, " ")
+			.trim();
+		if (!key || seen.has(key)) continue;
+		seen.add(key);
+		unique.push(line);
+	}
+	unique.reverse();
+	if (unique.length !== before) {
+		snapshotAssistantFile(agentDir, "lessons", path);
+		writeFileSync(path, `${unique.join("\n")}${unique.length > 0 ? "\n" : ""}`, { mode: 0o600 });
+	}
+	return { before, after: unique.length, removed: before - unique.length };
+}
+
 export function recentLessons(agentDir: string, terms: readonly string[]): string[] {
 	const path = lessonsPath(agentDir);
 	if (!existsSync(path)) return [];
@@ -210,6 +262,22 @@ export async function gatherAutoContext(
 		if (agentActivity) context.agentActivity = agentActivity;
 	} catch {
 		// Agent activity is optional.
+	}
+	try {
+		const shuiMemory = renderShuiMemory(agentDir, {
+			limit: 8,
+			maxBytes: 1200,
+			...(terms.length > 0 ? { query: text } : {}),
+		});
+		if (shuiMemory) context.shuiMemory = shuiMemory;
+	} catch {
+		// Shui memory is optional.
+	}
+	try {
+		const experience = renderExperienceForPrompt(agentDir, 8, 1200, text);
+		if (experience) context.experience = experience;
+	} catch {
+		// Experience is optional.
 	}
 
 	try {
@@ -267,6 +335,14 @@ export function formatAutoContext(context: AutoContext): string {
 	if (context.lessons.length > 0) {
 		lines.push("以前自动处理类似事情的经验：");
 		for (const lesson of context.lessons) lines.push(lesson);
+	}
+	if (context.shuiMemory) {
+		lines.push("Shui 的长期记忆（线索，先核实）：");
+		lines.push(context.shuiMemory);
+	}
+	if (context.experience) {
+		lines.push("Shui 的经验规则（线索，先核实）：");
+		lines.push(context.experience);
 	}
 	return lines.join("\n");
 }

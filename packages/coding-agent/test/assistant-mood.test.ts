@@ -118,6 +118,43 @@ describe("mood check", () => {
 		expect(loadSelf(agentDir)?.revision).toBe(3);
 	});
 
+	it("rejects a repeated self-narrative and retries once with a fresh expression", async () => {
+		const agentDir = setup();
+		const existing = loadSelf(agentDir)!;
+		saveSelf(agentDir, {
+			...existing,
+			narrative: "今天的雨下得很轻，我坐在窗边看着水珠滑落，心里安静得像一张白纸。",
+		});
+		let attempts = 0;
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: ["- user/ack: 收到消息"],
+			context: "这一轮提醒：\n- 一条消息",
+			agentTurn: async (options) => {
+				attempts += 1;
+				const tool = options.customTools.find((entry) => entry.name === "shui_update_mood");
+				await tool?.execute(
+					"t",
+					{
+						mood: attempts === 1 ? "平静" : "有点开心",
+						narrative:
+							attempts === 1
+								? "今天的雨下得很轻，我坐在窗边看着水珠滑落，心里安静得像一张白纸。✨"
+								: "刚收到一条好消息，整个人像被阳光照亮，忍不住想笑。",
+					} as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				return { reply: "" };
+			},
+		});
+		expect(attempts).toBe(2);
+		expect(result.narrativeChanged).toBe(true);
+		expect(loadSelf(agentDir)?.narrative).toContain("好消息");
+	});
+
 	it("reports when a mood shift is worth a fresh moment", async () => {
 		const agentDir = setup();
 		const result = await runMoodCheck({

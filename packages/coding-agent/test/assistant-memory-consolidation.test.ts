@@ -1,0 +1,119 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { compactLessons, lessonsPath } from "../src/extensions/assistant/auto-context.ts";
+import { listExperience, recordExperience } from "../src/extensions/assistant/experience.ts";
+import { memoryConsolidationDue, runMemoryConsolidation } from "../src/extensions/assistant/memory-consolidation.ts";
+import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
+import {
+	appendShuiMemory,
+	applyShuiMemoryConsolidation,
+	loadShuiMemory,
+} from "../src/extensions/assistant/shui-memory.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function setup(): string {
+	const dir = mkdtempSync(join(tmpdir(), "ton-memory-consolidate-"));
+	dirs.push(dir);
+	return dir;
+}
+
+describe("memory and experience consolidation", () => {
+	it("applies memory removals, replacements, additions and dedupe", () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T10:00:00Z");
+		const a = appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "preference", now });
+		const b = appendShuiMemory(dir, { text: "要跟进发布事项", kind: "followup", now });
+		const c = appendShuiMemory(dir, { text: "临时记录", kind: "note", now });
+		const result = applyShuiMemoryConsolidation(
+			dir,
+			{
+				remove_ids: [c.entry.id],
+				replacements: [{ id: b.entry.id, kind: "followup", text: "周五前跟进发布" }],
+				additions: [
+					{ kind: "preference", text: "用户喜欢简洁回复" },
+					{ kind: "fact", text: "新的事实" },
+				],
+			},
+			now,
+		);
+		expect(result).toMatchObject({ removed: 1, replaced: 1, added: 1, total: 3 });
+		const entries = loadShuiMemory(dir);
+		expect(entries.find((entry) => entry.id === a.entry.id)?.text).toBe("用户喜欢简洁回复");
+		expect(entries.find((entry) => entry.id === b.entry.id)?.text).toBe("周五前跟进发布");
+		expect(entries.some((entry) => entry.text === "新的事实")).toBe(true);
+	});
+
+	it("compacts lessons while keeping user instructions and creates a snapshot", () => {
+		const dir = setup();
+		const path = lessonsPath(dir);
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		const lines = [
+			...Array.from({ length: 8 }, (_, index) => `- 2026-12-0${index + 1} ended task ${index}`),
+			"- 2026-12-01 用户叮嘱：回复要简洁",
+			...Array.from({ length: 80 }, (_, index) => `- 2026-12-10 ended noise ${index}`),
+		];
+		writeFileSync(path, `${lines.join("\n")}\n`);
+		const result = compactLessons(dir, 20, 10);
+		expect(result.removed).toBeGreaterThan(0);
+		const text = readFileSync(path, "utf8");
+		expect(text).toContain("用户叮嘱：回复要简洁");
+		expect(text).toContain("noise 79");
+		expect(text).not.toContain("noise 0");
+		expect(existsSync(join(dir, "self-iteration", "snapshots", "lessons"))).toBe(true);
+	});
+
+	it("runs a bounded consolidation task and applies experience edits", async () => {
+		const dir = setup();
+		appendShuiMemory(dir, { text: "旧记忆", kind: "note", now: new Date("2026-12-20T00:00:00Z") });
+		const exp = recordExperience(dir, { text: "一次性的经验", source: "manual" });
+		let seenPrompt = "";
+		const result = await runMemoryConsolidation({
+			agentDir: dir,
+			now: new Date("2026-12-28T10:00:00Z"),
+			agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+				seenPrompt = options.prompt;
+				const memTool = options.customTools.find((entry) => entry.name === "shui_memory_consolidate");
+				const expTool = options.customTools.find((entry) => entry.name === "shui_experience_consolidate");
+				await memTool?.execute(
+					"t",
+					{ additions: [{ kind: "fact", text: "整理后的事实" }] } as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				await expTool?.execute(
+					"t",
+					{ remove_ids: [exp.id], additions: ["可复用规则"] } as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				return { reply: "" };
+			},
+		});
+		expect(result.ok).toBe(true);
+		expect(seenPrompt).toContain("长期记忆");
+		expect(loadShuiMemory(dir).some((entry) => entry.text === "整理后的事实")).toBe(true);
+		expect(listExperience(dir).some((entry) => entry.text === "可复用规则")).toBe(true);
+		expect(listExperience(dir).some((entry) => entry.id === exp.id)).toBe(false);
+	});
+
+	it("schedules consolidation daily after initializing the cursor", () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-28T10:00:00Z");
+			expect(memoryConsolidationDue(store, now)).toBe(false);
+			expect(memoryConsolidationDue(store, new Date(now.getTime() + 60_000))).toBe(false);
+			expect(memoryConsolidationDue(store, new Date(now.getTime() + 25 * 3600_000))).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+});

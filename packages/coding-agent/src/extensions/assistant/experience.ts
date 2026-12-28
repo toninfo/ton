@@ -111,6 +111,17 @@ export function recordExperience(
 	return entry;
 }
 
+export function removeExperience(agentDir: string, id: string): boolean {
+	const key = id.trim();
+	if (!key) return false;
+	const file = read(agentDir);
+	const before = file.entries.length;
+	file.entries = file.entries.filter((entry) => entry.id !== key);
+	if (file.entries.length === before) return false;
+	write(agentDir, file);
+	return true;
+}
+
 function scopeLabel(scope: ExperienceScope): string {
 	const parts: string[] = [];
 	if (scope.server) parts.push(scope.server);

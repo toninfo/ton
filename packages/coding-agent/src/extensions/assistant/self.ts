@@ -14,6 +14,11 @@ export interface SelfReflection {
 	text: string;
 }
 
+export interface SelfNarrativeEntry {
+	at: string;
+	text: string;
+}
+
 export interface SelfModel {
 	schema: 1;
 	revision: number;
@@ -28,7 +33,11 @@ export interface SelfModel {
 	boundaries: string[];
 	voice: string[];
 	limits: string[];
+	/** 长期目标与想成为的样子；可随自我演化自由更新。 */
+	goals?: string[];
 	reflections: SelfReflection[];
+	/** 最近自述历史（用于防复读；旧文件缺省为空）。 */
+	narrative_history?: SelfNarrativeEntry[];
 }
 
 export const SELF_MAX_BYTES = 12000;
@@ -52,7 +61,9 @@ function emptySelf(now = new Date()): SelfModel {
 		boundaries: [],
 		voice: [],
 		limits: [],
+		goals: [],
 		reflections: [],
+		narrative_history: [],
 	};
 }
 
@@ -94,6 +105,7 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			boundaries: normalizeList(raw.boundaries),
 			voice: normalizeList(raw.voice),
 			limits: normalizeList(raw.limits),
+			goals: normalizeList(raw.goals),
 			reflections: Array.isArray(raw.reflections)
 				? raw.reflections
 						.filter(
@@ -102,6 +114,15 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 						)
 						.map((item) => ({ at: item.at, text: item.text.slice(0, 1500) }))
 						.slice(-100)
+				: [],
+			narrative_history: Array.isArray(raw.narrative_history)
+				? raw.narrative_history
+						.filter(
+							(item): item is SelfNarrativeEntry =>
+								typeof item === "object" && item !== null && typeof item.text === "string",
+						)
+						.map((item) => ({ at: item.at, text: item.text.slice(0, 2000) }))
+						.slice(-12)
 				: [],
 		};
 	} catch {
@@ -173,6 +194,21 @@ export function ensureSelf(agentDir: string, identity: string): SelfModel {
 	}
 }
 
+function normalizeReflectionText(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/** Append a reflection after deduplicating near-identical entries; cap storage at 60. */
+export function appendSelfReflection(existing: readonly SelfReflection[], text: string, at: string): SelfReflection[] {
+	const clean = normalizeReflectionText(text);
+	if (!clean) return [...existing];
+	const duplicate = existing.find((entry) => normalizeReflectionText(entry.text) === clean);
+	if (duplicate) {
+		return existing.map((entry) => (entry === duplicate ? { at, text: clean } : entry));
+	}
+	return [...existing, { at, text: clean }].slice(-60);
+}
+
 function section(title: string, items: string[]): string[] {
 	return items.length ? [`## ${title}`, ...items.map((item) => `- ${item}`), ""] : [];
 }
@@ -207,6 +243,15 @@ export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES)
 	lines.push(...section("边界", model.boundaries));
 	lines.push(...section("说话方式", model.voice));
 	lines.push(...section("自知之明", model.limits));
+	lines.push(...section("目标", model.goals ?? []));
+	const reflections = model.reflections.slice(-5);
+	if (reflections.length > 0) {
+		lines.push("## 最近反思");
+		for (const reflection of reflections) {
+			lines.push(`- ${reflection.at.slice(0, 10)} ${reflection.text.slice(0, 300)}`);
+		}
+		lines.push("");
+	}
 	const text = lines.join("\n").trim();
 	if (Buffer.byteLength(text) <= maxBytes) return text;
 	let clipped = "";

@@ -1,15 +1,22 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { lessonsPath } from "../src/extensions/assistant/auto-context.ts";
 import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
 import { readIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
-import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../src/extensions/assistant/self-review.ts";
+import {
+	runMicroReview,
+	runSelfReview,
+	SELF_REVIEW_KEY,
+	selfReviewDue,
+} from "../src/extensions/assistant/self-review.ts";
 import type {
 	ShuiMaintenanceRunner,
 	ShuiMaintenanceTurnOptions,
 } from "../src/extensions/assistant/shui-maintenance.ts";
+import { loadShuiMemory } from "../src/extensions/assistant/shui-memory.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 function tempAgentDir(): string {
@@ -125,6 +132,55 @@ describe("Shui self-model", () => {
 			const rejected = await runTool({ identity: "# Shui\n\n- 性别：男\n\n改成男性" });
 			expect(JSON.stringify(rejected)).toContain("性别必须保持为 女");
 			expect(readIdentity(agentDir).text).toContain("性别：女");
+		} finally {
+			store.close();
+		}
+	});
+
+	it("runs a feedback micro-review that can update self, memory and lessons", async () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		const store = AssistantStore.open(agentDir);
+		try {
+			let seenPrompt = "";
+			let seenTask = "";
+			const result = await runMicroReview({
+				agentDir,
+				store,
+				now: new Date("2026-12-10T00:00:00Z"),
+				feedback: "啥好了?",
+				reply: "好了。",
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					seenPrompt = options.prompt;
+					seenTask = options.taskInstructions;
+					const selfTool = options.customTools.find((entry) => entry.name === "shui_update_self");
+					const rememberTool = options.customTools.find((entry) => entry.name === "shui_remember");
+					const lessonTool = options.customTools.find((entry) => entry.name === "shui_record_lesson");
+					await selfTool?.execute("t", { goals: ["不再空回复好了"] } as never, undefined, undefined, {} as never);
+					await rememberTool?.execute(
+						"t",
+						{ text: "回复后要说明实际结果", kind: "preference" } as never,
+						undefined,
+						undefined,
+						{} as never,
+					);
+					await lessonTool?.execute(
+						"t",
+						{ text: "用户叮嘱：不要只回复好了" } as never,
+						undefined,
+						undefined,
+						{} as never,
+					);
+					return { reply: "" };
+				},
+			});
+			expect(result.ok).toBe(true);
+			expect(seenPrompt).toContain("用户反馈");
+			expect(seenPrompt).toContain("固定身份事实");
+			expect(seenTask).toContain("shui_record_lesson");
+			expect(loadSelf(agentDir)?.goals).toEqual(["不再空回复好了"]);
+			expect(loadShuiMemory(agentDir).some((entry) => entry.text === "回复后要说明实际结果")).toBe(true);
+			expect(readFileSync(lessonsPath(agentDir), "utf8")).toContain("不要只回复好了");
 		} finally {
 			store.close();
 		}

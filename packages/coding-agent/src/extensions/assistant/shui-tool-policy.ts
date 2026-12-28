@@ -1710,6 +1710,7 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
+	"shui_update_self",
 ]);
 
 function inputRecord(input: unknown): Record<string, unknown> {

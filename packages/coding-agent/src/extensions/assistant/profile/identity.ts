@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { snapshotAssistantFile } from "../evolution-snapshots.ts";
 import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
 import { shuiCoreFacts } from "./core.ts";
@@ -46,6 +47,7 @@ export function writeIdentity(agentDir: string, text: string): { path: string; b
 		throw new Error(`identity exceeds ${IDENTITY_MAX_BYTES} bytes`);
 	}
 	const path = getIdentityPath(agentDir);
+	if (existsSync(path)) snapshotAssistantFile(agentDir, "identity", path);
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	atomicWriteFile(path, text.endsWith("\n") || text === "" ? text : `${text}\n`);
 	return { path, bytes: Buffer.byteLength(text) };

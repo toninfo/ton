@@ -7,6 +7,11 @@
 import { readCollectorStatus } from "../../../collector/service.ts";
 import { MINUTE, toStored } from "../../../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "../../archive-sync.ts";
+import {
+	MEMORY_CONSOLIDATION_KEY,
+	memoryConsolidationDue,
+	runMemoryConsolidation,
+} from "../../memory-consolidation.ts";
 import { loadModels } from "../../models.ts";
 import { portraitDue, refreshPortrait } from "../../portrait.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
@@ -81,6 +86,42 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				now,
 				actor: "system",
 				action: "self_review_error",
+				runId,
+				detail: { error: error instanceof Error ? error.message : String(error) },
+			});
+		}
+	}
+
+	// 0d. Daily memory/experience consolidation.
+	if (!options.snapshots && !options.mockTriage && memoryConsolidationDue(store, now)) {
+		try {
+			const result = await runMemoryConsolidation({
+				agentDir: options.agentDir,
+				store,
+				now,
+				timeoutMs: settings.maxTriageMs,
+			});
+			ctx.modelCalls += result.calls;
+			store.setCursor(MEMORY_CONSOLIDATION_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: result.ok ? "memory_consolidation" : "memory_consolidation_error",
+				runId,
+				detail: {
+					calls: result.calls,
+					error: result.error ?? "",
+					lessons: result.lessons ?? null,
+					memory: result.memory ?? null,
+					experience: result.experience ?? null,
+				},
+			});
+		} catch (error) {
+			store.setCursor(MEMORY_CONSOLIDATION_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: "memory_consolidation_error",
 				runId,
 				detail: { error: error instanceof Error ? error.message : String(error) },
 			});
