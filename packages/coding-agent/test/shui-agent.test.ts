@@ -65,6 +65,7 @@ describe("Shui shell/tool risk policy", () => {
 			"ip addr show",
 			"hostname",
 			"date +%s",
+			'echo "$(uptime)"',
 			`python3 - <<'PY'
 import sqlite3
 c=sqlite3.connect('file:/home/silen/.ton/agent/kb/index.sqlite?mode=ro',uri=True)
@@ -77,6 +78,21 @@ print(json.dumps(c, ensure_ascii=False)[:800])
 "`,
 			"python3 -c \"import json; print(json.load(open('/tmp/a.json', 'r', encoding='utf-8')))\"",
 			"python3 -c \"import sqlite3; sqlite3.connect('file:/tmp/a.db?mode=ro', uri=True).execute('select 1')\"",
+			`ls ~/Documents/ton-archive/email/; echo ---; for d in ~/Documents/ton-archive/email/*/; do echo "$d $(ls $d 2>/dev/null | head -5 | tr '\n' ' ')"; done`,
+			'cd ~/.ton/agent/kb && timeout 30 sqlite3 index.sqlite ".tables" 2>&1 | head -20',
+			'cd ~/.ton/agent && ls -la state.db* && timeout 20 sqlite3 state.db ".tables"',
+			'sqlite3 :memory: "select 1"',
+			"sqlite3 :memory: 'pragma table_info(x)'",
+			`cat > /tmp/reply_mao_15021004723.txt <<'EOF'
+毛老师，您好：
+测试正文
+EOF`,
+			'/home/silen/.local/bin/ton assistant mail send --to ling.mao@opennews.com.cn --cc liang.gao@opennews.com.cn --subject "回复：查询结果" --body "正文" --json',
+			'ton assistant mail send --to "a@opennews.com.cn,b@sub.opennews.com.cn" --subject "回复" --body "正文"',
+			'timeout 30 ~/bin/ton assistant mail send --to a@opennews.com.cn --subject "回复" --body "正文"',
+			"echo hi > /tmp/ton-test.txt",
+			"ls > /tmp/ton-list.txt 2>/dev/null",
+			'python3 -c "print(1)" > /tmp/ton-out.txt',
 		]) {
 			expect(checkBashCommand(command).safe, command).toBe(true);
 		}
@@ -94,7 +110,7 @@ print(json.dumps(c, ensure_ascii=False)[:800])
 			"git push",
 			"find /tmp -name x -delete",
 			"rm -rf /tmp/x",
-			"echo hi > /tmp/x",
+			"echo hi > /etc/x",
 			"ton assistant approve itm_1",
 			"ton kb reindex",
 			'mysql -e "DELETE FROM x"',
@@ -102,7 +118,6 @@ print(json.dumps(c, ensure_ascii=False)[:800])
 			"redis-cli SET foo bar",
 			"sort -o /tmp/x file",
 			"command rm -rf /tmp/x",
-			'echo "$(uptime)"',
 			"sudo ls",
 			"grep --pre=/bin/sh foo file",
 			"journalctl --vacuum-time=1d",
@@ -127,6 +142,22 @@ PY`,
 import os
 print(os.listdir("."))
 PY`,
+			'/home/silen/.local/bin/ton assistant mail send --to someone@external.com --subject "x" --body "y"',
+			'ton assistant mail send --to a@opennews.com.cn --cc someone@external.com --subject "x" --body "y"',
+			'ton assistant mail send --subject "x" --body "y"',
+			'ton assistant mail send --to someone@external.com --subject "x" --body "y" --version',
+			'sqlite3 /tmp/definitely-missing-9f8a7b.db ".tables"',
+			'sqlite3 ~/.ton/agent/state.db "delete from items"',
+			'sqlite3 ~/.ton/agent/state.db ".output /tmp/x"',
+			"sqlite3 ~/.ton/agent/state.db",
+			`cat > /etc/ton-test.txt <<'EOF'
+x
+EOF`,
+			"for f in /tmp/*; do rm $f; done",
+			"for f in /tmp/*; do echo $(rm -rf /tmp/x); done",
+			"echo $(rm -rf /tmp/x)",
+			"echo hi > /etc/ton-test.txt",
+			"echo hi > /tmp/../etc/ton-test.txt",
 		]) {
 			expect(checkBashCommand(command).safe, command).toBe(false);
 		}
@@ -143,8 +174,10 @@ PY`,
 		expect(classifyShuiToolCall("shui_remember", { text: "记住" }).safe).toBe(true);
 		expect(classifyShuiToolCall("bash", { command: "uptime" }).safe).toBe(true);
 		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }).safe).toBe(false);
-		expect(classifyShuiToolCall("write", { path: "/tmp/a", content: "x" }).safe).toBe(false);
-		expect(classifyShuiToolCall("edit", { path: "/tmp/a" }).safe).toBe(false);
+		expect(classifyShuiToolCall("write", { path: "/tmp/a", content: "x" }).safe).toBe(true);
+		expect(classifyShuiToolCall("write", { path: "/etc/a", content: "x" }).safe).toBe(false);
+		expect(classifyShuiToolCall("edit", { path: "/tmp/a" }).safe).toBe(true);
+		expect(classifyShuiToolCall("edit", { path: "/etc/a" }).safe).toBe(false);
 		expect(classifyShuiToolCall("mcp_unknown", {}).safe).toBe(false);
 		expect(classifyShuiToolCall("bash", { command: "uptime" }).fingerprint).not.toBe(
 			classifyShuiToolCall("bash", { command: "df -h" }).fingerprint,
@@ -204,7 +237,8 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("说话方式");
 		expect(prompt).toContain("1–3 句");
 		expect(prompt).toContain("只读工具");
-		expect(prompt).toContain("自动向对方发起一次确认");
+		expect(prompt).toContain("仍会被系统拦住并发起一次确认");
+		expect(prompt).toContain("opennews.com.cn");
 		expect(prompt).toContain(approval.summary);
 	});
 

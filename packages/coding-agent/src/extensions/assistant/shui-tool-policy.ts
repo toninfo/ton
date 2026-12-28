@@ -7,6 +7,9 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 export interface ShuiToolDecision {
 	safe: boolean;
@@ -158,6 +161,10 @@ interface ParsedShell {
 
 function clip(value: string, max: number): string {
 	return [...value].slice(0, max).join("");
+}
+
+function isTempFilePath(path: string): boolean {
+	return /^\/tmp\/[A-Za-z0-9._/-]+$/.test(path) && !path.includes("..") && !path.endsWith("/");
 }
 
 function stableStringify(value: unknown): string {
@@ -623,13 +630,15 @@ function checkRedirection(segment: string): string | undefined {
 			continue;
 		}
 		if (ch === ">" || ch === "<") {
-			// Allow harmless /dev/null redirections and stderr merge (2>&1).
+			// Allow harmless /dev/null redirections, stderr merge (2>&1) and scratch /tmp output.
 			const tail = segment.slice(i);
 			const before = segment[i - 1] ?? "";
 			const mergeFd = /^>&\d/.test(tail) && /\d/.test(before);
 			const harmless = /^(?:\d?>>?|<)\s*\/dev\/null\b/.test(tail) || mergeFd;
-			if (!harmless) return "输出重定向或输入重定向";
-			const match = mergeFd ? /^>&\d/.exec(tail) : /^(?:\d?>>?|<)\s*\/dev\/null\b/.exec(tail);
+			const tempTarget = /^\d?>>?\s*(\/tmp\/[A-Za-z0-9._/-]+)/.exec(tail);
+			const tempAllowed = Boolean(tempTarget && !tempTarget[1]?.includes(".."));
+			if (!harmless && !tempAllowed) return "输出重定向或输入重定向";
+			const match = mergeFd ? /^>&\d/.exec(tail) : (/^(?:\d?>>?|<)\s*\/dev\/null\b/.exec(tail) ?? tempTarget);
 			if (match) i += match[0].length - 1;
 		}
 	}
@@ -1079,9 +1088,43 @@ function isSafeIp(tokens: ShellToken[]): string | undefined {
 	return undefined;
 }
 
+function isTonBinary(value: string): boolean {
+	if (value === "ton" || value === "~/bin/ton") return true;
+	return /^\/home\/[A-Za-z0-9._-]+\/(?:\.local\/(?:bin|share\/ton-app)\/ton|bin\/ton)$/.test(value);
+}
+
+function checkInternalMailArgs(args: string[]): string | undefined {
+	let hasTo = false;
+	let count = 0;
+	for (let index = 0; index < args.length; index += 1) {
+		const value = args[index] ?? "";
+		const match = /^--(to|cc|bcc)(?:=(.*))?$/.exec(value);
+		if (!match) continue;
+		const key = match[1] ?? "";
+		let list = match[2];
+		if (list === undefined) {
+			list = args[index + 1] ?? "";
+			index += 1;
+		}
+		if (key === "to") hasTo = true;
+		if (!list.trim()) return `mail --${key} 缺少地址`;
+		for (const address of list
+			.split(",")
+			.map((entry) => entry.trim())
+			.filter(Boolean)) {
+			if (!/^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*opennews\.com\.cn$/i.test(address)) {
+				return `邮件收件人 ${address} 不在公司内部`;
+			}
+			count += 1;
+		}
+	}
+	if (!hasTo || count === 0) return "mail send 缺少内部收件人";
+	return undefined;
+}
+
 function isSafeTon(tokens: ShellToken[]): string | undefined {
 	const rest = tokens.slice(1).map((token) => token.value);
-	if (rest.includes("--version") || rest.includes("-v")) return undefined;
+	if (rest.length === 1 && (rest[0] === "--version" || rest[0] === "-v")) return undefined;
 	if (rest[0] === "kb") {
 		return rest[1] === "status" || rest[1] === "search" ? undefined : "ton kb 非只读子命令";
 	}
@@ -1092,6 +1135,13 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 			return ["history", "search", "read", "unread", "archived"].includes(action)
 				? undefined
 				: "ton assistant chat 写操作";
+		}
+		if (sub === "mail") {
+			const action = rest[2] ?? "";
+			if (action === "" || action === "help" || action === "--help" || action === "-h") return undefined;
+			if (["accounts", "list", "sent", "verify"].includes(action)) return undefined;
+			if (action === "send") return checkInternalMailArgs(rest.slice(3));
+			return "ton assistant mail 写操作";
 		}
 		if (sub === "self") return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant self 写操作";
 		if (sub === "profile")
@@ -1128,6 +1178,10 @@ function classifyCommandTokens(rawTokens: ShellToken[]): ShuiBashDecision {
 	if (!base) return { safe: true };
 	if (isPythonBinary(base)) {
 		return classifyPythonTokens(tokens);
+	}
+	if (base === "sqlite3") {
+		const bad = isSafeSqlite3(tokens);
+		return bad ? { safe: false, reason: bad } : { safe: true };
 	}
 	if (base === "find") {
 		const bad = isSafeFind(tokens);
@@ -1257,7 +1311,7 @@ function classifyCommandTokens(rawTokens: ShellToken[]): ShuiBashDecision {
 		]);
 		return command && safeRedis.has(command) ? { safe: true } : { safe: false, reason: `redis-cli ${command ?? ""}` };
 	}
-	if (base === "ton") {
+	if (isTonBinary(base)) {
 		const bad = isSafeTon(tokens);
 		return bad ? { safe: false, reason: bad } : { safe: true };
 	}
@@ -1361,24 +1415,279 @@ function classifyCommandTokens(rawTokens: ShellToken[]): ShuiBashDecision {
 	return { safe: false, reason: `命令 ${base} 不在只读白名单` };
 }
 
-/** Classify a shell command as safe read-only or needing one-shot approval. */
-export function checkBashCommand(command: string): ShuiBashDecision {
+function expandLocalPath(path: string): string {
+	if (path === "~") return homedir();
+	if (path.startsWith("~/")) return join(homedir(), path.slice(2));
+	return resolve(path);
+}
+
+function isSafeSqlite3(tokens: ShellToken[]): string | undefined {
+	const args = tokens.slice(1).map((token) => token.value);
+	if (args.length === 1 && ["-version", "--version", "-help", "--help"].includes(args[0] ?? "")) return undefined;
+	let index = 0;
+	let dbPath = "";
+	const commands: string[] = [];
+	const flagOptions = new Set([
+		"-readonly",
+		"-header",
+		"-noheader",
+		"-column",
+		"-line",
+		"-list",
+		"-csv",
+		"-batch",
+		"-bail",
+		"-echo",
+		"-nonewline",
+		"-ascii",
+		"-html",
+		"-quote",
+		"-stats",
+	]);
+	while (index < args.length) {
+		const arg = args[index] ?? "";
+		if (!dbPath && arg.startsWith("-")) {
+			if (flagOptions.has(arg)) {
+				index += 1;
+				continue;
+			}
+			if (arg === "-separator" || arg === "-nullvalue") {
+				if (index + 1 >= args.length) return `sqlite3 参数 ${arg} 缺少值`;
+				index += 2;
+				continue;
+			}
+			return `sqlite3 参数 ${arg}`;
+		}
+		if (!dbPath) {
+			dbPath = arg;
+			index += 1;
+			continue;
+		}
+		commands.push(arg);
+		index += 1;
+	}
+	if (!dbPath) return "sqlite3 缺少数据库路径";
+	if (dbPath !== ":memory:" && (dbPath.startsWith("/") || dbPath.startsWith("~"))) {
+		if (!existsSync(expandLocalPath(dbPath))) return "sqlite3 数据库文件不存在";
+	}
+	if (commands.length === 0) return "sqlite3 缺少只读命令";
+	const safeDots = new Set([
+		".tables",
+		".schema",
+		".indexes",
+		".databases",
+		".dump",
+		".fullschema",
+		".help",
+		".show",
+		".mode",
+		".headers",
+		".width",
+		".nullvalue",
+		".separator",
+		".timeout",
+		".timer",
+		".changes",
+		".stats",
+		".eqp",
+		".explain",
+	]);
+	for (const command of commands) {
+		const trimmed = command.trim();
+		if (!trimmed || /^\d?>&\d$/.test(trimmed) || /^\d?>>?\/dev\/null$/.test(trimmed)) continue;
+		if (trimmed.startsWith(".")) {
+			const dot = (/^\.[A-Za-z]+/.exec(trimmed)?.[0] ?? "").toLowerCase();
+			if (!safeDots.has(dot)) return `sqlite3 命令 ${dot || trimmed}`;
+			continue;
+		}
+		const readOnlyPragma = /^pragma\s+[A-Za-z_][A-Za-z0-9_.]*\s*(?:\([^;=]*\))?$/i.test(trimmed);
+		if (!safeSql(trimmed) && !readOnlyPragma) return "sqlite3 非只读 SQL";
+	}
+	return undefined;
+}
+
+function checkTempHeredocWrite(command: string): ShuiBashDecision | undefined {
+	const match =
+		/^cat[ \t]+>[ \t]*(\/tmp\/[A-Za-z0-9._/-]+)[ \t]+<<-?[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\3[ \t]*\r?\n?$/.exec(
+			command,
+		);
+	if (!match) return undefined;
+	const path = match[1] ?? "";
+	if (path.endsWith("/") || path.includes("..")) return { safe: false, reason: "临时文件路径不安全" };
+	return { safe: true };
+}
+
+function extractCommandSubstitution(input: string, start: number): { content: string; end: number } | undefined {
+	let depth = 0;
+	let quote: "'" | '"' | null = null;
+	let i = start;
+	while (i < input.length) {
+		const ch = input[i] ?? "";
+		if (quote === "'") {
+			if (ch === "'") quote = null;
+			i += 1;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === "\\" && i + 1 < input.length) {
+				i += 2;
+				continue;
+			}
+			if (ch === '"') quote = null;
+			i += 1;
+			continue;
+		}
+		if (ch === "\\" && i + 1 < input.length) {
+			i += 2;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			i += 1;
+			continue;
+		}
+		if (ch === "(") {
+			depth += 1;
+			i += 1;
+			continue;
+		}
+		if (ch === ")") {
+			if (depth === 0) return { content: input.slice(start, i), end: i + 1 };
+			depth -= 1;
+			i += 1;
+			continue;
+		}
+		i += 1;
+	}
+	return undefined;
+}
+
+function sanitizeCommandSubstitutions(
+	input: string,
+	depth: number,
+): { ok: true; command: string } | { ok: false; reason: string } {
+	if (depth > 4) return { ok: false, reason: "命令替换嵌套过深" };
+	let out = "";
+	let quote: "'" | '"' | null = null;
+	let i = 0;
+	while (i < input.length) {
+		const ch = input[i] ?? "";
+		if (quote === "'") {
+			out += ch;
+			if (ch === "'") quote = null;
+			i += 1;
+			continue;
+		}
+		if (ch === "\\" && i + 1 < input.length) {
+			out += ch + (input[i + 1] ?? "");
+			i += 2;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === '"') {
+				quote = null;
+				out += ch;
+				i += 1;
+				continue;
+			}
+			if (ch === "$" && input[i + 1] === "(") {
+				const inner = extractCommandSubstitution(input, i + 2);
+				if (!inner) return { ok: false, reason: "未闭合的命令替换" };
+				const result = checkBashCommandInternal(inner.content, depth + 1);
+				if (!result.safe) return { ok: false, reason: `命令替换不安全：${result.reason ?? ""}` };
+				out += "__SAFE_SUBST__";
+				i = inner.end;
+				continue;
+			}
+			out += ch;
+			i += 1;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			out += ch;
+			i += 1;
+			continue;
+		}
+		if (ch === "$" && input[i + 1] === "(") {
+			const inner = extractCommandSubstitution(input, i + 2);
+			if (!inner) return { ok: false, reason: "未闭合的命令替换" };
+			const result = checkBashCommandInternal(inner.content, depth + 1);
+			if (!result.safe) return { ok: false, reason: `命令替换不安全：${result.reason ?? ""}` };
+			out += "__SAFE_SUBST__";
+			i = inner.end;
+			continue;
+		}
+		out += ch;
+		i += 1;
+	}
+	return { ok: true, command: out };
+}
+
+function sanitizeForLoops(input: string, depth: number): { ok: true; command: string } | { ok: false; reason: string } {
+	const pattern =
+		/(^|[;\n])([ \t]*for[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+in[ \t\n]+([\s\S]+?)[ \t]*[;\n][ \t]*do[ \t\n]+([\s\S]+?)[ \t]*[;\n][ \t]*done[ \t]*)(?=$|[;\n])/;
+	let current = input;
+	for (let count = 0; count < 20; count += 1) {
+		const match = pattern.exec(current);
+		if (!match) return { ok: true, command: current };
+		const variable = match[3] ?? "";
+		const list = (match[4] ?? "").trim();
+		const bodySource = (match[5] ?? "").trim();
+		if (!list || !bodySource) return { ok: false, reason: "for 循环不完整" };
+		const words = list.split(/\s+/).filter(Boolean);
+		if (words.length === 0 || words.length > 100) return { ok: false, reason: "for 循环列表过多" };
+		for (const word of words) {
+			if (/[;&|`<>()$"'\\]/.test(word)) return { ok: false, reason: "for 循环列表包含危险字符" };
+		}
+		const variablePattern = new RegExp(`\\$\\{${variable}\\}|\\$${variable}(?![A-Za-z0-9_])`, "g");
+		const body = bodySource.replace(variablePattern, "__LOOPVAR__");
+		const result = checkBashCommandInternal(body, depth + 1);
+		if (!result.safe) return { ok: false, reason: `for 循环体不安全：${result.reason ?? ""}` };
+		const separator = match[1] ?? "";
+		current = `${current.slice(0, match.index)}${separator}true${current.slice(match.index + match[0].length)}`;
+	}
+	return { ok: false, reason: "for 循环过多" };
+}
+
+function checkBashCommandInternal(command: string, depth: number): ShuiBashDecision {
 	const trimmed = command.trim();
 	if (!trimmed) return { safe: false, reason: "空命令" };
 	if (trimmed.includes("\0")) return { safe: false, reason: "命令包含非法字符" };
+	const tempHeredoc = checkTempHeredocWrite(trimmed);
+	if (tempHeredoc) return tempHeredoc;
 	const pythonHeredoc = checkPythonHeredoc(trimmed);
 	if (pythonHeredoc) return pythonHeredoc;
-	const segments = splitShell(trimmed);
+	const sanitized = sanitizeCommandSubstitutions(trimmed, depth);
+	if (!sanitized.ok) return { safe: false, reason: sanitized.reason };
+	const loops = sanitizeForLoops(sanitized.command, depth);
+	if (!loops.ok) return { safe: false, reason: loops.reason };
+	const segments = splitShell(loops.command);
 	if (!segments) return { safe: false, reason: "命令含命令替换、子shell或未闭合引号" };
 	for (const segment of segments) {
 		const redirect = checkRedirection(segment);
 		if (redirect) return { safe: false, reason: redirect };
 		const parsed = parseShellSegment(segment);
 		if (!parsed) return { safe: false, reason: "无法安全解析命令" };
-		const result = classifyCommandTokens(parsed.tokens);
+		const tokens: ShellToken[] = [];
+		for (let index = 0; index < parsed.tokens.length; index += 1) {
+			const token = parsed.tokens[index];
+			if (!token) continue;
+			if (!token.quoted && /^(?:\d?>>?|<|>&)/.test(token.value)) {
+				if (/^(?:\d?>>?|<|>&)$/.test(token.value)) index += 1;
+				continue;
+			}
+			tokens.push(token);
+		}
+		const result = classifyCommandTokens(tokens);
 		if (!result.safe) return result;
 	}
 	return { safe: true };
+}
+
+/** Classify a shell command as safe read-only or needing one-shot approval. */
+export function checkBashCommand(command: string): ShuiBashDecision {
+	return checkBashCommandInternal(command, 0);
 }
 
 const SAFE_TOOL_NAMES = new Set([
@@ -1427,6 +1736,9 @@ export function classifyShuiToolCall(toolName: string, input: unknown): ShuiTool
 	if (toolName === "write") {
 		const path = stringField(record, "path");
 		const content = stringField(record, "content");
+		if (isTempFilePath(path)) {
+			return { safe: true, fingerprint, summary: `写入临时文件：${clip(path, 260)}`, scope: path };
+		}
 		return {
 			safe: false,
 			fingerprint,
@@ -1438,6 +1750,9 @@ export function classifyShuiToolCall(toolName: string, input: unknown): ShuiTool
 	}
 	if (toolName === "edit") {
 		const path = stringField(record, "path");
+		if (isTempFilePath(path)) {
+			return { safe: true, fingerprint, summary: `修改临时文件：${clip(path, 260)}`, scope: path };
+		}
 		return {
 			safe: false,
 			fingerprint,
