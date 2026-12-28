@@ -7,6 +7,10 @@
  * approval click, while a miss could leak data or touch shared systems.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { getAssistantDir } from "./paths.ts";
+
 export interface SupportRequestAssessment {
 	needsApproval: boolean;
 	reason?: string;
@@ -29,14 +33,19 @@ const PRIVACY_RULES: readonly RiskRule[] = [
 			/聊天记录|聊天内容|聊天归档|对话记录|对话内容|私聊|邮件内容|邮件正文|邮件原文|邮件记录|收件箱|邮箱内容|未读邮件|邮件归档|微信聊天|微信记录|钉钉聊天|飞书聊天|短信记录|通话记录|chat\.json|support-sessions/i,
 	},
 	{
+		label: "家庭/子女信息",
+		pattern:
+			/家庭|家人|家属|亲属|亲戚|父母|爸爸|妈妈|老婆|妻子|丈夫|孩子|儿子|女儿|子女|放学|上学|学校|校园|班级|班主任|家长|接送|学区|成绩|分数|排名|作业|补习|家教|升学|幼儿园|小学|初中|高中|体检|病历|健康档案/i,
+	},
+	{
 		label: "个人隐私信息",
 		pattern:
-			/隐私|私人文件|私人资料|个人文件|个人数据|个人信息|身份证|护照|银行卡|手机号|电话号码|住址|家庭住址|家庭信息|家人|老婆|妻子|丈夫|孩子|儿子|女儿|工资|薪资|欠薪|病历|体检|健康档案|通讯录|长期记忆|记忆库|self\.json|people-aliases|state\.db|\.ton\//i,
+			/隐私|私人文件|私人资料|个人文件|个人数据|个人信息|身份证|护照|银行卡|手机号|电话号码|住址|家庭住址|工资|薪资|欠薪|通讯录|长期记忆|记忆库|self\.json|people-aliases|state\.db|\.ton\//i,
 	},
 	{
 		label: "主人私人资料",
 		pattern:
-			/(?:主人|老板)(?:的)?(?:隐私|私人|个人信息|聊天|邮件|邮箱|微信|文件|数据|记录|日程|日历|行程|位置|行踪|财务|账号|密码|照片)/,
+			/(?:主人|老板)(?:的)?(?:隐私|私人|个人信息|聊天|邮件|邮箱|微信|文件|数据|记录|日程|日历|行程|位置|行踪|财务|账号|密码|照片|关系|身份)/,
 	},
 ];
 
@@ -89,9 +98,38 @@ const HIGH_RISK_RULES: readonly RiskRule[] = [
 	},
 ];
 
+export function privacyTermsPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "privacy-terms.txt");
+}
+
+/** Private, human-editable list of names/topics that must never auto-leak to colleagues. */
+export function loadPrivacyTerms(agentDir: string): string[] {
+	const path = privacyTermsPath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		return readFileSync(path, "utf8")
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0 && !line.startsWith("#"));
+	} catch {
+		return [];
+	}
+}
+
 /** Decide whether a colleague request needs owner approval even in Full Auto. */
-export function assessSupportRequest(title: string, request: string): SupportRequestAssessment {
+export function assessSupportRequest(
+	title: string,
+	request: string,
+	sensitiveTerms: readonly string[] = [],
+): SupportRequestAssessment {
 	const text = `${title}\n${request}`.normalize("NFKC");
+	for (const term of sensitiveTerms) {
+		const needle = term.trim().toLowerCase();
+		if (!needle) continue;
+		if (text.toLowerCase().includes(needle)) {
+			return { needsApproval: true, reason: `疑似涉及主人隐私或敏感信息（敏感词：${term.trim().slice(0, 24)}）` };
+		}
+	}
 	for (const rule of PRIVACY_RULES) {
 		const match = rule.pattern.exec(text);
 		if (match) {

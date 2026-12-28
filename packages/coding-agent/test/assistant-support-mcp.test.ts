@@ -31,7 +31,7 @@ import {
 	startSupportMcpProcess,
 	supportMcpHealthUrl,
 } from "../src/extensions/assistant/support-mcp-process.ts";
-import { assessSupportRequest } from "../src/extensions/assistant/support-policy.ts";
+import { assessSupportRequest, loadPrivacyTerms } from "../src/extensions/assistant/support-policy.ts";
 import { runTick } from "../src/extensions/assistant/tick.ts";
 import { toView } from "../src/extensions/assistant/view.ts";
 
@@ -317,6 +317,31 @@ describe("support-mcp requests", () => {
 		expect(dangerous.status).toBe("pending_approval");
 		expect(spawned).toEqual([]);
 		expect(chatHistory(dir).messages.some((message) => message.kind === "question" && message.approval)).toBe(true);
+	});
+
+	it("requires approval for family/school details and private sensitive terms", async () => {
+		const dir = setup();
+		expect(assessSupportRequest("问", "明天几点放学").reason).toContain("隐私");
+		expect(assessSupportRequest("问", "成绩如何").reason).toContain("隐私");
+		expect(assessSupportRequest("问", "主人和家人的关系").reason).toContain("隐私");
+
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "privacy-terms.txt"), "# 家庭成员\n小明\n");
+		expect(loadPrivacyTerms(dir)).toEqual(["小明"]);
+		updateSettings(dir, { fullAuto: true });
+		addSupportColleague(dir, { name: "张三" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const spawned: string[] = [];
+		const created = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "问：小明是谁？", request: "主人问：小明是谁？请说明身份和与主人的关系。" },
+			new Date(),
+			{ spawnAuto: (itemId) => spawned.push(itemId) },
+		);
+		expect(created.status).toBe("pending_approval");
+		expect(spawned).toEqual([]);
+		expect(chatHistory(dir).messages.some((message) => message.text.includes("敏感词：小明"))).toBe(true);
 	});
 
 	it("classifies privacy, high-risk and ordinary colleague requests", () => {

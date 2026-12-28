@@ -17,7 +17,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
-import { assessSupportRequest } from "./support-policy.ts";
+import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
 import { toView } from "./view.ts";
@@ -407,7 +407,10 @@ export async function createSupportRequest(
 		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
 		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
 		let autoStarted = false;
-		const risk = service.settings.fullAuto === true ? assessSupportRequest(title, request) : { needsApproval: true };
+		const risk =
+			service.settings.fullAuto === true
+				? assessSupportRequest(title, request, loadPrivacyTerms(agentDir))
+				: { needsApproval: true };
 		const riskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
 		if (!risk.needsApproval) {
 			service.store.updateItem(inserted.id, { auto_kind: "agent" });
