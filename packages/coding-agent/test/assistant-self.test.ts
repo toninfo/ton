@@ -99,30 +99,32 @@ describe("Shui self-model", () => {
 		}
 	});
 
-	it("lets self-review rewrite core and identity settings freely", async () => {
+	it("keeps fixed identity facts immutable while allowing identity narrative updates", async () => {
 		const agentDir = tempAgentDir();
 		seed(agentDir);
 		const store = AssistantStore.open(agentDir);
 		try {
+			let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+			const runTool = async (args: unknown) => tool?.execute("tool", args, undefined, undefined, {} as never);
+			const originalCore = readShuiCore(agentDir).text;
 			const agentTurn: ShuiMaintenanceRunner = async (options: ShuiMaintenanceTurnOptions) => {
-				const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
-				await tool?.execute(
-					"tool-1",
-					{
-						core: "# 起点\n- 性别：自定义\n- 年龄：不限\n- 岗位：伙伴",
-						identity: "# Shui\n\n我是我自己定义的样子。",
-					} as never,
-					undefined,
-					undefined,
-					{} as never,
-				);
+				tool = options.customTools.find((entry) => entry.name === "shui_update_self") as unknown as
+					| { execute: (...args: unknown[]) => Promise<unknown> }
+					| undefined;
+				await runTool({
+					identity: "# Shui\n\n- 性别：女\n\n我是我自己定义的样子。",
+				});
 				return { reply: "" };
 			};
 			const result = await runSelfReview({ agentDir, store, agentTurn, now: new Date("2026-12-10T00:00:00Z") });
 			expect(result.ok).toBe(true);
-			expect(readShuiCore(agentDir).text).toContain("岗位：伙伴");
+			expect(readShuiCore(agentDir).text).toBe(originalCore);
+			expect(readShuiCore(agentDir).text).toContain("出生年：2008");
 			expect(readIdentity(agentDir).text).toContain("我自己定义的样子");
-			expect(renderShuiCore(agentDir)).toContain("起点与身份设定");
+			expect(renderShuiCore(agentDir)).toContain("固定身份与起点");
+			const rejected = await runTool({ identity: "# Shui\n\n- 性别：男\n\n改成男性" });
+			expect(JSON.stringify(rejected)).toContain("性别必须保持为 女");
+			expect(readIdentity(agentDir).text).toContain("性别：女");
 		} finally {
 			store.close();
 		}

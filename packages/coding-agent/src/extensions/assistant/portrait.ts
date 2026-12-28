@@ -156,18 +156,19 @@ async function choosePortraitDirection(options: {
 	timeoutMs: number;
 	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<string> {
+	const facts = shuiCoreFacts(options.agentDir);
 	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		`你此刻的心情：${options.mood || "平静"}。`,
 		options.previousLook
-			? `你上一次的形象描述（可以延续一部分，也可以完全换掉）：\n${options.previousLook.slice(0, 1500)}`
+			? `你上一次的形象描述（可以延续一部分，也可以完全换掉非固定部分）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
 		"",
-		"这是你自己的新形象照。你的年龄呈现、性别表达、样貌、体型、发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定；没有固定要求、清单或模板，可以延续也可以彻底改变。请写出具体方向。",
+		`这是你自己的新形象照。以下是固定身份事实，不能改变：你是女性、${facts.ageText}（${facts.birthYear} 年出生）、人类；你的脸必须基于基础照片保持同一张脸，不能换脸、变物种、改变年龄/性别呈现或做大幅整容。除此以外，发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定，可以延续也可以彻底改变。请写出具体方向。`,
 	]
 		.filter(Boolean)
 		.join("\n");
-	const taskInstructions = `这是你自己的一张新的形象照。你想以什么年龄、样貌、装束、场景、背景、构图和风格呈现自己，完全由你决定，没有固定限制；可以延续之前的自己，也可以随时彻底换一个方向。
+	const taskInstructions = `这是你自己的一张新的形象照。固定身份事实（女性、${facts.ageText}、${facts.birthYear} 年出生、人类、基于基础照片的同一张脸）不可改变，不要换脸、改变年龄/性别呈现或做大幅整容；除此之外，发型、妆容、服装、配饰、表情、姿态、场景、背景、构图和风格完全由你决定，可以延续也可以彻底改变。
 请调用一次 shui_portrait_direction 提交完整 direction。`;
 	const capture: { direction?: string } = {};
 	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
@@ -185,19 +186,26 @@ async function choosePortraitDirection(options: {
 	return capture.direction;
 }
 
+function fixedIdentitySentence(facts: ReturnType<typeof shuiCoreFacts>): string {
+	const person = facts.gender === "女" ? "woman" : facts.gender || "person";
+	return `Fixed identity facts: she is a ${person}, ${facts.ageText}${facts.birthYear ? ` (born ${facts.birthYear})` : ""}, human, and must remain the same recognizable person as the canonical base photo in Image 1 — keep the same facial identity, age presentation and gender expression; do not change her face, species, age or gender, and do not perform a face transplant or drastic plastic surgery.`;
+}
+
 export function buildPortraitPrompt(agentDir: string, mood?: string, look?: string): string {
 	const self = loadSelf(agentDir);
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	const facts = shuiCoreFacts(agentDir);
 	return [
-		`Image 1 is a face/appearance reference for ${facts.name}; it is a starting point, not a constraint. Her age presentation, gender expression, face, hairstyle, makeup, outfit, accessories, expression, pose, setting, background, lighting and visual style are hers to choose freely and may evolve in any direction.`,
-		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
+		`Image 1 is the canonical base face identity reference for ${facts.name}.`,
+		fixedIdentitySentence(facts),
+		"Her hairstyle, makeup, outfit, accessories, expression, pose, setting, background, lighting, composition and visual style are hers to choose freely and may evolve in any direction.",
+		"If image 2 is present, it is her previous portrait; she may continue or change any non-fixed styling, setting or composition.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly; it overrides Image 1 whenever they conflict):\n${direction}`
-			: "She decides her own appearance, age presentation and setting freely for this portrait; follow her own evolving self without imposing any fixed style.",
-		`Create a new portrait of ${facts.name} following her own direction; composition, background, age presentation and visual style are all hers to choose.`,
+			? `Her own direction for this portrait (follow strictly; it may change styling, outfit, hair, makeup, scene and style, but cannot override the fixed identity facts above):\n${direction}`
+			: "She decides her own styling, outfit, setting and visual style freely for this portrait; follow her own evolving self without imposing any fixed style beyond the fixed identity facts.",
+		`Create a new portrait of ${facts.name} following her own direction while preserving the fixed identity facts from Image 1.`,
 		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	].join("\n\n");
 }
@@ -208,12 +216,14 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 	const direction = look?.trim();
 	const facts = shuiCoreFacts(agentDir);
 	return [
-		`Image 1 is a face/appearance reference for ${facts.name}; it is a starting point, not a constraint. Her age presentation, gender expression, face, hairstyle, outfit, accessories, expression, pose, setting, background and visual style are hers to choose freely and may evolve in any direction.`,
+		`Image 1 is the canonical base face identity reference for ${facts.name}.`,
+		fixedIdentitySentence(facts),
+		"Her hairstyle, makeup, outfit, accessories, expression, pose, setting, background, composition and visual style are hers to choose freely and may evolve in any direction.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly; it overrides Image 1 whenever they conflict):\n${direction}`
-			: "She decides her own appearance and setting freely for this portrait.",
-		`Create a separate portrait of ${facts.name} following her own direction; composition, background, age presentation, pose, expression and visual style are all hers to choose.`,
+			? `Her own direction for this portrait (follow strictly; it may change styling, outfit, hair, makeup, scene and style, but cannot override the fixed identity facts above):\n${direction}`
+			: "She decides her own styling, outfit, setting and visual style freely for this portrait while preserving the fixed identity facts.",
+		`Create a separate portrait of ${facts.name} following her own direction while preserving the fixed identity facts from Image 1.`,
 		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	].join("\n\n");
 }

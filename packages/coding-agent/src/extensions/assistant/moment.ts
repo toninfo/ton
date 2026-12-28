@@ -814,7 +814,7 @@ function momentTaskInstructions(agentDir: string): string {
 每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
 shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言、题材和风格都随你，不受限制。
 - activity、narrative 是你的自由表达：可以写感受、状态、计划、想象或你此刻真正做过的事；只是不要把没发生过的工作说成真实工作回执（形象日记不是工作记录；有没有真实完成的工作，以实际记录为准）。
-- 你的衣着、造型、场景、年龄呈现和气质都可以随时延续或彻底改变，完全由你决定。
+- 固定身份事实不可变：姓名、性别、出生年/年龄、人类身份、基础面容（照片必须基于基础照片保持同一张脸，不换脸/不整容）；除此之外你的衣着、造型、发型、场景和气质都可以随时延续或彻底改变，完全由你决定。
 需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（20–180 的整数，表示过多久值得再记录新时刻；没有就省略或填 0）。`;
 }
 
@@ -984,21 +984,43 @@ function imageEndpoint(baseUrl: string): string {
 
 export function buildMomentImagePrompt(
 	scene: string,
-	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean; look?: string; name?: string } = {},
+	options: {
+		keepOutfit?: boolean;
+		outfit?: string;
+		hasReference?: boolean;
+		look?: string;
+		name?: string;
+		ageText?: string;
+		gender?: string;
+		birthYear?: string;
+	} = {},
 ): string {
 	const name = options.name?.trim() || DEFAULT_ASSISTANT_NAME;
+	const fixedBits = [
+		options.gender ? `gender expression (${options.gender})` : "",
+		options.ageText
+			? `age presentation (${options.ageText}${options.birthYear ? `, born ${options.birthYear}` : ""})`
+			: "",
+	]
+		.filter(Boolean)
+		.join(" and ");
+	const fixed = `Keep the same face identity, ${fixedBits ? `${fixedBits}, and ` : ""}human identity as Image 1; she must remain the same recognizable person — no face transplant, identity swap, or drastic plastic surgery.`;
 	const intro = [
-		`Image 1 is a face/appearance reference for ${name}; it is a starting point, not a constraint.`,
+		`Image 1 is the canonical base face identity reference for ${name}.`,
+		fixed,
+		"Her hairstyle, makeup, outfit, accessories, expression, pose, setting, background, composition and visual style are hers to choose freely and may evolve in any direction.",
 		options.hasReference
-			? "Image 2 is her previous moment portrait; she may continue or change her face, age presentation, hairstyle, makeup, outfit, accessories, expression, pose, setting and style freely."
-			: `Her age presentation, gender expression, hairstyle, makeup, outfit, accessories, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.`,
-	].join(" ");
+			? "Image 2 is her previous moment portrait; she may continue or change any non-fixed styling, setting or composition."
+			: "",
+	]
+		.filter(Boolean)
+		.join(" ");
 	return [
 		intro,
 		`Create a portrait of ${name} following her own direction for this moment:`,
 		scene,
 		options.look?.trim()
-			? `Explicit look requirement from the user (follow strictly, including outfit, glasses, hairstyle and accessories): ${options.look.trim()}`
+			? `Explicit look requirement from the user (follow strictly for styling, outfit, glasses, hairstyle and accessories, while preserving the fixed identity facts): ${options.look.trim()}`
 			: "",
 		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	]
@@ -1040,6 +1062,9 @@ async function generateMomentImage(options: {
 					hasReference: images.length > 1,
 					...(options.look ? { look: options.look } : {}),
 					name: assistantName(options.agentDir),
+					ageText: shuiCoreFacts(options.agentDir).ageText,
+					gender: shuiCoreFacts(options.agentDir).gender,
+					birthYear: shuiCoreFacts(options.agentDir).birthYear,
 				}),
 				size: "1024x1024",
 				negative_prompt: "text, letters, words, caption, watermark, signature, logo, border, frame",

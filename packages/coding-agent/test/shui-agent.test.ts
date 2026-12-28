@@ -286,7 +286,7 @@ describe("Shui tool approvals", () => {
 		const resourceLoader = captured?.resourceLoader as { getSystemPrompt?: () => string | undefined } | undefined;
 		const systemPrompt = String(resourceLoader?.getSystemPrompt?.() ?? "");
 		expect(systemPrompt).toContain("后台维护");
-		expect(systemPrompt).toContain("起点与身份设定");
+		expect(systemPrompt).toContain("固定身份与起点");
 		expect(systemPrompt).toContain("shui_read_state");
 		expect(systemPrompt).toContain("shui_knowledge_search");
 		expect(systemPrompt).toContain("shui_update_self");

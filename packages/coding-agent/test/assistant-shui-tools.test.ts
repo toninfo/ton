@@ -344,7 +344,7 @@ describe("Shui agent optimizations", () => {
 			taskInstructions: "任务",
 			compact: true,
 		});
-		expect(compact).toContain("起点与身份设定");
+		expect(compact).toContain("固定身份与起点");
 		expect(compact).toContain("shui_knowledge_search");
 		expect(compact.includes("### 最近对话（供参考）")).toBe(false);
 		expect(compact.length).toBeLessThanOrEqual(full.length);
