@@ -39,9 +39,14 @@ import {
 } from "../src/extensions/assistant/sources/zentao.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { EXIT_DEGRADED, EXIT_OK, EXIT_SKIPPED, runTick, setPause } from "../src/extensions/assistant/tick.ts";
-import { buildUserPrompt, type Completer, validateDecision } from "../src/extensions/assistant/triage.ts";
+import { buildUserPrompt, validateDecision } from "../src/extensions/assistant/triage.ts";
 import type { Candidate, ItemRow, SourceSnapshot, TickOutput } from "../src/extensions/assistant/types.ts";
 import { inQuietHours, parseDuration } from "../src/extensions/time.ts";
+import {
+	agentRunnerFromCompleter,
+	type LegacyCompleter as Completer,
+	neverAgentRunner,
+} from "./assistant-agent-test-utils.ts";
 
 // actions.ts resolves the agent working root once at import time, so pin it before that import
 // runs: a developer machine may export TON_AGENT_CWD while CI only has HOME, and the launched
@@ -194,7 +199,7 @@ function tickHarness(
 				trigger: "test",
 				probe: async () => [],
 				snapshots: input.snapshots ?? [],
-				completer: async () => triage,
+				agentRunner: agentRunnerFromCompleter(triage),
 				...(input.force === undefined ? {} : { force: input.force }),
 				...(options.realTriage ? {} : { mockTriage: "accept_all" as const }),
 			}),
@@ -213,7 +218,7 @@ function newService(
 		agentDir,
 		cwd: agentDir,
 		mcp,
-		completer,
+		agentRunner: agentRunnerFromCompleter(completer),
 		...(launch ? { launch } : {}),
 		...(spawnAuto ? { spawnAuto } : {}),
 		...(agents ? { agents } : {}),
@@ -1300,7 +1305,7 @@ describe("actions", () => {
 			store: harness.store,
 			settings: harness.settings,
 			now: NOW,
-			completer: async () => neverCompleter,
+			agentRunner: neverAgentRunner(),
 		});
 		expect(result.ok).toBe(false);
 		expect(result.message).toBe("不是禅道事项");
@@ -1317,7 +1322,7 @@ describe("actions", () => {
 			store: harness.store,
 			settings: harness.settings,
 			now: NOW,
-			completer: async () => async () => "“好的，我周五到会。”",
+			agentRunner: agentRunnerFromCompleter(async () => "“好的，我周五到会。”"),
 		};
 		const first = await runAction(item, "reply_draft", context);
 		expect(first.result).toBe("draft");

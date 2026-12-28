@@ -1,6 +1,6 @@
 /**
  * Identity card + user profile: storage, merge, prompt injection, the daily trigger and the
- * analysis pipeline. No network, no real model: the completer is injected everywhere.
+ * analysis pipeline. No network, no real model: the task-agent runner is injected everywhere.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -49,9 +49,10 @@ import {
 import type { Profile } from "../src/extensions/assistant/profile/types.ts";
 import { defaultSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
-import { type Completer, runTriage } from "../src/extensions/assistant/triage.ts";
+import { runTriage } from "../src/extensions/assistant/triage.ts";
 import type { AssistantSettings } from "../src/extensions/assistant/types.ts";
 import { tonCommand } from "../src/utils/ton-command.ts";
+import { agentRunnerFromCompleter, type LegacyCompleter as Completer } from "./assistant-agent-test-utils.ts";
 
 const dirs: string[] = [];
 
@@ -363,12 +364,15 @@ describe("prompt injection", () => {
 	});
 
 	it("puts the persona in triage's system prompt and the profile in auto tasks", async () => {
+		const agentDir = tempAgentDir();
 		let seenSystem = "";
 		const complete: Completer = async (system) => {
 			seenSystem = system;
 			return JSON.stringify({ report: false, reason: "无", items: [] });
 		};
 		const result = await runTriage({
+			agentDir,
+			cwd: agentDir,
 			candidates: [
 				{
 					id: "c1",
@@ -385,7 +389,7 @@ describe("prompt injection", () => {
 			identity: "我是 Shui，直接、简短。",
 			now: new Date(),
 			timeoutMs: 5000,
-			complete,
+			agentRunner: agentRunnerFromCompleter(complete),
 		});
 		expect(result.ok).toBe(true);
 		expect(seenSystem).toContain("我是 Shui，直接、简短");
@@ -508,7 +512,7 @@ describe("daily trigger and analysis", () => {
 			store,
 			now: new Date("2026-12-07T04:00:00"),
 			mode: "incremental",
-			complete: addWork,
+			agentRunner: agentRunnerFromCompleter(addWork),
 			evidenceOverride: bundle,
 		});
 		expect(result.ok).toBe(true);
@@ -542,7 +546,7 @@ describe("daily trigger and analysis", () => {
 			store,
 			now: new Date("2026-12-07T04:00:00"),
 			mode: "incremental",
-			complete: failing,
+			agentRunner: agentRunnerFromCompleter(failing),
 			evidenceOverride: bundle,
 		});
 		expect(failed.ok).toBe(false);
@@ -563,10 +567,10 @@ describe("daily trigger and analysis", () => {
 			store,
 			now: new Date("2026-12-07T04:00:00"),
 			mode: "incremental",
-			complete: async () => {
+			agentRunner: agentRunnerFromCompleter(async () => {
 				calls += 1;
 				return "{}";
-			},
+			}),
 			evidenceOverride: evidenceBundle([]),
 		});
 		expect(result.mode).toBe("noop");

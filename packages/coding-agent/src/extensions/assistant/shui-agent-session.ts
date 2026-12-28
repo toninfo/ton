@@ -5,9 +5,11 @@
 
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { InlineExtension, ToolDefinition } from "../../core/extensions/types.ts";
+import { resolveCliModel } from "../../core/model-resolver.ts";
+import { ModelRuntime } from "../../core/model-runtime.ts";
 import { DefaultResourceLoader } from "../../core/resource-loader.ts";
 import { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
@@ -25,9 +27,13 @@ export interface ShuiAgentSessionRunOptions {
 	cwd?: string;
 	systemPrompt: string;
 	prompt: string;
-	sessionPath: string;
+	sessionPath?: string;
+	/** One-shot tasks use a fresh in-memory session instead of a persisted transcript. */
+	inMemory?: boolean;
 	tools?: readonly string[];
 	customTools?: readonly ToolDefinition[];
+	/** Optional model override for task agents (assistant models catalog / ton model ref). */
+	modelRef?: string;
 	extensionFactories?: readonly InlineExtension[];
 	timeoutMs?: number;
 	lock?: ShuiAgentSessionLock;
@@ -37,6 +43,7 @@ export interface ShuiAgentSessionRunOptions {
 
 export interface ShuiAgentSessionRunResult {
 	assistantText: string;
+	model?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
@@ -64,8 +71,13 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		: undefined;
 	if (options.lock && !lock) throw new Error("Shui 正在处理另一项后台事务，请稍后再试");
 	try {
-		mkdirSync(dirname(options.sessionPath), { recursive: true });
-		const sessionManager = SessionManager.open(options.sessionPath, undefined, cwd);
+		let sessionManager: SessionManager;
+		if (options.inMemory || !options.sessionPath) {
+			sessionManager = SessionManager.inMemory(cwd);
+		} else {
+			mkdirSync(dirname(options.sessionPath), { recursive: true });
+			sessionManager = SessionManager.open(options.sessionPath, undefined, cwd);
+		}
 		options.prepareSession?.(sessionManager);
 		const settingsManager = SettingsManager.create(cwd, options.agentDir, { projectTrusted: false });
 		const resourceLoader = new DefaultResourceLoader({
@@ -84,6 +96,20 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		await resourceLoader.reload();
 		const customTools = [...(options.customTools ?? [])];
 		const toolNames = [...new Set([...(options.tools ?? []), ...customTools.map((tool) => tool.name)])];
+		let modelRuntime: ModelRuntime | undefined;
+		let requestedModel: ReturnType<typeof resolveCliModel>["model"] | undefined;
+		if (options.modelRef?.trim()) {
+			try {
+				modelRuntime = await ModelRuntime.create({
+					authPath: join(options.agentDir, "auth.json"),
+					modelsPath: join(options.agentDir, "models.json"),
+				});
+				requestedModel = resolveCliModel({ cliModel: options.modelRef.trim(), modelRuntime }).model;
+			} catch {
+				modelRuntime = undefined;
+				requestedModel = undefined;
+			}
+		}
 		const createSession = options.createSession ?? createAgentSession;
 		const created = await createSession({
 			cwd,
@@ -91,6 +117,8 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			settingsManager,
 			resourceLoader,
 			sessionManager,
+			...(modelRuntime ? { modelRuntime } : {}),
+			...(requestedModel ? { model: requestedModel } : {}),
 			tools: toolNames,
 			customTools,
 		});
@@ -125,7 +153,8 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			if (timedOut) {
 				throw new Error(`Shui 处理超时（${Math.round(timeoutMs / 1000)} 秒）`);
 			}
-			return { assistantText: lastAssistantText(session, assistantText) };
+			const model = session.model ? `${session.model.provider}/${session.model.id}` : undefined;
+			return { assistantText: lastAssistantText(session, assistantText), ...(model ? { model } : {}) };
 		} finally {
 			session.dispose();
 		}

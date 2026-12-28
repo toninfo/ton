@@ -26,12 +26,13 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 		decision = options.mockTriage === "accept_all" ? acceptAll(candidates) : options.mockTriage;
 	} else {
 		try {
-			const complete = await options.completer();
 			const owned = settings.identity?.ownedRepos ?? [];
 			const identityPrefs =
 				owned.length > 0 ? `我只负责这些仓库：${owned.join("、")}。其他仓库的失败或需求不是我的事，不要上报。` : "";
 			const persona = readShuiContext(options.agentDir);
 			const result = await runTriage({
+				agentDir: options.agentDir,
+				cwd: options.agentDir,
 				candidates,
 				prefs: [readProfilePromptOrPrefs(options.agentDir), identityPrefs].filter(Boolean).join("\n"),
 				experience: renderExperienceForPrompt(options.agentDir),
@@ -39,7 +40,8 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 				assistantName: settings.assistantName,
 				now,
 				timeoutMs: settings.maxTriageMs,
-				complete,
+				modelRef: settings.triageModel,
+				...(options.agentRunner ? { agentRunner: options.agentRunner } : {}),
 			});
 			ctx.modelCalls += result.calls;
 			if (result.ok) decision = result.decision;

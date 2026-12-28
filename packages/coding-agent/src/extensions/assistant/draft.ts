@@ -16,9 +16,10 @@ import { clip, isRecord, str } from "./util.ts";
 import { sourcePathOf } from "./view.ts";
 
 export const DRAFT_SYSTEM = `你替用户起草一条回复（微信或邮件）。要求：
-- 直接输出回复正文，不要解释、不要引号、不要称呼「AI」，不要写邮件头。
+- 回复正文不要解释、不要引号、不要称呼「AI」，不要写邮件头。
 - 微信口吻自然、简短，像用户本人在手机上打字，一般不超过 60 字；邮件可以稍长但要克制。
-- 不确定的事实不要编造；需要用户补充的信息用【】标出，例如【时间】。`;
+- 不确定的事实不要编造；需要用户补充的信息用【】标出，例如【时间】。
+- 需要提交时调用一次 shui_draft_submit 提交回复正文；只调用一次。`;
 
 const MAX_MESSAGES = 20;
 const MAX_PROMPT_MESSAGES = 12;

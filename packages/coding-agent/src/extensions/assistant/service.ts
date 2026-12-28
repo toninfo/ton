@@ -30,6 +30,7 @@ import { resolveWorkspace } from "./repo-match.ts";
 import { AssistantRuntime } from "./runtime.ts";
 import { readPrefs } from "./settings.ts";
 import type { ShuiMaintenanceRunner } from "./shui-maintenance.ts";
+import type { ShuiTaskAgentRunner } from "./shui-task-agent.ts";
 import { callResolve } from "./sources/contract.ts";
 import { cachedResolvableServers, type Discovery, discoverSources, sourceServers } from "./sources/discover.ts";
 import { runSources } from "./sources/index.ts";
@@ -60,7 +61,6 @@ import type { Actor, AssistantStore, EventRow, RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
 import { EXIT_DEGRADED, EXIT_SKIPPED, type MockTriage, pausedUntil, runTick, setPause } from "./tick.ts";
 import { buildWorkTrace } from "./trace-work.ts";
-import type { Completer } from "./triage.ts";
 import {
 	type AckState,
 	type ActionKind,
@@ -83,7 +83,7 @@ export interface ServiceOptions {
 	/** Tests inject these. */
 	runtime?: AssistantRuntime;
 	store?: AssistantStore;
-	completer?: Completer;
+	agentRunner?: ShuiTaskAgentRunner;
 	mcp?: McpCaller;
 	launch?: (command: string, args: string[]) => void;
 	/** Tests inject this; production starts the detached auto-item runner. */
@@ -177,7 +177,7 @@ export class AssistantService {
 				cwd: options.cwd,
 				...(options.store ? { store: options.store } : {}),
 				...(options.mcp ? { mcp: options.mcp } : {}),
-				...(options.completer ? { completer: options.completer } : {}),
+				...(options.agentRunner ? { agentRunner: options.agentRunner } : {}),
 			});
 		this.store = this.runtime.store;
 		this.launch = options.launch;
@@ -204,8 +204,8 @@ export class AssistantService {
 		return zentaoBaseFromUrl(this.mcp().serverUrl?.(server));
 	}
 
-	async getCompleter(maxTokens?: number): Promise<Completer> {
-		return this.runtime.completerFor(maxTokens);
+	getAgentRunner(): ShuiTaskAgentRunner {
+		return this.runtime.agentRunnerFor();
 	}
 
 	async close(): Promise<void> {
@@ -317,7 +317,7 @@ export class AssistantService {
 				trigger,
 				force: options.force,
 				probe: async () => runSources(mcp, await getDiscovery(), this.settings, this.agentDir, now),
-				completer: () => this.getCompleter(),
+				agentRunner: this.getAgentRunner(),
 				models: () => this.runtime.models(),
 				...(options.snapshots ? { snapshots: options.snapshots } : {}),
 				...(options.mockTriage ? { mockTriage: options.mockTriage } : {}),
@@ -577,12 +577,9 @@ export class AssistantService {
 					agentDir: this.agentDir,
 					zentaoBase: this.zentaoBase(item.server),
 					auto: true,
-					completer: async () => {
-						const complete = await this.getCompleter(400);
-						return (system, prompt, signal) => {
-							calls++;
-							return complete(system, prompt, signal);
-						};
+					agentRunner: async (turnOptions) => {
+						calls++;
+						return this.getAgentRunner()(turnOptions);
 					},
 					launch: this.launch,
 					agents: this.agents,
@@ -1202,7 +1199,7 @@ export class AssistantService {
 				agentDir: this.agentDir,
 				zentaoBase: this.zentaoBase(item.server),
 				auto: true,
-				completer: () => this.getCompleter(400),
+				agentRunner: this.getAgentRunner(),
 				launch: this.launch,
 				agents: this.agents,
 			});
@@ -1259,7 +1256,7 @@ export class AssistantService {
 				agentDir: this.agentDir,
 				zentaoBase: this.zentaoBase(item.server),
 				auto: true,
-				completer: () => this.getCompleter(400),
+				agentRunner: this.getAgentRunner(),
 				launch: this.launch,
 				agents: this.agents,
 			});
@@ -1325,7 +1322,7 @@ export class AssistantService {
 				now,
 				agentDir: this.agentDir,
 				zentaoBase: this.zentaoBase(item.server),
-				completer: () => this.getCompleter(400),
+				agentRunner: this.getAgentRunner(),
 				launch: this.launch,
 				spawnAuto: this.spawnAuto,
 			},

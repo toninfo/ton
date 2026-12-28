@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../../core/extensions/types.ts";
 import { tonCommand } from "../../../utils/ton-command.ts";
 import { formatLocalIso, startOfLocalDay, toStored } from "../../time.ts";
 import { downrankedStreams } from "../downrank.ts";
 import { acquireNamedLock, inspectNamedLock } from "../locks.ts";
-import { createAssistantCompleter } from "../model.ts";
 import { getProfileLogPath } from "../paths.ts";
 import { readPrefs } from "../settings.ts";
+import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "../shui-task-agent.ts";
 import type { AssistantStore } from "../store.ts";
 import { listSuppressions } from "../suppress.ts";
-import { type Completer, extractJson, raceAbort } from "../triage.ts";
 import type { AssistantSettings } from "../types.ts";
 import { assistantName } from "./core.ts";
 import { collectEvidence, type EvidenceBundle, FULL_SHARES, INCREMENTAL_SHARES, renderEvidence } from "./evidence.ts";
@@ -55,10 +56,10 @@ const PROFILE_SYSTEM_TEMPLATE = `你是用户画像分析器，不是助手 {{NA
 - 已有条目的 id 稳定；update/remove 必须给 id；remove 需要 reason 且 confidence >= 0.75。
 - pinned=true 的条目不可 update/remove。
 - 合并同义条目，不要重复表述；最多 60 条 ops。
-只输出 JSON，不要解释、不要代码块：
-{"summary":"<=600字","observations":[{"section":"work","op":"add|update|remove","id":"现有 id","text":"...","confidence":0.0,"evidence":["W12","K3"],"reason":"remove 必填"}]}`;
+需要提交时调用一次 shui_profile_submit 提交 summary 与 observations；observations 每条包含 section、op、id（update/remove 必填）、text、confidence、evidence（如 W12/K3）、reason（remove 必填）。不要输出其它格式。`;
 
-const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
+const RETRY_HINT =
+	"上一次没有提交有效的用户画像提取结果。请调用一次 shui_profile_submit 提交 summary 和 observations。";
 
 function localDay(date: Date): string {
 	const pad = (value: number) => String(value).padStart(2, "0");
@@ -230,6 +231,40 @@ export function maybeRequestProfileAnalysis(options: {
 	}
 }
 
+function createProfileSubmitTool(capture: { raw?: unknown }): ToolDefinition {
+	return defineTool({
+		name: "shui_profile_submit",
+		label: "提交用户画像提取",
+		description: "提交从证据中提取的用户画像 summary 与 observations；只调用一次。",
+		parameters: Type.Object({
+			summary: Type.Optional(Type.String()),
+			observations: Type.Optional(
+				Type.Array(
+					Type.Object({
+						section: Type.Optional(Type.String()),
+						op: Type.Optional(Type.String()),
+						id: Type.Optional(Type.String()),
+						text: Type.Optional(Type.String()),
+						confidence: Type.Optional(Type.Number()),
+						evidence: Type.Optional(Type.Array(Type.String())),
+						reason: Type.Optional(Type.String()),
+					}),
+				),
+			),
+		}),
+		execute: async (_toolCallId, params) => {
+			if (capture.raw !== undefined) {
+				return {
+					content: [{ type: "text" as const, text: "本轮已经提交过画像提取，不要重复调用。" }],
+					details: {},
+				};
+			}
+			capture.raw = params;
+			return { content: [{ type: "text" as const, text: "已提交画像提取。" }], details: {} };
+		},
+	});
+}
+
 export interface AnalyzeOptions {
 	agentDir: string;
 	cwd: string;
@@ -239,7 +274,8 @@ export interface AnalyzeOptions {
 	mode?: "incremental" | "full";
 	/** `--auto` from the tick: no-op when nothing changed. */
 	auto?: boolean;
-	complete?: Completer;
+	/** Tests inject a fake task-agent turn. */
+	agentRunner?: ShuiTaskAgentRunner;
 	/** Tests inject a fixed evidence bundle instead of reading real archives. */
 	evidenceOverride?: EvidenceBundle;
 }
@@ -279,20 +315,8 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 			cursor = 0;
 			baselineDone = false;
 		}
-		const modelRef = settings.profile.model || settings.triageModel;
-		let completer = options.complete;
-		let resolvedModel = modelRef;
-		if (!completer) {
-			const created = await createAssistantCompleter({
-				agentDir,
-				cwd: options.cwd,
-				modelRef,
-				forceModelRef: settings.profile.model,
-				maxTokens: settings.profile.maxTokens,
-			});
-			completer = created.complete;
-			resolvedModel = created.model;
-		}
+		let resolvedModel = settings.profile.model || settings.triageModel || "shui-agent";
+		const agentRunner = options.agentRunner ?? runShuiTaskAgent;
 		const ops = { add: 0, update: 0, remove: 0 };
 		let evidenceChars = 0;
 		let modelCalls = 0;
@@ -323,26 +347,38 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 			anyEvidence = true;
 			evidenceChars += rendered.chars;
 			const prompt = buildUserPrompt(profile, rendered, bundle.notes, mode, now);
-			let extractionText = "";
 			let lastError = "";
 			for (let attempt = 0; attempt < 2; attempt += 1) {
-				const signal = AbortSignal.timeout(settings.profile.analysisTimeoutMs);
+				const capture: { raw?: unknown } = {};
+				modelCalls += 1;
+				let turn: { assistantText: string; model?: string };
 				try {
-					extractionText = await raceAbort(
-						completer(
-							attempt === 0 ? profileSystemPrompt : `${profileSystemPrompt}\n\n${RETRY_HINT}`,
-							prompt,
-							signal,
-						),
-						signal,
-					);
-					modelCalls += 1;
-					const parsed = extractJson(extractionText);
-					const rawCount = Array.isArray((parsed as { observations?: unknown }).observations)
-						? (parsed as { observations: unknown[] }).observations.length
+					turn = await agentRunner({
+						agentDir,
+						cwd: options.cwd,
+						systemPrompt: profileSystemPrompt,
+						prompt: attempt === 0 ? prompt : `${prompt}\n\n${RETRY_HINT}`,
+						customTools: [createProfileSubmitTool(capture)],
+						modelRef: settings.profile.model || settings.triageModel,
+						timeoutMs: settings.profile.analysisTimeoutMs,
+					});
+				} catch (error) {
+					lastError = error instanceof Error ? error.message : String(error);
+					if (attempt === 0) continue;
+					break;
+				}
+				if (turn.model) resolvedModel = turn.model;
+				if (capture.raw === undefined) {
+					lastError = "没有提交画像提取结果";
+					if (attempt === 0) continue;
+					break;
+				}
+				try {
+					const rawCount = Array.isArray((capture.raw as { observations?: unknown }).observations)
+						? (capture.raw as { observations: unknown[] }).observations.length
 						: 0;
 					const extraction = validateExtraction(
-						parsed,
+						capture.raw,
 						profile,
 						settings.profile.maxOpsPerRun,
 						new Set(bundle.blocks.map((block) => block.id)),
@@ -364,7 +400,6 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 					break;
 				} catch (error) {
 					lastError = error instanceof Error ? error.message : String(error);
-					modelCalls += 1;
 					if (attempt === 0) continue;
 				}
 			}

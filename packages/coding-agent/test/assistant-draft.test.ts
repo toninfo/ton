@@ -14,6 +14,7 @@ import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { defaultSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate, TickOutput } from "../src/extensions/assistant/types.ts";
+import { agentRunnerFromCompleter } from "./assistant-agent-test-utils.ts";
 
 const NOW = new Date("2026-12-08T12:00:00+08:00");
 const dirs: string[] = [];
@@ -77,10 +78,10 @@ function actionContext(
 		settings: defaultSettings(),
 		now: NOW,
 		agentDir: dir,
-		completer: async () => async () => {
+		agentRunner: agentRunnerFromCompleter(async () => {
 			calls.count += 1;
 			return complete();
-		},
+		}),
 	};
 }
 
@@ -106,7 +107,7 @@ function serviceWith(agentDirPath: string, complete: () => Promise<string>): Ass
 	const service = new AssistantService({
 		agentDir: agentDirPath,
 		cwd: agentDirPath,
-		completer: () => complete(),
+		agentRunner: agentRunnerFromCompleter(() => complete()),
 		spawnAuto: () => {},
 	});
 	services.push(service);

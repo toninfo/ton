@@ -7,6 +7,8 @@
 
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { openBrowser } from "../../utils/open-browser.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { agentInvocation, type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
@@ -19,10 +21,10 @@ import {
 	resolveDraftContext,
 } from "./draft.ts";
 import { readShuiContext } from "./profile/prompt.ts";
+import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
 import { MEMORY_SERVER } from "./sources/memory.ts";
 import { latestLaunchedEvent } from "./store/launch.ts";
 import type { AssistantStore } from "./store.ts";
-import type { Completer } from "./triage.ts";
 import type { ActionKind, AssistantSettings, ItemRow } from "./types.ts";
 import { clip, isRecord, str } from "./util.ts";
 import { parsePayload } from "./view.ts";
@@ -53,7 +55,8 @@ export interface ActionContext {
 	store: AssistantStore;
 	settings: AssistantSettings;
 	now: Date;
-	completer: () => Promise<Completer>;
+	/** Tests inject a fake task-agent turn; production runs a one-shot pi AgentSession. */
+	agentRunner?: ShuiTaskAgentRunner;
 	/** Zentao UI base derived from the zentao MCP server config, when one is enabled. */
 	zentaoBase?: string;
 	/** Replaces process spawning in tests. */
@@ -69,6 +72,24 @@ export interface ActionContext {
 	auto?: boolean;
 	/** Used to load identity/profile for drafts and Zentao prompts. */
 	agentDir?: string;
+}
+
+function createDraftSubmitTool(capture: { text?: string }): ToolDefinition {
+	return defineTool({
+		name: "shui_draft_submit",
+		label: "提交回复草稿",
+		description: "提交替用户起草的回复正文；只调用一次。",
+		parameters: Type.Object({
+			text: Type.String({ description: "回复正文，不要解释、引号或邮件头" }),
+		}),
+		execute: async (_toolCallId, params) => {
+			if (capture.text !== undefined) {
+				return { content: [{ type: "text" as const, text: "本轮已经提交过草稿，不要重复调用。" }], details: {} };
+			}
+			capture.text = typeof params.text === "string" ? params.text : "";
+			return { content: [{ type: "text" as const, text: "已提交草稿。" }], details: {} };
+		},
+	});
 }
 
 export function defaultAction(item: ItemRow): ActionKind | "none" {
@@ -384,44 +405,42 @@ export async function runAction(
 					},
 				});
 			}
-			let complete: Completer;
-			try {
-				complete = await context.completer();
-			} catch (error) {
-				return record({
-					ok: false,
-					action,
-					result: "failed",
-					message: `起草模型不可用：${clip(errorMessage(error), 200)}`,
-					failure_kind: "unavailable",
-				});
-			}
+			const agentRunner = context.agentRunner ?? runShuiTaskAgent;
 			const persona = context.agentDir
 				? readShuiContext(context.agentDir, {
 						maxProfileBytes: 2048,
 						sections: ["communication", "preferences", "people"],
 					})
 				: undefined;
-			const system = persona?.profile.trim()
+			const baseSystem = persona?.profile.trim()
 				? `${DRAFT_SYSTEM}\n\n用户画像（用于模仿用户本人的语气与用词；不要写成自我介绍，不要照抄）：\n${persona.profile.trim()}`
 				: DRAFT_SYSTEM;
-			let raw = "";
+			const system = `${baseSystem}\n\n需要提交时调用一次 shui_draft_submit 提交回复正文；只调用一次。`;
+			const capture: { text?: string } = {};
 			try {
-				raw = await complete(
-					system,
-					buildDraftPrompt(item, hint, draftContext),
-					AbortSignal.timeout(context.settings.maxTriageMs),
-				);
+				await agentRunner({
+					agentDir: context.agentDir ?? "",
+					cwd: context.agentDir ?? process.cwd(),
+					systemPrompt: system,
+					prompt: buildDraftPrompt(item, hint, draftContext),
+					customTools: [createDraftSubmitTool(capture)],
+					modelRef: context.settings.triageModel,
+					timeoutMs: context.settings.maxTriageMs,
+				});
 			} catch (error) {
-				const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+				const message = errorMessage(error);
+				const timeout =
+					(error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) ||
+					/超时|timeout|timed out/i.test(message);
 				return record({
 					ok: false,
 					action,
 					result: "failed",
-					message: timeout ? "起草超时，未生成草稿" : `起草失败：${clip(errorMessage(error), 200)}`,
+					message: timeout ? "起草超时，未生成草稿" : `起草失败：${clip(message, 200)}`,
 					failure_kind: timeout ? "timeout" : "model_error",
 				});
 			}
+			const raw = capture.text ?? "";
 			const text = raw.trim().replace(/^["“「]|["”」]$/g, "");
 			if (!text) {
 				return record({

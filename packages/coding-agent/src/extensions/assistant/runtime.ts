@@ -1,7 +1,7 @@
 /**
  * Shared construction and cached config for one assistant instance. CLI, TUI, mock ticks and the
- * desktop all build the same runtime: store, settings, models, identity, MCP and the model
- * completer. File-backed config is cached by mtime, so a tick sees edits without restarting the
+ * desktop all build the same runtime: store, settings, models, identity, MCP and the task-agent
+ * runner. File-backed config is cached by mtime, so a tick sees edits without restarting the
  * process and a run never re-reads the same file several times.
  */
 
@@ -9,14 +9,13 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
-import { createAssistantCompleter } from "./model.ts";
 import { type AssistantModels, loadModels, modelsPath } from "./models.ts";
 import { getIdentityPath, getSettingsPath } from "./paths.ts";
 import { type LoadedIdentity, readIdentity } from "./profile/identity.ts";
 import { ensureSelf } from "./self.ts";
 import { type LoadedSettings, loadSettings } from "./settings.ts";
+import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
 import { AssistantStore } from "./store.ts";
-import type { Completer } from "./triage.ts";
 import type { AssistantSettings } from "./types.ts";
 
 export interface AssistantRuntimeOptions {
@@ -25,7 +24,7 @@ export interface AssistantRuntimeOptions {
 	/** Tests inject these. */
 	store?: AssistantStore;
 	mcp?: McpCaller;
-	completer?: Completer;
+	agentRunner?: ShuiTaskAgentRunner;
 }
 
 /** A file-backed value reloaded when its mtime or size changes. */
@@ -101,8 +100,7 @@ export class AssistantRuntime {
 	private mcpCaller: McpCaller | undefined;
 	private readonly injectedMcp: boolean;
 	private mcpSignature: string | undefined;
-	private completer: Completer | undefined;
-	private readonly injectedCompleter: Completer | undefined;
+	private readonly injectedAgentRunner: ShuiTaskAgentRunner | undefined;
 	private closed = false;
 
 	constructor(options: AssistantRuntimeOptions) {
@@ -111,7 +109,7 @@ export class AssistantRuntime {
 		this.store = options.store ?? AssistantStore.open(options.agentDir);
 		this.mcpCaller = options.mcp;
 		this.injectedMcp = options.mcp !== undefined;
-		this.injectedCompleter = options.completer;
+		this.injectedAgentRunner = options.agentRunner;
 		this.settingsSnapshot = new Snapshot(getSettingsPath(options.agentDir), () => loadSettings(options.agentDir));
 		this.modelsSnapshot = new Snapshot(modelsPath(options.agentDir), () => loadModels(options.agentDir));
 		this.identitySnapshot = new Snapshot(getIdentityPath(options.agentDir), () => readIdentity(options.agentDir));
@@ -158,18 +156,8 @@ export class AssistantRuntime {
 		return this.mcpCaller;
 	}
 
-	async completerFor(maxTokens?: number): Promise<Completer> {
-		if (this.injectedCompleter) return this.injectedCompleter;
-		if (!this.completer) {
-			const { complete } = await createAssistantCompleter({
-				agentDir: this.agentDir,
-				cwd: this.cwd,
-				modelRef: this.settings.triageModel,
-				maxTokens,
-			});
-			this.completer = complete;
-		}
-		return this.completer;
+	agentRunnerFor(): ShuiTaskAgentRunner {
+		return this.injectedAgentRunner ?? runShuiTaskAgent;
 	}
 
 	async close(): Promise<void> {

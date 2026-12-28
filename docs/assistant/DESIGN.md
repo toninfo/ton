@@ -61,8 +61,8 @@ packages/coding-agent/src/extensions/assistant/
     kb.ts         ton 本地归档索引适配器
   archive-sync.ts 后台触发 `ton kb archive sync enabled`，给本地 kb 保温
   mcp.ts          MCP 客户端与工具结果解析
-  triage.ts       completeSimple + JSON 校验 + 降级
-  model.ts        triage 模型选择
+  triage.ts       一次性 pi AgentSession + 结构化提交 + 校验 + 降级
+  shui-task-agent.ts 一次性（内存会话）AgentSession runner：triage / 草稿 / 画像抽取
   actions.ts      reply_draft / open_zentao / open
   profile/        identity.md（人设）+ 用户画像（分析、合并、注入、每日触发）
   cli.ts          `ton assistant ...` 参数解析与输出
@@ -322,7 +322,7 @@ ton assistant doctor [--json]
 - 任务工具为 `shui_update_mood`、`shui_update_self`（自查可同时 `shui_remember`）、`shui_save_moment`、`shui_reply_moment`、`shui_portrait_direction`。所有状态写入仍由代码校验、加锁并落盘；图片生成仍由图片模型完成。
 - 每次维护回合（成功或失败、调用工具、耗时、回复摘要）追加到 `assistant/shui-maintenance-log.jsonl`；`ton assistant self log [--limit <n>] [--json]` 和桌面概况页「最近维护」查看最近记录。
 - 对外 Support MCP 的 `shui_ask` 使用独立会话 `assistant/support-sessions/shui-support-<colleague>.jsonl`，只注入公开资料与安全约束；唯一可调用工具为 `shui_support_lookup`，只读搜索 `assistant/support-public/` 下的 md/txt，不能访问私有文件。
-- triage、草稿起草、用户画像抽取等结构化/机械模型调用不属于 Shui 的自我决策，仍保留专用提示与模型。
+- triage、草稿起草、用户画像抽取也改为通过一次性（内存会话）pi `AgentSession` 与结构化提交工具（`shui_triage_submit` / `shui_draft_submit` / `shui_profile_submit`）运行（`shui-task-agent.ts`），不再直调一次性文本模型。它们保留各自的专用系统提示（triage 判官、用户口吻草稿、画像分析器），与 Shui 自身对话/维护人设区分。
 
 ### 身份与用户画像
 
@@ -587,12 +587,14 @@ ton assistant doctor [--json]
 
 ## 11. 模型调用
 
-- 复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`，不要另写 provider 解析与鉴权。
-- 用 `completeSimple(model, context, { maxTokens: 1200 })`，不建会话、不带工具、不落 session 文件。
-- 模型来自 `settings.triageModel`（默认 `deepseek-flash`）；解析失败时回退 `settings.defaultModel`。
-- 单轮最多 1 次调用；候选超过 30 条时截断（按 urgency/时间排序取前 30），并在 `runs` 里标记 `truncated`。
-- 输出无法解析时只重试 1 次，第二次 prompt 追加「只输出 JSON」的提示。
+- assistant 内所有文本模型调用都走 pi `AgentSession`，不再有 `completeSimple` 直调路径：
+  - Shui 对话 / 后台维护：持久或独立维护会话（`shui-agent-session.ts`、`shui-maintenance.ts`）。
+  - triage / 草稿 / 画像抽取：一次性内存会话（`shui-task-agent.ts`），只提供对应的结构化提交工具，不落 session 文件。
+- 模型解析复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`；task agent 把 `settings.triageModel` / `profile.model` 作为 `modelRef` 传入，解析失败时回退 AgentSession 默认模型。
+- triage 单轮最多 1 次 agent 回合；候选超过 30 条时截断（按 urgency/时间排序取前 30），并在 `runs` 里标记 `truncated`。
+- triage 没提交有效结果或校验失败时只重试 1 次，第二次 prompt 追加工具提交提示。
 - 传输错误或超过 `maxTriageMs` 不重试：本轮进入 fallback，P0/P1 候选按原文展示，其余留到下一轮；原始候选列表写进 `events`，面板里可见。
+- 图片生成仍走 Agnes `/images/generations`（`moment.ts` / `portrait.ts`），属于图片服务/工具调用，不是文本模型思考。
 
 ## 12. 错误处理与降级
 

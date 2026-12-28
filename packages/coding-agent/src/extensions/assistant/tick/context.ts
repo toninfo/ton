@@ -2,8 +2,9 @@
 
 import { formatLocalIso } from "../../time.ts";
 import type { AssistantModels } from "../models.ts";
+import type { ShuiTaskAgentRunner } from "../shui-task-agent.ts";
 import type { AssistantStore } from "../store.ts";
-import type { Completer, TriageDecision } from "../triage.ts";
+import type { TriageDecision } from "../triage.ts";
 import type { AssistantSettings, ProbeSummary, SourceSnapshot } from "../types.ts";
 
 export const EXIT_OK = 0;
@@ -32,8 +33,8 @@ export interface TickOptions {
 	skipReason?: string;
 	/** 已由 fleet 租约判定单活；不再使用旧的 mirror SSH 角色门。 */
 	fleetManaged?: boolean;
-	/** Created on first use, so rounds without candidates never load a model. */
-	completer: () => Promise<Completer>;
+	/** Tests inject a fake task-agent turn; production runs a one-shot pi AgentSession per triage call. */
+	agentRunner?: ShuiTaskAgentRunner;
 	/** Runtime config snapshot; tests and `--mock` may omit it and read models.json directly. */
 	models?: () => AssistantModels;
 	mockTriage?: MockTriage;

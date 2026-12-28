@@ -36,9 +36,6 @@ describe("tick safety", () => {
 					probe: async () => {
 						throw new Error("probe boom");
 					},
-					completer: async () => {
-						throw new Error("model should not be called");
-					},
 				}),
 			).rejects.toThrow("probe boom");
 			const runs = store.runsSince(new Date(0));

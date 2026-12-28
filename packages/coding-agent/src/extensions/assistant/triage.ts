@@ -6,14 +6,14 @@
  * a source name, so any server implementing the contract triages the same way.
  */
 
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { formatLocalIso, parseTime, relativeZh } from "../time.ts";
 import { emailSummaryLines } from "./email-meta.ts";
 import { shuiSystem } from "./profile/prompt.ts";
+import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
 import { SUGGESTED, type Suggested, URGENCIES, type Urgency } from "./types.ts";
 import { clip, isRecord, str } from "./util.ts";
-
-/** Returns the model's text. Tests pass a fake; production wraps ModelRuntime.completeSimple. */
-export type Completer = (system: string, user: string, signal: AbortSignal) => Promise<string>;
 
 export interface TriageCandidate {
 	id: string;
@@ -76,9 +76,9 @@ const SYSTEM_TEMPLATE = `你是特助:{{NAME}}，是用户本人的特助。判�
   只读动作（知识库/禅道/Jenkins/CI 查询、git log/status、只读 SQL、SSH 只读排查、curl GET）和可回滚的对外动作可以直接选 agent；高风险动作（外部或未知收件人、敏感信息、承诺/价格/合同/法律/人事、删除远端数据、force push、支付、生产库写入/迁移、权限/凭证变更）也选 agent，代理会先停下请求用户确认，不会直接执行。
   如果这件事最好由特助主动给相关内部同事发提醒/同步邮件（例如卡点、资源告警、部署影响等任何合适场景），也可选 agent；代理会自行评估风险，低风险内部提醒邮件会直接发出并做防重复。
   draft 只用于确实有 reply 会话或 doc 邮件、且能看到对方消息内容的事项；没有会话/邮件正文的纯任务一律不用 draft。
-只输出 JSON，不要解释，不要代码块。格式：
-{"report": true, "reason": "一句话总结", "items": [{"candidate_id": "c1", "urgency": "P1", "title": "...", "why": "...", "suggested": "draft_reply", "handle": "draft"}]}
-不报时输出 {"report": false, "reason": "为什么不报", "items": []}。`;
+提交方式：需要提交时调用一次 shui_triage_submit，传入 report、reason、items。
+items 每条包含 candidate_id、urgency、title、why、suggested、handle；不要输出 JSON 文本或其它格式。
+不报时传 report=false、reason="为什么不报"、items=[]。`;
 
 export function buildTriageSystemPrompt(name?: string): string {
 	return SYSTEM_TEMPLATE.replaceAll("{{NAME}}", name?.trim() || DEFAULT_ASSISTANT_NAME);
@@ -86,7 +86,7 @@ export function buildTriageSystemPrompt(name?: string): string {
 
 export const SYSTEM_PROMPT = buildTriageSystemPrompt();
 
-const RETRY_HINT = "上一次输出无法解析。只输出一个 JSON 对象，不要代码块，不要任何其他文字。";
+const RETRY_HINT = "上一次没有提交有效的 triage 结果。请调用一次 shui_triage_submit 提交 report、reason、items。";
 const MAX_ITEMS = 8;
 
 function replyLines(reply: Record<string, unknown>): string[] {
@@ -258,7 +258,43 @@ export function validateDecision(
 	return { decision: { report, reason, items }, dropped };
 }
 
+function createTriageTool(capture: { raw?: unknown }): ToolDefinition {
+	return defineTool({
+		name: "shui_triage_submit",
+		label: "提交 triage 判断",
+		description: "提交本轮候选的 triage 结果；只调用一次。",
+		parameters: Type.Object({
+			report: Type.Optional(Type.Boolean()),
+			reason: Type.Optional(Type.String()),
+			items: Type.Optional(
+				Type.Array(
+					Type.Object({
+						candidate_id: Type.String(),
+						urgency: Type.Optional(Type.String()),
+						title: Type.Optional(Type.String()),
+						why: Type.Optional(Type.String()),
+						suggested: Type.Optional(Type.String()),
+						handle: Type.Optional(Type.String()),
+					}),
+				),
+			),
+		}),
+		execute: async (_toolCallId, params) => {
+			if (capture.raw !== undefined) {
+				return {
+					content: [{ type: "text" as const, text: "本轮已经提交过 triage 结果，不要重复调用。" }],
+					details: {},
+				};
+			}
+			capture.raw = params;
+			return { content: [{ type: "text" as const, text: "已提交 triage 结果。" }], details: {} };
+		},
+	});
+}
+
 export async function runTriage(options: {
+	agentDir: string;
+	cwd?: string;
 	candidates: readonly TriageCandidate[];
 	prefs: string;
 	/** Shui's persona (identity.md); empty keeps the built-in prompt only. */
@@ -269,50 +305,47 @@ export async function runTriage(options: {
 	assistantName?: string;
 	now: Date;
 	timeoutMs: number;
-	complete: Completer;
+	/** Optional assistant model catalog ref (settings.triageModel). */
+	modelRef?: string;
+	/** Tests inject a fake agent turn; production runs a one-shot pi AgentSession. */
+	agentRunner?: ShuiTaskAgentRunner;
 }): Promise<TriageResult> {
-	const { candidates, complete } = options;
+	const { candidates } = options;
 	const name = options.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
 	const basePrompt = buildTriageSystemPrompt(name);
 	const system = options.identity?.trim() ? shuiSystem(basePrompt, options.identity) : basePrompt;
-	const signal = AbortSignal.timeout(options.timeoutMs);
 	const user = buildUserPrompt(candidates, options.prefs, options.now, options.experience, name);
+	const agentRunner = options.agentRunner ?? runShuiTaskAgent;
 	let calls = 0;
 	let lastError = "";
-	for (const prompt of [user, `${user}\n\n${RETRY_HINT}`]) {
-		if (signal.aborted) break;
-		calls++;
-		let text: string;
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		calls += 1;
+		const capture: { raw?: unknown } = {};
+		const prompt = attempt === 0 ? user : `${user}\n\n${RETRY_HINT}`;
 		try {
-			text = await raceAbort(complete(system, prompt, signal), signal);
+			await agentRunner({
+				agentDir: options.agentDir,
+				...(options.cwd ? { cwd: options.cwd } : {}),
+				systemPrompt: system,
+				prompt,
+				customTools: [createTriageTool(capture)],
+				...(options.modelRef ? { modelRef: options.modelRef } : {}),
+				timeoutMs: options.timeoutMs,
+			});
 		} catch (error) {
 			// Transport failures and timeouts are not retried: a second call is unlikely to help.
 			return { ok: false, error: error instanceof Error ? error.message : String(error), calls };
 		}
+		if (capture.raw === undefined) {
+			lastError = "没有提交 triage 结果";
+			continue;
+		}
 		try {
-			const { decision, dropped } = validateDecision(extractJson(text), candidates);
+			const { decision, dropped } = validateDecision(capture.raw, candidates);
 			return { ok: true, decision, calls, dropped };
 		} catch (error) {
-			lastError = `${error instanceof Error ? error.message : String(error)}: ${clip(text, 200)}`;
+			lastError = error instanceof Error ? error.message : String(error);
 		}
 	}
 	return { ok: false, error: lastError || `triage timed out after ${options.timeoutMs} ms`, calls };
-}
-
-export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) return Promise.reject(new Error("triage timed out"));
-	return new Promise<T>((resolve, reject) => {
-		const onAbort = () => reject(new Error("triage timed out"));
-		signal.addEventListener("abort", onAbort, { once: true });
-		promise.then(
-			(value) => {
-				signal.removeEventListener("abort", onAbort);
-				resolve(value);
-			},
-			(error) => {
-				signal.removeEventListener("abort", onAbort);
-				reject(error);
-			},
-		);
-	});
 }

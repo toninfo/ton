@@ -129,7 +129,7 @@ export function healthCandidates(
 			systemCandidate(
 				"system:triage",
 				`模型判断连续 ${triage.count} 轮失败`,
-				"检查 triageModel 配置与模型额度",
+				"检查 Shui Agent 模型配置与额度",
 				now,
 				assistantName,
 			),

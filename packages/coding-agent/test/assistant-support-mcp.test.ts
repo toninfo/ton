@@ -32,7 +32,6 @@ import {
 	supportMcpHealthUrl,
 } from "../src/extensions/assistant/support-mcp-process.ts";
 import { runTick } from "../src/extensions/assistant/tick.ts";
-import type { Completer } from "../src/extensions/assistant/triage.ts";
 import { toView } from "../src/extensions/assistant/view.ts";
 
 const dirs: string[] = [];
@@ -421,9 +420,6 @@ describe("support-mcp requests", () => {
 			expect(toView(item!)).toMatchObject({ source_label: "同事请求", needs_approval: true, simple: true });
 
 			const settings = loadSettings(dir).settings;
-			const never: Completer = async () => {
-				throw new Error("model should not be called");
-			};
 			const output = await runTick({
 				agentDir: dir,
 				store,
@@ -432,7 +428,6 @@ describe("support-mcp requests", () => {
 				trigger: "test",
 				probe: async () => [],
 				snapshots: [],
-				completer: async () => never,
 				mockTriage: "accept_all",
 			});
 			expect(output.batch).toBeNull();

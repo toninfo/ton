@@ -41,10 +41,6 @@ function memoryTask(store: AssistantStore, now: Date) {
 	return store.insertItem(candidate, now);
 }
 
-const never = async () => {
-	throw new Error("model should not be called");
-};
-
 describe("memory task actions", () => {
 	it("sends 马上做 to the work agent instead of opening the memory file", async () => {
 		const { store, settings } = setup();
@@ -57,7 +53,6 @@ describe("memory task actions", () => {
 				store,
 				settings,
 				now,
-				completer: never,
 				spawnAuto: (itemId) => spawns.push(itemId),
 			});
 			expect(result).toMatchObject({ ok: true, action: "agent", result: "launched" });
@@ -80,7 +75,6 @@ describe("memory task actions", () => {
 				store,
 				settings,
 				now,
-				completer: never,
 				spawnAuto: (itemId) => spawns.push(itemId),
 			});
 			expect(result.result).toBe("manual");
@@ -145,7 +139,6 @@ describe("agent-assigned alerts", () => {
 				store,
 				settings,
 				now,
-				completer: never,
 				spawnAuto: (itemId) => spawns.push(itemId),
 			});
 			expect(result).toMatchObject({ ok: true, action: "agent", result: "launched" });
