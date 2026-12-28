@@ -88,7 +88,7 @@
 		"protobufjs": "7.6.6",
 		"domutils": "4.1.2",
 		"ws": "8.23.1",
-		"node-forge": "1.4.4",
+		"node-forge": "1.5.0",
 		"@anthropic-ai/sdk": {
 			"zod": "4.6.7"
 		},
