@@ -75,10 +75,18 @@ export function readShuiCore(agentDir: string): LoadedCore {
 }
 
 export function renderShuiCore(agentDir: string): string {
-	const name = assistantName(agentDir);
-	const core = readShuiCore(agentDir)
+	const facts = shuiCoreFacts(agentDir);
+	let core = readShuiCore(agentDir)
 		.text.trim()
 		.replace(/^#.*\r?\n+/, "")
 		.trim();
-	return `固定身份与起点（这些事实不可更改；其它自我设定可自由演化）：\n- 姓名：${name}${core ? `\n${core}` : ""}`;
+	if (facts.birthYear) {
+		const ageLine = `- 年龄：${facts.ageText}（成年人；按 ${facts.birthYear} 年出生自然增长）`;
+		core = /^[-*]?\s*年龄\s*[：:]/m.test(core)
+			? core.replace(/^[-*]?\s*年龄\s*[：:].*$/m, ageLine)
+			: core
+				? `${core}\n${ageLine}`
+				: ageLine;
+	}
+	return `固定身份与起点（这些事实不可更改；其它自我设定可自由演化）：\n- 姓名：${facts.name}${core ? `\n${core}` : ""}`;
 }

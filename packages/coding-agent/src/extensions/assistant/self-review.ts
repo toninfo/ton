@@ -10,7 +10,7 @@ import { defineTool } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
 import { loadChatMessages } from "./chat.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
-import { assistantName, shuiCoreFacts } from "./profile/core.ts";
+import { assistantName, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity, writeIdentity } from "./profile/identity.ts";
 import { ensureSelf, renderSelfForPrompt, type SelfModel } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
@@ -93,10 +93,12 @@ function identityFixedFactViolation(agentDir: string, text: string): string | un
 	if (heading && heading !== facts.name && heading !== assistantName(agentDir)) {
 		return `identity 标题姓名必须保持为 ${facts.name}`;
 	}
-	const gender = /^\s*[-*]?\s*性别\s*[：:]\s*([^\n]+)$/m.exec(text)?.[1]?.trim();
-	if (gender && gender !== facts.gender) return `identity 性别必须保持为 ${facts.gender}`;
-	const birth = /^\s*[-*]?\s*出生年\s*[：:]\s*([^\n]+)$/m.exec(text)?.[1]?.trim();
-	if (birth && facts.birthYear && !birth.includes(facts.birthYear)) {
+	const gender = /性别\s*[：:]\s*([^\n]+)/.exec(text)?.[1]?.trim();
+	if (gender && !gender.startsWith(facts.gender)) return `identity 性别必须保持为 ${facts.gender}`;
+	const birthLine = /出生年\s*[：:]\s*(\d{4})/.exec(text)?.[1];
+	const birthPhrase = /(\d{4})\s*年出生/.exec(text)?.[1];
+	const birth = birthLine ?? birthPhrase;
+	if (birth && facts.birthYear && birth !== facts.birthYear) {
 		return `identity 出生年必须保持为 ${facts.birthYear} 年`;
 	}
 	return undefined;
@@ -252,6 +254,12 @@ export async function runSelfReview(options: {
 	const conversation = recentConversation(options.agentDir);
 	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
+		"",
+		"固定身份事实（不可更改）：",
+		renderShuiCore(options.agentDir),
+		"",
+		"当前身份设定（identity.md，可调整非固定部分）：",
+		identity.text.trim() || "（无）",
 		"",
 		"当前自我：",
 		currentBlock,
