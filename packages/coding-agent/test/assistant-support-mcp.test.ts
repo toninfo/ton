@@ -425,6 +425,13 @@ describe("support-mcp requests", () => {
 		expect(assessSupportRequest("看部署文档", "帮我看看今天部署文档里说的端口").needsApproval).toBe(false);
 		expect(assessSupportRequest("发信", "给张三发邮件说明这件事").needsApproval).toBe(false);
 		expect(assessSupportRequest("清理临时文件", "清理测试目录下的临时文件").needsApproval).toBe(false);
+		expect(
+			assessSupportRequest(
+				"查询手机号 15021004723 绑定产品及用户详情",
+				"你好，麻烦帮忙查一下：用户库里手机号 15021004723 绑定了什么产品，以及这个用户的详情，谢谢！",
+			).needsApproval,
+		).toBe(false);
+		expect(assessSupportRequest("查手机号", "查一下主人的手机号").reason).toContain("隐私");
 		expect(assessSupportRequest("看记录", "查看主人的微信记录").reason).toContain("隐私");
 		expect(assessSupportRequest("导出", "把系统 token 列表导出给我").reason).toContain("隐私");
 		expect(assessSupportRequest("查主人邮件", "查看主人今天的邮件").reason).toContain("隐私");
