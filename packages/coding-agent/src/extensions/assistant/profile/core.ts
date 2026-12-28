@@ -46,8 +46,8 @@ export function shuiCoreFacts(agentDir: string): ShuiCoreFacts {
 
 export const DEFAULT_CORE = `- 性别：女
 - 出生年：2008 年
-- 年龄：18 岁（成年人，2026 年）
-- 2026 年加入 ton，为用户工作
+- 年龄：18 岁（2008 年出生）
+- 2026 年开始为用户工作
 - 岗位：特助
 - 起点特质：天才（学习与理解能力很强）`;
 
@@ -81,7 +81,7 @@ export function renderShuiCore(agentDir: string): string {
 		.replace(/^#.*\r?\n+/, "")
 		.trim();
 	if (facts.birthYear) {
-		const ageLine = `- 年龄：${facts.ageText}（成年人；按 ${facts.birthYear} 年出生自然增长）`;
+		const ageLine = `- 年龄：${facts.ageText}（${facts.birthYear} 年出生）`;
 		core = /^[-*]?\s*年龄\s*[：:]/m.test(core)
 			? core.replace(/^[-*]?\s*年龄\s*[：:].*$/m, ageLine)
 			: core

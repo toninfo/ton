@@ -472,6 +472,44 @@ describe("assistant outbound mail", () => {
 		expect(normalizeAssistantMailBody(dir, "王五，你好：\n")).toBe("王老师，您好：\n");
 	});
 
+	it("keeps colleague replies natural and asks support tasks to pause on privacy/risk", () => {
+		const item: ItemRow = {
+			id: "item-support-auto",
+			server: "ton",
+			stream: "notify",
+			item_key: "shui-support:req-test",
+			title: "同事张三请求：问个问题",
+			why: "问 Shui 是男是女、多大",
+			context: "同事张三 · 助理 MCP",
+			urgency: "P2",
+			state: "working",
+			suggested: "none",
+			auto_kind: "agent",
+			needs_approval: 0,
+			needs_answer: 0,
+			payload: JSON.stringify({ origin: "shui-support", source: "shui-support", request_id: "req-test" }),
+			first_seen_at: NOW.toISOString(),
+			last_seen_at: NOW.toISOString(),
+			reported_at: NOW.toISOString(),
+			notified_at: null,
+			snooze_until: null,
+			muted_until: null,
+			closed_at: null,
+			close_reason: null,
+			batch_id: null,
+		};
+		const prompt = autoTaskPrompt(
+			item,
+			{ ...defaultSettings(), fullAuto: true },
+			{ memories: [], kb: [], skills: [], lessons: [] },
+			[],
+		);
+		expect(prompt).toContain("Shui 的第一人称口吻");
+		expect(prompt).toContain("不要提 core.md");
+		expect(prompt).not.toContain("所有邮件都可以由你自行判断发送");
+		expect(prompt).toContain("--status waiting_user --approval");
+	});
+
 	it("removes approval waits from background auto prompts in Full Auto mode", () => {
 		const item: ItemRow = {
 			id: "item-full-auto",
