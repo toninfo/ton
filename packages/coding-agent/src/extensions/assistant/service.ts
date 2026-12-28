@@ -24,7 +24,7 @@ import type { McpCaller } from "./mcp.ts";
 import { requestMomentRefresh } from "./moment.ts";
 import { runMoodCheck } from "./mood.ts";
 import { autoKindOf } from "./policy/auto.ts";
-import { refreshPortrait } from "./portrait.ts";
+import { portraitMoodCooldownDue, refreshPortrait } from "./portrait.ts";
 import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { AssistantRuntime } from "./runtime.ts";
@@ -460,6 +460,9 @@ export class AssistantService {
 			detail: { from: result.previousMood ?? "", to: result.mood, reason: result.reason ?? "" },
 		});
 		if (!models.portrait.auto) return result.calls;
+		// A mood change no longer forces a full avatar redraw on every tick; the daily fallback
+		// still refreshes the portrait, and explicit shui_look requests bypass this cooldown.
+		if (!portraitMoodCooldownDue(this.agentDir, now)) return result.calls;
 		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
 		this.store.event({
 			now,

@@ -336,9 +336,11 @@ export async function runAssistantDaemon(
 				appendLog(
 					agentDir,
 					result.ok
-						? result.skipped
-							? "moment skipped"
-							: `moment refreshed: ${result.state?.activity ?? ""}`
+						? result.agentSkipped
+							? "moment skipped by agent"
+							: result.skipped
+								? "moment skipped"
+								: `moment refreshed: ${result.state?.activity ?? ""}`
 						: `moment error: ${result.error ?? "unknown"}`,
 				);
 			} catch (error) {

@@ -166,12 +166,15 @@ describe("Shui own state tools", () => {
 		});
 	});
 
-	it("schedules a moment directly and rejects out-of-range delays", async () => {
+	it("schedules a moment directly with no minimum interval and rejects non-positive delays", async () => {
 		const dir = setup();
 		const tool = createMomentScheduleTool(dir);
-		const bad = await tool.execute("t", { after_minutes: 5 } as never, undefined, undefined, {} as never);
-		expect(JSON.stringify(bad)).toContain("20–180");
+		const bad = await tool.execute("t", { after_minutes: 0 } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(bad)).toContain("1–10080");
 		expect(loadMomentWish(dir)).toBeUndefined();
+		const quick = await tool.execute("t", { after_minutes: 5 } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(quick)).toContain("新的自述");
+		expect(loadMomentWish(dir)).toMatchObject({ after_minutes: 5, source: "user" });
 		const ok = await tool.execute(
 			"t",
 			{ after_minutes: 30, reason: "delight" } as never,
@@ -180,7 +183,7 @@ describe("Shui own state tools", () => {
 			{} as never,
 		);
 		expect(JSON.stringify(ok)).toContain("新的自述");
-		expect(loadMomentWish(dir)).toMatchObject({ reason: "delight", after_minutes: 30 });
+		expect(loadMomentWish(dir)).toMatchObject({ reason: "delight", after_minutes: 30, source: "user" });
 	});
 });
 

@@ -106,6 +106,16 @@ export function savePortraitState(agentDir: string, state: PortraitState): void 
 	writeFileSync(portraitStatePath(agentDir), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 }
 
+export const MOOD_PORTRAIT_MIN_GAP_MS = 12 * 60 * 60_000;
+
+/** Mood-triggered portrait refreshes share a soft cooldown; the daily fallback still runs. */
+export function portraitMoodCooldownDue(agentDir: string, now: Date, minGapMs = MOOD_PORTRAIT_MIN_GAP_MS): boolean {
+	const state = loadPortraitState(agentDir);
+	if (!state?.updated_at) return true;
+	const at = Date.parse(state.updated_at);
+	return !Number.isFinite(at) || now.getTime() - at >= minGapMs;
+}
+
 /** At least this often; Shui may refresh sooner when her mood changes. */
 export function portraitDue(agentDir: string, now: Date): boolean {
 	const models = loadModels(agentDir);

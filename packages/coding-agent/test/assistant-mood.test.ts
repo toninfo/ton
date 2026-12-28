@@ -66,6 +66,8 @@ describe("mood check", () => {
 		expect(result).toMatchObject({ ok: true, mood: "有点开心", previousMood: "平静" });
 		expect(seenPrompt).toContain("完成了一件事");
 		expect(seenTask).toContain("shui_update_mood");
+		expect(seenTask).toContain("默认不要预约新的自述");
+		expect(seenTask).toContain("narrative 是长期自我叙述");
 		const self = loadSelf(agentDir);
 		expect(self?.mood).toBe("有点开心");
 		expect(self?.revision).toBe(4);

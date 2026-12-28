@@ -27,12 +27,11 @@ import {
 
 const RETRY_BACKOFF_MS = 5 * 60_000;
 const LOCK_MAX_AGE_MS = 10 * 60_000;
-const FOLLOWUP_MIN_GAP_MS = 20 * 60_000;
-const WISH_MAX_AGE_MS = 6 * 60 * 60_000;
-const CADENCE_MIN_MS = 4 * 60 * 60_000;
+const WISH_MAX_AGE_MS = 24 * 60 * 60_000;
+const CADENCE_MIN_MS = 5 * 60 * 60_000;
 const CADENCE_SPREAD_MS = 2 * 60 * 60_000;
-const MIN_FOLLOWUP_MINUTES = 20;
-const MAX_FOLLOWUP_MINUTES = 180;
+const MIN_FOLLOWUP_MINUTES = 1;
+const MAX_FOLLOWUP_MINUTES = 7 * 24 * 60;
 
 export type MomentDuty = "on" | "off";
 export type MomentPhase = "night" | "morning" | "midday" | "afternoon" | "evening" | "overtime";
@@ -48,6 +47,7 @@ export interface MomentHistoryEntry {
 	scene: string;
 	outfit?: string;
 	phase?: MomentPhase;
+	trigger?: string;
 }
 
 export interface MomentState {
@@ -62,6 +62,8 @@ export interface MomentState {
 	outfit?: string;
 	phase?: MomentPhase;
 	next_at?: string;
+	skipped_at?: string;
+	trigger?: string;
 	history?: MomentHistoryEntry[];
 	image_at?: string;
 	attempted_at?: string;
@@ -71,7 +73,9 @@ export interface MomentState {
 export interface MomentWish {
 	at: string;
 	reason: "mood" | "delight";
-	/** Model-chosen delay before this wish may fire, in minutes (20–180). */
+	/** Whether the user explicitly asked for this moment or it was scheduled automatically. */
+	source?: "user" | "auto";
+	/** Model-chosen delay before this wish may fire, in positive minutes. */
 	after_minutes?: number;
 	/** Earliest time the wish may fire; no independent trigger when missing. */
 	not_before?: string;
@@ -131,6 +135,7 @@ export function loadMomentWish(agentDir: string): MomentWish | undefined {
 		return {
 			at: raw.at,
 			reason: raw.reason === "delight" ? "delight" : "mood",
+			source: raw.source === "user" ? "user" : "auto",
 			...(afterMinutes !== undefined ? { after_minutes: afterMinutes } : {}),
 			...(notBefore ? { not_before: notBefore } : {}),
 		};
@@ -145,13 +150,14 @@ export function loadMomentWish(agentDir: string): MomentWish | undefined {
  */
 export function requestMomentRefresh(
 	agentDir: string,
-	options: { now: Date; reason?: MomentWish["reason"]; afterMinutes?: number },
+	options: { now: Date; reason?: MomentWish["reason"]; afterMinutes?: number; source?: "user" | "auto" },
 ): MomentWish {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	const afterMinutes = followupMinutes(options.afterMinutes) ?? MIN_FOLLOWUP_MINUTES;
+	const afterMinutes = followupMinutes(options.afterMinutes) ?? 60;
 	const wish: MomentWish = {
 		at: options.now.toISOString(),
 		reason: options.reason ?? "mood",
+		source: options.source ?? "auto",
 		after_minutes: afterMinutes,
 		not_before: new Date(options.now.getTime() + afterMinutes * 60_000).toISOString(),
 	};
@@ -166,16 +172,16 @@ export function createMomentScheduleTool(agentDir: string): ToolDefinition {
 	return defineTool({
 		name: "shui_schedule_moment",
 		label: "安排稍后写自述",
-		description: "安排在 20–180 分钟后的某个时间写一条新的此刻自述并换一张照片；只在确实想稍后再记录时调用。",
+		description: "安排在稍后的某个时间写一条新的此刻自述并换一张照片；只在确实想稍后再记录时调用。",
 		parameters: Type.Object({
-			after_minutes: Type.Number({ description: "20–180 的整数分钟" }),
+			after_minutes: Type.Number({ description: "正整数分钟（不设最短间隔，最多 7 天）" }),
 			reason: Type.Optional(Type.String({ description: "mood | delight；默认 mood" })),
 		}),
 		execute: async (_toolCallId, params) => {
 			const raw = typeof params.after_minutes === "number" ? params.after_minutes : Number(params.after_minutes);
 			if (!Number.isFinite(raw) || raw < MIN_FOLLOWUP_MINUTES || raw > MAX_FOLLOWUP_MINUTES) {
 				return {
-					content: [{ type: "text" as const, text: "after_minutes 必须是 20–180 之间的整数。" }],
+					content: [{ type: "text" as const, text: "after_minutes 必须是 1–10080 之间的正整数。" }],
 					details: {},
 				};
 			}
@@ -184,6 +190,7 @@ export function createMomentScheduleTool(agentDir: string): ToolDefinition {
 				now: new Date(),
 				reason,
 				afterMinutes: Math.round(raw),
+				source: "user",
 			});
 			const at = wish.not_before ? formatLocalIso(new Date(wish.not_before)) : `${Math.round(raw)} 分钟后`;
 			return {
@@ -601,6 +608,31 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 		.join("\n");
 }
 
+function recentChatForPrompt(agentDir: string, limit = 6, maxChars = 1200): string {
+	const path = join(getAssistantDir(agentDir), "chat.json");
+	if (!existsSync(path)) return "";
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as { messages?: unknown };
+		if (!Array.isArray(raw.messages)) return "";
+		const lines = raw.messages
+			.slice(-limit)
+			.map((entry) => {
+				if (!entry || typeof entry !== "object") return "";
+				const row = entry as { author?: unknown; text?: unknown; at?: unknown };
+				const who = row.author === "user" ? "对方" : row.author === "shui" ? "你" : "";
+				const text = typeof row.text === "string" ? row.text.replace(/\s+/g, " ").trim().slice(0, 220) : "";
+				if (!who || !text) return "";
+				const at = typeof row.at === "string" ? row.at.slice(0, 16) : "";
+				return `- ${at ? `${at} ` : ""}${who}：${text}`;
+			})
+			.filter(Boolean);
+		const text = lines.join("\n");
+		return text.length > maxChars ? text.slice(-maxChars) : text;
+	} catch {
+		return "";
+	}
+}
+
 export function loadMomentState(agentDir: string): MomentState | undefined {
 	const path = momentStatePath(agentDir);
 	if (!existsSync(path)) return undefined;
@@ -622,6 +654,8 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 			...(typeof raw.outfit === "string" && raw.outfit.trim() ? { outfit: raw.outfit.trim().slice(0, 500) } : {}),
 			...(phase ? { phase } : {}),
 			...(typeof raw.next_at === "string" && raw.next_at ? { next_at: raw.next_at } : {}),
+			...(typeof raw.skipped_at === "string" && raw.skipped_at ? { skipped_at: raw.skipped_at } : {}),
+			...(typeof raw.trigger === "string" && raw.trigger ? { trigger: raw.trigger } : {}),
 			history: Array.isArray(raw.history)
 				? raw.history
 						.filter((entry): entry is MomentHistoryEntry => {
@@ -645,6 +679,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 									? { outfit: entry.outfit.trim().slice(0, 500) }
 									: {}),
 								...(entryPhase ? { phase: entryPhase } : {}),
+								...(typeof entry.trigger === "string" && entry.trigger ? { trigger: entry.trigger } : {}),
 							};
 						})
 				: [],
@@ -673,12 +708,18 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 		return { due: true, textDue: true, imageDue: true, reason: "missing", phase, keepOutfit: false };
 	}
 	const updatedAt = Date.parse(state.updated_at);
-	const elapsed = Number.isFinite(updatedAt) ? now.getTime() - updatedAt : Number.POSITIVE_INFINITY;
+	const skippedAt = state.skipped_at ? Date.parse(state.skipped_at) : Number.NaN;
+	const lastActivityAt = Math.max(
+		Number.isFinite(updatedAt) ? updatedAt : Number.NEGATIVE_INFINITY,
+		Number.isFinite(skippedAt) ? skippedAt : Number.NEGATIVE_INFINITY,
+	);
+	const elapsed = Number.isFinite(lastActivityAt) ? now.getTime() - lastActivityAt : Number.POSITIVE_INFINITY;
 	const missing = !state.activity.trim() || !state.mood.trim() || !state.narrative.trim() || !state.scene.trim();
 	const dutyDue = state.duty !== duty;
 	const wish = loadMomentWish(agentDir);
 	const wishAt = wish?.not_before ? Date.parse(wish.not_before) : Number.NaN;
 	const wishAge = wish ? now.getTime() - Date.parse(wish.at) : Number.NaN;
+	// Automatic mood/reply wishes stay quiet at night; an explicit user-scheduled wish may still fire.
 	const wishDue =
 		Boolean(wish) &&
 		Number.isFinite(wishAt) &&
@@ -686,10 +727,10 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 		Number.isFinite(wishAge) &&
 		wishAge >= 0 &&
 		wishAge <= WISH_MAX_AGE_MS &&
-		elapsed >= FOLLOWUP_MIN_GAP_MS;
+		(phase !== "night" || wish?.source === "user");
 	const followupAt = state.next_at ? Date.parse(state.next_at) : Number.NaN;
-	const followupDue =
-		Number.isFinite(followupAt) && now.getTime() >= followupAt && elapsed >= FOLLOWUP_MIN_GAP_MS && phase !== "night";
+	// The model chooses its own next beat freely; only the quiet night suppresses automatic follow-ups.
+	const followupDue = Number.isFinite(followupAt) && now.getTime() >= followupAt && phase !== "night";
 	// Day phases stay as context for the prompt and outfit continuity, but a phase change alone
 	// no longer forces a new moment; the model chooses its own next beat via next_after_minutes.
 	const staleDue = phase !== "night" && elapsed >= cadenceMsFor(state);
@@ -731,6 +772,7 @@ function momentPromptHistory(previous: MomentState | undefined): MomentHistoryEn
 				scene: previous.scene,
 				...(previous.outfit ? { outfit: previous.outfit } : {}),
 				...(previous.phase ? { phase: previous.phase } : {}),
+				...(previous.trigger ? { trigger: previous.trigger } : {}),
 			});
 		}
 	}
@@ -815,7 +857,8 @@ function momentTaskInstructions(agentDir: string): string {
 shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言、题材和风格都随你，不受限制。
 - activity、narrative 是你的自由表达：可以写感受、状态、计划、想象或你此刻真正做过的事；只是不要把没发生过的工作说成真实工作回执（形象日记不是工作记录；有没有真实完成的工作，以实际记录为准）。
 - 固定身份事实不可变：姓名、性别、出生年/年龄、人类身份、基础面容（照片必须基于基础照片保持同一张脸，不换脸/不整容）；除此之外你的衣着、造型、发型、场景和气质都可以随时延续或彻底改变，完全由你决定。
-需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（20–180 的整数，表示过多久值得再记录新时刻；没有就省略或填 0）。`;
+- 不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以不提交；系统提供了 shui_skip_moment 时可以直接跳过本次。
+需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（正整数分钟，表示你想过多久再记录；没有明确想再写的时间就省略或填 0，不要按固定节奏预约）。`;
 }
 
 function buildMomentPrompt(
@@ -823,7 +866,14 @@ function buildMomentPrompt(
 	now: Date,
 	duty: MomentDuty,
 	previous: MomentState | undefined,
-	options: { phase: MomentPhase; keepOutfit: boolean; wish?: MomentWish; look?: string },
+	options: {
+		phase: MomentPhase;
+		keepOutfit: boolean;
+		wish?: MomentWish;
+		look?: string;
+		trigger?: string;
+		canSkip?: boolean;
+	},
 ): string {
 	const dutyLine =
 		duty === "on"
@@ -838,6 +888,15 @@ function buildMomentPrompt(
 		.join("\n");
 	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const conversations = formatRecentRepliesForPrompt(agentDir);
+	const recentChat = recentChatForPrompt(agentDir);
+	const trigger = options.trigger ?? "";
+	const triggerLine =
+		!options.look?.trim() && trigger && trigger !== "missing"
+			? `这次是系统按之前的节奏/时间提醒你来看看此刻（${trigger}），不是必须更新；如果最近没有新的感受或事情，可以跳过。`
+			: "";
+	const skipLine = options.canSkip
+		? "如果此刻没有新的感受、想记录的事或想说的话，不必为了发而发：可以调用 shui_skip_moment 跳过本次（可附 next_after_minutes 选择下次再看的时间）；跳过不会改变你当前的自述和照片。"
+		: "";
 	const keepLine = "";
 	const outfitLine =
 		options.keepOutfit && previous?.outfit?.trim()
@@ -866,13 +925,17 @@ function buildMomentPrompt(
 		outfitLine,
 		lookLine,
 		wishLine,
+		triggerLine,
+		skipLine,
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
+		recentChat ? `最近的真实对话（只用于判断有没有新的感受或事情，不必照搬）：\n${recentChat}` : "",
 		"",
 		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容，也不要复读最近已经写过多次的场景、物件或句子。",
 		"时间只是让你知道此刻的语境；要不要在自述里写时间、怎么写，也完全随你。",
 		"activity 与 narrative 是你的自由表达，可以写任何状态、感受、念头、计划或经历；只要别把没发生过的工作说成真实工作回执。你不受固定题材、固定人设或固定写法限制。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
-		"如果你此刻心情有明显变化，可以顺势更新；如果预感到过一会儿会有值得再记录的新时刻，可以可选给出 next_after_minutes（20–180 的整数），按你自己的节奏来；没有需要就省略。",
+		"不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以跳过本次，不要为了维持更新而续写。",
+		"如果你确实预感到明确的后续事件、或强烈想稍后再表达，可以可选给出 next_after_minutes（正整数分钟，不设最短间隔）；没有就不给，不要按固定节奏预约。",
 	].filter(Boolean);
 	return lines.join("\n");
 }
@@ -888,7 +951,7 @@ function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
 			narrative: Type.String({ description: "你自己的自述，体例长短随你" }),
 			scene: Type.String({ description: "给生图模型的完整形象描述：妆造、服装、姿态、场域、光线和氛围" }),
 			outfit: Type.Optional(Type.String({ description: "此刻的衣服、配饰和发型简述" })),
-			next_after_minutes: Type.Optional(Type.Number({ description: "20–180 的整数；没有就省略或填 0" })),
+			next_after_minutes: Type.Optional(Type.Number({ description: "正整数分钟，不设最短间隔；没有就省略或填 0" })),
 		}),
 		execute: async (_toolCallId, params) => {
 			const activity = text(params.activity, 200);
@@ -922,6 +985,40 @@ function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
 	});
 }
 
+interface MomentSkip {
+	reason?: string;
+	nextAfterMinutes?: number;
+}
+
+function followupMinutesOrUndefined(value: unknown): number | undefined {
+	if (value === undefined || value === null || value === "") return undefined;
+	return followupMinutes(value);
+}
+
+function createMomentSkipTool(capture: { skip?: MomentSkip }): ToolDefinition {
+	return defineTool({
+		name: "shui_skip_moment",
+		label: "跳过此刻自述",
+		description:
+			"此刻没有新的感受、想记录的事或想说的话时跳过本次自述；可以附 next_after_minutes 指定下次再看的时间（正整数分钟），跳过不会改变当前自述和照片。",
+		parameters: Type.Object({
+			reason: Type.Optional(Type.String({ description: "可选的一句话原因" })),
+			next_after_minutes: Type.Optional(Type.Number({ description: "可选：多久后再看（正整数分钟）" })),
+		}),
+		execute: async (_toolCallId, params) => {
+			if (capture.skip) return { content: [{ type: "text" as const, text: "本轮已经跳过。" }], details: {} };
+			const nextAfterMinutes = followupMinutesOrUndefined(params.next_after_minutes);
+			capture.skip = {
+				...(typeof params.reason === "string" && params.reason.trim()
+					? { reason: params.reason.trim().slice(0, 300) }
+					: {}),
+				...(nextAfterMinutes !== undefined ? { nextAfterMinutes } : {}),
+			};
+			return { content: [{ type: "text" as const, text: "已跳过本次自述。" }], details: {} };
+		},
+	});
+}
+
 async function generateMoment(options: {
 	agentDir: string;
 	cwd?: string;
@@ -933,8 +1030,10 @@ async function generateMoment(options: {
 	keepOutfit: boolean;
 	wish?: MomentWish;
 	look?: string;
+	trigger?: string;
+	canSkip?: boolean;
 	agentTurn?: ShuiMaintenanceRunner;
-}): Promise<MomentDraft> {
+}): Promise<{ moment?: MomentDraft; skip?: MomentSkip }> {
 	const history = momentPromptHistory(options.previous);
 	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const basePrompt = buildMomentPrompt(options.agentDir, options.now, options.duty, options.previous, {
@@ -942,15 +1041,19 @@ async function generateMoment(options: {
 		keepOutfit: options.keepOutfit,
 		...(options.wish ? { wish: options.wish } : {}),
 		...(options.look ? { look: options.look } : {}),
+		...(options.trigger ? { trigger: options.trigger } : {}),
+		...(options.canSkip ? { canSkip: true } : {}),
 	});
-	const capture: { moment?: MomentDraft } = {};
+	const capture: { moment?: MomentDraft; skip?: MomentSkip } = {};
 	const momentTool = createMomentTool(capture);
+	const skipTool = options.canSkip ? createMomentSkipTool(capture) : undefined;
 	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
 	let retryPrompt =
-		"上一次没有提交此刻状态。请调用 shui_save_moment 提交 activity、mood、narrative、scene（outfit、next_after_minutes 可选）。";
+		"上一次没有提交此刻状态。如果没有想写的，可以调用 shui_skip_moment 跳过本次；如果有想写的，请调用 shui_save_moment 提交 activity、mood、narrative、scene（outfit、next_after_minutes 可选）。";
 	let lastError = "没有提交此刻状态";
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		capture.moment = undefined;
+		capture.skip = undefined;
 		const prompt = attempt === 0 ? basePrompt : `${basePrompt}\n\n${retryPrompt}`;
 		const turnOptions: ShuiMaintenanceTurnOptions = {
 			agentDir: options.agentDir,
@@ -959,20 +1062,21 @@ async function generateMoment(options: {
 			task: "moment",
 			prompt,
 			taskInstructions: momentTaskInstructions(options.agentDir),
-			customTools: [momentTool],
+			customTools: [momentTool, ...(skipTool ? [skipTool] : [])],
 			timeoutMs: Math.max(1_000, Math.min(options.timeoutMs, 120_000)),
 			...(options.look ? { lockWaitMs: 120_000 } : {}),
 		};
 		await agentTurn(turnOptions);
+		if (capture.skip) return { skip: capture.skip };
 		if (!capture.moment) {
 			lastError = "没有提交此刻状态";
 			continue;
 		}
 		const moment = capture.moment;
 		const repeated = momentRepetitionValue(moment, history, loopPhrase);
-		if (!repeated || attempt === 1) return moment;
+		if (!repeated || attempt === 1) return { moment };
 		lastError = "moment repeated a recent diary entry";
-		retryPrompt = `上一次写的内容和最近的形象日记重复了（重复了「${repeated.slice(0, 40)}」）。请换一个明显不同的场景、动作或念头重新写，不要续写同一条线。调用 shui_save_moment 提交一次。`;
+		retryPrompt = `上一次写的内容和最近的形象日记重复了（重复了「${repeated.slice(0, 40)}」）。请换一个明显不同的场景、动作或念头重新写，不要续写同一条线。如果没有想写的，也可以调用 shui_skip_moment 跳过本次；否则调用 shui_save_moment 提交一次。`;
 	}
 	throw new Error(lastError);
 }
@@ -1112,6 +1216,8 @@ export interface MomentRefreshOptions {
 export interface MomentRefreshResult {
 	ok: boolean;
 	skipped?: boolean;
+	agentSkipped?: boolean;
+	trigger?: string;
 	state?: MomentState;
 	error?: string;
 }
@@ -1128,7 +1234,9 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 		const reasonWish = !forced && (due.reason === "mood" || due.reason === "delight") ? wish : undefined;
 		const phase = due.phase;
 		const keepOutfit = forced ? false : due.keepOutfit;
+		const trigger = forced ? (look ? "look" : "forced") : due.reason;
 		let state = loadMomentState(options.agentDir);
+		const canSkip = !forced && Boolean(state?.activity?.trim() && state?.narrative?.trim());
 		const attemptAt = options.now.toISOString();
 		const history = [...(state?.history ?? [])];
 		if (state?.activity && state.narrative) {
@@ -1144,12 +1252,13 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					scene: state.scene,
 					...(state.outfit ? { outfit: state.outfit } : {}),
 					...(state.phase ? { phase: state.phase } : {}),
+					...(state.trigger ? { trigger: state.trigger } : {}),
 				});
 			}
 		}
 		if (forced || due.textDue) {
 			try {
-				const moment = await generateMoment({
+				const generated = await generateMoment({
 					agentDir: options.agentDir,
 					cwd: options.cwd,
 					now: options.now,
@@ -1160,8 +1269,28 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					keepOutfit,
 					...(reasonWish ? { wish: reasonWish } : {}),
 					...(look ? { look } : {}),
+					trigger,
+					...(canSkip ? { canSkip: true } : {}),
 					...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),
 				});
+				if (generated.skip && state) {
+					clearMomentWish(options.agentDir, attemptAt);
+					const nextAt =
+						generated.skip.nextAfterMinutes !== undefined
+							? new Date(options.now.getTime() + generated.skip.nextAfterMinutes * 60_000).toISOString()
+							: undefined;
+					const skippedState: MomentState = {
+						...state,
+						skipped_at: attemptAt,
+						trigger: `skip:${trigger}`,
+					};
+					if (nextAt) skippedState.next_at = nextAt;
+					else delete skippedState.next_at;
+					saveMomentState(options.agentDir, skippedState);
+					return { ok: true, skipped: true, agentSkipped: true, trigger, state: skippedState };
+				}
+				const moment = generated.moment;
+				if (!moment) throw new Error("没有提交此刻状态");
 				const outfit = moment.outfit ?? (keepOutfit ? state?.outfit : undefined);
 				const nextAt =
 					moment.nextAfterMinutes !== undefined
@@ -1179,6 +1308,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					scene: moment.scene,
 					...(outfit ? { outfit } : {}),
 					...(nextAt ? { next_at: nextAt } : {}),
+					trigger,
 					history,
 					attempted_at: attemptAt,
 				};
@@ -1269,7 +1399,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 			};
 			delete done.error;
 			saveMomentState(options.agentDir, done);
-			return { ok: true, state: done };
+			return { ok: true, trigger, state: done };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const failed: MomentState = { ...state, attempted_at: attemptAt, error: message };
@@ -1389,7 +1519,7 @@ const REPLY_TASK_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方�
 - 固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与用户的关系、加入 ton 的起点）保持不变；除此之外你的回复、心情、看法和形象风格可以自由表达。
 - 同时根据这次交流更新你此刻的心情（用你自己的方式表达）。
 - 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 shui_reply_moment 的 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
-- moment_refresh 完全由你决定：想稍后再记录一条新自述或换形象就设为 true，并在 moment_after_minutes 里给时间（20–180 的整数是系统调度范围）；不想安排就设为 false、moment_after_minutes 填 0。
+- 默认不要预约新的自述：moment_refresh 省略或设 false、moment_after_minutes 填 0。只有对方明确希望稍后再看到你的新动态、或这次交流让你确实产生了强烈到想稍后记录的念头时，才设 moment_refresh=true 并给出你的下次时间（正整数分钟）；不要为了维持更新而预约。
 需要回复时，调用一次 shui_reply_moment 提交 reply（必填）、mood，以及可选的 mood_shift、moment_refresh、moment_after_minutes、remember。`;
 
 function momentReplyTaskInstructions(agentDir: string): string {
@@ -1413,8 +1543,10 @@ function createMomentReplyTool(capture: { result?: MomentReplyDraft }): ToolDefi
 			reply: Type.String({ description: "给对方留言的回复" }),
 			mood: Type.Optional(Type.String({ description: "这句交流之后你此刻的心情" })),
 			mood_shift: Type.Optional(Type.String({ description: "none|small|noticeable|big" })),
-			moment_refresh: Type.Optional(Type.Boolean({ description: "是否稍后再写一条新自述" })),
-			moment_after_minutes: Type.Optional(Type.Number({ description: "20–180 分钟；不需要就填 0 或省略" })),
+			moment_refresh: Type.Optional(
+				Type.Boolean({ description: "是否稍后再写一条新自述；默认 false，只有确实想时设为 true" }),
+			),
+			moment_after_minutes: Type.Optional(Type.Number({ description: "正整数分钟；不需要就填 0 或省略" })),
 			remember: Type.Optional(Type.String({ description: "对方交代的以后要记住的事；无需记住就省略" })),
 		}),
 		execute: async (_toolCallId, params) => {
@@ -1432,11 +1564,8 @@ function createMomentReplyTool(capture: { result?: MomentReplyDraft }): ToolDefi
 				};
 			}
 			const mood = text(params.mood, 200);
-			const moodShift = typeof params.mood_shift === "string" ? params.mood_shift : "";
 			const momentAfterMinutes = followupMinutes(params.moment_after_minutes);
-			const momentRefresh =
-				momentAfterMinutes !== undefined &&
-				(params.moment_refresh === true || moodShift === "noticeable" || moodShift === "big");
+			const momentRefresh = momentAfterMinutes !== undefined && params.moment_refresh === true;
 			const remember = text(params.remember, 300);
 			capture.result = {
 				reply,
@@ -1638,7 +1767,7 @@ export async function refreshMomentReplies(options: MomentReplyRefreshOptions): 
 			ok: true,
 			replies: repliesForMoment(options.agentDir, options.momentId),
 			...(lastMood ? { mood: lastMood } : {}),
-			...(momentRequestedAt ? { moment_requested: true } : {}),
+			moment_requested: Boolean(momentRequestedAt),
 			...(remembered.length > 0 ? { remembered } : {}),
 		};
 	} finally {

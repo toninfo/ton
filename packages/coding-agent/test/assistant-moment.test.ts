@@ -773,4 +773,139 @@ describe("assistant moment", () => {
 			not_before: new Date(now.getTime() + 45 * 60_000).toISOString(),
 		});
 	});
+	it("lets the model skip a scheduled moment without posting and records the trigger", async () => {
+		const agentDir = setup();
+		const base = new Date(2026, 11, 17, 12, 0);
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: base,
+			duty: "on",
+			agentTurn: fromComplete(async () =>
+				JSON.stringify({
+					activity: "在窗边喝茶",
+					mood: "平静",
+					narrative: "中午在窗边喝茶。",
+					scene: "window seat, tea",
+					next_after_minutes: 45,
+				}),
+			),
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(first.state?.next_at).toBe(new Date(base.getTime() + 45 * 60_000).toISOString());
+		const later = new Date(base.getTime() + 46 * 60_000);
+		expect(momentDue(agentDir, later, "on")).toMatchObject({ due: true, reason: "followup" });
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		writeFileSync(
+			join(getAssistantDir(agentDir), "chat.json"),
+			JSON.stringify({ messages: [{ author: "user", at: "2026-12-17T04:30:00.000Z", text: "新消息测试" }] }),
+		);
+		let promptSeen = "";
+		const skipped = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: later,
+			duty: "on",
+			agentTurn: async (options) => {
+				promptSeen = options.prompt;
+				const tool = options.customTools.find((entry) => entry.name === "shui_skip_moment");
+				expect(tool).toBeDefined();
+				await tool?.execute("t", { reason: "没有想写的" } as never, undefined, undefined, {} as never);
+				return { reply: "" };
+			},
+		});
+		expect(skipped).toMatchObject({ ok: true, agentSkipped: true, trigger: "followup" });
+		expect(skipped.state?.activity).toBe("在窗边喝茶");
+		expect(skipped.state?.next_at).toBeUndefined();
+		expect(skipped.state?.skipped_at).toBe(later.toISOString());
+		expect(skipped.state?.trigger).toBe("skip:followup");
+		expect(promptSeen).toContain("shui_skip_moment");
+		expect(promptSeen).toContain("不必为了发而发");
+		expect(promptSeen).toContain("最近的真实对话");
+		expect(promptSeen).toContain("新消息测试");
+		expect(momentDue(agentDir, new Date(later.getTime() + 60_000), "on").due).toBe(false);
+
+		requestMomentRefresh(agentDir, { now: later, afterMinutes: 1, source: "user" });
+		const skippedNext = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(later.getTime() + 2 * 60_000),
+			duty: "on",
+			agentTurn: async (options) => {
+				const tool = options.customTools.find((entry) => entry.name === "shui_skip_moment");
+				await tool?.execute("t", { next_after_minutes: 90 } as never, undefined, undefined, {} as never);
+				return { reply: "" };
+			},
+		});
+		expect(skippedNext.state?.next_at).toBe(new Date(later.getTime() + 92 * 60_000).toISOString());
+		expect(skippedNext.state?.trigger).toBe("skip:mood");
+	});
+
+	it("suppresses automatic wishes at night but still fires an explicit user wish", () => {
+		const agentDir = setup();
+		mkdirSync(getAssistantDir(agentDir), { recursive: true });
+		const night = new Date(2026, 11, 17, 2, 0);
+		expect(momentPhase(night, "on")).toBe("night");
+		writeFileSync(
+			join(getAssistantDir(agentDir), "moment.json"),
+			JSON.stringify({
+				schema: 1,
+				id: "m-night",
+				updated_at: new Date(night.getTime() - 4 * 3600_000).toISOString(),
+				duty: "on",
+				activity: "夜里在窗边",
+				mood: "安静",
+				narrative: "夜里在窗边坐了一会儿。",
+				scene: "window at night",
+				image_at: new Date(night.getTime() - 4 * 3600_000).toISOString(),
+			}),
+		);
+		writeFileSync(momentImagePath(agentDir), TINY_PNG);
+		requestMomentRefresh(agentDir, { now: night, afterMinutes: 1, source: "auto" });
+		expect(momentDue(agentDir, new Date(night.getTime() + 2 * 60_000), "on").due).toBe(false);
+		requestMomentRefresh(agentDir, { now: night, afterMinutes: 1, source: "user" });
+		expect(momentDue(agentDir, new Date(night.getTime() + 2 * 60_000), "on")).toMatchObject({
+			due: true,
+			reason: "mood",
+		});
+	});
+
+	it("does not queue a new moment from a reply unless she explicitly asks", async () => {
+		const agentDir = setup();
+		const at = new Date(2026, 11, 17, 12, 0);
+		const first = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: at,
+			duty: "on",
+			agentTurn: fromComplete(async () =>
+				JSON.stringify({
+					activity: "在窗边喝茶",
+					mood: "平静",
+					narrative: "中午在窗边喝茶。",
+					scene: "window seat, tea",
+				}),
+			),
+			imageBytes: async () => TINY_PNG,
+		});
+		await appendMomentReply(agentDir, first.state!.id!, "user", "下午做什么？", at);
+		const replied = await refreshMomentReplies({
+			agentDir,
+			cwd: agentDir,
+			momentId: first.state!.id!,
+			now: new Date(at.getTime() + 60_000),
+			delayMs: 0,
+			agentTurn: fromComplete(async () =>
+				JSON.stringify({
+					reply: "还没想好。",
+					mood: "平静",
+					mood_shift: "noticeable",
+					moment_after_minutes: 30,
+				}),
+			),
+		});
+		expect(replied.ok).toBe(true);
+		expect(replied.moment_requested).toBe(false);
+		expect(loadMomentWish(agentDir)).toBeUndefined();
+	});
 });
