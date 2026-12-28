@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
+import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
 import { formatLocalIso } from "../time.ts";
 import { renderEpisodesForPrompt } from "./episodes.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
@@ -262,6 +263,7 @@ function dynamicContextLines(options: {
 	let experience = "";
 	let episodes = "";
 	let notes = "";
+	let contacts = "";
 	try {
 		memory = renderShuiMemory(agentDir, {
 			limit: compact ? 6 : 12,
@@ -295,6 +297,11 @@ function dynamicContextLines(options: {
 	} catch {
 		// Optional private notes.
 	}
+	try {
+		contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
+	} catch {
+		// Optional colleague aliases.
+	}
 	const recentChat = options.recentChat ? recentChatBlock(agentDir, compact ? 6 : 12, compact ? 900 : 2400) : "";
 	const lines = [
 		"## 本轮动态上下文",
@@ -306,6 +313,7 @@ function dynamicContextLines(options: {
 		...(experience ? [`### 最近经验\n${experience}`] : []),
 		...(episodes ? [`### 相关共同经历（只是回忆线索，先核实；不要编造）\n${episodes}`] : []),
 		...(notes ? [`### 你的私人笔记（最近）\n${notes}`] : []),
+		...(contacts ? [`### 同事称呼参考（提到同事时用「称呼」列，不要直呼全名）\n${contacts}`] : []),
 		...(recentChat ? [`### 最近对话（供参考）\n${recentChat}`] : []),
 	];
 	if (options.openApprovals && options.openApprovals.length > 0) {
@@ -332,6 +340,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		"- 遇到归档、邮件、采集、同步等问题，先看最新文件时间或 `ton collector status --json`，不要凭旧印象下结论。",
 		"- 对方问「现在有什么要处理的/待处理/进展/有哪些事项」时，先用 shui_read_state 查看 pending_items（助理收件盒的活跃事项）；需要更多细节用 `ton assistant inbox --json`。shui_task_list 只查承诺任务，不等于助理收件盒。",
 		"- 报错或失败时先读错误原文和相关代码/接口定位原因，不要凭经验猜。",
+		"- 提到同事或给同事发邮件时必须使用尊称：优先用下方同事称呼参考里的 preferred 称呼，不确定时用「姓 + 老师」；严禁直呼同事全名。",
 		"- 你的固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与对方的关系、加入 ton 的起点，见背景中的固定身份与起点）不可改写；除此之外性格、价值观、口吻、喜好、形象风格和目标都可以自由演化。",
 		"- 你的形象日记/自我自述是你的自由表达，可以自然提到；但不要把其中的想象或设想当成真实做过的工作回执。",
 		"",

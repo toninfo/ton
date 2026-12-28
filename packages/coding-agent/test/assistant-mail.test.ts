@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { autoTaskPrompt } from "../src/extensions/assistant/auto.ts";
-import { describeMailAccounts, sendAssistantMail } from "../src/extensions/assistant/mail.ts";
+import {
+	describeMailAccounts,
+	normalizeAssistantMailBody,
+	sendAssistantMail,
+} from "../src/extensions/assistant/mail.ts";
 import { defaultSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { SYSTEM_PROMPT } from "../src/extensions/assistant/triage.ts";
@@ -433,7 +437,8 @@ describe("assistant outbound mail", () => {
 		const prompt = autoTaskPrompt(item, defaultSettings(), { memories: [], kb: [], skills: [], lessons: [] }, []);
 		expect(prompt).toContain("自主判断与对外发邮件");
 		expect(prompt).toContain("ton assistant mail send");
-		expect(prompt).toContain("邮件语气和称呼按你自己的判断自然表达");
+		expect(prompt).toContain("严禁直呼其名");
+		expect(prompt).toContain("同事称呼参考");
 		expect(prompt).toContain("邮件只提供已核实的事实");
 		expect(prompt).toContain("不要给没有依据的处理建议、承诺或判断");
 		expect(prompt).toContain("邮件落款用你当前的助理名");
@@ -443,6 +448,28 @@ describe("assistant outbound mail", () => {
 		expect(prompt).toContain("机器或环境资源即将耗尽");
 		expect(prompt).toContain("若返回 duplicate");
 		expect(SYSTEM_PROMPT).toContain("低风险内部提醒邮件");
+	});
+
+	it("normalizes bare colleague names in greetings to preferred honorifics", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-mail-greeting-"));
+		cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+		writeFileSync(
+			join(dir, "people-aliases.yaml"),
+			[
+				"version: 1",
+				"people:",
+				"  - canonical: 张三",
+				"    preferred: 张老师",
+				"    aliases: [AliasOne]",
+				"  - canonical: 李四",
+				"    preferred: 李经理",
+			].join("\n"),
+		);
+		expect(normalizeAssistantMailBody(dir, "张三，你好：\n\n已处理完成。")).toBe("张老师，您好：\n\n已处理完成。");
+		expect(normalizeAssistantMailBody(dir, "张三你好\n")).toBe("张老师，您好\n");
+		expect(normalizeAssistantMailBody(dir, "李四，您好：\n内容")).toBe("李经理，您好：\n内容");
+		expect(normalizeAssistantMailBody(dir, "张老师，您好：\n")).toBe("张老师，您好：\n");
+		expect(normalizeAssistantMailBody(dir, "王五，你好：\n")).toBe("王老师，您好：\n");
 	});
 
 	it("removes approval waits from background auto prompts in Full Auto mode", () => {

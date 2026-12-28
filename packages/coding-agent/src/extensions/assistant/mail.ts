@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { resolveEmailPassword } from "../kb/archive/collector-secrets.ts";
 import { type EmailAccountConfig, emailAccounts, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
+import { loadPeopleAliases, normalizePersonName } from "../people-aliases.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { DEFAULT_ASSISTANT_NAME } from "./profile/core.ts";
 import { loadSettings } from "./settings.ts";
@@ -287,6 +288,41 @@ function findDuplicate(
 	return undefined;
 }
 
+/**
+ * Normalize an assistant-written salutation to a respectful form of address:
+ * a bare colleague full name ("张三，你好") becomes the alias-table preferred form
+ * ("张老师，您好"); unknown Chinese names fall back to "姓 + 老师".
+ */
+export function normalizeAssistantMailBody(agentDir: string, body: string): string {
+	const lines = body.split("\n");
+	const index = lines.findIndex((line) => line.trim().length > 0);
+	if (index < 0) return body;
+	const line = lines[index] ?? "";
+	const match = /^(\s*)(@?)([\u4e00-\u9fff]{2,4})([ \t]*[，,：:]?[ \t]*)(你好|您好)(.*)$/.exec(line);
+	if (!match) return body;
+	const [, indent = "", at = "", name = "", sep = "", _greeting = "", rest = ""] = match;
+	let preferred = "";
+	try {
+		const entries = loadPeopleAliases(agentDir, agentDir).entries;
+		const key = normalizePersonName(name);
+		const entry = entries.find(
+			(item) =>
+				normalizePersonName(item.canonical) === key ||
+				item.aliases.some((alias) => normalizePersonName(alias) === key),
+		);
+		preferred = entry?.preferred ?? "";
+	} catch {
+		// Fall through to the generic honorific rule.
+	}
+	if (!preferred && !/(?:老师|总|经理|总监|先生|女士|博士|教授|哥|姐)$/.test(name)) {
+		preferred = `${name.slice(0, 1)}老师`;
+	}
+	if (!preferred || preferred === name) return body;
+	const separator = sep.trim() === "" ? "，" : sep;
+	lines[index] = `${indent}${at}${preferred}${separator}您好${rest}`;
+	return lines.join("\n");
+}
+
 export async function sendAssistantMail(
 	agentDir: string,
 	store: AssistantStore,
@@ -294,7 +330,7 @@ export async function sendAssistantMail(
 	now = new Date(),
 ): Promise<SendAssistantMailResult> {
 	const subject = input.subject.replace(/\r?\n/g, " ").trim();
-	const body = input.body.replace(/\r\n/g, "\n").trim();
+	const body = normalizeAssistantMailBody(agentDir, input.body.replace(/\r\n/g, "\n").trim());
 	if (!subject) throw new Error("邮件主题不能为空");
 	if (subject.length > MAX_SUBJECT) throw new Error(`邮件主题过长（最多 ${MAX_SUBJECT} 字）`);
 	if (!body) throw new Error("邮件正文不能为空");

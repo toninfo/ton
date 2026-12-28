@@ -11,6 +11,7 @@ import { expandTildePath } from "../../config.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { KbService } from "../kb/service.ts";
 import { createMemoryService } from "../memory/service.ts";
+import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
 import { snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
@@ -35,6 +36,8 @@ export interface AutoContext {
 	experience?: string;
 	/** 最近其它编程 Agent 的活动（只读线索） */
 	agentActivity?: string;
+	/** Colleague preferred forms of address from people-aliases.yaml. */
+	contacts?: string;
 }
 
 const STOP = new Set([
@@ -277,6 +280,12 @@ export async function gatherAutoContext(
 		// Agent activity is optional.
 	}
 	try {
+		const contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
+		if (contacts) context.contacts = contacts;
+	} catch {
+		// Colleague aliases are optional.
+	}
+	try {
 		const shuiMemory = renderShuiMemory(agentDir, {
 			limit: 8,
 			maxBytes: 1200,
@@ -356,6 +365,10 @@ export function formatAutoContext(context: AutoContext): string {
 	if (context.experience) {
 		lines.push("Shui 的经验规则（线索，先核实）：");
 		lines.push(context.experience);
+	}
+	if (context.contacts) {
+		lines.push("同事称呼参考（邮件/汇报里提到同事时用「称呼」列，不要直呼全名）：");
+		lines.push(context.contacts);
 	}
 	return lines.join("\n");
 }

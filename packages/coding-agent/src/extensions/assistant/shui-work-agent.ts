@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { runAutoTask } from "../auto-task.ts";
+import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
 import { ulid } from "../time.ts";
 import { agentInvocation, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -168,10 +169,17 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				? Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(rawTimeout)))
 				: DEFAULT_TIMEOUT_MINUTES;
 			const logPath = join(getAssistantDir(agentDir), "chat-work", `${ulid(now)}.log`);
+			const contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
 			const prompt = [
 				`你是用户的工作 Agent（${agent.label}）。请直接完成下面交给你的任务，不要只给建议：`,
 				"- 需要查资料、命令、文件或远程主机时直接执行并核实；不要凭猜测下结论。",
 				"- 优先选择可回滚、影响可控的做法，保留关键证据（命令输出摘要、文件路径、链接或失败原因）。",
+				...(contacts
+					? [
+							"- 给同事发邮件或汇报时使用尊称，严禁直呼同事全名；优先用同事称呼参考里的称呼，不确定时用「姓 + 老师」。",
+							`同事称呼参考：\n${contacts}`,
+						]
+					: []),
 				fullAuto
 					? "- 当前 Full Auto 已开启：一般高风险操作已授权由你自行判断执行并记录依据；但极其危险的命令（如 rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使 Full Auto 也必须跳过执行，原样报告命令等待用户确认，不要换写法绕过。"
 					: "- 按当前工作 Agent 的权限策略执行；如果确实需要用户确认或提供信息，明确说明卡点。",

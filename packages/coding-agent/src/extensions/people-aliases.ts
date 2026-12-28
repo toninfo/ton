@@ -192,3 +192,16 @@ export function peopleAliasesHint(result: PeopleAliasesLoadResult): string | und
 	if (result.entries.length === 0) return `同事别名表为空：${result.path}`;
 	return undefined;
 }
+
+/** Compact honorific reference for prompts: canonical/aliases → preferred form of address. */
+export function renderPeopleAliasesForPrompt(agentDir: string, cwd = agentDir): string {
+	const loaded = loadPeopleAliases(agentDir, cwd);
+	if (!loaded.exists || loaded.entries.length === 0) return "";
+	return loaded.entries
+		.map((entry) => {
+			const aliases = entry.aliases.length > 0 ? `（${entry.aliases.join("、")}）` : "";
+			const team = entry.team ? ` · ${entry.team}` : "";
+			return `- ${entry.canonical}${aliases}${team} → 称呼「${entry.preferred}」`;
+		})
+		.join("\n");
+}
