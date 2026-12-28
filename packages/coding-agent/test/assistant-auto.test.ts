@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { enqueueBubble, getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
 import { chatHistory, chatUnread, postChatQuestion } from "../src/extensions/assistant/chat.ts";
@@ -32,11 +32,31 @@ const stores: AssistantStore[] = [];
 const services: AssistantService[] = [];
 
 afterEach(async () => {
+	vi.unstubAllGlobals();
 	for (const service of services.splice(0)) await service.close();
 	for (const store of stores.splice(0)) store.close();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	delete process.env.TON_AUTO_ITEM;
 });
+
+function enableReplyJudge(agentDir: string, route: "answer" | "chat" = "answer"): void {
+	mkdirSync(join(agentDir, "kb"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "kb", "judge.json"),
+		JSON.stringify({ enabled: true, baseUrl: "http://judge.test/v1", model: "test-judge" }),
+	);
+	vi.stubGlobal(
+		"fetch",
+		async () =>
+			new Response(
+				JSON.stringify({ choices: [{ message: { content: JSON.stringify({ route, reason: "test" }) } }] }),
+				{
+					status: 200,
+					headers: { "content-type": "application/json" },
+				},
+			),
+	);
+}
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -401,6 +421,7 @@ describe("auto dispatch", () => {
 
 	it("routes ordinary agent questions to chat and resumes the item when answered there", async () => {
 		const agentDir = agentDirWith();
+		enableReplyJudge(agentDir, "answer");
 		const store = AssistantStore.open(agentDir);
 		stores.push(store);
 		const item = reportedItem(store);
@@ -475,6 +496,7 @@ describe("auto dispatch", () => {
 
 	it("answers stacked chat questions one by one from newest to oldest", async () => {
 		const agentDir = agentDirWith();
+		enableReplyJudge(agentDir, "answer");
 		const store = AssistantStore.open(agentDir);
 		stores.push(store);
 		const first = reportedItem(store, "abcdef1");
