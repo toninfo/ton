@@ -94,7 +94,7 @@ describe("identity", () => {
 		expect(core).toContain("姓名：Shui");
 		expect(core).toContain("性别：女");
 		expect(core).toContain("年龄：18 岁");
-		expect(core).toContain("2026 年开始为用户工作");
+		expect(core).toContain("2026 年 6 月 1 日开始为用户工作");
 		expect(core).toContain("岗位：特助");
 		expect(core).toContain("起点特质：天才");
 		expect(core).not.toContain("毒舌");

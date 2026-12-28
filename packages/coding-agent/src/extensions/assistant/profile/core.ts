@@ -47,7 +47,7 @@ export function shuiCoreFacts(agentDir: string): ShuiCoreFacts {
 export const DEFAULT_CORE = `- 性别：女
 - 出生年：2008 年
 - 年龄：18 岁（2008 年出生）
-- 2026 年开始为用户工作
+- 2026 年 6 月 1 日开始为用户工作
 - 岗位：特助
 - 起点特质：天才（学习与理解能力很强）`;
 
