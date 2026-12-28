@@ -25,7 +25,7 @@ import {
 	openChatAttachment,
 	saveChatAttachment,
 } from "../chat-files.ts";
-import { readChatProgress } from "../chat-progress.ts";
+import { readChatProgress, requestChatCancel } from "../chat-progress.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
@@ -51,6 +51,11 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+	if (action === "cancel") {
+		const cancelled = requestChatCancel(service.agentDir);
+		out({ schema: 1, ok: true, cancelled }, () => (cancelled ? "正在停止当前回复…" : "当前没有正在进行的回复"));
+		return 0;
+	}
 	if (action === "progress") {
 		const progress = readChatProgress(service.agentDir) ?? null;
 		out({ schema: 1, progress }, () =>

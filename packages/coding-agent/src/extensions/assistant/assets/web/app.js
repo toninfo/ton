@@ -1739,6 +1739,13 @@ function sendMessageSocket() {
   connectEvents();
 }
 
+function setStopVisible(visible) {
+  const stop = $("stop-btn");
+  const send = $("send-btn");
+  if (stop) stop.hidden = !visible;
+  if (send) send.hidden = visible;
+}
+
 function updateSendState() {
   const input = $("input");
   const button = $("send-btn");
@@ -1928,6 +1935,7 @@ async function sendText(rawText, options = {}) {
   updateRetryBar();
   const input = $("input");
   state.sending = true;
+  setStopVisible(true);
   const localId = `local-${Date.now()}`;
   state.messages = [
     ...state.messages,
@@ -2016,6 +2024,7 @@ async function sendText(rawText, options = {}) {
     clearInterval(progressTimer);
     if (typingStatus) typingStatus.hidden = true;
     state.sending = false;
+    setStopVisible(false);
     $("typing").hidden = true;
     resizeInput();
   }
@@ -2142,6 +2151,22 @@ function wireEvents() {
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
     void sendText($("input").value);
+  });
+  const stopButton = $("stop-btn");
+  stopButton?.addEventListener("click", async () => {
+    stopButton.disabled = true;
+    try {
+      const result = await api("/api/cancel", { method: "POST" });
+      toast(result?.cancelled ? "正在停止…" : "当前没有正在进行的回复");
+    } catch (error) {
+      if (error.unauthorized) {
+        showPair();
+        return;
+      }
+      toast(error.message || "停止失败");
+    } finally {
+      stopButton.disabled = false;
+    }
   });
   const input = $("input");
   const sendButton = $("send-btn");

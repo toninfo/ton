@@ -2,13 +2,17 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { rotateFileIfLarge } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 
 const MAX_ENTRIES = 1000;
+const LOG_ROTATE_BYTES = 2 * 1024 * 1024;
 
 export interface AgentCallUsage {
 	input: number;
 	output: number;
+	cacheRead?: number;
+	cacheWrite?: number;
 	total: number;
 	cost: number;
 }
@@ -49,7 +53,9 @@ export function appendAgentCallLog(agentDir: string, entry: Omit<AgentCallEntry,
 			...(entry.response_chars !== undefined ? { response_chars: Math.round(entry.response_chars) } : {}),
 			...(entry.error ? { error: entry.error.slice(0, 400) } : {}),
 		};
-		appendFileSync(agentCallLogPath(agentDir), `${JSON.stringify(clean)}\n`, { encoding: "utf8", mode: 0o600 });
+		const path = agentCallLogPath(agentDir);
+		rotateFileIfLarge(path, LOG_ROTATE_BYTES);
+		appendFileSync(path, `${JSON.stringify(clean)}\n`, { encoding: "utf8", mode: 0o600 });
 	} catch {
 		// Observability must never break an agent call.
 	}
@@ -74,6 +80,8 @@ export function readAgentCallLog(agentDir: string, limit = 30): AgentCallEntry[]
 					? {
 							input: Number(raw.usage.input) || 0,
 							output: Number(raw.usage.output) || 0,
+							...(Number(raw.usage.cacheRead) ? { cacheRead: Number(raw.usage.cacheRead) } : {}),
+							...(Number(raw.usage.cacheWrite) ? { cacheWrite: Number(raw.usage.cacheWrite) } : {}),
 							total: Number(raw.usage.total) || 0,
 							cost: Number(raw.usage.cost) || 0,
 						}

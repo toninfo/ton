@@ -25,7 +25,9 @@ import {
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
 import { decodeChatAttachmentBase64, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
+import { requestChatCancel } from "../src/extensions/assistant/chat-progress.ts";
 import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
+import { ShuiAgentCancelledError } from "../src/extensions/assistant/shui-agent-session.ts";
 
 const dirs: string[] = [];
 
@@ -52,6 +54,38 @@ describe("assistant chat", () => {
 		const history = chatHistory(agentDir, { now });
 		expect(history.messages).toHaveLength(1);
 		expect(history.messages[0]).toMatchObject({ author: "shui", text: "你离开电脑时有 1 条新提醒" });
+	});
+
+	it("stores a stopped turn when the running chat is cancelled", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		const pending = sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "帮我查一下",
+			now,
+			agentTurn: async (options: ShuiAgentTurnOptions) => {
+				await new Promise<void>((resolve) => {
+					if (options.signal?.aborted) return resolve();
+					options.signal?.addEventListener("abort", () => resolve(), { once: true });
+				});
+				throw new ShuiAgentCancelledError();
+			},
+		});
+		let cancelled = false;
+		for (let attempt = 0; attempt < 50 && !cancelled; attempt += 1) {
+			cancelled = requestChatCancel(agentDir);
+			if (!cancelled) await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		expect(cancelled).toBe(true);
+		const result = await pending;
+		expect(result.user.text).toBe("帮我查一下");
+		expect(result.reply.text).toBe("已停止。");
+		const history = chatHistory(agentDir);
+		expect(history.messages.map((message) => [message.author, message.text])).toEqual([
+			["user", "帮我查一下"],
+			["shui", "已停止。"],
+		]);
 	});
 
 	it("stores both turns from Shui's agent turn", async () => {

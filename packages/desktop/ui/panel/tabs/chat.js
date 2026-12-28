@@ -366,7 +366,21 @@ function shuiAvatar(name, extraClass = "") {
 	);
 }
 
-function typingRow(name) {
+function typingRow(name, view) {
+	const stopButton = el("button.chat-stop-btn", {
+		type: "button",
+		text: "停止",
+		onclick: (event) => {
+			const button = event.currentTarget;
+			if (button instanceof HTMLButtonElement) button.disabled = true;
+			const activity = view?.scroll?.querySelector(".chat-typing-activity");
+			if (activity) {
+				activity.textContent = "正在停止…";
+				activity.hidden = false;
+			}
+			void cancelChatTurn(view);
+		},
+	});
 	return el(
 		"div.chat-row.shui.chat-typing-row",
 		{ role: "status", "aria-label": `${name} 正在输入…` },
@@ -380,6 +394,7 @@ function typingRow(name) {
 				el("span.chat-typing-dots", { "aria-hidden": "true" }, el("i"), el("i"), el("i")),
 				el("span.chat-typing-activity", { hidden: true }),
 				el("span.chat-typing-stream", { hidden: true }),
+				stopButton,
 			),
 		),
 	);
@@ -1099,7 +1114,7 @@ function renderChatMessages(view) {
 				el("div.chat-body", {}, el("div.chat-bubble", { text: view.pending.text })),
 			),
 		);
-		nodes.push(typingRow(name));
+		nodes.push(typingRow(name, view));
 	}
 	view.list.replaceChildren(...nodes);
 	updateContextBar(view);
@@ -1165,6 +1180,15 @@ async function refreshChatData(ctx, options = {}) {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+async function cancelChatTurn(view) {
+	try {
+		const result = await ton("chat", "cancel", "--json");
+		if (!result?.cancelled) view?.ctx?.toast("当前没有正在进行的回复");
+	} catch (error) {
+		view?.ctx?.toast(`停止失败：${errorText(error)}`);
 	}
 }
 

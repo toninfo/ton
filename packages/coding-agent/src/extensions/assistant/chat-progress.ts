@@ -85,11 +85,84 @@ export function clearChatProgress(agentDir: string): void {
 
 export interface ChatProgressReporter {
 	start(activity?: string): void;
+	status(activity: string): void;
 	toolStart(toolName: string): void;
 	toolEnd(toolName: string, ok?: boolean): void;
 	text(partial: string): void;
 	finish(): void;
 	error(message: string): void;
+}
+
+const activeAborts = new Map<string, Set<AbortController>>();
+
+export function chatCancelPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "chat-cancel.json");
+}
+
+/** Register the in-process turn abort controller so same-process (mobile web) cancels are immediate. */
+export function registerChatAbort(agentDir: string, controller: AbortController): () => void {
+	let set = activeAborts.get(agentDir);
+	if (!set) {
+		set = new Set();
+		activeAborts.set(agentDir, set);
+	}
+	set.add(controller);
+	return () => {
+		set?.delete(controller);
+		if (set && set.size === 0) activeAborts.delete(agentDir);
+	};
+}
+
+/**
+ * Cancel the running chat turn: abort in-process directly, or leave a cancel request file for a
+ * desktop CLI process running in another process.
+ */
+export function requestChatCancel(agentDir: string): boolean {
+	const controllers = activeAborts.get(agentDir);
+	if (controllers && controllers.size > 0) {
+		for (const controller of controllers) controller.abort();
+		return true;
+	}
+	const progress = readChatProgress(agentDir);
+	if (!progress || progress.phase === "done" || progress.phase === "error") return false;
+	try {
+		atomicWriteFile(
+			chatCancelPath(agentDir),
+			`${JSON.stringify({ schema: 1, requestedAt: new Date().toISOString(), startedAt: progress.startedAt }, null, 2)}\n`,
+		);
+	} catch {
+		return false;
+	}
+	return true;
+}
+
+export function clearChatCancel(agentDir: string): void {
+	try {
+		unlinkSync(chatCancelPath(agentDir));
+	} catch {
+		// Nothing to clear.
+	}
+}
+
+/** True once a cancel request for this turn has been left by another process. */
+export function consumeChatCancel(agentDir: string, turnStartedAt: string): boolean {
+	const path = chatCancelPath(agentDir);
+	if (!existsSync(path)) return false;
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw)) return false;
+		const requested = Date.parse(str(raw.requestedAt));
+		const started = Date.parse(turnStartedAt);
+		if (!Number.isFinite(requested) || !Number.isFinite(started) || requested < started) return false;
+		try {
+			unlinkSync(path);
+		} catch {
+			// Best effort; the turn is already aborting.
+		}
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export function createChatProgressReporter(agentDir: string): ChatProgressReporter {
@@ -104,6 +177,11 @@ export function createChatProgressReporter(agentDir: string): ChatProgressReport
 		updatedAt: startedAt,
 	};
 	let lastWrite = 0;
+	let heartbeat: ReturnType<typeof setInterval> | undefined;
+	const stopHeartbeat = (): void => {
+		if (heartbeat) clearInterval(heartbeat);
+		heartbeat = undefined;
+	};
 	const flush = (force = false): void => {
 		const now = Date.now();
 		if (!force && now - lastWrite < 120) return;
@@ -122,6 +200,13 @@ export function createChatProgressReporter(agentDir: string): ChatProgressReport
 			state.partialText = "";
 			state.tools = [];
 			state.error = undefined;
+			flush(true);
+			stopHeartbeat();
+			heartbeat = setInterval(() => flush(true), 15_000);
+			heartbeat.unref?.();
+		},
+		status(activity) {
+			state.activity = activity.slice(0, 120);
 			flush(true);
 		},
 		toolStart(toolName) {
@@ -144,12 +229,14 @@ export function createChatProgressReporter(agentDir: string): ChatProgressReport
 			flush(phaseChanged);
 		},
 		finish() {
+			stopHeartbeat();
 			state.phase = "done";
 			state.activity = "";
 			state.partialText = "";
 			flush(true);
 		},
 		error(message) {
+			stopHeartbeat();
 			state.phase = "error";
 			state.activity = "";
 			state.error = message.slice(0, 300);

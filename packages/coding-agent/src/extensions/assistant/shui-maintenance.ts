@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
+import { rotateFileIfLarge } from "./fs-atomic.ts";
 import { sessionProfileOptions } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
@@ -21,6 +22,7 @@ const MAINTENANCE_LOCK = "shui-maintenance-turn";
 const MAINTENANCE_LOCK_WAIT_MS = 60_000;
 const MAINTENANCE_LOCK_MAX_AGE_MS = 10 * 60_000;
 const MAINTENANCE_TIMEOUT_MS = 90_000;
+const MAINTENANCE_LOG_ROTATE_BYTES = 4 * 1024 * 1024;
 
 export interface MaintenanceToolCall {
 	name: string;
@@ -121,7 +123,9 @@ export function shuiMaintenanceLogPath(agentDir: string): string {
 function appendMaintenanceLog(agentDir: string, entry: MaintenanceLogEntry): void {
 	try {
 		mkdirSync(getAssistantDir(agentDir), { recursive: true });
-		appendFileSync(shuiMaintenanceLogPath(agentDir), `${JSON.stringify(entry)}\n`, {
+		const path = shuiMaintenanceLogPath(agentDir);
+		rotateFileIfLarge(path, MAINTENANCE_LOG_ROTATE_BYTES);
+		appendFileSync(path, `${JSON.stringify(entry)}\n`, {
 			encoding: "utf8",
 			mode: 0o600,
 		});
@@ -161,8 +165,14 @@ export function readShuiMaintenanceLog(agentDir: string, limit = 20): Maintenanc
 	return entries;
 }
 
-export function shuiMaintenanceSessionPath(agentDir: string): string {
-	return join(getAssistantDir(agentDir), SHUI_MAINTENANCE_SESSION_FILENAME);
+function sanitizeTaskName(task: string): string {
+	const safe = task.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 40);
+	return safe || "default";
+}
+
+export function shuiMaintenanceSessionPath(agentDir: string, task?: string): string {
+	if (!task) return join(getAssistantDir(agentDir), SHUI_MAINTENANCE_SESSION_FILENAME);
+	return join(getAssistantDir(agentDir), `shui-maintenance-${sanitizeTaskName(task)}.jsonl`);
 }
 
 export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions): Promise<ShuiMaintenanceTurnResult> {
@@ -190,7 +200,7 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 			...(options.cwd ? { cwd: options.cwd } : {}),
 			systemPrompt,
 			prompt: options.prompt,
-			sessionPath: shuiMaintenanceSessionPath(options.agentDir),
+			sessionPath: shuiMaintenanceSessionPath(options.agentDir, options.task),
 			tools: [],
 			customTools: instrumentedTools,
 			task: options.task,

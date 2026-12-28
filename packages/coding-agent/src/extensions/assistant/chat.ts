@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlin
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
-import { createChatProgressReporter } from "./chat-progress.ts";
+import { clearChatCancel, consumeChatCancel, createChatProgressReporter, registerChatAbort } from "./chat-progress.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -30,6 +30,7 @@ import {
 	type ShuiSeedMessage,
 	type ToolApprovalRecord,
 } from "./shui-agent.ts";
+import { ShuiAgentCancelledError } from "./shui-agent-session.ts";
 import { isRecord } from "./util.ts";
 
 const CHAT_LOCK = "chat";
@@ -1086,6 +1087,15 @@ async function sendShuiAgentChatMessage(
 		SHUI_TURN_LOCK_MAX_AGE_MS,
 	);
 	if (!lock) throw new Error("上一条消息还在处理中，请稍后再试");
+	clearChatCancel(agentDir);
+	const turnStartedAt = new Date().toISOString();
+	const abortController = new AbortController();
+	const unregisterAbort = registerChatAbort(agentDir, abortController);
+	const cancelTimer = setInterval(() => {
+		if (consumeChatCancel(agentDir, turnStartedAt)) abortController.abort();
+	}, 250);
+	const isCancelled = (error: unknown): boolean =>
+		error instanceof ShuiAgentCancelledError || abortController.signal.aborted;
 	try {
 		const allMessages = allChatMessages(agentDir);
 		const stamp = now.toISOString();
@@ -1205,8 +1215,10 @@ async function sendShuiAgentChatMessage(
 			try {
 				const result = await agentTurn({
 					...turnOptions,
+					signal: abortController.signal,
 					onProgress: (event) => {
 						if (event.type === "text" && event.text) progress.text(event.text);
+						else if (event.type === "status" && event.text) progress.status(event.text);
 						else if (event.type === "tool_start" && event.toolName) progress.toolStart(event.toolName);
 						else if (event.type === "tool_end" && event.toolName) progress.toolEnd(event.toolName, event.ok);
 					},
@@ -1214,10 +1226,17 @@ async function sendShuiAgentChatMessage(
 				progress.finish();
 				return result;
 			} catch (error) {
-				progress.error(error instanceof Error ? error.message : String(error));
+				if (isCancelled(error)) progress.finish();
+				else progress.error(error instanceof Error ? error.message : String(error));
 				throw error;
 			}
 		};
+		const cancelledReply = (userMessage: ChatMessage): Promise<ChatSendResult> =>
+			appendAgentTurnReply({
+				agentDir,
+				userMessage,
+				reply: makeSimpleReply("已停止。"),
+			});
 		if (target) {
 			if (!verdict) throw new Error("请直接回复「同意」或「拒绝」");
 			if (verdict === "reject") {
@@ -1248,6 +1267,7 @@ async function sendShuiAgentChatMessage(
 				});
 			} catch (error) {
 				expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
+				if (isCancelled(error)) return cancelledReply(makeUserMessage());
 				return appendAgentTurnReply({
 					agentDir,
 					userMessage: makeUserMessage(),
@@ -1294,6 +1314,7 @@ async function sendShuiAgentChatMessage(
 				seedMessages: seedMessagesForAgent(allMessages),
 			});
 		} catch (error) {
+			if (isCancelled(error)) return cancelledReply(makeUserMessage());
 			throw new Error(`Shui 处理失败：${error instanceof Error ? error.message : String(error)}`);
 		}
 		const userMessage = makeUserMessage();
@@ -1325,6 +1346,9 @@ async function sendShuiAgentChatMessage(
 			reply: makeSimpleReply(turn.reply),
 		});
 	} finally {
+		clearInterval(cancelTimer);
+		unregisterAbort();
+		clearChatCancel(agentDir);
 		lock.release();
 	}
 }

@@ -130,6 +130,7 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .composer .attach-btn:active { background: var(--panel-2); }
 .composer .send-btn { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin: 2px 0; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
 .composer .send-btn:disabled { opacity: 0.45; }
+.composer .stop-btn { flex: none; height: 36px; margin: 2px 2px 2px 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 18px; background: transparent; color: var(--text-soft); font: inherit; font-size: 13px; }
 .composer button svg { display: block; }
 .icon-btn svg { display: block; width: 20px; height: 20px; }
 

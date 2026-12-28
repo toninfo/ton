@@ -1,15 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createChatProgressReporter, readChatProgress } from "../src/extensions/assistant/chat-progress.ts";
+import {
+	consumeChatCancel,
+	createChatProgressReporter,
+	readChatProgress,
+	registerChatAbort,
+	requestChatCancel,
+} from "../src/extensions/assistant/chat-progress.ts";
 import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
+import { rotateFileIfLarge } from "../src/extensions/assistant/fs-atomic.ts";
 import { createMomentScheduleTool, loadMomentWish } from "../src/extensions/assistant/moment.ts";
 import { createMoodUpdateTool } from "../src/extensions/assistant/mood.ts";
 import { emptyProfile, saveProfile } from "../src/extensions/assistant/profile/store.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
 import type { AssistantService } from "../src/extensions/assistant/service.ts";
 import { createShuiKnowledgeTools } from "../src/extensions/assistant/shui-knowledge.ts";
+import { shuiMaintenanceSessionPath } from "../src/extensions/assistant/shui-maintenance.ts";
 import {
 	appendShuiMemory,
 	loadShuiMemory,
@@ -356,6 +364,8 @@ describe("Shui agent optimizations", () => {
 		const reporter = createChatProgressReporter(dir);
 		reporter.start();
 		expect(readChatProgress(dir)).toMatchObject({ phase: "thinking", activity: "正在思考…" });
+		reporter.status("请求失败，2 秒后重试（1/3）…");
+		expect(readChatProgress(dir)).toMatchObject({ activity: "请求失败，2 秒后重试（1/3）…" });
 		reporter.toolStart("shui_knowledge_search");
 		expect(readChatProgress(dir)).toMatchObject({
 			phase: "tool",
@@ -366,6 +376,34 @@ describe("Shui agent optimizations", () => {
 		expect(readChatProgress(dir)).toMatchObject({ phase: "streaming", partialText: "你好" });
 		reporter.finish();
 		expect(readChatProgress(dir)).toMatchObject({ phase: "done", activity: "" });
+	});
+
+	it("supports immediate in-process cancellation and a cross-process cancel request file", () => {
+		const dir = setup();
+		const reporter = createChatProgressReporter(dir);
+		reporter.start();
+		const controller = new AbortController();
+		const unregister = registerChatAbort(dir, controller);
+		expect(requestChatCancel(dir)).toBe(true);
+		expect(controller.signal.aborted).toBe(true);
+		unregister();
+		expect(requestChatCancel(dir)).toBe(true);
+		const startedAt = new Date(Date.now() - 5_000).toISOString();
+		expect(consumeChatCancel(dir, startedAt)).toBe(true);
+		expect(consumeChatCancel(dir, startedAt)).toBe(false);
+		reporter.finish();
+		expect(requestChatCancel(dir)).toBe(false);
+	});
+
+	it("splits maintenance sessions by task and rotates oversized logs", () => {
+		const dir = setup();
+		expect(shuiMaintenanceSessionPath(dir, "self-review")).toContain("shui-maintenance-self-review.jsonl");
+		expect(shuiMaintenanceSessionPath(dir)).toContain("shui-maintenance.jsonl");
+		const log = join(dir, "big.log");
+		writeFileSync(log, "x".repeat(200));
+		rotateFileIfLarge(log, 100);
+		expect(existsSync(log)).toBe(false);
+		expect(existsSync(`${log}.1`)).toBe(true);
 	});
 
 	it("resolves colleague aliases from the local alias table", async () => {

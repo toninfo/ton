@@ -306,10 +306,47 @@ export function consumeApprovedToolApproval(
 	return record;
 }
 
+function clippedPreview(value: unknown, max: number): string {
+	const text = typeof value === "string" ? value : "";
+	if (!text) return "";
+	return text.length > max ? `${text.slice(0, max)}\n…（已截断）` : text;
+}
+
+function approvalInputPreview(record: ToolApprovalRecord): string {
+	if (!isRecord(record.toolInput)) return "";
+	const input = record.toolInput;
+	if (record.toolName === "bash") {
+		const command = clippedPreview(input.command, 900);
+		return command ? `命令：\n${command}` : "";
+	}
+	if (record.toolName === "write") {
+		const path = str(input.path).trim() || record.scope;
+		const content = clippedPreview(input.content, 700);
+		return `路径：${path}${content ? `\n写入内容预览：\n${content}` : ""}`;
+	}
+	if (record.toolName === "edit") {
+		const path = str(input.path).trim() || record.scope;
+		const rawEdits = Array.isArray(input.edits) ? input.edits.filter((entry) => isRecord(entry)) : [];
+		const edits =
+			rawEdits.length > 0 ? rawEdits : input.oldText !== undefined || input.newText !== undefined ? [input] : [];
+		const blocks = edits.slice(0, 2).map((entry, index) => {
+			const oldText = clippedPreview(entry.oldText, 300);
+			const newText = clippedPreview(entry.newText, 300);
+			const title = edits.length > 1 ? `第 ${index + 1} 处修改：` : "";
+			return `${title}${oldText ? `\n原内容：\n${oldText}` : ""}${newText ? `\n新内容：\n${newText}` : ""}`;
+		});
+		const more = edits.length > 2 ? `\n… 另 ${edits.length - 2} 处修改` : "";
+		return `路径：${path}${blocks.join("")}${more}`;
+	}
+	return "";
+}
+
 export function approvalQuestionText(record: ToolApprovalRecord): string {
 	const detail = record.detail?.trim();
-	const showDetail = detail && detail !== record.summary ? `\n${detail.slice(0, 600)}` : "";
-	return `需要你确认：${record.summary}${showDetail}\n回复「同意」执行，回复「拒绝」取消。`;
+	const preview = approvalInputPreview(record);
+	const showDetail = detail && detail !== record.summary && !preview ? `\n${detail.slice(0, 600)}` : "";
+	const showPreview = preview ? `\n${preview}` : "";
+	return `需要你确认：${record.summary}${showDetail}${showPreview}\n回复「同意」执行，回复「拒绝」取消。`;
 }
 
 export interface ShuiSeedMessage {
@@ -467,6 +504,7 @@ export interface ShuiAgentTurnOptions {
 	now?: Date;
 	seedMessages?: readonly ShuiSeedMessage[];
 	timeoutMs?: number;
+	signal?: AbortSignal;
 	/** Approved operation whose exact original input should be executed once before the reply turn. */
 	approvedTool?: ToolApprovalRecord;
 	onProgress?: (event: ShuiAgentProgressEvent) => void;
@@ -586,8 +624,10 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
 		...(profile.maxTokens ? { maxTokens: profile.maxTokens } : {}),
 		timeoutMs: profile.timeoutMs ?? options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS,
+		...(options.signal ? { signal: options.signal } : {}),
 		onProgress: (event) => {
-			if (event.type === "text" && event.text) options.onProgress?.({ type: "text", text: event.text });
+			if ((event.type === "text" || event.type === "status") && event.text)
+				options.onProgress?.({ type: event.type, text: event.text });
 			else if (event.type === "tool_start") options.onProgress?.({ type: "tool_start", toolName: event.toolName });
 			else if (event.type === "tool_end")
 				options.onProgress?.({ type: "tool_end", toolName: event.toolName, ok: event.ok });
@@ -630,10 +670,21 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 								sessionManager: session.sessionManager,
 								thinkingLevel: session.thinkingLevel,
 							} as never;
+							const timeoutSignal = AbortSignal.timeout(
+								Math.max(10_000, profile.timeoutMs ?? options.timeoutMs ?? 120_000),
+							);
+							let toolSignal = timeoutSignal;
+							if (options.signal) {
+								const combined = new AbortController();
+								if (options.signal.aborted) combined.abort();
+								else options.signal.addEventListener("abort", () => combined.abort(), { once: true });
+								timeoutSignal.addEventListener("abort", () => combined.abort(), { once: true });
+								toolSignal = combined.signal;
+							}
 							const result = await definition.execute(
 								`approved-${record.id}`,
 								record.toolInput as never,
-								AbortSignal.timeout(Math.max(10_000, options.timeoutMs ?? 120_000)),
+								toolSignal,
 								undefined,
 								ctx,
 							);

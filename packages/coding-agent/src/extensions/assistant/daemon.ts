@@ -9,6 +9,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rotateFileIfLarge } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { momentDue, refreshMoment } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -110,7 +111,9 @@ function writeLastTick(agentDir: string, output: unknown): void {
 function appendLog(agentDir: string, line: string): void {
 	try {
 		mkdirSync(getAssistantDir(agentDir), { recursive: true });
-		writeFileSync(assistantDaemonLogPath(agentDir), `${new Date().toISOString()} ${line}\n`, { flag: "a" });
+		const path = assistantDaemonLogPath(agentDir);
+		rotateFileIfLarge(path, 2 * 1024 * 1024);
+		writeFileSync(path, `${new Date().toISOString()} ${line}\n`, { flag: "a", mode: 0o600 });
 	} catch {
 		// Logging must never stop the daemon.
 	}

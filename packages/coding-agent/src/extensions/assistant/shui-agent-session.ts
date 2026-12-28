@@ -3,9 +3,9 @@
  * Keeps model/session setup identical so all of her thinking uses the same agent engine.
  */
 
-import { mkdirSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Usage } from "@ton/pi-ai";
 import type { ThinkingLevel } from "@ton/pi-ai/compat";
 import type { AgentSession } from "../../core/agent-session.ts";
@@ -27,10 +27,17 @@ export interface ShuiAgentSessionLock {
 }
 
 export interface ShuiAgentProgressEvent {
-	type: "text" | "tool_start" | "tool_end";
+	type: "text" | "status" | "tool_start" | "tool_end";
 	text?: string;
 	toolName?: string;
 	ok?: boolean;
+}
+
+export class ShuiAgentCancelledError extends Error {
+	constructor() {
+		super("已停止");
+		this.name = "ShuiAgentCancelledError";
+	}
 }
 
 export interface ShuiAgentSessionRunOptions {
@@ -48,6 +55,10 @@ export interface ShuiAgentSessionRunOptions {
 	thinkingLevel?: string;
 	/** Override output token cap when the model is resolved; 0/undefined keeps the model default. */
 	maxTokens?: number;
+	/** External cancellation (for example the chat stop button). */
+	signal?: AbortSignal;
+	/** Rotate persisted sessions larger than this before opening (tests can lower it). */
+	maxSessionBytes?: number;
 	/** Label for unified agent-calls log. */
 	task?: string;
 	kind?: "chat" | "maintenance" | "task" | "support" | "agent";
@@ -69,6 +80,48 @@ export interface ShuiAgentSessionRunResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
+export const SHUI_SESSION_ROTATE_BYTES = 4 * 1024 * 1024;
+
+function tryChmod600(path: string): void {
+	try {
+		chmodSync(path, 0o600);
+	} catch {
+		// Windows ignores POSIX modes.
+	}
+}
+
+function fileExists(path: string): boolean {
+	try {
+		statSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Archive an oversized append-only session file so the next turn starts from a clean transcript. */
+export function rotateSessionFileIfNeeded(
+	sessionPath: string,
+	maxBytes = SHUI_SESSION_ROTATE_BYTES,
+): string | undefined {
+	try {
+		const info = statSync(sessionPath);
+		if (!info.isFile() || info.size < maxBytes) return undefined;
+		const archiveDir = join(dirname(sessionPath), "sessions-archive");
+		mkdirSync(archiveDir, { recursive: true });
+		const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15);
+		let destination = join(archiveDir, `${basename(sessionPath)}.${stamp}`);
+		let suffix = 1;
+		while (fileExists(destination)) {
+			destination = join(archiveDir, `${basename(sessionPath)}.${stamp}-${suffix++}`);
+		}
+		renameSync(sessionPath, destination);
+		tryChmod600(destination);
+		return destination;
+	} catch {
+		return undefined;
+	}
+}
 
 interface RuntimeCacheEntry {
 	signature: string;
@@ -166,8 +219,12 @@ function addUsage(total: AgentCallUsage, message: unknown): void {
 		costRaw && typeof costRaw === "object"
 			? Number((costRaw as { total?: unknown }).total) || 0
 			: Number(costRaw) || 0;
+	const cacheRead = Number(rec.cacheRead) || 0;
+	const cacheWrite = Number(rec.cacheWrite) || 0;
 	total.input += input;
 	total.output += output;
+	total.cacheRead = (total.cacheRead ?? 0) + cacheRead;
+	total.cacheWrite = (total.cacheWrite ?? 0) + cacheWrite;
 	total.total += totalTokens;
 	total.cost += cost;
 }
@@ -188,8 +245,9 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		: undefined;
 	if (options.lock && !lock) throw new Error("Shui 正在处理另一项后台事务，请稍后再试");
 	let logged = false;
+	let cancelled = false;
 	let activeModel: string | undefined;
-	const usage: AgentCallUsage = { input: 0, output: 0, total: 0, cost: 0 };
+	const usage: AgentCallUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 };
 	const toolCalls: string[] = [];
 	const logCall = (ok: boolean, error?: string, responseText = ""): void => {
 		if (logged) return;
@@ -209,12 +267,15 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		});
 	};
 	try {
+		if (options.signal?.aborted) throw new ShuiAgentCancelledError();
 		let sessionManager: SessionManager;
 		if (options.inMemory || !options.sessionPath) {
 			sessionManager = SessionManager.inMemory(cwd);
 		} else {
 			mkdirSync(dirname(options.sessionPath), { recursive: true });
+			rotateSessionFileIfNeeded(options.sessionPath, options.maxSessionBytes);
 			sessionManager = SessionManager.open(options.sessionPath, undefined, cwd);
+			tryChmod600(options.sessionPath);
 		}
 		options.prepareSession?.(sessionManager);
 		const settingsManager = SettingsManager.create(cwd, options.agentDir, { projectTrusted: false });
@@ -271,9 +332,42 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		let assistantText = "";
 		let streamText = "";
 		let timedOut = false;
+		const abortFromSignal = (): void => {
+			cancelled = true;
+			void session.abort();
+		};
+		if (options.signal?.aborted) {
+			session.dispose();
+			if (!options.inMemory && options.sessionPath) tryChmod600(options.sessionPath);
+			throw new ShuiAgentCancelledError();
+		}
+		options.signal?.addEventListener("abort", abortFromSignal, { once: true });
 		try {
 			session.setAutoCompactionEnabled(true);
 			const unsubscribe = session.subscribe((event) => {
+				if (event.type === "auto_retry_start") {
+					const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+					options.onProgress?.({
+						type: "status",
+						text: `请求失败，${seconds} 秒后重试（${event.attempt}/${event.maxAttempts}）…`,
+					});
+					return;
+				}
+				if (event.type === "auto_retry_end") {
+					if (event.success) options.onProgress?.({ type: "status", text: "重试成功，继续处理…" });
+					return;
+				}
+				if (event.type === "compaction_start") {
+					options.onProgress?.({ type: "status", text: "正在压缩上下文…" });
+					return;
+				}
+				if (event.type === "compaction_end") {
+					options.onProgress?.({
+						type: "status",
+						text: event.aborted ? "上下文压缩已取消" : "上下文已压缩，继续处理…",
+					});
+					return;
+				}
 				if (event.type === "message_start" && event.message.role === "assistant") {
 					streamText = "";
 				}
@@ -337,10 +431,14 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			}, timeoutMs);
 			try {
 				const promptText = (await options.beforePrompt?.(session)) ?? options.prompt;
+				if (cancelled || options.signal?.aborted) throw new ShuiAgentCancelledError();
 				await session.prompt(promptText, { expandPromptTemplates: false });
 			} finally {
 				clearTimeout(timer);
 				unsubscribe();
+			}
+			if (cancelled || options.signal?.aborted) {
+				throw new ShuiAgentCancelledError();
 			}
 			if (timedOut) {
 				throw new Error(`Shui 处理超时（${Math.round(timeoutMs / 1000)} 秒）`);
@@ -354,10 +452,14 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 				...(toolCalls.length > 0 ? { tools: toolCalls.slice(-20) } : {}),
 			};
 		} finally {
+			options.signal?.removeEventListener("abort", abortFromSignal);
 			session.dispose();
+			if (!options.inMemory && options.sessionPath) tryChmod600(options.sessionPath);
 		}
 	} catch (error) {
-		logCall(false, error instanceof Error ? error.message : String(error));
+		const wasCancelled = error instanceof ShuiAgentCancelledError || cancelled || options.signal?.aborted;
+		logCall(false, wasCancelled ? "已停止" : error instanceof Error ? error.message : String(error));
+		if (wasCancelled) throw new ShuiAgentCancelledError();
 		throw error;
 	} finally {
 		lock?.release();

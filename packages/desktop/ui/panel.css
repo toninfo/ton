@@ -5668,6 +5668,27 @@ button.load-more:hover {
   word-break: break-word;
 }
 
+.chat-stop-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-stop-btn:hover {
+  color: var(--text);
+}
+
+.chat-stop-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .chat-typing-dots {
   display: inline-flex;
   align-items: center;

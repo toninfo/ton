@@ -3,7 +3,7 @@
  * model profile selection, unified call logging, and profile/knowledge safeguards.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,13 +12,14 @@ import { runProfileAnalysis } from "../src/extensions/assistant/profile/analyze.
 import { emptyProfile, loadProfile, saveProfile } from "../src/extensions/assistant/profile/store.ts";
 import { defaultSettings } from "../src/extensions/assistant/settings.ts";
 import {
+	approvalQuestionText,
 	approveToolApproval,
 	createOrGetPendingApproval,
 	openToolApprovals,
 	runShuiAgentTurn,
 } from "../src/extensions/assistant/shui-agent.ts";
 import { readAgentCallLog } from "../src/extensions/assistant/shui-agent-log.ts";
-import { runShuiAgentSession } from "../src/extensions/assistant/shui-agent-session.ts";
+import { rotateSessionFileIfNeeded, runShuiAgentSession } from "../src/extensions/assistant/shui-agent-session.ts";
 import type { ShuiTaskAgentOptions } from "../src/extensions/assistant/shui-task-agent.ts";
 import { runTriage } from "../src/extensions/assistant/triage.ts";
 import { agentRunnerFromCompleter } from "./assistant-agent-test-utils.ts";
@@ -312,6 +313,136 @@ describe("agent invocation evals", () => {
 			model: "deepseek/deepseek-flash",
 			usage: { total: 120 },
 		});
+	});
+
+	it("previews exact write and multi-edit inputs in approval questions", () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T10:00:00Z");
+		const write = createOrGetPendingApproval(
+			dir,
+			{
+				toolName: "write",
+				fingerprint: "fp-write-preview",
+				summary: "写入文件：/tmp/a.txt",
+				scope: "/tmp/a.txt",
+				toolInput: { path: "/tmp/a.txt", content: "第一行\n第二行" },
+			},
+			now,
+		);
+		const writeText = approvalQuestionText(write);
+		expect(writeText).toContain("路径：/tmp/a.txt");
+		expect(writeText).toContain("第一行\n第二行");
+		const edit = createOrGetPendingApproval(
+			dir,
+			{
+				toolName: "edit",
+				fingerprint: "fp-edit-preview",
+				summary: "修改文件：/tmp/a.txt",
+				scope: "/tmp/a.txt",
+				toolInput: {
+					path: "/tmp/a.txt",
+					edits: [
+						{ oldText: "旧一", newText: "新一" },
+						{ oldText: "旧二", newText: "新二" },
+					],
+				},
+			},
+			now,
+		);
+		const editText = approvalQuestionText(edit);
+		expect(editText).toContain("旧一");
+		expect(editText).toContain("新二");
+		expect(editText).toContain("第 2 处修改");
+	});
+
+	it("surfaces retry/compaction status events and logs cache usage", async () => {
+		const dir = setup();
+		const events: unknown[] = [];
+		const session = fakeSession({
+			model: { provider: "deepseek", id: "deepseek-flash" },
+			events: [
+				{ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "rate limit" },
+				{ type: "auto_retry_end", success: true, attempt: 1 },
+				{ type: "compaction_start", reason: "threshold" },
+				{ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false, result: undefined },
+				{
+					type: "message_end",
+					message: {
+						role: "assistant",
+						provider: "deepseek",
+						model: "deepseek-flash",
+						content: [{ type: "text", text: "ok" }],
+						usage: {
+							input: 100,
+							output: 20,
+							cacheRead: 70,
+							cacheWrite: 5,
+							totalTokens: 120,
+							cost: { total: 0.001 },
+						},
+					},
+				},
+			],
+		});
+		const createSession = (async () => ({ session, extensionsResult: {} })) as never;
+		await runShuiAgentSession({
+			agentDir: dir,
+			cwd: dir,
+			systemPrompt: "test",
+			prompt: "test",
+			inMemory: true,
+			task: "eval",
+			kind: "task",
+			onProgress: (event) => events.push(event),
+			createSession,
+		});
+		const statuses = events
+			.filter((event): event is { type: string; text: string } => {
+				const record = event as { type?: unknown; text?: unknown };
+				return record.type === "status" && typeof record.text === "string";
+			})
+			.map((event) => event.text);
+		expect(statuses).toContain("请求失败，2 秒后重试（1/3）…");
+		expect(statuses).toContain("重试成功，继续处理…");
+		expect(statuses).toContain("正在压缩上下文…");
+		expect(statuses).toContain("上下文已压缩，继续处理…");
+		expect(readAgentCallLog(dir, 1)[0].usage).toMatchObject({
+			input: 100,
+			output: 20,
+			cacheRead: 70,
+			cacheWrite: 5,
+			total: 120,
+		});
+	});
+
+	it("archives oversized session files and keeps session files private", async () => {
+		const dir = setup();
+		const sessionPath = join(dir, "assistant", "shui-session.jsonl");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(sessionPath, "x".repeat(5000));
+		chmodSync(sessionPath, 0o664);
+		const archived = rotateSessionFileIfNeeded(sessionPath, 1000);
+		expect(archived).toBeTruthy();
+		expect(existsSync(sessionPath)).toBe(false);
+		expect(existsSync(archived as string)).toBe(true);
+		expect(statSync(archived as string).mode & 0o777).toBe(0o600);
+		writeFileSync(
+			sessionPath,
+			'{"type":"session","version":3,"id":"test","timestamp":"2026-12-28T00:00:00.000Z","cwd":"/tmp"}\n',
+		);
+		chmodSync(sessionPath, 0o664);
+		const session = fakeSession();
+		const createSession = (async () => ({ session, extensionsResult: {} })) as never;
+		await runShuiAgentSession({
+			agentDir: dir,
+			cwd: dir,
+			systemPrompt: "test",
+			prompt: "test",
+			sessionPath,
+			maxSessionBytes: 1000,
+			createSession,
+		});
+		expect(statSync(sessionPath).mode & 0o777).toBe(0o600);
 	});
 
 	it("logs every generic AgentSession invocation with task/model/tools and errors", async () => {
