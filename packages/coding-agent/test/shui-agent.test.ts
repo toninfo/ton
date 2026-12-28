@@ -52,8 +52,14 @@ describe("Shui shell/tool risk policy", () => {
 			"find /tmp -name x",
 			"echo hi > /dev/null",
 			"echo hi 2>&1",
+			"ton --help 2>&1 | head -40; echo ---; ton assistant --help 2>&1 | head -40",
 			"ton assistant inbox --json",
 			"ton assistant self show",
+			"ton assistant self memory --json",
+			"ton assistant self snapshots",
+			"ton assistant moment image --id current --json",
+			"ton assistant identity show --json",
+			"timeout 6 ping -c 2 -W 2 192.168.1.117 2>&1 | tail -3; timeout 8 ssh -o ConnectTimeout=4 -o BatchMode=yes 192.168.1.117 'echo alive' 2>&1 | tail -2",
 			"ton assistant settings --json",
 			"ton kb search mysql",
 			'mysql -e "SELECT 1"',
@@ -71,6 +77,21 @@ import sqlite3
 c=sqlite3.connect('file:/home/silen/.ton/agent/kb/index.sqlite?mode=ro',uri=True)
 print([r[0] for r in c.execute("select name from sqlite_master where type='table'")][:20])
 PY`,
+			`cd /home/silen/.ton/agent/assistant && python3 - <<'EOF'
+import sqlite3
+c=sqlite3.connect('file:state.db?mode=ro',uri=True)
+print([r[0] for r in c.execute("select name from sqlite_master where type='table'")])
+print(c.execute("select sql from sqlite_master where name='items'").fetchone()[0][:1200])
+EOF`,
+			`cd /home/silen/.ton/agent/assistant && python3 - <<'EOF'
+import sqlite3
+c=sqlite3.connect('file:state.db?mode=ro',uri=True)
+rows=c.execute("select id,title,state,urgency,first_seen_at,last_seen_at,notified_at,snooze_until,muted_until,closed_at,close_reason,needs_approval,needs_answer from items where closed_at is null order by last_seen_at desc limit 40").fetchall()
+for r in rows:
+    print(r)
+print('---count by state---')
+for r in c.execute("select state,count(*) from items where closed_at is null group by state"): print(r)
+EOF`,
 			`python3 -c "
 import json
 c=json.load(open('/home/silen/.ton/agent/memory/repo/fleet/config.json'))
@@ -143,6 +164,14 @@ PY`,
 			`python3 - <<'PY'
 import os
 print(os.listdir("."))
+PY`,
+			`rm -rf /tmp/x && python3 - <<'PY'
+print(1)
+PY`,
+			`python3 - <<'PY'
+import sqlite3
+c=sqlite3.connect('file:state.db?mode=ro',uri=True)
+c.execute('delete from items')
 PY`,
 			'/home/silen/.local/bin/ton assistant mail send --to someone@external.com --subject "x" --body "y"',
 			'ton assistant mail send --to a@opennews.com.cn --cc someone@external.com --subject "x" --body "y"',

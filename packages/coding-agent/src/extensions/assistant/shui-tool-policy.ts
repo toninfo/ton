@@ -103,6 +103,13 @@ const SAFE_SIMPLE_COMMANDS = new Set([
 	"journalctl",
 	"dmesg",
 	"hostname",
+	"ping",
+	"ping6",
+	"traceroute",
+	"tracepath",
+	"nslookup",
+	"dig",
+	"host",
 	"mount",
 	"iostat",
 	"vmstat",
@@ -597,13 +604,31 @@ function classifyPythonTokens(tokens: ShellToken[]): ShuiBashDecision {
 	return { safe: false, reason: "Python 仅允许只读的 -c 或 heredoc 脚本" };
 }
 
-function checkPythonHeredoc(command: string): ShuiBashDecision | undefined {
-	const match =
-		/^(python(?:3(?:\.\d+)?)?)[ \t]+(?:-[ \t]*)?<<-?[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\3[ \t]*\r?\n?$/.exec(
+function checkPythonHeredoc(command: string, depth: number): ShuiBashDecision | undefined {
+	// Support the common `cd <dir> && python3 - <<'EOF' ... EOF` form. The leading command is
+	// validated separately so only an already-safe prefix can precede the read-only Python script.
+	const header =
+		/^(?:(?<prefix>(?:(?!<<)[^\n])+?)[ \t]*&&[ \t]*)?(?<py>python(?:3(?:\.\d+)?)?)[ \t]+(?:-[ \t]*)?<<-?[ \t]*(?<quote>['"])(?<delimiter>[A-Za-z_][A-Za-z0-9_]*)\k<quote>[ \t]*(?:(?:\d?>&\d|\d?>>?[ \t]*\/dev\/null)[ \t]*)*\r?\n/.exec(
 			command,
 		);
-	if (!match) return undefined;
-	const code = match[4] ?? "";
+	if (!header) return undefined;
+	const delimiter = header.groups?.delimiter ?? "";
+	if (!delimiter) return undefined;
+	const prefix = header.groups?.prefix;
+	if (prefix !== undefined) {
+		const prefixResult = checkBashCommandInternal(prefix.trim(), depth + 1);
+		if (!prefixResult.safe) return { safe: false, reason: `heredoc 前置命令不安全：${prefixResult.reason ?? ""}` };
+	}
+	const rest = command.slice(header[0].length);
+	const endWithNewline = new RegExp(`\r?\n[ \t]*${delimiter}[ \t]*\r?\n?$`).exec(rest);
+	let code: string;
+	if (endWithNewline) {
+		code = rest.slice(0, endWithNewline.index);
+	} else if (new RegExp(`^[ \t]*${delimiter}[ \t]*\r?\n?$`).test(rest)) {
+		code = "";
+	} else {
+		return { safe: false, reason: "Python heredoc 结束标记不匹配" };
+	}
 	const result = classifyPythonCode(code);
 	return result.safe ? { safe: true } : { safe: false, reason: `Python 脚本：${result.reason ?? "可能修改数据"}` };
 }
@@ -1124,7 +1149,10 @@ function checkInternalMailArgs(args: string[]): string | undefined {
 
 function isSafeTon(tokens: ShellToken[]): string | undefined {
 	const rest = tokens.slice(1).map((token) => token.value);
+	if (rest.length === 0) return "ton 非只读命令";
+	if (rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") return undefined;
 	if (rest.length === 1 && (rest[0] === "--version" || rest[0] === "-v")) return undefined;
+	if (rest.includes("--help") || rest.includes("-h")) return undefined;
 	if (rest[0] === "kb") {
 		return rest[1] === "status" || rest[1] === "search" ? undefined : "ton kb 非只读子命令";
 	}
@@ -1143,13 +1171,15 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 			if (action === "send") return checkInternalMailArgs(rest.slice(3));
 			return "ton assistant mail 写操作";
 		}
-		if (sub === "self") return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant self 写操作";
+		// Self-state commands (memory/review/consolidation/snapshots) are Shui's own state and
+		// equivalent to the already-safe shui_update_self / shui_remember tools.
+		if (sub === "self") return undefined;
 		if (sub === "profile")
 			return ["show", "status", "history"].includes(rest[2] ?? "") || rest[2] === undefined
 				? undefined
 				: "ton assistant profile 写操作";
 		if (sub === "moment")
-			return ["show", "history", "replies"].includes(rest[2] ?? "") || rest[2] === undefined
+			return ["show", "history", "replies", "image"].includes(rest[2] ?? "") || rest[2] === undefined
 				? undefined
 				: "ton assistant moment 写操作";
 		if (sub === "support-mcp")
@@ -1160,6 +1190,8 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 			return ["show", "status", "devices"].includes(rest[2] ?? "") || rest[2] === undefined
 				? undefined
 				: "ton assistant web 写操作";
+		if (sub === "identity")
+			return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant identity 写操作";
 		if (sub === "models")
 			return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant models 写操作";
 		if (sub === "settings") return rest[2] === "set" ? "ton assistant settings set" : undefined;
@@ -1661,7 +1693,7 @@ function checkBashCommandInternal(command: string, depth: number): ShuiBashDecis
 	if (trimmed.includes("\0")) return { safe: false, reason: "命令包含非法字符" };
 	const tempHeredoc = checkTempHeredocWrite(trimmed);
 	if (tempHeredoc) return tempHeredoc;
-	const pythonHeredoc = checkPythonHeredoc(trimmed);
+	const pythonHeredoc = checkPythonHeredoc(trimmed, depth);
 	if (pythonHeredoc) return pythonHeredoc;
 	const sanitized = sanitizeCommandSubstitutions(trimmed, depth);
 	if (!sanitized.ok) return { safe: false, reason: sanitized.reason };

@@ -31,6 +31,7 @@ import {
 	buildShuiMaintenanceSystemPrompt,
 } from "../src/extensions/assistant/shui-prompt.ts";
 import { shuiReadStateTool } from "../src/extensions/assistant/shui-state.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { searchSupportDocs, supportPublicDocsTool } from "../src/extensions/assistant/support-docs.ts";
 
 const dirs: string[] = [];
@@ -248,11 +249,33 @@ describe("Shui shared context", () => {
 		expect(maintenancePrompt).toContain("今天早点休息");
 		expect(maintenancePrompt).toContain("喜欢简短回复");
 
+		const store = AssistantStore.open(dir);
+		try {
+			store.insertItem(
+				{
+					id: "c1",
+					server: "test",
+					stream: "chat",
+					itemKey: "k1",
+					title: "待处理事项测试",
+					context: "",
+					urgencyHint: "P1",
+					observedAt: now.toISOString(),
+					suggested: "none",
+					payload: {},
+				} as never,
+				now,
+			);
+		} finally {
+			store.close();
+		}
 		const stateResult = await shuiReadStateTool(dir).execute("t", {} as never, undefined, undefined, {} as never);
 		const stateText = JSON.stringify(stateResult);
 		expect(stateText).toContain("今天早点休息");
 		expect(stateText).toContain("喜欢简短回复");
 		expect(stateText).toContain("外部邮件不要自动发送");
+		expect(stateText).toContain("pending_items");
+		expect(stateText).toContain("待处理事项测试");
 	});
 });
 

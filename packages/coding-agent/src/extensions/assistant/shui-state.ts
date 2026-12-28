@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
-import { getAssistantDir } from "./paths.ts";
+import { getAssistantDir, getStateDbPath } from "./paths.ts";
 import { loadSelf } from "./self.ts";
 import { loadShuiMemory } from "./shui-memory.ts";
+import { AssistantStore } from "./store.ts";
 import { isRecord, str } from "./util.ts";
 
 function readJson(path: string): unknown {
@@ -44,6 +45,34 @@ function recentChat(agentDir: string, limit = 12): Array<Record<string, unknown>
 			text: str(entry.text).slice(0, 500),
 		}))
 		.filter((entry) => entry.text.trim().length > 0);
+}
+
+function activeItems(agentDir: string): Array<Record<string, unknown>> {
+	const dbPath = getStateDbPath(agentDir);
+	if (!existsSync(dbPath)) return [];
+	let store: AssistantStore | undefined;
+	try {
+		store = AssistantStore.open(agentDir);
+		return store
+			.listByStates(["new", "reported", "working", "later", "muted", "ignored"])
+			.slice(0, 20)
+			.map((item) => ({
+				id: item.id,
+				state: item.state,
+				urgency: item.urgency,
+				title: item.title,
+				why: item.why.slice(0, 300),
+				server: item.server,
+				stream: item.stream,
+				needs_approval: item.needs_approval === 1,
+				needs_answer: item.needs_answer === 1,
+				last_seen_at: item.last_seen_at,
+			}));
+	} catch {
+		return [];
+	} finally {
+		store?.close();
+	}
 }
 
 function readState(agentDir: string): Record<string, unknown> {
@@ -115,6 +144,7 @@ function readState(agentDir: string): Record<string, unknown> {
 			}
 		})(),
 		recent_chat: recentChat(agentDir),
+		pending_items: activeItems(agentDir),
 	};
 }
 
@@ -123,7 +153,7 @@ export function shuiReadStateTool(agentDir: string): ToolDefinition {
 		name: "shui_read_state",
 		label: "读取自身状态",
 		description:
-			"只读查看 Shui 当前的自我、心情、长期记忆、此刻自述、最近自述与留言、最近对话、经验、形象状态和最近备忘。",
+			"只读查看 Shui 当前的自我、心情、长期记忆、此刻自述、最近自述与留言、最近对话、经验、形象状态、最近备忘，以及助理收件盒里的活跃/待处理事项（pending_items）。",
 		parameters: Type.Object({}),
 		execute: async () => {
 			const text = JSON.stringify(readState(agentDir), null, 2).slice(0, 12000);

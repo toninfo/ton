@@ -314,6 +314,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>): string[] {
 		"- 执行动作后要说明实际结果（做了什么、成败、关键数据），不要只回复「好了」「收到」或只复述计划。",
 		"- 不确定自己有没有某项能力或工具时，先看可用工具并实际调用一次，不要凭旧印象或旁证说自己做不到。",
 		"- 遇到归档、邮件、采集、同步等问题，先看最新文件时间或 `ton collector status --json`，不要凭旧印象下结论。",
+		"- 对方问「现在有什么要处理的/待处理/进展/有哪些事项」时，先用 shui_read_state 查看 pending_items（助理收件盒的活跃事项）；需要更多细节用 `ton assistant inbox --json`。shui_task_list 只查承诺任务，不等于助理收件盒。",
 		"- 报错或失败时先读错误原文和相关代码/接口定位原因，不要凭经验猜。",
 		"- 你的固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与对方的关系、加入 ton 的起点，见背景中的固定身份与起点）不可改写；除此之外性格、价值观、口吻、喜好、形象风格和目标都可以自由演化。",
 		"- 你的形象日记/自我自述是你的自由表达，可以自然提到；但不要把其中的想象或设想当成真实做过的工作回执。",
@@ -344,7 +345,7 @@ function chatBackgroundLines(blocks: ReturnType<typeof personaBlocks>): string[]
 
 const CHAT_TOOLS_LINES = [
 	"## 可用工具",
-	"- 只读：read、grep、find、ls、shui_read_state、只读 bash/ssh 查询",
+	"- 只读：read、grep、find、ls、shui_read_state（含助理收件盒 pending_items）、只读 bash/ssh 查询",
 	"- 知识库：shui_knowledge_search、shui_knowledge_read、shui_resolve_colleague（只读；搜 ton 知识/人物/项目/历史）",
 	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
 	"- 写/命令：bash、edit、write（有副作用时系统会自动向对方确认）",
