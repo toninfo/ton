@@ -553,18 +553,28 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		pendingApproval?: ToolApprovalRecord;
 		reusedQuestion?: boolean;
 		newApprovalCreated?: boolean;
-		resumedExecuted?: boolean;
+		resumed?: {
+			toolName: string;
+			fingerprint: string;
+			summary: string;
+			outcome: string;
+			succeeded: boolean;
+		};
 	} = {};
 
 	const gateExtension = (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
 			const decision = classifyShuiToolCall(event.toolName, event.input);
 			if (decision.safe) return undefined;
-			if (turnState.resumedExecuted) {
+			if (
+				turnState.resumed &&
+				event.toolName === turnState.resumed.toolName &&
+				decision.fingerprint === turnState.resumed.fingerprint
+			) {
 				return {
 					block: true,
 					terminate: true,
-					reason: "本次确认的操作已经执行完毕，不要重复或扩大操作。",
+					reason: "刚刚确认的操作已经执行过，不要重复调用同一操作。",
 				};
 			}
 			const callNow = new Date();
@@ -659,7 +669,13 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 						if (!consumed) throw new Error("这条待确认操作已失效或已经执行过了");
 						const definition = session.getToolDefinition(record.toolName);
 						if (!definition) throw new Error(`找不到工具：${record.toolName}`);
-						turnState.resumedExecuted = true;
+						turnState.resumed = {
+							toolName: record.toolName,
+							fingerprint: record.fingerprint,
+							summary: record.summary,
+							outcome: "操作已执行完成。",
+							succeeded: true,
+						};
 						options.onProgress?.({ type: "tool_start", toolName: record.toolName });
 						let outcome = "";
 						let succeeded = true;
@@ -694,7 +710,11 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 							outcome = `执行失败：${error instanceof Error ? error.message : String(error)}`;
 						}
 						options.onProgress?.({ type: "tool_end", toolName: record.toolName, ok: succeeded });
-						return `[系统] 用户已批准并已执行操作 ${record.id}（${record.summary}）。\n执行结果：\n${outcome.slice(0, 4000)}\n\n请只向对方简短汇报这次执行的结果；不要再次调用同一工具，也不要做其它额外操作。`;
+						if (turnState.resumed) {
+							turnState.resumed.outcome = outcome;
+							turnState.resumed.succeeded = succeeded;
+						}
+						return `[系统] 用户已批准并已执行操作 ${record.id}（${record.summary}）。\n执行结果：\n${outcome.slice(0, 4000)}\n\n请基于这个结果继续完成用户的原始请求：\n- 还需要低风险或已授权的后续就直接做完；\n- 如果是另一个需要确认的高风险操作，系统会再次拦截并发起确认，不要重复调用刚才已执行的操作；\n- 如果执行失败是因为参数或格式问题，可以修正后再试；\n- 最后用一两句话向对方汇报实际执行结果和进展，不要只回复「好了」。`;
 					},
 				}
 			: {}),
@@ -708,13 +728,28 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		...(options.createSession ? { createSession: options.createSession } : {}),
 	});
 	if (turnState.pendingApproval) {
+		const pendingText = approvalQuestionText(turnState.pendingApproval);
+		const resumed = turnState.resumed;
+		const prefix = resumed
+			? resumed.succeeded
+				? `已执行：${resumed.summary.slice(0, 260)}\n${resumed.outcome.slice(0, 800)}\n\n`
+				: `${resumed.outcome.slice(0, 800)}\n\n`
+			: "";
 		return {
-			reply: approvalQuestionText(turnState.pendingApproval),
+			reply: `${prefix}${pendingText}`,
 			pendingApproval: turnState.pendingApproval,
 			reusedApprovalQuestion: Boolean(turnState.reusedQuestion),
 		};
 	}
-	const reply = result.assistantText.trim().slice(0, 6000) || "好了。";
+	const generated = result.assistantText.trim();
+	const genericDone = /^(?:好了|完成了|已处理|搞定了?|ok|好的?)[。.!！]?$/i.test(generated);
+	if (turnState.resumed && (!generated || genericDone)) {
+		const resumed = turnState.resumed;
+		const outcome = resumed.outcome.trim().slice(0, 1200) || (resumed.succeeded ? "操作已执行完成。" : "执行失败。");
+		if (resumed.succeeded) return { reply: `已执行：${resumed.summary.slice(0, 260)}\n${outcome}` };
+		return { reply: outcome.startsWith("执行失败") ? outcome : `执行失败：${outcome}` };
+	}
+	const reply = generated ? generated.slice(0, 6000) : "没有拿到模型的回复，请再试一次。";
 	return { reply };
 }
 

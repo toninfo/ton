@@ -384,6 +384,24 @@ describe("assistant outbound mail", () => {
 		);
 		expect(prefixedReply.ok).toBe(true);
 		expect(mails).toHaveLength(3);
+
+		const dingtalkReply = await sendAssistantMail(
+			dir,
+			store,
+			{
+				to: "colleague@example.test",
+				subject: "Re: 请查询手机号",
+				body: "钉钉邮件回复正文。",
+				reply: true,
+				inReplyTo: "<28d25412-15c0-4b97-9e61-749af6f58227.>",
+				reason: "正常邮件回复",
+			},
+			new Date(NOW.getTime() + 4 * 3600_000),
+		);
+		expect(dingtalkReply.ok).toBe(true);
+		expect(dingtalkReply.inReplyTo).toBe("<28d25412-15c0-4b97-9e61-749af6f58227>");
+		expect(mails).toHaveLength(4);
+		expect(mails[3]!.data).toContain("In-Reply-To: <28d25412-15c0-4b97-9e61-749af6f58227>");
 	});
 
 	it("prompts the assistant to self-assess low-risk mail and phrase reminders politely", () => {

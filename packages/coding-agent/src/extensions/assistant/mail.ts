@@ -249,10 +249,16 @@ function dedupeHours(): number {
 
 function normalizeInReplyTo(value: string): string {
 	const cleaned = value.replace(/[\r\n]+/g, " ").trim();
-	if (!cleaned || /\s/.test(cleaned) || !/@/.test(cleaned) || cleaned.length > 500) {
+	const inner = cleaned.startsWith("<") && cleaned.endsWith(">") ? cleaned.slice(1, -1).trim() : cleaned;
+	if (!inner || /\s/.test(inner) || inner.length > 500) {
 		throw new Error("In-Reply-To 需要是原邮件的 Message-ID");
 	}
-	return cleaned.startsWith("<") && cleaned.endsWith(">") ? cleaned : `<${cleaned}>`;
+	if (inner.includes("@")) return `<${inner}>`;
+	// 钉钉等内部邮件的 Message-ID 经常不带 @ 域；允许安全 token，并清掉解析器带出的末尾句点。
+	if (!/^[A-Za-z0-9][A-Za-z0-9._:+%-]{5,}$/.test(inner)) {
+		throw new Error("In-Reply-To 需要是原邮件的 Message-ID");
+	}
+	return `<${inner.replace(/\.+$/, "")}>`;
 }
 
 function findDuplicate(

@@ -119,8 +119,48 @@ describe("agent invocation evals", () => {
 		expect(executed).toEqual([input]);
 		expect(promptSeen).toContain("执行结果");
 		expect(promptSeen).toContain("Successfully wrote");
-		expect(promptSeen).toContain("不要再次调用同一工具");
+		expect(promptSeen).toContain("不要重复调用刚才已执行的操作");
 		expect(openToolApprovals(dir, now)).toEqual([]);
+	});
+
+	it("reports the executed outcome instead of a bare 好了 when approval resume has no useful model text", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T10:00:00Z");
+		const record = createOrGetPendingApproval(
+			dir,
+			{
+				toolName: "write",
+				fingerprint: "fp-generic-resume",
+				summary: "写入文件：/tmp/generic.txt",
+				scope: "/tmp/generic.txt",
+				toolInput: { path: "/tmp/generic.txt", content: "hello" },
+			},
+			now,
+		);
+		approveToolApproval(dir, record.id, now);
+		const createSession = (async () => ({
+			session: fakeSession({
+				definition: {
+					execute: async () => ({
+						content: [{ type: "text", text: "Successfully wrote to /tmp/generic.txt" }],
+						details: {},
+					}),
+				},
+				finalText: "好了。",
+			}),
+			extensionsResult: {},
+		})) as never;
+		const result = await runShuiAgentTurn({
+			agentDir: dir,
+			cwd: dir,
+			now,
+			prompt: "同意",
+			approvedTool: record,
+			createSession,
+		});
+		expect(result.reply).toContain("已执行：");
+		expect(result.reply).toContain("Successfully wrote to /tmp/generic.txt");
+		expect(result.reply).not.toBe("好了。");
 	});
 
 	it("keeps legacy approvals without stored input usable", async () => {
