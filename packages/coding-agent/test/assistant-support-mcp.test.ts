@@ -9,6 +9,7 @@ import { routePendingChatReply, submitUserChatMessage } from "../src/extensions/
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
+import { judgeSupportRequest } from "../src/extensions/assistant/support-judge.ts";
 import {
 	addSupportColleague,
 	authenticateSupportToken,
@@ -271,7 +272,7 @@ describe("support-mcp requests", () => {
 			colleague,
 			{ title: "整理测试报告", request: "请整理测试目录里的 CSV 文件，生成一份汇总表" },
 			new Date(),
-			{ spawnAuto: (itemId) => spawned.push(itemId) },
+			{ spawnAuto: (itemId) => spawned.push(itemId), judge: async () => ({ needsApproval: false }) },
 		);
 		expect(created.status).toBe("running");
 		expect(spawned).toEqual([created.item_id]);
@@ -291,6 +292,38 @@ describe("support-mcp requests", () => {
 		const status = await supportRequestStatus(dir, colleague.id, created.request_id);
 		expect(status?.status).toBe("done");
 		expect(status?.message).toContain("汇总表已生成");
+	});
+
+	it("asks the judge model for ambiguous requests and stays conservative when it is unavailable", async () => {
+		const dir = setup();
+		updateSettings(dir, { fullAuto: true });
+		addSupportColleague(dir, { name: "王五" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const spawned: string[] = [];
+		const judged = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "问个事", request: "小明最近怎么样，帮我查一下" },
+			new Date(),
+			{
+				spawnAuto: (itemId) => spawned.push(itemId),
+				judge: async () => ({ needsApproval: true, reason: "涉及子女信息", category: "privacy" }),
+			},
+		);
+		expect(judged.status).toBe("pending_approval");
+		expect(spawned).toEqual([]);
+		expect(chatHistory(dir).messages.some((message) => message.text.includes("判官：涉及子女信息"))).toBe(true);
+
+		const unavailable = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "查手册", request: "帮我找一下部署手册" },
+			new Date(),
+			{ spawnAuto: (itemId) => spawned.push(itemId), judge: async () => undefined },
+		);
+		expect(unavailable.status).toBe("pending_approval");
+		expect(spawned).toEqual([]);
+		expect(chatHistory(dir).messages.some((message) => message.text.includes("判官无法判断"))).toBe(true);
 	});
 
 	it("keeps owner approval under Full Auto for suspected privacy or high-risk requests", async () => {
@@ -342,6 +375,47 @@ describe("support-mcp requests", () => {
 		expect(created.status).toBe("pending_approval");
 		expect(spawned).toEqual([]);
 		expect(chatHistory(dir).messages.some((message) => message.text.includes("敏感词：小明"))).toBe(true);
+	});
+
+	it("parses the judge model verdict and passes sensitive terms", async () => {
+		const dir = setup();
+		mkdirSync(join(dir, "kb"), { recursive: true });
+		writeFileSync(
+			join(dir, "kb", "judge.json"),
+			JSON.stringify({ enabled: true, baseUrl: "http://judge.test/v1", model: "test-judge" }),
+		);
+		let seenUrl = "";
+		let seenBody = "";
+		const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+			seenUrl = String(url);
+			seenBody = String(init?.body ?? "");
+			return new Response(
+				JSON.stringify({
+					choices: [
+						{ message: { content: '{"needs_approval":true,"category":"privacy","reason":"涉及家庭信息"}' } },
+					],
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			);
+		}) as typeof fetch;
+		const result = await judgeSupportRequest(dir, "问个事", "小明最近怎么样", ["小明"], {
+			fetchImpl: fakeFetch,
+		});
+		expect(result).toMatchObject({ needsApproval: true, category: "privacy", reason: "涉及家庭信息" });
+		expect(seenUrl).toBe("http://judge.test/v1/chat/completions");
+		expect(seenBody).toContain("小明");
+		const allow = await judgeSupportRequest(dir, "查手册", "帮我找部署手册", [], {
+			fetchImpl: (async () =>
+				new Response(
+					JSON.stringify({
+						choices: [
+							{ message: { content: '{"needs_approval":false,"category":"normal","reason":"普通查询"}' } },
+						],
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				)) as typeof fetch,
+		});
+		expect(allow).toMatchObject({ needsApproval: false, reason: "普通查询" });
 	});
 
 	it("classifies privacy, high-risk and ordinary colleague requests", () => {

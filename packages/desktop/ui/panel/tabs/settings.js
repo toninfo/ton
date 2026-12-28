@@ -1425,7 +1425,7 @@ async function renderSettings(ctx) {
 			"div.settings-grid",
 			{},
 			field("助理模型", null, triageModel),
-			field("微信判官", null, judgeModel),
+			field("判官", null, judgeModel),
 			field("生图模型", null, imageGenModel),
 			field("编图模型", null, imageEditModel),
 		),

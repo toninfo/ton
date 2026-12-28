@@ -17,6 +17,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
+import { judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
 import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
@@ -45,7 +46,7 @@ export interface SupportMcpConfig {
 }
 
 /** Bumped when the detached server needs a restart to pick up new request handling. */
-export const SUPPORT_MCP_API_VERSION = 6;
+export const SUPPORT_MCP_API_VERSION = 7;
 
 export interface SupportRequestRecord {
 	id: string;
@@ -361,6 +362,12 @@ function saveSupportRequests(agentDir: string, requests: Record<string, SupportR
 export interface CreateSupportRequestOptions {
 	/** Tests inject this; production starts the detached auto runner. */
 	spawnAuto?: (itemId: string) => void;
+	/** Tests inject this; production asks the configured judge model. */
+	judge?: (
+		title: string,
+		request: string,
+		sensitiveTerms: readonly string[],
+	) => Promise<SupportJudgeResult | undefined>;
 }
 
 export async function createSupportRequest(
@@ -407,10 +414,29 @@ export async function createSupportRequest(
 		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
 		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
 		let autoStarted = false;
-		const risk =
-			service.settings.fullAuto === true
-				? assessSupportRequest(title, request, loadPrivacyTerms(agentDir))
-				: { needsApproval: true };
+		const terms = loadPrivacyTerms(agentDir);
+		let risk: { needsApproval: boolean; reason?: string } = { needsApproval: true };
+		if (service.settings.fullAuto === true) {
+			risk = assessSupportRequest(title, request, terms);
+			if (!risk.needsApproval) {
+				const judge =
+					options.judge ??
+					((t: string, r: string, list: readonly string[]) => judgeSupportRequest(agentDir, t, r, list));
+				let judged: SupportJudgeResult | undefined;
+				try {
+					judged = await judge(title, request, terms);
+				} catch {
+					judged = undefined;
+				}
+				if (!judged) {
+					risk = { needsApproval: true, reason: "判官无法判断是否安全，先请主人确认" };
+				} else if (judged.needsApproval) {
+					risk = { needsApproval: true, reason: `判官：${judged.reason ?? "疑似隐私或高风险操作"}` };
+				} else {
+					risk = { needsApproval: false };
+				}
+			}
+		}
 		const riskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
 		if (!risk.needsApproval) {
 			service.store.updateItem(inserted.id, { auto_kind: "agent" });

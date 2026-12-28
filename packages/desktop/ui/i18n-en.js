@@ -645,7 +645,6 @@ export const STATIC_EN = {
   "未设置分模型日上限": "No per-model daily limits set",
   "这段时间没有用量记录。": "No usage records for this period.",
   "助理模型": "Assistant model",
-  "微信判官": "WeChat judge",
   "生图模型": "Image generation model",
   "编图模型": "Image editing model",
   "Qwen（本地）": "Qwen (local)",
