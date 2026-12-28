@@ -297,6 +297,7 @@ describe("trace work records", () => {
 		const service = serviceFor();
 		const id = item(service.store, "question", { origin: "github-actions" });
 		service.store.updateItem(id, { auto_kind: "agent" });
+		expect(() => service.note(id, { status: "waiting_user", message: "x" }, NOW)).toThrow(/写清楚/);
 		service.note(id, { status: "waiting_user", message: "用哪个分支？" }, NOW);
 		expect(service.store.getItem(id)?.needs_answer).toBe(1);
 		await service.answer(id, "用 main 分支", NOW);

@@ -1352,6 +1352,12 @@ export class AssistantService {
 		const item = this.requireMutableItem(ref);
 		const message = input.message.trim().slice(0, AGENT_NOTE_MAX_CHARS);
 		if (!message) throw new AssistantError("--message is required");
+		if (
+			input.status === "waiting_user" &&
+			(message.length < 3 || /^(?:x|test|测试|n\/?a|todo|\.+|\?+)$/i.test(message))
+		) {
+			throw new AssistantError("waiting_user 需要写清楚要请用户回答什么，不能是空内容或占位符");
+		}
 		const evidence = input.evidence?.trim().slice(0, AGENT_NOTE_MAX_CHARS);
 		// An auto-run "done" needs proof: the commands/tests that ran, a commit sha, or a URL. A
 		// bare claim is what turns an agent into an optimistic colleague nobody can trust.
