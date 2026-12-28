@@ -1674,7 +1674,7 @@ describe("cli", () => {
 		expect(itemAt(harness.store, "ton-kb", "email", "colleague").state).toBe("reported");
 	});
 
-	it("rescues a rejected colleague request email into a pending draft", async () => {
+	it("rescues a rejected colleague request email into automatic handling", async () => {
 		const harness = tickHarness({
 			realTriage: true,
 			completer: async () => '{"report":false,"reason":"邮件类默认降级","items":[]}',
@@ -1710,10 +1710,10 @@ describe("cli", () => {
 		await harness.tick({ snapshots: [snap("ton-kb", [colleague, marketing])] });
 		const rescued = itemAt(harness.store, "ton-kb", "email", "mail");
 		expect(rescued.state).toBe("reported");
-		expect(rescued.auto_kind).toBe("draft");
+		expect(rescued.auto_kind).toBe("agent");
 		expect(rescued.suggested).toBe("draft_reply");
 		expect(rescued.urgency).toBe("P2");
-		expect(rescued.why).toContain("待你确认");
+		expect(rescued.why).toContain("自动");
 		expect(harness.store.eventsForItem(rescued.id).some((event) => event.action === "triage_accept")).toBe(true);
 		expect(itemAt(harness.store, "ton-kb", "email", "promo").state).toBe("ignored");
 	});

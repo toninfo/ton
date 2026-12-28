@@ -54,7 +54,7 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 		const payload = parsePayload(item);
 		const email = isRecord(payload.email) ? payload.email : {};
 		const title = clip(str(email.subject) || item.title, 80);
-		const why = "同事邮件提出具体请求；未按邮件类默认降级静默，保留待你确认";
+		const why = "同事邮件提出具体请求；交给特助自动查清并处理";
 		store.event({
 			now,
 			actor: "system",
@@ -67,20 +67,20 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 				title,
 				why,
 				suggested: "draft_reply",
-				handle: "draft",
+				handle: "agent",
 				rescued: "colleague_email",
 			},
 		});
 		store.updateItem(item.id, {
 			title,
 			why,
-			auto_kind: "draft",
+			auto_kind: "agent",
 			urgency: "P2",
 			suggested: "draft_reply",
 			reported_at: toStored(now),
 		});
 		store.setState(item.id, { to: "reported", now, actor: "system", reason: "email_guard", runId });
-		ctx.reason = ctx.reason || "同事邮件待你确认";
+		ctx.reason = ctx.reason || "同事邮件已交给特助自动处理";
 	};
 
 	store.transaction(() => {
@@ -134,10 +134,10 @@ export async function runTriageStage(ctx: TickContext, triageQueue: ItemRow[]): 
 				let handle = verdict.handle === "draft" && !isDraftCandidate(payload) ? "none" : verdict.handle;
 				let suggested = verdict.suggested;
 				if (protectedEmail && isDraftCandidate(payload)) {
-					handle = "draft";
+					handle = "agent";
 					suggested = "draft_reply";
 					if (/降级|不主动|不打扰|静默|无正文/.test(why)) {
-						why = "同事邮件提出具体请求，待你确认是否回复";
+						why = "同事邮件提出具体请求，交给特助自动查清并处理";
 					}
 				}
 				store.updateItem(item.id, {

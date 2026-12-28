@@ -472,10 +472,10 @@ export class AssistantService {
 	}
 
 	/**
-	 * User 2026-11-19: ZenTao is only one case. Everything ton can do or prepare happens in the tick
-	 * itself, without waiting for a click: Zentao items go to the coding agent (which decides for
-	 * itself what it can do or prepare), and conversations/mail get a ready reply draft that is never
-	 * sent. Items stay in the inbox; the click is only needed to send or change course.
+	 * User 2026-12-28: all incoming requests go through one generic auto flow. Triage marks items
+	 * the assistant can confidently handle as `agent`; that agent investigates and completes or
+	 * replies end-to-end (including low-risk internal mail), or stops to ask when unsure. `draft`
+	 * remains only for replies the user must personally handle.
 	 *
 	 * Returns the model calls it made, so the tick output and run row stay accurate.
 	 */

@@ -60,6 +60,20 @@ export function autoTaskPrompt(
 		view.excerpt ? `原文：\n${view.excerpt}` : "",
 		"",
 	];
+	const email = isRecord(payload.email) ? payload.email : undefined;
+	if (email) {
+		const fromEmail = payloadText(email, "fromEmail");
+		const subject = payloadText(email, "subject");
+		const messageId = payloadText(email, "messageId");
+		const path = payloadText(payload, "path");
+		lines.push(
+			"邮件信息：",
+			`- 发件人：${payloadText(email, "from") || fromEmail || "未知"}${fromEmail ? `（${fromEmail}）` : ""}`,
+			subject ? `- 主题：${subject}` : "",
+			messageId ? `- Message-ID：${messageId}` : "",
+			path ? `- 归档：${path}` : "",
+		);
+	}
 	if (ci) {
 		lines.push(
 			"这是 GitHub Actions 失败自动修复任务。",
@@ -85,6 +99,11 @@ export function autoTaskPrompt(
 	} else {
 		const allowPublish = payload.allow_publish === true;
 		lines.push(
+			"通用处理流程：",
+			"- 你收到的是所有渠道进来的需求（邮件、消息、任务、提醒等），不按来源特殊处理。先判断你有没有把握自己把它办完。",
+			"- 有把握的：先查清事实（知识库/归档/来源/只读排查），直接完成并把结果回复/同步给相关人；不要只写草稿或把问题丢回给用户。",
+			"- 没把握、需要用户本人决策/提供信息/权限，或属于高风险动作的，才停下用 waiting_user / chat ask 问用户。",
+			"",
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
 			"- 只读动作可以直接做，不需要确认：查 ton 知识库、禅道、Jenkins/CI、git log/status、只读 SQL、SSH 上去做只读排查、curl GET。",

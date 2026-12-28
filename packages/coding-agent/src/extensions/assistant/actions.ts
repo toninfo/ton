@@ -1,5 +1,6 @@
 /**
- * "马上做" actions. Boundaries (docs/assistant/README.md): WeChat and mail replies are drafts only,
+ * "马上做" actions. This module generates reply drafts on explicit click; proactive handling is
+ * decided by triage's generic agent flow (internal mail may be sent autonomously there),
  * never sent (proactive low-risk internal mail uses the separate assistant mail tool); Zentao items are handed to a coding agent (Claude Code by default, cursor-agent
  * optional), which decides what it can do or prepare, fixes code in a GitLab checkout, commits, and
  * writes the result back to Zentao. A bug is marked resolved, never closed.
