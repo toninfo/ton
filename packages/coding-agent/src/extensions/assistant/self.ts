@@ -31,7 +31,7 @@ export interface SelfModel {
 	reflections: SelfReflection[];
 }
 
-export const SELF_MAX_BYTES = 4096;
+export const SELF_MAX_BYTES = 12000;
 
 function filePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "self.json");
@@ -56,7 +56,7 @@ function emptySelf(now = new Date()): SelfModel {
 	};
 }
 
-function normalizeList(value: unknown, max = 12, maxChars = 160): string[] {
+function normalizeList(value: unknown, max = 32, maxChars = 400): string[] {
 	if (!Array.isArray(value)) return [];
 	return value
 		.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
@@ -84,10 +84,10 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			schema: 1,
 			revision: typeof raw.revision === "number" ? raw.revision : 1,
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
-			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 2000) : "",
-			intro: typeof raw.intro === "string" ? raw.intro.slice(0, 600) : "",
-			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 80) : "平静",
-			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 1000) : "",
+			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 8000) : "",
+			intro: typeof raw.intro === "string" ? raw.intro.slice(0, 2000) : "",
+			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "平静",
+			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 4000) : "",
 			hobbies: normalizeList(raw.hobbies),
 			traits: normalizeList(raw.traits),
 			values: normalizeList(raw.values),
@@ -100,8 +100,8 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 							(item): item is SelfReflection =>
 								typeof item === "object" && item !== null && typeof item.text === "string",
 						)
-						.map((item) => ({ at: item.at, text: item.text.slice(0, 500) }))
-						.slice(-50)
+						.map((item) => ({ at: item.at, text: item.text.slice(0, 1500) }))
+						.slice(-100)
 				: [],
 		};
 	} catch {

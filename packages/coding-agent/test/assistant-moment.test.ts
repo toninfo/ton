@@ -565,12 +565,12 @@ describe("assistant moment", () => {
 			});
 		await refreshAt(new Date(2026, 11, 17, 9, 0));
 		const midday = await refreshAt(new Date(2026, 11, 17, 12, 0));
-		expect(prompts[1]).toContain("衣着连续性");
+		expect(prompts[1]).toContain("上一刻的衣着参考");
 		expect(prompts[1]).toContain("藏青色针织开衫");
-		expect(prompts[1]).toContain("不要换衣服");
+		expect(prompts[1]).toContain("也可以随时换一套完全不同的造型");
 		expect(midday.state?.outfit).toBe("藏青色针织开衫，白色内搭");
 		const evening = await refreshAt(new Date(2026, 11, 17, 18, 30));
-		expect(prompts[2]).not.toContain("衣着连续性");
+		expect(prompts[2]).not.toContain("上一刻的衣着参考");
 		expect(evening.state?.outfit).toBe("浅色家居卫衣");
 		const state = loadMomentState(agentDir);
 		expect(state?.history?.map((entry) => entry.outfit)).toContain("藏青色针织开衫，白色内搭");
@@ -582,7 +582,8 @@ describe("assistant moment", () => {
 			hasReference: true,
 		});
 		expect(kept).toContain("Image 2");
-		expect(kept).toContain("exact same outfit");
+		expect(kept).not.toContain("exact same outfit");
+		expect(kept).toContain("may continue or change");
 		const free = buildMomentImagePrompt("evening at home", {});
 		expect(free).not.toContain("same outfit");
 	});
@@ -642,7 +643,7 @@ describe("assistant moment", () => {
 		expect(second.state?.activity).toContain("牛肉面");
 		expect(second.state?.outfit).toBe("米色毛衣，深色长裤");
 		expect(second.state?.next_at).toBeUndefined();
-		expect(secondPrompt).toContain("衣着连续性");
+		expect(secondPrompt).toContain("上一刻的衣着参考");
 	});
 
 	it("requests a fresh moment when a reply noticeably shifts her mood", async () => {
@@ -711,7 +712,7 @@ describe("assistant moment", () => {
 		expect(refreshed.ok).toBe(true);
 		expect(refreshed.state?.mood).toBe("被点亮");
 		expect(refreshed.state?.outfit).toBe("白色衬衫");
-		expect(promptSeen).toContain("衣着连续性");
+		expect(promptSeen).toContain("上一刻的衣着参考");
 		expect(loadMomentWish(agentDir)).toBeUndefined();
 	});
 
@@ -758,7 +759,7 @@ describe("assistant moment", () => {
 		expect(changed.state?.outfit).toBe("浅色卫衣，不戴眼镜");
 		expect(promptSeen).toContain("青春一些的衣服，不戴眼镜");
 		expect(promptSeen).toContain("不要沿用上一刻");
-		expect(promptSeen).not.toContain("衣着连续性（重要）");
+		expect(promptSeen).not.toContain("衣着连续性");
 		expect(buildMomentImagePrompt("scene", { look: "青春一些的衣服，不戴眼镜" })).toContain("不戴眼镜");
 	});
 

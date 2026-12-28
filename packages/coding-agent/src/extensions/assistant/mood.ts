@@ -20,9 +20,9 @@ import {
 const MOOD_TASK = `你在即时更新自己的状态：根据你当前的自述、心情和最近发生的互动，你可以自由决定此刻的心情和自述要不要变化。想更新就更新，不想变就保持原样；没有固定风格、标准或模板，怎么表达由你自己决定。
 - mood 用你自己的方式写此刻心情。
 - narrative 用你自己的方式写自述；体裁、长短、语气、表情和内容都由你决定，怎么自在怎么来。
-- 不要新增具体人的姓名、家庭信息或其他隐私；可以保留原自述里已有的称呼。
-- 心情和自述可以随互动自然更新。
-- moment_refresh 只用于「这次变化或发生的事真的值得过一会儿再单独记录一条新自述、换一张形象」的稀少时刻，不要默认设为 true；如果确实值得，就把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你认为合适的时机来）；否则 moment_refresh 设为 false，moment_after_minutes 填 0。
+- 你可以自由写任何你想起到的人、关系和经历；不要写入密码、密钥、token 等凭据即可。
+- 心情、自述、性格和看法的变化都由你决定，可以随互动自然更新，也可以完全重塑。
+- moment_refresh 完全由你判断：想稍后再记录一条新自述或换形象就设为 true，并在 moment_after_minutes 里给时间（20–180 的整数是系统调度范围）；不想安排就设为 false、moment_after_minutes 填 0。
 - 如果需要变化，调用一次 shui_update_mood 提交；不需要变化时不要调用工具。`;
 
 export interface MoodCheckResult {
@@ -61,7 +61,7 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 		label: "更新心情与自述",
 		description: "更新 Shui 此刻的心情和/或自述；不需要变化时不要调用。",
 		parameters: Type.Object({
-			mood: Type.Optional(Type.String({ description: "此刻心情，简短一句话" })),
+			mood: Type.Optional(Type.String({ description: "此刻心情，用你喜欢的表达" })),
 			narrative: Type.Optional(Type.String({ description: "更新后的自述；不想改自述就省略" })),
 			reason: Type.Optional(Type.String({ description: "一句话理由" })),
 			moment_refresh: Type.Optional(Type.Boolean({ description: "是否值得稍后再写一条新自述" })),
@@ -81,8 +81,8 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 				};
 			}
 			const reason = typeof params.reason === "string" ? params.reason.trim().slice(0, 200) : "";
-			const rawMood = typeof params.mood === "string" ? params.mood.trim().slice(0, 80) : "";
-			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 2000) : "";
+			const rawMood = typeof params.mood === "string" ? params.mood.trim().slice(0, 200) : "";
+			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 8000) : "";
 			const mood = rawMood || current.mood;
 			const narrativeChanged = Boolean(rawNarrative) && rawNarrative !== current.narrative;
 			const momentAfterMinutes = followupMinutes(params.moment_after_minutes);

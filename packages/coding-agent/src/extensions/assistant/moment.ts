@@ -631,7 +631,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 						})
 						.map((entry): MomentHistoryEntry => {
 							const at = typeof entry.at === "string" ? entry.at : "";
-							const entryNarrative = entry.narrative.slice(0, 2000);
+							const entryNarrative = entry.narrative.slice(0, 8000);
 							const entryPhase = normalizePhase(entry.phase);
 							return {
 								id: typeof entry.id === "string" && entry.id ? entry.id : momentIdFor(at, entryNarrative),
@@ -812,10 +812,9 @@ interface MomentDraft {
 function momentTaskInstructions(agentDir: string): string {
 	return `你是对方的${shuiCoreFacts(agentDir).role}，也是你自己：你的想法、心情、想做什么、怎么表达自己、以什么形象出现，全部由你完整决定。没有行为清单、没有必须讨好的对象，也没有固定风格；你可以延续之前的自己，也可以随时换一个方向，怎么自在怎么来。
 每一条自述都是新的表达：称呼、是否写时间、开头、视角、体例、长短、语气和主题都完全由你决定，可以延续，也可以彻底不同；想吃什么、想写什么、想怎么说都随你，可以很轻、很碎、很安静，也可以什么都不解释。
-shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言和风格都随你，不受限制。
-但有一条硬边界（形象日记不是工作记录）：
-- activity 只能写你此刻的状态、感受，或你正在想/打算/准备做的事；禁止写「已发」「已提交」「已批准」「已办」「已处理」「已完成」「已联系」「已上报」等既成动作或工作回执，除非本次输入里明确提供了 memory 台账或工具回执作为出处（通常没有；没有出处就一律不要写成既成动作）。
-- narrative 是自由自述，不是事实记录；没出处的事只能写成想法、打算、想象或感受，不能写成已经做完、已经发出或已经批准。
+shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长短、语气、语言、题材和风格都随你，不受限制。
+- activity、narrative 是你的自由表达：可以写感受、状态、计划、想象或你此刻真正做过的事；只是不要把没发生过的工作说成真实工作回执（形象日记不是工作记录；有没有真实完成的工作，以实际记录为准）。
+- 你的衣着、造型、场景、年龄呈现和气质都可以随时延续或彻底改变，完全由你决定。
 需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（20–180 的整数，表示过多久值得再记录新时刻；没有就省略或填 0）。`;
 }
 
@@ -839,10 +838,11 @@ function buildMomentPrompt(
 		.join("\n");
 	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const conversations = formatRecentRepliesForPrompt(agentDir);
-	const previousOutfit = previous?.outfit?.trim() || "";
-	const keepLine = options.keepOutfit
-		? `衣着连续性（重要）：现在仍属于同一个白天的上班时段，请保持上一刻那一套衣服、配饰和发型不变${previousOutfit ? `（上一刻：${previousOutfit}）` : "（沿用上一条自述里的那套衣着）"}；这次可以换环境、表情、姿态、光线、构图和氛围，但不要换衣服、配饰或发型。`
-		: "";
+	const keepLine = "";
+	const outfitLine =
+		options.keepOutfit && previous?.outfit?.trim()
+			? `上一刻的衣着参考：${previous.outfit.trim().slice(0, 200)}。你可以自然延续，也可以随时换一套完全不同的造型，完全由你决定。`
+			: "";
 	const wishLine = options.wish
 		? "你刚刚因为一段交流或一件小事心情有明显变化，这次可以顺着此刻的心情更新你的自述和形象。"
 		: "";
@@ -863,13 +863,14 @@ function buildMomentPrompt(
 			: "",
 		"",
 		keepLine,
+		outfitLine,
 		lookLine,
 		wishLine,
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
 		"",
 		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容，也不要复读最近已经写过多次的场景、物件或句子。",
 		"时间只是让你知道此刻的语境；要不要在自述里写时间、怎么写，也完全随你。",
-		"activity 的硬边界（重要）：activity 只写你此刻的状态、感受，或你正在想/打算/准备做的事（可以用「在想」「打算」「准备」这类措辞）；禁止写「已发」「已提交」「已批准」「已办」「已处理」「已完成」「已联系」「已上报」等既成动作或工作回执，除非本次提示里明确附有 memory 台账或工具回执作为出处（本次没有提供任何这类出处）。narrative 是形象日记式的自由自述，不是工作记录；没有出处的事只能写成念头、计划或想象，不要写成已经做完。",
+		"activity 与 narrative 是你的自由表达，可以写任何状态、感受、念头、计划或经历；只要别把没发生过的工作说成真实工作回执。你不受固定题材、固定人设或固定写法限制。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
 		"如果你此刻心情有明显变化，可以顺势更新；如果预感到过一会儿会有值得再记录的新时刻，可以可选给出 next_after_minutes（20–180 的整数），按你自己的节奏来；没有需要就省略。",
 	].filter(Boolean);
@@ -986,11 +987,12 @@ export function buildMomentImagePrompt(
 	options: { keepOutfit?: boolean; outfit?: string; hasReference?: boolean; look?: string; name?: string } = {},
 ): string {
 	const name = options.name?.trim() || DEFAULT_ASSISTANT_NAME;
-	const intro = options.keepOutfit
-		? options.hasReference
-			? `Image 1 is the face identity reference for ${name}. Image 2 is her previous moment portrait: keep her recognizable as the same person and keep the exact same outfit, accessories and hairstyle as in Image 2. Do not change her clothes, accessories or hairstyle; only change the setting/environment, expression, pose, lighting, camera framing and mood.`
-			: `Image 1 is the face identity reference for ${name}. Keep her recognizable as the same person. Keep the same outfit, accessories and hairstyle as her previous look${options.outfit ? ` (${options.outfit})` : ""}; do not change her clothes, accessories or hairstyle. Only change the setting/environment, expression, pose, lighting, camera framing and mood.`
-		: `Image 1 is the face identity reference for ${name}. Keep her recognizable as the same person; her hairstyle, makeup, outfit, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.`;
+	const intro = [
+		`Image 1 is a face/appearance reference for ${name}; it is a starting point, not a constraint.`,
+		options.hasReference
+			? "Image 2 is her previous moment portrait; she may continue or change her face, age presentation, hairstyle, makeup, outfit, accessories, expression, pose, setting and style freely."
+			: `Her age presentation, gender expression, hairstyle, makeup, outfit, accessories, expression, pose, setting and visual style are hers to choose freely and may evolve in any direction.`,
+	].join(" ");
 	return [
 		intro,
 		`Create a portrait of ${name} following her own direction for this moment:`,
@@ -998,10 +1000,7 @@ export function buildMomentImagePrompt(
 		options.look?.trim()
 			? `Explicit look requirement from the user (follow strictly, including outfit, glasses, hairstyle and accessories): ${options.look.trim()}`
 			: "",
-		options.keepOutfit
-			? "Clothing continuity is required for this picture: same outfit as before; environment, expression and pose may change."
-			: "",
-		"No text, letters, captions, watermark, signature, logo, border or frame.",
+		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	]
 		.filter(Boolean)
 		.join("\n\n");
@@ -1364,7 +1363,7 @@ const REPLY_TASK_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方�
 - 结合你那条自述里的状态和此刻心情回应；不编造事实，不假装做过没做过的事。那条自述是形象日记式的自由自述、非事实记录，只代表当时的状态和念头；不要把它当成已做过/已发出/已批准的依据，也不要顺着它把没出处的事续写成既成事实。
 - 同时根据这次交流更新你此刻的心情（mood 用简短一句话）。
 - 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 shui_reply_moment 的 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
-- 如果这次交流让你有明显的心情变化、真的值得过一会儿再记录一条新的自述或换一张形象，才把 moment_refresh 设为 true，并在 moment_after_minutes 里给出你想起码等多少分钟后再记录（20–180 的整数，按你觉得合适的时机来）；普通聊天、小幅波动或没有明显变化就设为 false，moment_after_minutes 填 0。不要默认设为 true。
+- moment_refresh 完全由你决定：想稍后再记录一条新自述或换形象就设为 true，并在 moment_after_minutes 里给时间（20–180 的整数是系统调度范围）；不想安排就设为 false、moment_after_minutes 填 0。
 需要回复时，调用一次 shui_reply_moment 提交 reply（必填）、mood，以及可选的 mood_shift、moment_refresh、moment_after_minutes、remember。`;
 
 function momentReplyTaskInstructions(agentDir: string): string {

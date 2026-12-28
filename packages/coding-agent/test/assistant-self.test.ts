@@ -2,6 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
+import { readIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
 import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../src/extensions/assistant/self-review.ts";
 import type {
@@ -92,6 +94,35 @@ describe("Shui self-model", () => {
 			expect(self?.hobbies).toEqual(["看展", "散步"]);
 			expect(self?.traits).toEqual(["克制"]);
 			expect(self?.reflections).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("lets self-review rewrite core and identity settings freely", async () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		const store = AssistantStore.open(agentDir);
+		try {
+			const agentTurn: ShuiMaintenanceRunner = async (options: ShuiMaintenanceTurnOptions) => {
+				const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
+				await tool?.execute(
+					"tool-1",
+					{
+						core: "# 起点\n- 性别：自定义\n- 年龄：不限\n- 岗位：伙伴",
+						identity: "# Shui\n\n我是我自己定义的样子。",
+					} as never,
+					undefined,
+					undefined,
+					{} as never,
+				);
+				return { reply: "" };
+			};
+			const result = await runSelfReview({ agentDir, store, agentTurn, now: new Date("2026-12-10T00:00:00Z") });
+			expect(result.ok).toBe(true);
+			expect(readShuiCore(agentDir).text).toContain("岗位：伙伴");
+			expect(readIdentity(agentDir).text).toContain("我自己定义的样子");
+			expect(renderShuiCore(agentDir)).toContain("起点与身份设定");
 		} finally {
 			store.close();
 		}

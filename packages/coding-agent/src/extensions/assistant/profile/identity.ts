@@ -4,7 +4,7 @@ import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
 import { shuiCoreFacts } from "./core.ts";
 
-export const IDENTITY_MAX_BYTES = 8192;
+export const IDENTITY_MAX_BYTES = 12000;
 
 /** Template used only when identity.md is missing; name/gender come from settings and core.md. */
 export function defaultIdentity(agentDir: string): string {

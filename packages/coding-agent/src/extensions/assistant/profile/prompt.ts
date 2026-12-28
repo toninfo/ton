@@ -5,7 +5,7 @@ import { readIdentity } from "./identity.ts";
 import { loadProfile } from "./store.ts";
 import { PROFILE_SECTION_TITLES, type Profile, type ProfileSection, SUMMARY_MAX } from "./types.ts";
 
-export const IDENTITY_PROMPT_MAX_BYTES = 6144;
+export const IDENTITY_PROMPT_MAX_BYTES = 12000;
 export const PROFILE_PROMPT_MAX_BYTES = 4096;
 
 /** Sections that matter when judging whether to interrupt the user. */

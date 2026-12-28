@@ -116,7 +116,7 @@ describe("identity", () => {
 		expect(existsSync(getIdentityPath(dir))).toBe(true);
 		resetIdentity(dir);
 		expect(readIdentity(dir).text).toBe(defaultIdentity(dir));
-		expect(() => writeIdentity(dir, "x".repeat(9000))).toThrow();
+		expect(() => writeIdentity(dir, "x".repeat(13000))).toThrow();
 	});
 
 	it("derives basic facts from core.md and the configured name", () => {

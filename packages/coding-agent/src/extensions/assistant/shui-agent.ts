@@ -435,7 +435,8 @@ function createLookTool(
 	return defineTool({
 		name: "shui_look",
 		label: "更新形象",
-		description: "更新 Shui 的形象照和此刻照片。只在对方明确要求换衣服、发型、眼镜、整体造型或更新形象照片时调用。",
+		description:
+			"更新 Shui 的形象照和此刻照片。你想换造型/更新形象时，或对方明确要求换衣服、发型、眼镜、造型、照片时调用。",
 		parameters: Type.Object({
 			direction: Type.String({ description: "对方要求的完整造型、场景和配饰描述" }),
 		}),

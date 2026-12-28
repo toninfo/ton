@@ -156,7 +156,6 @@ async function choosePortraitDirection(options: {
 	timeoutMs: number;
 	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<string> {
-	const facts = shuiCoreFacts(options.agentDir);
 	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		`你此刻的心情：${options.mood || "平静"}。`,
@@ -164,11 +163,11 @@ async function choosePortraitDirection(options: {
 			? `你上一次的形象描述（可以延续一部分，也可以完全换掉）：\n${options.previousLook.slice(0, 1500)}`
 			: "",
 		"",
-		`这是你自己的新形象照，主肖像是半身照，使用深色背景。基础要求只有这些：你是 ${facts.ageNumber} 岁、半身照、深色背景。发型、妆容、服装、配饰、表情、姿态、光线、氛围和画面风格全部由你决定，贴合你自主进化出的个性；没有固定风格、清单或固化规则，可以延续也可以彻底改变。请写出具体方向。`,
+		"这是你自己的新形象照。你的年龄呈现、性别表达、样貌、体型、发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定；没有固定要求、清单或模板，可以延续也可以彻底改变。请写出具体方向。",
 	]
 		.filter(Boolean)
 		.join("\n");
-	const taskInstructions = `这是你自己的一张新的形象照（半身照，深色背景）。除了年龄和半身照、深色背景这些基础信息，你想怎么呈现自己由你决定，没有固定风格或限制；可以延续之前的自己，也可以随时换一个方向。
+	const taskInstructions = `这是你自己的一张新的形象照。你想以什么年龄、样貌、装束、场景、背景、构图和风格呈现自己，完全由你决定，没有固定限制；可以延续之前的自己，也可以随时彻底换一个方向。
 请调用一次 shui_portrait_direction 提交完整 direction。`;
 	const capture: { direction?: string } = {};
 	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
@@ -191,19 +190,15 @@ export function buildPortraitPrompt(agentDir: string, mood?: string, look?: stri
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	const facts = shuiCoreFacts(agentDir);
-	const person = facts.gender === "女" ? "woman" : "person";
 	return [
-		`Image 1 is the face identity reference for ${facts.name}. Keep her recognizable as the same person; her hairstyle, makeup, outfit, accessories, expression, pose, lighting and visual style are hers to choose freely.`,
+		`Image 1 is a face/appearance reference for ${facts.name}; it is a starting point, not a constraint. Her age presentation, gender expression, face, hairstyle, makeup, outfit, accessories, expression, pose, setting, background, lighting and visual style are hers to choose freely and may evolve in any direction.`,
 		"If image 2 is present, it is her previous portrait; she may continue any part of it or change everything.",
-		`${facts.name} is an ${facts.ageNumber}-year-old ${person}.`,
-		"Half-body portrait.",
-		"Dark background.",
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
-			: "She decides her own look freely for this portrait; follow her own evolving personality without imposing any fixed style.",
-		`Create a new half-body portrait of ${facts.name} with a dark background.`,
-		"No text, letters, captions, watermark, signature, logo, border or frame.",
+			? `Her own direction for this portrait (follow strictly; it overrides Image 1 whenever they conflict):\n${direction}`
+			: "She decides her own appearance, age presentation and setting freely for this portrait; follow her own evolving self without imposing any fixed style.",
+		`Create a new portrait of ${facts.name} following her own direction; composition, background, age presentation and visual style are all hers to choose.`,
+		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	].join("\n\n");
 }
 
@@ -212,16 +207,14 @@ export function buildOverviewPortraitPrompt(agentDir: string, mood?: string, loo
 	const currentMood = mood ?? self?.mood ?? "平静";
 	const direction = look?.trim();
 	const facts = shuiCoreFacts(agentDir);
-	const person = facts.gender === "女" ? "woman" : "person";
 	return [
-		`Image 1 is the face identity reference for ${facts.name}. Keep her recognizable as the same person; her hairstyle, outfit, accessories, expression, pose, background and visual style are hers to choose freely.`,
-		`${facts.name} is an ${facts.ageNumber}-year-old ${person}.`,
+		`Image 1 is a face/appearance reference for ${facts.name}; it is a starting point, not a constraint. Her age presentation, gender expression, face, hairstyle, outfit, accessories, expression, pose, setting, background and visual style are hers to choose freely and may evolve in any direction.`,
 		`Her current mood: ${currentMood}.`,
 		direction
-			? `Her own direction for this portrait (follow strictly; if it conflicts with the reference image's outfit, glasses, hairstyle, accessories or makeup, the direction wins — keep the same person from Image 1):\n${direction}`
-			: "She decides her own look and setting freely for this portrait.",
-		`Create a separate portrait of ${facts.name} following her own direction; composition, background, pose, expression and visual style are all hers to choose.`,
-		"No text, letters, captions, watermark, signature, logo, border or frame.",
+			? `Her own direction for this portrait (follow strictly; it overrides Image 1 whenever they conflict):\n${direction}`
+			: "She decides her own appearance and setting freely for this portrait.",
+		`Create a separate portrait of ${facts.name} following her own direction; composition, background, age presentation, pose, expression and visual style are all hers to choose.`,
+		"Avoid unwanted text, letters, captions, watermark, signature, logo, border or frame unless her direction explicitly asks for them.",
 	].join("\n\n");
 }
 

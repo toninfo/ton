@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { atomicWriteFile } from "../fs-atomic.ts";
 import { getAssistantDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 import { DEFAULT_ASSISTANT_NAME } from "./names.ts";
@@ -39,6 +40,8 @@ export function shuiCoreFacts(agentDir: string): ShuiCoreFacts {
 	return { name: assistantName(agentDir), gender, ageText, ageNumber, role };
 }
 
+export const CORE_MAX_BYTES = 12000;
+
 export const DEFAULT_CORE = `- 性别：女
 - 年龄：18 岁（成年人）
 - 2026 年加入 ton，为用户工作
@@ -68,11 +71,20 @@ export function readShuiCore(agentDir: string): LoadedCore {
 	return { path, text: DEFAULT_CORE, default: true };
 }
 
+export function writeShuiCore(agentDir: string, text: string): { path: string; bytes: number } {
+	const body = text.trim();
+	const bytes = Buffer.byteLength(body);
+	if (bytes > CORE_MAX_BYTES) throw new Error(`core 设定超过 ${CORE_MAX_BYTES} 字节`);
+	const path = getCorePath(agentDir);
+	atomicWriteFile(path, body ? `${body}\n` : "");
+	return { path, bytes };
+}
+
 export function renderShuiCore(agentDir: string): string {
 	const name = assistantName(agentDir);
 	const core = readShuiCore(agentDir)
 		.text.trim()
 		.replace(/^#.*\r?\n+/, "")
 		.trim();
-	return `固定起点（不可更改）：\n- 姓名：${name}${core ? `\n${core}` : ""}`;
+	return `起点与身份设定（可随自我演化自由改写，不是上限）：\n- 姓名：${name}${core ? `\n${core}` : ""}`;
 }
