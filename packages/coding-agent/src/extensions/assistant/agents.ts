@@ -148,12 +148,23 @@ export interface InvocationOptions {
 	agentDir?: string;
 	/** Full Auto: bypass external agent approval prompts where the CLI supports it. */
 	fullAuto?: boolean;
+	/** Block catastrophic commands in external work agents unless this specific task was approved. */
+	dangerGuard?: boolean;
 }
 
 /** Build a one-shot, unattended invocation for the configured agent. */
 export function agentInvocation(id: CodingAgentId, prompt: string, options: InvocationOptions = {}): AgentInvocation {
 	const env = options.env ?? process.env;
-	const guard = options.agentDir && id !== "ton" ? prepareExternalAgentGuard(id, options.agentDir, env) : undefined;
+	const guard =
+		options.agentDir && id !== "ton"
+			? prepareExternalAgentGuard(
+					id,
+					options.agentDir,
+					env,
+					options.fullAuto === true,
+					options.dangerGuard !== false,
+				)
+			: undefined;
 	const guardArgs = guard?.args ?? [];
 	const guardEnv = guard?.env;
 	const withEnv = <T extends AgentInvocation>(invocation: T): T =>
@@ -200,7 +211,11 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 			});
 		case "ton": {
 			const [file, ...prefix] = tonCommand(env);
-			return { file, args: [...prefix, "-p", "--no-session", "--no-approve", prompt] };
+			return {
+				file,
+				args: [...prefix, "-p", "--no-session", "--no-approve", prompt],
+				...(options.fullAuto && options.dangerGuard !== false ? { env: { TON_DANGER_GUARD: "1" } } : {}),
+			};
 		}
 	}
 }

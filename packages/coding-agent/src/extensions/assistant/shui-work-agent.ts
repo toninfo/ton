@@ -24,6 +24,7 @@ export interface ShuiDelegateRunInput {
 	timeoutSeconds: number;
 	logPath: string;
 	fullAuto: boolean;
+	approved?: boolean;
 	signal?: AbortSignal;
 }
 
@@ -38,6 +39,8 @@ export interface ShuiDelegateToolOptions {
 	now?: Date;
 	cwd?: string;
 	fullAuto?: boolean;
+	/** Tests/injectors can mark a task as approved without the process env marker. */
+	approved?: boolean;
 	/** Tests inject a fake agent/resolved worker. */
 	agentOverride?: ResolvedAgent;
 	run?: (input: ShuiDelegateRunInput) => Promise<ShuiDelegateRunResult>;
@@ -64,6 +67,7 @@ async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<ShuiDelega
 			: agentInvocation(input.agent.id, input.prompt, {
 					agentDir: input.agentDir,
 					fullAuto: input.fullAuto,
+					dangerGuard: input.approved !== true,
 				});
 	const result = await runAutoTask({
 		name: "shui-chat-work",
@@ -73,7 +77,10 @@ async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<ShuiDelega
 		timeoutSeconds: input.timeoutSeconds,
 		logPath: input.logPath,
 		...(invocation ? { command: { file: invocation.file, args: invocation.args, promptMode: "arg" as const } } : {}),
-		...(invocation?.env ? { env: invocation.env } : {}),
+		...((invocation?.env ??
+		(input.fullAuto && input.approved !== true && input.agent.id === "ton" ? { TON_DANGER_GUARD: "1" } : undefined))
+			? { env: invocation?.env ?? { TON_DANGER_GUARD: "1" } }
+			: {}),
 		...(input.signal ? { signal: input.signal } : {}),
 	});
 	let output = "";
@@ -166,7 +173,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				"- 需要查资料、命令、文件或远程主机时直接执行并核实；不要凭猜测下结论。",
 				"- 优先选择可回滚、影响可控的做法，保留关键证据（命令输出摘要、文件路径、链接或失败原因）。",
 				fullAuto
-					? "- 当前 Full Auto 已开启：无需等待用户确认，高风险操作也已授权，由你自行判断执行并记录依据。"
+					? "- 当前 Full Auto 已开启：一般高风险操作已授权由你自行判断执行并记录依据；但极其危险的命令（如 rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使 Full Auto 也必须跳过执行，原样报告命令等待用户确认，不要换写法绕过。"
 					: "- 按当前工作 Agent 的权限策略执行；如果确实需要用户确认或提供信息，明确说明卡点。",
 				"- 最后用简洁中文汇报结果：做了什么、关键结果/证据、还有什么没完成。",
 				"",
@@ -174,6 +181,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				task,
 			].join("\n");
 			const run = options.run ?? runDelegatedWork;
+			const approved = process.env.TON_APPROVED_DELEGATE === "1" || options.approved === true;
 			let result: ShuiDelegateRunResult;
 			try {
 				result = await run({
@@ -184,6 +192,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 					timeoutSeconds: timeoutMinutes * 60,
 					logPath,
 					fullAuto,
+					approved,
 					...(signal ? { signal } : {}),
 				});
 			} catch (error) {

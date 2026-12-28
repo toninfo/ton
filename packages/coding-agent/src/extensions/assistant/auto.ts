@@ -55,7 +55,7 @@ export function autoTaskPrompt(
 		"",
 		...(fullAuto
 			? [
-					"当前已开启 Full Auto（完全自主）模式：所有操作由你自行判断并执行，不再需要停下请求用户确认，也不要使用 waiting_user --approval 或审批气泡；完成后照常回写结果和证据。",
+					"当前已开启 Full Auto（完全自主）模式：一般操作由你自行判断并执行，不再需要停下请求用户确认，也不要使用 waiting_user --approval 或审批气泡；完成后照常回写结果和证据。极其危险的命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过；遇到时在回写里说明该命令需要用户确认。",
 					"",
 				]
 			: []),
@@ -120,7 +120,7 @@ export function autoTaskPrompt(
 			"- Shui 的自我、长期记忆和经验随时可查：`ton assistant self show --json`、`ton assistant self memory --json`、`ton kb search '<query>' --json`；处理完若得到值得长期保留的事实/偏好，用 `ton assistant self remember --text '<...>' --kind fact|preference|followup` 写回她的长期记忆。",
 			"- 可回滚的对外动作可以直接做：发布可回滚的升级包、创建/更新内部工单、推送有测试保护的代码。",
 			fullAuto
-				? "- 包括删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更等高风险动作也已由对方授权你自行判断执行：先核实事实、优先备份或选择可回滚方案，完成后写明命令、影响和结果；只有确实无法自行决定时才用 chat ask 说明卡点。"
+				? "- 包括删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更等高风险动作也已由对方授权你自行判断执行：先核实事实、优先备份或选择可回滚方案，完成后写明命令、影响和结果；只有确实无法自行决定时才用 chat ask 说明卡点。注意 rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等极危险命令仍会被守卫拦截，需要用户确认后另行授权。"
 				: "- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
 			...(fullAuto
 				? []

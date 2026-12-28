@@ -14,6 +14,7 @@ import {
 	untrackDetachedChildPid,
 } from "../../utils/shell.ts";
 import { checkShellCommand } from "../cifs-safety.ts";
+import { checkCriticalDangerCommand } from "../danger-safety.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import { OutputAccumulator } from "./output-accumulator.ts";
 import { BASH_UPDATE_THROTTLE_MS, createShellRenderers } from "./renderers/bash.ts";
@@ -269,6 +270,14 @@ export function createShellToolDefinition(
 			const resolvedCommand = commandPrefix ? `${commandPrefix}\n${command}` : command;
 			const effectiveCwd = ctx?.cwd || cwd;
 			if (config.name === "bash") {
+				if (process.env.TON_DANGER_GUARD === "1") {
+					const danger = checkCriticalDangerCommand(resolvedCommand);
+					if (danger) {
+						throw new Error(
+							`${danger}。该命令需要用户确认，请停止执行并在结果中明确报告这条命令，不要尝试改写绕过。`,
+						);
+					}
+				}
 				const guard = checkShellCommand(resolvedCommand, effectiveCwd);
 				if (!guard.ok) throw new Error(guard.reason);
 			}

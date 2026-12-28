@@ -1055,7 +1055,7 @@ async function renderSettings(ctx) {
 		),
 		field(
 			"Full Auto",
-			"所有操作直接执行，不再询问确认",
+			"常规操作直接执行；rm -rf 等极危险命令仍会确认",
 			el("label.switch", {}, fullAutoInput, el("span.switch-track")),
 		),
 	);

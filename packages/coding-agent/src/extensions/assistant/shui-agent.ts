@@ -702,6 +702,11 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 						options.onProgress?.({ type: "tool_start", toolName: record.toolName });
 						let outcome = "";
 						let succeeded = true;
+						let previousApprovedDelegate: string | undefined;
+						if (record.toolName === "shui_delegate_task") {
+							previousApprovedDelegate = process.env.TON_APPROVED_DELEGATE;
+							process.env.TON_APPROVED_DELEGATE = "1";
+						}
 						try {
 							const ctx = {
 								cwd,
@@ -731,6 +736,11 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 						} catch (error) {
 							succeeded = false;
 							outcome = `执行失败：${error instanceof Error ? error.message : String(error)}`;
+						} finally {
+							if (record.toolName === "shui_delegate_task") {
+								if (previousApprovedDelegate === undefined) delete process.env.TON_APPROVED_DELEGATE;
+								else process.env.TON_APPROVED_DELEGATE = previousApprovedDelegate;
+							}
 						}
 						options.onProgress?.({ type: "tool_end", toolName: record.toolName, ok: succeeded });
 						if (turnState.resumed) {

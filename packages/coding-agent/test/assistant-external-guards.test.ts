@@ -119,6 +119,36 @@ describe("external agent CIFS guards", () => {
 		expect(shim.stderr).toContain("CIFS 安全拦截");
 	});
 
+	it("blocks catastrophic commands for Full Auto work agents and only lifts it for approved tasks", () => {
+		const dangerEnv = { ...process.env, TON_DANGER_GUARD: "1" };
+		const rm = runCli(
+			["guard-shell"],
+			JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf /var/tmp/old" } }),
+			dangerEnv,
+		);
+		expect(rm.status).toBe(2);
+		expect(rm.stderr).toContain("需要用户确认");
+		const reboot = runCli(
+			["guard-shell", "--cursor"],
+			JSON.stringify({ tool_name: "Shell", tool_input: { command: "sudo reboot" } }),
+			dangerEnv,
+		);
+		expect(reboot.status).toBe(0);
+		expect(JSON.parse(reboot.stdout)).toMatchObject({ permission: "deny" });
+		const safe = runCli(
+			["guard-shell"],
+			JSON.stringify({ tool_name: "Bash", tool_input: { command: "df -h" } }),
+			dangerEnv,
+		);
+		expect(safe.status).toBe(0);
+
+		const agentDir = tempDir("ton-danger-guard-");
+		const bin = fakeTonBin();
+		const env = { ...process.env, TON_BIN: bin, SHELL: "/bin/bash" };
+		expect(prepareExternalAgentGuard("claude", agentDir, env, true, true).env.TON_DANGER_GUARD).toBe("1");
+		expect(prepareExternalAgentGuard("claude", agentDir, env, true, false).env.TON_DANGER_GUARD).toBeUndefined();
+	});
+
 	it("wires scoped guards into every external agent invocation", () => {
 		const agentDir = tempDir("ton-agent-guard-");
 		const bin = fakeTonBin();

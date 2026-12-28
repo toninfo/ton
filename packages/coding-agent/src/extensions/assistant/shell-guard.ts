@@ -11,6 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { checkShellCommand } from "../../core/cifs-safety.ts";
+import { checkCriticalDangerCommand } from "../../core/danger-safety.ts";
 
 interface GuardOptions {
 	command?: string;
@@ -115,6 +116,13 @@ function deny(cursor: boolean, reason: string): number {
 	return 2;
 }
 
+function checkDanger(command: string): string | undefined {
+	if (process.env.TON_DANGER_GUARD !== "1") return undefined;
+	const danger = checkCriticalDangerCommand(command);
+	if (!danger) return undefined;
+	return `${danger}。该命令需要用户确认，请停止执行并在结果中明确报告这条命令，不要尝试改写绕过。`;
+}
+
 function runWrappedShell(shellArgs: string[]): number | Promise<number> {
 	let commandIndex = -1;
 	for (let i = 0; i < shellArgs.length; i += 1) {
@@ -127,6 +135,8 @@ function runWrappedShell(shellArgs: string[]): number | Promise<number> {
 		if (!arg.startsWith("-")) break;
 	}
 	if (commandIndex >= 0 && commandIndex < shellArgs.length) {
+		const danger = checkDanger(shellArgs[commandIndex] ?? "");
+		if (danger) return deny(false, danger);
 		const check = checkShellCommand(shellArgs[commandIndex], process.cwd());
 		if (!check.ok) return deny(false, check.reason);
 	}
@@ -145,6 +155,8 @@ function runWrappedShell(shellArgs: string[]): number | Promise<number> {
 
 function runRealTool(tool: { real: string; name: string; args: string[] }): number {
 	const reconstructed = [tool.name, ...tool.args.map(shellQuote)].join(" ");
+	const danger = checkDanger(reconstructed);
+	if (danger) return deny(false, danger);
 	const check = checkShellCommand(reconstructed, process.cwd());
 	if (!check.ok) return deny(false, check.reason);
 	const result = spawnSync(tool.real, tool.args, { stdio: "inherit" });
@@ -173,6 +185,8 @@ export async function runShellGuardCommand(args: string[]): Promise<number> {
 	if (typeof command !== "string" || command.trim() === "") {
 		return deny(options.cursor, "CIFS 安全拦截：无法读取 shell 命令，拒绝执行");
 	}
+	const danger = checkDanger(command);
+	if (danger) return deny(options.cursor, danger);
 	const result = checkShellCommand(command, cwd);
 	if (result.ok) return options.cursor ? emitCursor(true) : 0;
 	return deny(options.cursor, result.reason);

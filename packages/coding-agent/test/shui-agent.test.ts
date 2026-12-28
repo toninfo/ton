@@ -264,7 +264,8 @@ describe("Shui tool approvals", () => {
 	it("bypasses tool approvals in Full Auto mode and advertises the mode in the prompt", () => {
 		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }).safe).toBe(false);
 		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }, { fullAuto: true }).safe).toBe(true);
-		expect(classifyShuiToolCall("write", { path: "/etc/a", content: "x" }, { fullAuto: true }).safe).toBe(true);
+		expect(classifyShuiToolCall("write", { path: "/var/tmp/a", content: "x" }, { fullAuto: true }).safe).toBe(true);
+		expect(classifyShuiToolCall("write", { path: "/etc/a", content: "x" }, { fullAuto: true }).safe).toBe(false);
 		const dir = setup();
 		const now = new Date("2026-12-27T10:00:00Z");
 		expect(buildShuiAgentSystemPrompt({ agentDir: dir, now })).not.toContain("Full Auto（完全自主）模式");
@@ -274,6 +275,30 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("Full Auto（完全自主）模式");
 		expect(prompt).toContain("工作 Agent 会直接执行操作");
 		expect(buildShuiAgentStableSystemPrompt({ agentDir: dir })).toContain("Full Auto（完全自主）模式");
+	});
+
+	it("still requires approval for catastrophic commands in Full Auto", () => {
+		expect(checkBashCommand("rm -rf /tmp/old-cache")).toMatchObject({ safe: false, critical: true });
+		expect(classifyShuiToolCall("bash", { command: "rm -rf /tmp/old-cache" }, { fullAuto: true })).toMatchObject({
+			safe: false,
+			critical: true,
+		});
+		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }, { fullAuto: true }).safe).toBe(true);
+		expect(classifyShuiToolCall("shui_delegate_task", { task: "检查 117 状态" }, { fullAuto: true }).safe).toBe(true);
+		expect(
+			classifyShuiToolCall(
+				"shui_delegate_task",
+				{ task: "清理旧目录：执行 rm -rf /var/tmp/old" },
+				{ fullAuto: true },
+			),
+		).toMatchObject({ safe: false, critical: true });
+		expect(
+			classifyShuiToolCall("shui_delegate_task", { task: "执行 mkfs.ext4 /dev/sdb1" }, { fullAuto: true }),
+		).toMatchObject({ safe: false, critical: true });
+		expect(classifyShuiToolCall("write", { path: "/etc/passwd", content: "x" }, { fullAuto: true })).toMatchObject({
+			safe: false,
+			critical: true,
+		});
 	});
 
 	it("renders Shui's prompt with concise behavior and open approvals", () => {

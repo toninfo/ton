@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkCriticalDangerCommand } from "../../core/danger-safety.ts";
 
 export interface ShuiToolDecision {
 	safe: boolean;
@@ -18,11 +19,14 @@ export interface ShuiToolDecision {
 	scope: string;
 	detail?: string;
 	reason?: string;
+	/** Critical hazards are never auto-approved, even in Full Auto. */
+	critical?: boolean;
 }
 
 export interface ShuiBashDecision {
 	safe: boolean;
 	reason?: string;
+	critical?: boolean;
 }
 
 const SAFE_SIMPLE_COMMANDS = new Set([
@@ -172,6 +176,12 @@ function clip(value: string, max: number): string {
 
 function isTempFilePath(path: string): boolean {
 	return /^\/tmp\/[A-Za-z0-9._/-]+$/.test(path) && !path.includes("..") && !path.endsWith("/");
+}
+
+function isCriticalWritePath(path: string): boolean {
+	if (!path.trim()) return false;
+	const resolved = resolve(expandLocalPath(path.trim()));
+	return /^(?:\/(?:etc|usr|bin|sbin|lib|lib64|boot|dev|proc|sys|root)(?:\/|$)|\/$)/.test(resolved);
 }
 
 function stableStringify(value: unknown): string {
@@ -1691,6 +1701,8 @@ function checkBashCommandInternal(command: string, depth: number): ShuiBashDecis
 	const trimmed = command.trim();
 	if (!trimmed) return { safe: false, reason: "空命令" };
 	if (trimmed.includes("\0")) return { safe: false, reason: "命令包含非法字符" };
+	const critical = checkCriticalDangerCommand(trimmed);
+	if (critical) return { safe: false, reason: critical, critical: true };
 	const tempHeredoc = checkTempHeredocWrite(trimmed);
 	if (tempHeredoc) return tempHeredoc;
 	const pythonHeredoc = checkPythonHeredoc(trimmed, depth);
@@ -1763,7 +1775,9 @@ export function classifyShuiToolCall(
 	options: { fullAuto?: boolean } = {},
 ): ShuiToolDecision {
 	const decision = classifyShuiToolCallUnsafe(toolName, input);
-	if (options.fullAuto && !decision.safe) return { ...decision, safe: true, reason: undefined };
+	if (options.fullAuto && !decision.safe && !decision.critical) {
+		return { ...decision, safe: true, reason: undefined };
+	}
 	return decision;
 }
 
@@ -1781,6 +1795,7 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 			scope: "本机（当前会话工作目录）",
 			...(command !== shortCommand ? { detail: command } : {}),
 			...(decision.reason ? { reason: decision.reason } : {}),
+			...(decision.critical ? { critical: true } : {}),
 		};
 	}
 	if (toolName === "write") {
@@ -1796,6 +1811,7 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 			scope: path || "未知路径",
 			detail: `写入 ${content.length} 字符`,
 			reason: "写文件",
+			...(isCriticalWritePath(path) ? { critical: true } : {}),
 		};
 	}
 	if (toolName === "edit") {
@@ -1810,7 +1826,23 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 			scope: path || "未知路径",
 			detail: "编辑文件内容",
 			reason: "修改文件",
+			...(isCriticalWritePath(path) ? { critical: true } : {}),
 		};
+	}
+	if (toolName === "shui_delegate_task") {
+		const task = stringField(record, "task");
+		const danger = checkCriticalDangerCommand(task);
+		if (danger) {
+			return {
+				safe: false,
+				critical: true,
+				fingerprint,
+				summary: `交给工作 Agent：${clip(task, 260)}`,
+				scope: "工作 Agent",
+				detail: clip(task, 1200),
+				reason: danger,
+			};
+		}
 	}
 	if (SAFE_TOOL_NAMES.has(toolName)) {
 		return { safe: true, fingerprint, summary: `调用 ${toolName}`, scope: "只读" };

@@ -201,12 +201,15 @@ export function prepareExternalAgentGuard(
 	agent: string,
 	agentDir: string,
 	env: NodeJS.ProcessEnv = process.env,
+	fullAuto = false,
+	dangerGuard = true,
 ): ExternalGuardSetup {
 	const root = guardDir(agentDir);
 	const binDir = join(root, "bin");
 	writePathShims(binDir, env);
 	const guardEnv: Record<string, string> = {
 		PATH: [binDir, env.PATH ?? process.env.PATH ?? ""].filter(Boolean).join(delimiter),
+		...(fullAuto && dangerGuard ? { TON_DANGER_GUARD: "1" } : {}),
 	};
 	const shell = writeShellWrapper(root, env);
 	if (shell) {
