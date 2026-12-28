@@ -378,6 +378,8 @@ function typingRow(name) {
 				"div.chat-bubble.chat-typing-bubble",
 				{},
 				el("span.chat-typing-dots", { "aria-hidden": "true" }, el("i"), el("i"), el("i")),
+				el("span.chat-typing-activity", { hidden: true }),
+				el("span.chat-typing-stream", { hidden: true }),
 			),
 		),
 	);
@@ -1189,6 +1191,38 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 	renderChatMessages(view);
 	scrollToBottom(view);
 	scheduleScrollSettle(ctx, view);
+	const pollProgress = async () => {
+		try {
+			const data = await ton("chat", "progress", "--json");
+			const progress = data?.progress;
+			const row = view.scroll?.querySelector(".chat-typing-row");
+			if (!row || !view.sending) return;
+			const activity = row.querySelector(".chat-typing-activity");
+			const stream = row.querySelector(".chat-typing-stream");
+			const dots = row.querySelector(".chat-typing-dots");
+			if (!progress || progress.phase === "done" || progress.phase === "error") {
+				if (activity) activity.hidden = true;
+				if (stream) stream.hidden = true;
+				if (dots) dots.hidden = false;
+				return;
+			}
+			const partial = typeof progress.partialText === "string" ? progress.partialText : "";
+			if (activity) {
+				activity.textContent = progress.activity || (partial ? "正在回复…" : "正在思考…");
+				activity.hidden = false;
+			}
+			if (stream) {
+				stream.textContent = partial;
+				stream.hidden = !partial;
+			}
+			if (dots) dots.hidden = Boolean(partial);
+			if (view.stickToBottom) scrollToBottom(view);
+		} catch {
+			// Progress is best-effort only.
+		}
+	};
+	const progressTimer = setInterval(() => void pollProgress(), 700);
+	void pollProgress();
 	let result = null;
 	try {
 		result = await ton(
@@ -1200,6 +1234,7 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 			...(questionId ? ["--question", questionId] : []),
 			"--json",
 		);
+		clearInterval(progressTimer);
 		if (quote) clearChatQuote(view);
 		if (result?.question?.id) {
 			const patchQuestion = (list) =>
@@ -1211,6 +1246,7 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 			view.signature = "";
 		}
 	} catch (error) {
+		clearInterval(progressTimer);
 		view.pending = null;
 		view.sending = false;
 		if (!override) {

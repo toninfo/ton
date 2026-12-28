@@ -424,6 +424,8 @@ export async function runAction(
 					systemPrompt: system,
 					prompt: buildDraftPrompt(item, hint, draftContext),
 					customTools: [createDraftSubmitTool(capture)],
+					role: "draft",
+					task: "draft",
 					modelRef: context.settings.triageModel,
 					timeoutMs: context.settings.maxTriageMs,
 				});

@@ -20,6 +20,7 @@ import {
 	rejectToolApproval,
 	runShuiAgentTurn,
 } from "../src/extensions/assistant/shui-agent.ts";
+import { readAgentCallLog } from "../src/extensions/assistant/shui-agent-log.ts";
 import { readShuiMaintenanceLog, runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
 
@@ -228,17 +229,22 @@ describe("Shui tool approvals", () => {
 			"shui_read_state",
 			"shui_knowledge_search",
 			"shui_knowledge_read",
+			"shui_resolve_colleague",
 			"shui_update_self",
 		]);
 		expect((captured?.customTools as Array<{ name: string }>).map((tool) => tool.name)).toEqual([
 			"shui_read_state",
 			"shui_knowledge_search",
 			"shui_knowledge_read",
+			"shui_resolve_colleague",
 			"shui_update_self",
 		]);
 		const log = readShuiMaintenanceLog(dir, 5);
 		expect(log).toHaveLength(1);
 		expect(log[0]).toMatchObject({ task: "test", ok: true });
+		const calls = readAgentCallLog(dir, 5);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ task: "test", kind: "maintenance", ok: true });
 	});
 
 	it("gives main chat its own state and ton knowledge tools", async () => {

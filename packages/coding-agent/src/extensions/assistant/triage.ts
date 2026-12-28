@@ -329,6 +329,8 @@ export async function runTriage(options: {
 				systemPrompt: system,
 				prompt,
 				customTools: [createTriageTool(capture)],
+				role: "triage",
+				task: "triage",
 				...(options.modelRef ? { modelRef: options.modelRef } : {}),
 				timeoutMs: options.timeoutMs,
 			});

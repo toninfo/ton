@@ -61,7 +61,6 @@ function inboxNodes(ctx, inbox, query) {
 						iconButton("x", "拒绝", (event) =>
 							void ctx.action(event.currentTarget, "已拒绝", "reject", item.id, "--reason", "用户拒绝执行"),
 						),
-					() => deleteButton(ctx, "item", item.id),
 				]
 			: null;
 		const buttons = approvalButtons ?? (item.simple

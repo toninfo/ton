@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "../time.ts";
 import { getAssistantDir } from "./paths.ts";
+import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 
 export interface ExperienceScope {
 	server?: string;
@@ -125,8 +126,21 @@ export function renderExperienceForPrompt(
 	agentDir: string,
 	maxEntries = MAX_PROMPT_ENTRIES,
 	maxBytes = MAX_PROMPT_BYTES,
+	query?: string,
 ): string {
-	const entries = listExperience(agentDir).slice(-maxEntries).reverse();
+	const all = listExperience(agentDir);
+	const terms = query?.trim() ? retrievalTerms(query) : [];
+	let entries = all.slice(-maxEntries).reverse();
+	if (terms.length > 0) {
+		const relevant = all
+			.map((entry) => ({ entry, score: scoreRetrieval(`${entry.text} ${scopeLabel(entry.scope)}`, terms) }))
+			.filter((item) => item.score > 0)
+			.sort((a, b) => b.score - a.score || b.entry.updated_at.localeCompare(a.entry.updated_at))
+			.slice(0, Math.max(1, Math.floor(maxEntries / 2)))
+			.map((item) => item.entry);
+		const seen = new Set(relevant.map((entry) => entry.id));
+		entries = [...relevant, ...entries.filter((entry) => !seen.has(entry.id))].slice(0, maxEntries);
+	}
 	const lines: string[] = [];
 	for (const entry of entries) {
 		const line = `- ${entry.text}${scopeLabel(entry.scope)}`;

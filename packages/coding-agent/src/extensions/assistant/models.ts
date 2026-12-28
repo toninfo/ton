@@ -39,6 +39,21 @@ export interface PortraitPolicy {
 	maxDays: number;
 }
 
+export type AgentProfileRole = "chat" | "maintenance" | "triage" | "draft" | "profile";
+export type AgentThinkingLevel = "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AgentProfile {
+	/** Model ref from the text model catalog; empty uses the role default / AgentSession default. */
+	model: string;
+	thinkingLevel: AgentThinkingLevel;
+	/** Override output token budget when the model is resolved; 0 keeps the model default. */
+	maxTokens: number;
+	/** Override per-role timeout when > 0 (ms). */
+	timeoutMs: number;
+}
+
+export type AgentProfiles = Record<AgentProfileRole, AgentProfile>;
+
 export interface AssistantModels {
 	triage: string;
 	judge: string;
@@ -47,7 +62,20 @@ export interface AssistantModels {
 	textModels: Record<string, TextModelEntry>;
 	imageModels: Record<string, ImageModelEntry>;
 	portrait: PortraitPolicy;
+	agentProfiles: AgentProfiles;
 }
+
+function defaultAgentProfile(): AgentProfile {
+	return { model: "", thinkingLevel: "", maxTokens: 0, timeoutMs: 0 };
+}
+
+const DEFAULT_AGENT_PROFILES: AgentProfiles = {
+	chat: defaultAgentProfile(),
+	maintenance: defaultAgentProfile(),
+	triage: defaultAgentProfile(),
+	draft: defaultAgentProfile(),
+	profile: defaultAgentProfile(),
+};
 
 const DEFAULT_TEXT_MODELS: Record<string, TextModelEntry> = {
 	"deepseek-flash": {
@@ -93,6 +121,7 @@ export const DEFAULT_MODELS: AssistantModels = {
 		/** Fallback refresh at least once a day; mood changes can trigger sooner. */
 		maxDays: 1,
 	},
+	agentProfiles: DEFAULT_AGENT_PROFILES,
 };
 
 export function modelsPath(agentDir: string): string {
@@ -120,6 +149,68 @@ function parseTextModel(value: unknown): TextModelEntry | undefined {
 		runtime: isRuntime(value.runtime) ? value.runtime : "openai",
 		apiKey: typeof value.apiKey === "string" && value.apiKey.trim() ? value.apiKey.trim() : undefined,
 	};
+}
+
+const AGENT_PROFILE_ROLES: readonly AgentProfileRole[] = ["chat", "maintenance", "triage", "draft", "profile"];
+const THINKING_LEVELS: readonly AgentThinkingLevel[] = ["", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function parseAgentProfile(value: unknown, fallback: AgentProfile): AgentProfile {
+	if (!isRecord(value)) return { ...fallback };
+	const model = typeof value.model === "string" ? value.model.trim() : fallback.model;
+	const thinking =
+		typeof value.thinkingLevel === "string" && (THINKING_LEVELS as readonly string[]).includes(value.thinkingLevel)
+			? (value.thinkingLevel as AgentThinkingLevel)
+			: fallback.thinkingLevel;
+	const maxTokens =
+		typeof value.maxTokens === "number" && Number.isFinite(value.maxTokens) && value.maxTokens > 0
+			? Math.floor(value.maxTokens)
+			: fallback.maxTokens;
+	const timeoutMs =
+		typeof value.timeoutMs === "number" && Number.isFinite(value.timeoutMs) && value.timeoutMs > 0
+			? Math.floor(value.timeoutMs)
+			: fallback.timeoutMs;
+	return { model, thinkingLevel: thinking, maxTokens, timeoutMs };
+}
+
+function parseAgentProfiles(value: unknown): AgentProfiles {
+	const profiles: AgentProfiles = structuredClone(DEFAULT_AGENT_PROFILES);
+	if (!isRecord(value)) return profiles;
+	for (const role of AGENT_PROFILE_ROLES) {
+		profiles[role] = parseAgentProfile(value[role], profiles[role]);
+	}
+	return profiles;
+}
+
+/** Resolve a role profile, applying the legacy role model fallback when profile.model is empty. */
+export function resolveAgentProfile(
+	models: AssistantModels,
+	role: AgentProfileRole,
+	fallbackModel = "",
+): AgentProfile & { model: string } {
+	const profile = models.agentProfiles[role] ?? defaultAgentProfile();
+	const legacyFallback = role === "triage" || role === "draft" || role === "profile" ? models.triage : "";
+	return {
+		...profile,
+		model: profile.model || fallbackModel || legacyFallback,
+	};
+}
+
+export function sessionProfileOptions(
+	agentDir: string,
+	role: AgentProfileRole,
+	fallbackModel = "",
+): { modelRef?: string; thinkingLevel?: string; maxTokens?: number; timeoutMs?: number } {
+	try {
+		const profile = resolveAgentProfile(loadModels(agentDir), role, fallbackModel);
+		return {
+			...(profile.model ? { modelRef: profile.model } : {}),
+			...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
+			...(profile.maxTokens > 0 ? { maxTokens: profile.maxTokens } : {}),
+			...(profile.timeoutMs > 0 ? { timeoutMs: profile.timeoutMs } : {}),
+		};
+	} catch {
+		return fallbackModel.trim() ? { modelRef: fallbackModel.trim() } : {};
+	}
 }
 
 function parseImageModel(value: unknown): ImageModelEntry | undefined {
@@ -194,6 +285,7 @@ export function loadModels(agentDir: string): AssistantModels {
 						? Math.floor(portrait.maxDays)
 						: DEFAULT_MODELS.portrait.maxDays,
 			},
+			agentProfiles: parseAgentProfiles(raw.agentProfiles),
 		};
 	} catch {
 		return structuredClone(DEFAULT_MODELS);

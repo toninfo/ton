@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlin
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
+import { createChatProgressReporter } from "./chat-progress.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -24,6 +25,7 @@ import {
 	rejectToolApproval,
 	resetShuiAgentState,
 	runShuiAgentTurn,
+	type ShuiAgentTurnOptions,
 	type ShuiAgentTurnResult,
 	type ShuiSeedMessage,
 	type ToolApprovalRecord,
@@ -1197,6 +1199,25 @@ async function sendShuiAgentChatMessage(
 			});
 		}
 		const agentTurn = options.agentTurn ?? runShuiAgentTurn;
+		const progress = createChatProgressReporter(agentDir);
+		const runAgentWithProgress = async (turnOptions: ShuiAgentTurnOptions): Promise<ShuiAgentTurnResult> => {
+			progress.start();
+			try {
+				const result = await agentTurn({
+					...turnOptions,
+					onProgress: (event) => {
+						if (event.type === "text" && event.text) progress.text(event.text);
+						else if (event.type === "tool_start" && event.toolName) progress.toolStart(event.toolName);
+						else if (event.type === "tool_end" && event.toolName) progress.toolEnd(event.toolName, event.ok);
+					},
+				});
+				progress.finish();
+				return result;
+			} catch (error) {
+				progress.error(error instanceof Error ? error.message : String(error));
+				throw error;
+			}
+		};
 		if (target) {
 			if (!verdict) throw new Error("请直接回复「同意」或「拒绝」");
 			if (verdict === "reject") {
@@ -1217,12 +1238,13 @@ async function sendShuiAgentChatMessage(
 			await resolveToolApprovalQuestion(agentDir, target.questionMessageId, "approved", now);
 			let turn: ShuiAgentTurnResult;
 			try {
-				turn = await agentTurn({
+				turn = await runAgentWithProgress({
 					agentDir,
 					cwd,
 					now,
 					prompt: `${text || "（同意）"}\n\n[系统] 用户已同意操作 ${target.id}（${target.summary}）。请立即继续执行刚才被拦截的同一操作，参数不要改；这只是一次性授权。`,
 					seedMessages: seedMessagesForAgent(allMessages),
+					approvedTool: target,
 				});
 			} catch (error) {
 				expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
@@ -1264,7 +1286,7 @@ async function sendShuiAgentChatMessage(
 		}
 		let turn: ShuiAgentTurnResult;
 		try {
-			turn = await agentTurn({
+			turn = await runAgentWithProgress({
 				agentDir,
 				cwd,
 				now,

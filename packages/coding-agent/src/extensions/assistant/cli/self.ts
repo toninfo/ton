@@ -10,6 +10,7 @@ import {
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
+import { readAgentCallLog } from "../shui-agent-log.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
 import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
 import { parse, parsePositiveInt, text } from "./parse.ts";
@@ -47,6 +48,27 @@ function formatMaintenanceEntry(entry: ReturnType<typeof readShuiMaintenanceLog>
 	return `${stamp} · ${task}${entry.ok ? "" : " · 失败"} · ${result.slice(0, 160)}${detail}`;
 }
 
+const CALL_KIND_LABEL: Record<string, string> = {
+	chat: "对话",
+	maintenance: "维护",
+	task: "任务",
+	support: "Support",
+	agent: "Agent",
+};
+
+function formatAgentCall(entry: ReturnType<typeof readAgentCallLog>[number]): string {
+	const when = new Date(entry.at);
+	const stamp = Number.isFinite(when.getTime()) ? when.toLocaleString("zh-CN", { hour12: false }) : entry.at;
+	const kind = CALL_KIND_LABEL[entry.kind] ?? entry.kind;
+	const ms = entry.duration_ms >= 1000 ? `${(entry.duration_ms / 1000).toFixed(1)}s` : `${entry.duration_ms}ms`;
+	const usage = entry.usage
+		? ` · ${entry.usage.total} tok${entry.usage.cost > 0 ? ` $${entry.usage.cost.toFixed(4)}` : ""}`
+		: "";
+	const tools = entry.tools && entry.tools.length > 0 ? ` · 工具 ${entry.tools.join("、")}` : "";
+	const result = entry.ok ? "成功" : `失败：${entry.error ?? "未知错误"}`;
+	return `${stamp} · ${kind}/${entry.task} · ${ms}${usage}${entry.model ? ` · ${entry.model}` : ""} · ${result}${tools}`;
+}
+
 export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
 	const parsed = parse(rest, {
 		json: "flag",
@@ -70,6 +92,14 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		const entries = readShuiMaintenanceLog(service.agentDir, limit);
 		out({ schema: 1, entries }, () =>
 			entries.length === 0 ? "还没有后台维护记录。" : entries.map(formatMaintenanceEntry).join("\n"),
+		);
+		return 0;
+	}
+	if (action === "calls") {
+		const limit = parsePositiveInt(parsed, "limit", 30);
+		const entries = readAgentCallLog(service.agentDir, limit);
+		out({ schema: 1, entries }, () =>
+			entries.length === 0 ? "还没有 Agent 调用记录。" : entries.map(formatAgentCall).join("\n"),
 		);
 		return 0;
 	}

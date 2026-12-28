@@ -12,6 +12,7 @@ import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts"
 import { ulid } from "../time.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
+import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { isRecord, str } from "./util.ts";
 
 export const SHUI_MEMORY_FILENAME = "shui-memory.json";
@@ -107,11 +108,23 @@ export function removeShuiMemory(agentDir: string, id: string): ShuiMemoryEntry 
 	return removed ?? null;
 }
 
-export function renderShuiMemory(agentDir: string, options: { limit?: number; maxBytes?: number } = {}): string {
+export function renderShuiMemory(
+	agentDir: string,
+	options: { limit?: number; maxBytes?: number; query?: string } = {},
+): string {
 	const limit = Math.max(1, options.limit ?? 12);
 	const maxBytes = options.maxBytes ?? 1600;
 	const entries = loadShuiMemory(agentDir);
 	const selected = new Set<string>();
+	const terms = options.query?.trim() ? retrievalTerms(options.query) : [];
+	if (terms.length > 0) {
+		const scored = entries
+			.map((entry) => ({ entry, score: scoreRetrieval(`${entry.kind} ${entry.text}`, terms) }))
+			.filter((item) => item.score > 0)
+			.sort((a, b) => b.score - a.score || b.entry.at.localeCompare(a.entry.at))
+			.slice(0, Math.max(1, Math.floor(limit / 2)));
+		for (const item of scored) selected.add(item.entry.id);
+	}
 	for (let index = entries.length - 1; index >= 0 && selected.size < limit; index -= 1) {
 		const entry = entries[index];
 		if (entry && DURABLE_KINDS.has(entry.kind)) selected.add(entry.id);

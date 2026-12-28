@@ -72,7 +72,7 @@ describe("config value resolver", () => {
 			imageModels: { g: { label: "G", provider: "agnes" as const, baseUrl: "", model: "", apiKey: "env:KEY" } },
 			portrait: { auto: true, maxDays: 1 },
 		};
-		const masked = maskModels(models);
+		const masked = maskModels(models as never);
 		expect(masked.textModels.t.apiKey).toBe("***");
 		expect(masked.imageModels.g.apiKey).toBe("env:KEY");
 		// The original catalog is not mutated.

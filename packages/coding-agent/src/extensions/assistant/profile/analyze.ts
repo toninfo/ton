@@ -359,6 +359,8 @@ export async function runProfileAnalysis(options: AnalyzeOptions): Promise<Analy
 						systemPrompt: profileSystemPrompt,
 						prompt: attempt === 0 ? prompt : `${prompt}\n\n${RETRY_HINT}`,
 						customTools: [createProfileSubmitTool(capture)],
+						role: "profile",
+						task: "profile",
 						modelRef: settings.profile.model || settings.triageModel,
 						timeoutMs: settings.profile.analysisTimeoutMs,
 					});

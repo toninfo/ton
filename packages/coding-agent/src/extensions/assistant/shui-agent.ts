@@ -11,15 +11,17 @@ import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
+import { sessionProfileOptions } from "./models.ts";
 import { createMomentScheduleTool, refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
 import { createMoodUpdateTool } from "./mood.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
-import { runShuiAgentSession } from "./shui-agent-session.ts";
+import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
+import { createShuiTaskTools } from "./shui-task-tools.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
 import { isRecord, str } from "./util.ts";
 
@@ -44,6 +46,9 @@ const SHUI_AGENT_TOOLS = [
 	"shui_read_state",
 	"shui_knowledge_search",
 	"shui_knowledge_read",
+	"shui_resolve_colleague",
+	"shui_task_add",
+	"shui_task_list",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
@@ -62,6 +67,8 @@ export interface ToolApprovalRecord {
 	summary: string;
 	scope: string;
 	detail?: string;
+	/** Exact input captured from the blocked tool call for one-shot resume after approval. */
+	toolInput?: unknown;
 	questionMessageId?: string;
 	resolvedAt?: string;
 }
@@ -155,6 +162,7 @@ function parseApproval(raw: unknown): ToolApprovalRecord | undefined {
 		summary: summary.slice(0, 1000),
 		scope: scope.slice(0, 500),
 		...(str(raw.detail) ? { detail: str(raw.detail).slice(0, 2000) } : {}),
+		...(raw.toolInput !== undefined && raw.toolInput !== null ? { toolInput: raw.toolInput } : {}),
 		...(str(raw.questionMessageId) ? { questionMessageId: str(raw.questionMessageId).slice(0, 160) } : {}),
 		...(str(raw.resolvedAt) ? { resolvedAt: str(raw.resolvedAt) } : {}),
 	};
@@ -205,6 +213,7 @@ export function createOrGetPendingApproval(
 		summary: string;
 		scope: string;
 		detail?: string;
+		toolInput?: unknown;
 	},
 	now: Date,
 ): ToolApprovalRecord {
@@ -225,6 +234,7 @@ export function createOrGetPendingApproval(
 		summary: input.summary.slice(0, 1000),
 		scope: input.scope.slice(0, 500),
 		...(input.detail ? { detail: input.detail.slice(0, 2000) } : {}),
+		...(input.toolInput !== undefined ? { toolInput: input.toolInput } : {}),
 	};
 	records.push(record);
 	saveApprovals(agentDir, records);
@@ -457,6 +467,9 @@ export interface ShuiAgentTurnOptions {
 	now?: Date;
 	seedMessages?: readonly ShuiSeedMessage[];
 	timeoutMs?: number;
+	/** Approved operation whose exact original input should be executed once before the reply turn. */
+	approvedTool?: ToolApprovalRecord;
+	onProgress?: (event: ShuiAgentProgressEvent) => void;
 	/** Test seams. */
 	createSession?: typeof createAgentSession;
 	portraitRefresh?: typeof defaultRefreshPortrait;
@@ -469,6 +482,31 @@ export interface ShuiAgentTurnResult {
 	reusedApprovalQuestion?: boolean;
 }
 
+function captureToolInput(input: unknown): unknown | undefined {
+	try {
+		const serialized = JSON.stringify(input);
+		if (!serialized || Buffer.byteLength(serialized) > 100_000) return undefined;
+		return JSON.parse(serialized) as unknown;
+	} catch {
+		return undefined;
+	}
+}
+
+function toolResultText(result: unknown): string {
+	if (!result || typeof result !== "object") return "";
+	const content = (result as { content?: unknown }).content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((block) =>
+			block && typeof block === "object" && (block as { type?: string }).type === "text"
+				? String((block as { text?: unknown }).text ?? "")
+				: "",
+		)
+		.filter(Boolean)
+		.join("\n")
+		.trim();
+}
+
 export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<ShuiAgentTurnResult> {
 	const agentDir = options.agentDir;
 	const cwd = options.cwd?.trim() || homedir();
@@ -477,12 +515,20 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		pendingApproval?: ToolApprovalRecord;
 		reusedQuestion?: boolean;
 		newApprovalCreated?: boolean;
+		resumedExecuted?: boolean;
 	} = {};
 
 	const gateExtension = (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
 			const decision = classifyShuiToolCall(event.toolName, event.input);
 			if (decision.safe) return undefined;
+			if (turnState.resumedExecuted) {
+				return {
+					block: true,
+					terminate: true,
+					reason: "本次确认的操作已经执行完毕，不要重复或扩大操作。",
+				};
+			}
 			const callNow = new Date();
 			const ticket = {
 				toolName: event.toolName,
@@ -501,7 +547,12 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 						entry.toolName === ticket.toolName &&
 						entry.fingerprint === ticket.fingerprint,
 				);
-				record = createOrGetPendingApproval(agentDir, ticket, callNow);
+				const toolInput = captureToolInput(event.input);
+				record = createOrGetPendingApproval(
+					agentDir,
+					{ ...ticket, ...(toolInput !== undefined ? { toolInput } : {}) },
+					callNow,
+				);
 				turnState.pendingApproval = record;
 				turnState.newApprovalCreated = !before;
 				turnState.reusedQuestion = Boolean(record.questionMessageId);
@@ -518,7 +569,10 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		agentDir,
 		now,
 		openApprovals: openToolApprovals(agentDir, now),
+		query: options.prompt,
 	});
+	const profile = sessionProfileOptions(agentDir, "chat");
+	const approvedResume = options.approvedTool?.toolInput !== undefined ? options.approvedTool : undefined;
 	const result = await runShuiAgentSession({
 		agentDir,
 		cwd,
@@ -526,6 +580,18 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		prompt: options.prompt,
 		sessionPath: shuiSessionPath(agentDir),
 		tools: SHUI_AGENT_TOOLS,
+		task: "chat",
+		kind: "chat",
+		...(profile.modelRef ? { modelRef: profile.modelRef } : {}),
+		...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
+		...(profile.maxTokens ? { maxTokens: profile.maxTokens } : {}),
+		timeoutMs: profile.timeoutMs ?? options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS,
+		onProgress: (event) => {
+			if (event.type === "text" && event.text) options.onProgress?.({ type: "text", text: event.text });
+			else if (event.type === "tool_start") options.onProgress?.({ type: "tool_start", toolName: event.toolName });
+			else if (event.type === "tool_end")
+				options.onProgress?.({ type: "tool_end", toolName: event.toolName, ok: event.ok });
+		},
 		customTools: [
 			createLookTool(
 				agentDir,
@@ -535,12 +601,52 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			),
 			shuiReadStateTool(agentDir),
 			...createShuiKnowledgeTools(agentDir, cwd),
+			...createShuiTaskTools(agentDir),
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),
 		],
 		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],
-		timeoutMs: options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS,
+		...(approvedResume
+			? {
+					beforePrompt: async (session) => {
+						const record = approvedResume;
+						const consumed = consumeApprovedToolApproval(
+							agentDir,
+							{ toolName: record.toolName, fingerprint: record.fingerprint },
+							new Date(),
+						);
+						if (!consumed) throw new Error("这条待确认操作已失效或已经执行过了");
+						const definition = session.getToolDefinition(record.toolName);
+						if (!definition) throw new Error(`找不到工具：${record.toolName}`);
+						turnState.resumedExecuted = true;
+						options.onProgress?.({ type: "tool_start", toolName: record.toolName });
+						let outcome = "";
+						let succeeded = true;
+						try {
+							const ctx = {
+								cwd,
+								model: session.model,
+								sessionManager: session.sessionManager,
+								thinkingLevel: session.thinkingLevel,
+							} as never;
+							const result = await definition.execute(
+								`approved-${record.id}`,
+								record.toolInput as never,
+								AbortSignal.timeout(Math.max(10_000, options.timeoutMs ?? 120_000)),
+								undefined,
+								ctx,
+							);
+							outcome = toolResultText(result) || "操作已执行完成。";
+						} catch (error) {
+							succeeded = false;
+							outcome = `执行失败：${error instanceof Error ? error.message : String(error)}`;
+						}
+						options.onProgress?.({ type: "tool_end", toolName: record.toolName, ok: succeeded });
+						return `[系统] 用户已批准并已执行操作 ${record.id}（${record.summary}）。\n执行结果：\n${outcome.slice(0, 4000)}\n\n请只向对方简短汇报这次执行的结果；不要再次调用同一工具，也不要做其它额外操作。`;
+					},
+				}
+			: {}),
 		...(options.seedMessages?.length
 			? {
 					prepareSession: (sessionManager) => {

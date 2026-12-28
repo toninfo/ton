@@ -1948,6 +1948,28 @@ async function sendText(rawText, options = {}) {
     resizeInput();
   }
   $("typing").hidden = false;
+  const typingStatus = $("typing-status");
+  let progressStopped = false;
+  const refreshProgress = async () => {
+    try {
+      const data = await api("/api/progress");
+      if (progressStopped || !state.sending || !typingStatus) return;
+      const progress = data?.progress;
+      if (!progress || progress.phase === "done" || progress.phase === "error") {
+        typingStatus.hidden = true;
+        return;
+      }
+      const partial = typeof progress.partialText === "string" ? progress.partialText : "";
+      typingStatus.textContent = partial || progress.activity || "正在思考…";
+      typingStatus.hidden = false;
+      if (partial) $("typing").hidden = true;
+    } catch {
+      // Progress is best-effort only.
+    }
+  };
+  if (typingStatus) typingStatus.hidden = true;
+  const progressTimer = setInterval(() => void refreshProgress(), 600);
+  void refreshProgress();
   let delivered = false;
   try {
     const sent = await api("/api/messages", {
@@ -1990,6 +2012,9 @@ async function sendText(rawText, options = {}) {
     }
     await loadHistory({ forceBottom: true });
   } finally {
+    progressStopped = true;
+    clearInterval(progressTimer);
+    if (typingStatus) typingStatus.hidden = true;
     state.sending = false;
     $("typing").hidden = true;
     resizeInput();

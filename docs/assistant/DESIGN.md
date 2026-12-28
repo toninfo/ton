@@ -310,17 +310,21 @@ ton assistant doctor [--json]
 - Shui 的日常对话直接运行在 pi 的 `AgentSession` 上（`shui-agent.ts`），不再使用一次性的 JSON 分类模型，也不再从对话派发后台 Ton/Work 任务。
 - 主会话长期保存在 `assistant/shui-session.jsonl`，开启自动压缩；首次创建时导入最近聊天记录，其它入口写入聊天的新消息（事项提问/结果、离机通知等）会在下一轮同步进会话。
 - 工具权限：`read/grep/find/ls`、只读 shell/ssh 查询直接执行；`bash` 中的写操作命令、`edit`、`write` 会被 `shui-tool-policy.ts` 拦截，生成聊天确认问题（`kind=question, approval=true, tool_approval_id=pa-…`）。同一操作只授权一次；多个待确认操作必须由用户指明编号或引用对应消息，禁止默认绑定。
-- Shui 自己的状态工具无需审批：`shui_read_state`（自身/长期记忆/最近对话）、`shui_update_mood`（对话有真实情绪变化时更新心情/自述并可按需安排稍后自述）、`shui_schedule_moment`（安排稍后写新自述）、`shui_remember`（长期记忆）、`shui_look`（明确要求换装时更新形象照和此刻照片）。
+- Shui 自己的状态工具无需审批：`shui_read_state`（自身/长期记忆/最近对话）、`shui_update_mood`（对话有真实情绪变化时更新心情/自述并可按需安排稍后自述）、`shui_schedule_moment`（安排稍后写新自述）、`shui_remember`（长期记忆）、`shui_look`（明确要求换装时更新形象照和此刻照片）。主对话还有 `shui_task_add` / `shui_task_list` 直接登记/查询任务库。
+- 审批恢复：被拦截的工具调用会把精确参数存进 `ToolApprovalRecord.toolInput`；用户同意后直接按原工具、原参数执行一次，再把结果交给 Agent 简短汇报，不再让模型重新规划或扩大操作。拒绝时写入拒绝记录并结束。旧记录没有 `toolInput` 时回退到原来的提示词续跑。
+- Prompt 分稳定前缀与动态后缀：稳定部分包含规则、固定起点、身份、self、画像、工作区和工具；动态部分（当前时间、此刻状态、近期 agent 活动、按当前用户消息检索的长期记忆/lessons/experience、待确认操作）追加在末尾，便于命中模型 prompt cache。长期记忆/用户叮嘱/experience 会按当前问题关键词优先注入相关条目，再由长期/最近条目补足。
+- 对话发送期间写 `assistant/chat-progress.json`（思考/工具活动/流式正文），桌面每 700ms 调 `ton assistant chat progress --json`，手机端轮询 `/api/progress`，在输入区上方显示「正在查 ton 知识库…」或流式回复文本；请求结束即隐藏。
 - 长期记忆存 `assistant/shui-memory.json`（最多 40 条，按正文去重，每条带稳定 `id`；手写/旧条目缺 id 时按内容派生）。Prompt 注入时先保留 `preference` / `followup` / `fact` 等长期条目，再用最近条目补足，避免被每日自查的 `summary` 挤出上下文。`ton assistant self memory [--json]` 查看、`self remember --text <text> [--kind <kind>]` 手工添加、`self forget --id <id>` 删除；桌面概况「长期记忆」列出条目并可逐条删除。
-- 知识库工具（只读）：`shui_knowledge_search` / `shui_knowledge_read` 搜索 ton 个人知识库（笔记、文档、微信/邮件归档、长期记忆、其它编程 Agent 会话摘要）；问人物、项目、公司、历史决定时先查再答。Prompt 同时注入用户画像摘要、人物与关系、工作与项目、沟通偏好、长期记忆、`lessons.md` 用户叮嘱和 experience，避免只靠 1.4KB 摘要截断人物信息。
+- 知识库工具（只读）：`shui_knowledge_search`（可按 `source` 限定 all/knowledge/wechat/mail/memory，结果单条截断）、`shui_knowledge_read`（单次最多 8KB）和 `shui_resolve_colleague`（按本地别名表解析同事称呼）；问人物、项目、公司、历史决定时先查再答。Prompt 同时注入用户画像摘要、人物与关系、工作与项目、沟通偏好、长期记忆、`lessons.md` 用户叮嘱和 experience，避免只靠 1.4KB 摘要截断人物信息。
 - 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录，但保留 `self.json`、长期记忆、维护会话和对外 Support 会话。
 
 ### 后台维护（同一 Shui Agent 引擎）
 
 - 心情更新、每日自查、此刻自述与留言回复、自动换形象方向、对外 `shui_ask` 都运行在同一 pi `AgentSession` 引擎和同一套人设/状态上下文上（`shui-agent-session.ts`、`shui-prompt.ts`、`shui-maintenance.ts`），不再各自直接调用一次性文本模型。
-- 后台维护使用独立会话 `assistant/shui-maintenance.jsonl`（自动压缩、命名锁单飞，默认最多等待 60 秒；交互式 `shui_look` 触发的自述等待 120 秒），不阻塞也不污染主聊天会话；维护提示注入最近对话窗口、长期记忆、用户叮嘱/experience；通用只读 `shui_read_state` 与知识库搜索/读取对每个维护任务可用。
+- 后台维护使用独立会话 `assistant/shui-maintenance.jsonl`（自动压缩、命名锁单飞，默认最多等待 60 秒；交互式 `shui_look` 触发的自述等待 120 秒），不阻塞也不污染主聊天会话；维护提示使用紧凑上下文（固定起点/身份/self + 精简画像 + 按任务相关检索的记忆/lessons/experience + 最近 6 条对话截图），避免每次心情检查都带完整 16KB 画像；通用只读 `shui_read_state` 与知识库搜索/读取对每个维护任务可用。
 - 任务工具为 `shui_update_mood`、`shui_update_self`（自查可同时 `shui_remember`）、`shui_save_moment`、`shui_reply_moment`、`shui_portrait_direction`。所有状态写入仍由代码校验、加锁并落盘；图片生成仍由图片模型完成。
 - 每次维护回合（成功或失败、调用工具、耗时、回复摘要）追加到 `assistant/shui-maintenance-log.jsonl`；`ton assistant self log [--limit <n>] [--json]` 和桌面概况页「最近维护」查看最近记录。
+- 所有 AgentSession 调用（chat/maintenance/task/support）另写统一 `assistant/agent-calls.jsonl`：任务、类型、耗时、模型、token/cost、工具列表、prompt/回复长度、错误；`ton assistant self calls [--limit <n>] [--json]` 查看。
 - 对外 Support MCP 的 `shui_ask` 使用独立会话 `assistant/support-sessions/shui-support-<colleague>.jsonl`，只注入公开资料与安全约束；唯一可调用工具为 `shui_support_lookup`，只读搜索 `assistant/support-public/` 下的 md/txt，不能访问私有文件。
 - triage、草稿起草、用户画像抽取也改为通过一次性（内存会话）pi `AgentSession` 与结构化提交工具（`shui_triage_submit` / `shui_draft_submit` / `shui_profile_submit`）运行（`shui-task-agent.ts`），不再直调一次性文本模型。它们保留各自的专用系统提示（triage 判官、用户口吻草稿、画像分析器），与 Shui 自身对话/维护人设区分。
 
@@ -590,7 +594,9 @@ ton assistant doctor [--json]
 - assistant 内所有文本模型调用都走 pi `AgentSession`，不再有 `completeSimple` 直调路径：
   - Shui 对话 / 后台维护：持久或独立维护会话（`shui-agent-session.ts`、`shui-maintenance.ts`）。
   - triage / 草稿 / 画像抽取：一次性内存会话（`shui-task-agent.ts`），只提供对应的结构化提交工具，不落 session 文件。
-- 模型解析复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`；task agent 把 `settings.triageModel` / `profile.model` 作为 `modelRef` 传入，解析失败时回退 AgentSession 默认模型。
+- 模型解析复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`，按 `agentDir + auth.json/models.json mtime` 缓存 runtime 与 modelRef 解析结果；模型/profile 文件变动后自动失效重建。
+- `assistant/models.json` 新增 `agentProfiles.{chat,maintenance,triage,draft,profile}`：每项可配 `model`、`thinkingLevel`、`maxTokens`、`timeoutMs`；空值回退旧字段（chat/maintenance 用 AgentSession 默认模型，triage/draft/profile 用 `triageModel` / `profile.model`）。可用 `ton assistant models set agent.chat.model=deepseek-flash agent.chat.thinkingLevel=low ...` 修改。
+- 所有 AgentSession 请求仍经过 ton 的 usage-limit 检查（每日 token 上限与 `dailyCostLimit` 全局成本上限），并通过统一 `agent-calls.jsonl` 记录实际消耗。
 - triage 单轮最多 1 次 agent 回合；候选超过 30 条时截断（按 urgency/时间排序取前 30），并在 `runs` 里标记 `truncated`。
 - triage 没提交有效结果或校验失败时只重试 1 次，第二次 prompt 追加工具提交提示。
 - 传输错误或超过 `maxTriageMs` 不重试：本轮进入 fallback，P0/P1 候选按原文展示，其余留到下一轮；原始候选列表写进 `events`，面板里可见。

@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
+import { sessionProfileOptions } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
@@ -179,7 +180,10 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 		now,
 		taskInstructions: options.taskInstructions,
 		tools: toolList.map((tool) => ({ name: tool.name, description: tool.description })),
+		compact: true,
+		query: options.prompt,
 	});
+	const profile = sessionProfileOptions(options.agentDir, "maintenance");
 	try {
 		const result = await runShuiAgentSession({
 			agentDir: options.agentDir,
@@ -189,7 +193,12 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 			sessionPath: shuiMaintenanceSessionPath(options.agentDir),
 			tools: [],
 			customTools: instrumentedTools,
-			timeoutMs: options.timeoutMs ?? MAINTENANCE_TIMEOUT_MS,
+			task: options.task,
+			kind: "maintenance",
+			...(profile.modelRef ? { modelRef: profile.modelRef } : {}),
+			...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
+			...(profile.maxTokens ? { maxTokens: profile.maxTokens } : {}),
+			timeoutMs: profile.timeoutMs ?? options.timeoutMs ?? MAINTENANCE_TIMEOUT_MS,
 			lock: {
 				name: MAINTENANCE_LOCK,
 				waitMs: options.lockWaitMs ?? MAINTENANCE_LOCK_WAIT_MS,
@@ -236,6 +245,7 @@ export async function runShuiSupportTurn(options: {
 	timeoutMs?: number;
 	createSession?: typeof createAgentSession;
 }): Promise<{ reply: string }> {
+	const profile = sessionProfileOptions(options.agentDir, "chat");
 	const result = await runShuiAgentSession({
 		agentDir: options.agentDir,
 		cwd: options.cwd,
@@ -244,7 +254,12 @@ export async function runShuiSupportTurn(options: {
 		sessionPath: shuiSupportSessionPath(options.agentDir, options.colleagueId),
 		tools: [],
 		customTools: options.customTools ?? [],
-		timeoutMs: options.timeoutMs ?? 60_000,
+		task: "support",
+		kind: "support",
+		...(profile.modelRef ? { modelRef: profile.modelRef } : {}),
+		...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
+		...(profile.maxTokens ? { maxTokens: profile.maxTokens } : {}),
+		timeoutMs: profile.timeoutMs ?? options.timeoutMs ?? 60_000,
 		lock: {
 			name: `shui-support-${options.colleagueId}`,
 			waitMs: 10_000,

@@ -4,7 +4,14 @@ import { APP_NAME } from "../../../config.ts";
 import { formatLocalIso } from "../../time.ts";
 import { CODING_AGENT_ORDER, detectCodingAgents, resolveCodingAgent } from "../agents.ts";
 import { maskModels } from "../config-value.ts";
-import { type AssistantModels, agnesKeyConfigured, loadModels, modelsPath, saveModels } from "../models.ts";
+import {
+	type AgentThinkingLevel as AgentModelsThinkingLevel,
+	type AssistantModels,
+	agnesKeyConfigured,
+	loadModels,
+	modelsPath,
+	saveModels,
+} from "../models.ts";
 import { getIdentityPath, getPrefsPath, getProfileJsonPath, getSettingsPath, getStateDbPath } from "../paths.ts";
 import { loadPortraitState, portraitImagePath, portraitStatePath } from "../portrait.ts";
 import { readShuiCore } from "../profile/core.ts";
@@ -231,6 +238,12 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 				[
 					`助理模型：${models.triage}`,
 					`判官模型：${models.judge}`,
+					`角色模型：${(["chat", "maintenance", "triage", "draft", "profile"] as const)
+						.map((role) => {
+							const p = models.agentProfiles[role];
+							return `${role}=${p.model || "默认"}/${p.thinkingLevel || "默认"}/${p.maxTokens || "默认"}/${p.timeoutMs || "默认"}`;
+						})
+						.join(" ")}`,
 					`生图模型：${models.imageGen}`,
 					`编图模型：${models.imageEdit}`,
 					`Agnes Key：${agnesKeyConfigured(service.agentDir) ? "*****" : "未配置"}`,
@@ -281,8 +294,37 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 				case "portrait.maxDays":
 					models.portrait.maxDays = Math.max(0, Math.floor(Number(value) || 0));
 					break;
-				default:
-					throw new AssistantError(`unknown models key "${key}"`);
+				default: {
+					const match =
+						/^agent\.(chat|maintenance|triage|draft|profile)\.(model|thinkingLevel|maxTokens|timeoutMs)$/.exec(
+							key,
+						);
+					if (!match) throw new AssistantError(`unknown models key "${key}"`);
+					const role = match[1] as keyof AssistantModels["agentProfiles"];
+					const field = match[2];
+					const current = models.agentProfiles[role];
+					if (field === "model") {
+						models.agentProfiles[role] = { ...current, model: value.trim() };
+					} else if (field === "thinkingLevel") {
+						const levels = ["", "minimal", "low", "medium", "high", "xhigh", "max"];
+						if (!levels.includes(value)) {
+							throw new AssistantError(`thinkingLevel 必须是 ${levels.map((v) => v || "默认").join("/")}`);
+						}
+						models.agentProfiles[role] = {
+							...current,
+							thinkingLevel: value as AgentModelsThinkingLevel,
+						};
+					} else if (field === "maxTokens") {
+						const n = Math.floor(Number(value));
+						if (!Number.isFinite(n) || n < 0) throw new AssistantError("maxTokens 必须是非负整数");
+						models.agentProfiles[role] = { ...current, maxTokens: n };
+					} else {
+						const n = Math.floor(Number(value));
+						if (!Number.isFinite(n) || n < 0) throw new AssistantError("timeoutMs 必须是非负整数");
+						models.agentProfiles[role] = { ...current, timeoutMs: n };
+					}
+					break;
+				}
 			}
 		}
 		saveModels(service.agentDir, models);

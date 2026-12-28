@@ -29,6 +29,7 @@ import {
 	openChatAttachment,
 	saveChatAttachment,
 } from "./chat-files.ts";
+import { readChatProgress } from "./chat-progress.ts";
 import { submitUserChatMessage } from "./chat-submit.ts";
 import { isPrivateIPv4 } from "./lan.ts";
 import {
@@ -872,6 +873,12 @@ export async function startWebServer(
 			if (!device) return;
 			await markChatRead(agentDir);
 			sendJson(response, 200, { ok: true });
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/progress") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			sendJson(response, 200, { ok: true, progress: readChatProgress(agentDir) ?? null });
 			return;
 		}
 		if (request.method === "GET" && pathname === "/api/events") {

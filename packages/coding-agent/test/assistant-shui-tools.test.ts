@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createChatProgressReporter, readChatProgress } from "../src/extensions/assistant/chat-progress.ts";
 import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
 import { createMomentScheduleTool, loadMomentWish } from "../src/extensions/assistant/moment.ts";
 import { createMoodUpdateTool } from "../src/extensions/assistant/mood.ts";
@@ -17,6 +18,7 @@ import {
 	shuiRememberTool,
 } from "../src/extensions/assistant/shui-memory.ts";
 import {
+	buildShuiAgentStableSystemPrompt,
 	buildShuiAgentSystemPrompt,
 	buildShuiMaintenanceSystemPrompt,
 } from "../src/extensions/assistant/shui-prompt.ts";
@@ -298,10 +300,87 @@ describe("Shui ton knowledge and profile context", () => {
 	it("exposes read-only knowledge search/read tools", async () => {
 		const dir = setup();
 		const tools = createShuiKnowledgeTools(dir, dir);
-		expect(tools.map((tool) => tool.name)).toEqual(["shui_knowledge_search", "shui_knowledge_read"]);
+		expect(tools.map((tool) => tool.name)).toEqual([
+			"shui_knowledge_search",
+			"shui_knowledge_read",
+			"shui_resolve_colleague",
+		]);
 		const search = tools.find((tool) => tool.name === "shui_knowledge_search");
 		const empty = await search?.execute("t", { query: "  " } as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(empty)).toContain("query 不能为空");
+	});
+});
+
+describe("Shui agent optimizations", () => {
+	it("keeps the main prompt prefix stable while dynamic time/context changes", () => {
+		const dir = setup();
+		const stable = buildShuiAgentStableSystemPrompt({ agentDir: dir });
+		expect(stable).not.toContain("当前时间");
+		const first = buildShuiAgentSystemPrompt({ agentDir: dir, now: new Date("2026-12-27T10:00:00Z") });
+		const second = buildShuiAgentSystemPrompt({ agentDir: dir, now: new Date("2026-12-28T10:00:00Z") });
+		expect(first.startsWith(stable)).toBe(true);
+		expect(second.startsWith(stable)).toBe(true);
+		expect(first).not.toBe(second);
+	});
+
+	it("uses a much lighter context for compact maintenance prompts", () => {
+		const dir = setup();
+		const full = buildShuiMaintenanceSystemPrompt({
+			agentDir: dir,
+			now: new Date("2026-12-27T10:00:00Z"),
+			taskInstructions: "任务",
+		});
+		const compact = buildShuiMaintenanceSystemPrompt({
+			agentDir: dir,
+			now: new Date("2026-12-27T10:00:00Z"),
+			taskInstructions: "任务",
+			compact: true,
+		});
+		expect(compact).toContain("固定起点（不可更改）");
+		expect(compact).toContain("shui_knowledge_search");
+		expect(compact.includes("### 最近对话（供参考）")).toBe(false);
+		expect(compact.length).toBeLessThanOrEqual(full.length);
+	});
+
+	it("selects query-relevant long-term memory", () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		appendShuiMemory(dir, { text: "用户喜欢简短回复", kind: "preference", now });
+		appendShuiMemory(dir, { text: "周五前跟进发布任务", kind: "followup", now });
+		const rendered = renderShuiMemory(dir, { limit: 1, query: "发布" });
+		expect(rendered).toContain("发布");
+	});
+
+	it("writes cross-process chat progress for tool activity and streaming text", () => {
+		const dir = setup();
+		const reporter = createChatProgressReporter(dir);
+		reporter.start();
+		expect(readChatProgress(dir)).toMatchObject({ phase: "thinking", activity: "正在思考…" });
+		reporter.toolStart("shui_knowledge_search");
+		expect(readChatProgress(dir)).toMatchObject({
+			phase: "tool",
+			activity: "正在查 ton 知识库…",
+			tools: ["shui_knowledge_search"],
+		});
+		reporter.text("你好");
+		expect(readChatProgress(dir)).toMatchObject({ phase: "streaming", partialText: "你好" });
+		reporter.finish();
+		expect(readChatProgress(dir)).toMatchObject({ phase: "done", activity: "" });
+	});
+
+	it("resolves colleague aliases from the local alias table", async () => {
+		const dir = setup();
+		const aliasPath = join(dir, "people-aliases.yaml");
+		writeFileSync(
+			aliasPath,
+			"people:\n  - canonical: 李常青\n    preferred: 李总\n    aliases: [changqingl]\n    team: 管理层\n",
+			"utf8",
+		);
+		const tools = createShuiKnowledgeTools(dir, dir);
+		const resolve = tools.find((tool) => tool.name === "shui_resolve_colleague");
+		expect(resolve).toBeDefined();
+		const result = await resolve?.execute("t", { name: "changqingl" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(result)).toContain("李常青");
 	});
 });
 

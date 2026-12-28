@@ -25,6 +25,7 @@ import {
 	openChatAttachment,
 	saveChatAttachment,
 } from "../chat-files.ts";
+import { readChatProgress } from "../chat-progress.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
@@ -50,6 +51,15 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+	if (action === "progress") {
+		const progress = readChatProgress(service.agentDir) ?? null;
+		out({ schema: 1, progress }, () =>
+			progress
+				? `${progress.activity || progress.phase}${progress.partialText ? `\n${progress.partialText}` : ""}`
+				: "空闲",
+		);
+		return 0;
+	}
 	if (action === "history") {
 		const limit = parsePositiveInt(parsed, "limit", 100);
 		const before = text(parsed, "before")?.trim() || undefined;
