@@ -1274,6 +1274,18 @@ function buildMessageRow(message, previousAt) {
   const row = document.createElement("div");
   row.className = `msg-row ${message.author === "user" ? "user" : "shui"}${message.local ? " local" : ""}`;
   row.dataset.id = message.id;
+  const rawMessageText = typeof message.text === "string" ? message.text : "";
+  if (
+    message.kind === "question_ack" &&
+    (!rawMessageText.trim() || rawMessageText.includes("已经把回答转给"))
+  ) {
+    row.className += " msg-ack-row";
+    const marker = document.createElement("div");
+    marker.className = "msg-ack";
+    marker.textContent = "已回复";
+    row.append(marker);
+    return row;
+  }
   const col = document.createElement("div");
   col.className = "msg-col";
   const head = document.createElement("div");

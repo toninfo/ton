@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
-import { chatHistory, postItemResult } from "../src/extensions/assistant/chat.ts";
+import { chatHistory, postChatQuestion, postItemResult } from "../src/extensions/assistant/chat.ts";
 import { routePendingChatReply, submitUserChatMessage } from "../src/extensions/assistant/chat-submit.ts";
+import { judgePendingReply } from "../src/extensions/assistant/pending-reply-judge.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
@@ -34,6 +35,7 @@ import {
 } from "../src/extensions/assistant/support-mcp-process.ts";
 import { assessSupportRequest, loadPrivacyTerms } from "../src/extensions/assistant/support-policy.ts";
 import { runTick } from "../src/extensions/assistant/tick.ts";
+import type { Candidate } from "../src/extensions/assistant/types.ts";
 import { toView } from "../src/extensions/assistant/view.ts";
 
 const dirs: string[] = [];
@@ -732,6 +734,84 @@ describe("support-mcp request waits", () => {
 			await service.close();
 		}
 		expect((await supportRequestStatus(dir, colleague.id, created.request_id))?.status).toBe("rejected");
+	});
+
+	it("only routes chat replies that actually answer the pending question", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T12:00:00Z");
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			const candidate: Candidate = {
+				id: "itm_pending_q",
+				server: "ton",
+				stream: "notify",
+				itemKey: "pending:q1",
+				title: "验证码",
+				context: "",
+				urgencyHint: "P2",
+				observedAt: now.toISOString(),
+				suggested: "none",
+				payload: {},
+			};
+			const item = service.store.insertItem(candidate, now);
+			service.store.updateItem(item.id, { reported_at: now.toISOString() });
+			service.store.setState(item.id, { to: "reported", now, actor: "system", reason: "test" });
+			service.note(item.id, { status: "waiting_user", message: "验证码是多少？" }, now);
+			await postChatQuestion(dir, {
+				text: "验证码是多少？",
+				itemId: item.id,
+				itemTitle: "验证码",
+				now,
+			});
+			const chatted = await routePendingChatReply(service, {
+				text: "收到，辛苦你了",
+				now,
+				judge: async () => ({ route: "chat", reason: "普通寒暄" }),
+			});
+			expect(chatted).toBeUndefined();
+			expect(chatHistory(dir).messages.some((message) => message.kind === "question_ack")).toBe(false);
+
+			const routed = await routePendingChatReply(service, {
+				text: "263848",
+				now,
+				judge: async () => ({ route: "answer", reason: "验证码" }),
+			});
+			expect(routed?.response).toMatchObject({ routed: "item_answer", item_id: item.id });
+			expect(routed?.ackText).toBe("");
+			const ack = chatHistory(dir).messages.find((message) => message.kind === "question_ack");
+			expect(ack?.text).toBe("");
+		} finally {
+			await service.close();
+		}
+	});
+
+	it("parses pending-reply judge responses", async () => {
+		const dir = setup();
+		mkdirSync(join(dir, "kb"), { recursive: true });
+		writeFileSync(
+			join(dir, "kb", "judge.json"),
+			JSON.stringify({ enabled: true, baseUrl: "http://judge.test/v1", model: "test-judge" }),
+		);
+		const fake = (content: string) =>
+			(async () =>
+				new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				})) as typeof fetch;
+		expect(
+			await judgePendingReply(
+				dir,
+				{ question: "验证码是多少？", reply: "263848" },
+				{ fetchImpl: fake('{"route":"answer","reason":"给出验证码"}') },
+			),
+		).toMatchObject({ route: "answer" });
+		expect(
+			await judgePendingReply(
+				dir,
+				{ question: "验证码是多少？", reply: "收到，辛苦你了" },
+				{ fetchImpl: fake('{"route":"chat","reason":"寒暄"}') },
+			),
+		).toMatchObject({ route: "chat" });
 	});
 
 	it("treats deleted and verifying support requests accurately", async () => {

@@ -12,6 +12,7 @@ import {
 	sendChatMessage,
 } from "./chat.ts";
 import type { ChatAttachment } from "./chat-files.ts";
+import { judgePendingReply, type PendingReplyJudgeResult } from "./pending-reply-judge.ts";
 import { AssistantError, AssistantService } from "./service.ts";
 
 export interface PendingChatRouteResult {
@@ -31,6 +32,11 @@ export async function routePendingChatReply(
 		quote?: ChatQuote;
 		attachments?: ChatAttachment[];
 		now: Date;
+		judge?: (input: {
+			question: string;
+			itemTitle?: string;
+			text: string;
+		}) => Promise<PendingReplyJudgeResult | undefined>;
 	},
 ): Promise<PendingChatRouteResult | undefined> {
 	await service.reconcileChatQuestions(input.now);
@@ -70,7 +76,7 @@ export async function routePendingChatReply(
 	const item = service.requireItem(question.ref_item_id);
 	if (item.needs_approval === 1) {
 		const verdict = approvalVerdict(input.text);
-		if (!verdict) throw new AssistantError("请直接回复「同意」或「拒绝」");
+		if (!verdict) return undefined;
 		if (verdict === "approve") await service.approve(item.id, input.now, "user");
 		else await service.reject(item.id, input.text, input.now, "user");
 		const answered = await answerChatQuestion({
@@ -93,6 +99,16 @@ export async function routePendingChatReply(
 			},
 			ackText: answered.ack.text,
 		};
+	}
+	if (!input.questionId) {
+		const judged = input.judge
+			? await input.judge({ question: question.text, itemTitle: item.title, text: input.text })
+			: await judgePendingReply(service.agentDir, {
+					question: question.text,
+					itemTitle: item.title,
+					reply: input.text,
+				});
+		if (!judged || judged.route !== "answer") return undefined;
 	}
 	service.answer(question.ref_item_id, input.text, input.now);
 	const answered = await answerChatQuestion({
@@ -119,6 +135,11 @@ export interface SubmitUserChatMessageOptions {
 	cwd?: string;
 	sendChat?: typeof sendChatMessage;
 	serviceOptions?: { spawnAuto?: (itemId: string) => void };
+	judge?: (input: {
+		question: string;
+		itemTitle?: string;
+		text: string;
+	}) => Promise<PendingReplyJudgeResult | undefined>;
 }
 
 /** Route pending answers/approvals, otherwise hand the message to the normal chat LLM/task pipeline. */
@@ -148,6 +169,7 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 				...(options.questionId ? { questionId: options.questionId } : {}),
 				...(options.quote ? { quote: options.quote } : {}),
 				...(options.attachments?.length ? { attachments: options.attachments } : {}),
+				...(options.judge ? { judge: options.judge } : {}),
 				now: options.now,
 			});
 			if (routed) return routed.response;

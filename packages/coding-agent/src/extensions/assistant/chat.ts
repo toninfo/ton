@@ -197,7 +197,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const text = typeof raw.text === "string" ? raw.text.slice(0, 8000) : "";
 	const attachments = parseChatAttachments(raw.attachments);
 	const quote = parseChatQuote(raw.quote);
-	if (!id || !author || (!text && !attachments?.length && !quote)) return undefined;
+	if (!id || !author || (!text && !attachments?.length && !quote && raw.kind !== "question_ack")) return undefined;
 	const kind: ChatMessageKind =
 		raw.kind === "task_ack" ||
 		raw.kind === "task_result" ||
@@ -740,11 +740,7 @@ export async function answerChatQuestion(options: {
 			id: newChatId("cm", options.now),
 			at: stamp,
 			author: "shui",
-			text:
-				options.ackText?.trim() ||
-				(title
-					? `收到，已经把回答转给处理「${title}」的 Agent 了，它会接着往下做。`
-					: "收到，已经把回答转给处理这件事的 Agent 了，它会接着往下做。"),
+			text: options.ackText?.trim() || "",
 			kind: "question_ack",
 			ref_item_id: options.itemId,
 			...(title ? { ref_title: title } : {}),

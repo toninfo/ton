@@ -206,7 +206,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			now,
 		});
 		if (routed) {
-			out(routed.response, () => `${name}：${routed.ackText}`);
+			out(routed.response, () => (routed.ackText ? `${name}：${routed.ackText}` : "已回复"));
 			return 0;
 		}
 		const result = await sendChatMessage({

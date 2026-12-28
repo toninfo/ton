@@ -894,7 +894,7 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	} else if (message.kind === "question_ack") {
-		meta.push(el("span.chat-task-tag", {}, icon("check", 11), "已转给 Agent"));
+		meta.push(el("span.chat-task-tag", {}, icon("check", 11), "已回复"));
 	} else if (message.kind === "item_result") {
 		const label = message.ref_title ? `关于「${message.ref_title}」` : "待办事项";
 		const statusLabel =
@@ -909,11 +909,14 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	}
-	const text = typeof message.text === "string" ? message.text : "";
+	const rawText = typeof message.text === "string" ? message.text : "";
+	const ackMarkerOnly =
+		message.kind === "question_ack" && (!rawText.trim() || rawText.includes("已经把回答转给"));
+	const text = ackMarkerOnly ? "" : rawText;
 	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
 	const quote = message.quote && typeof message.quote.text === "string" && message.quote.text ? message.quote : null;
 	let bubble = null;
-	if (text || quote || attachments.length === 0) {
+	if (!ackMarkerOnly && (text || quote || attachments.length === 0)) {
 		bubble = isUser ? el("div.chat-bubble") : el("div.chat-bubble.md");
 		if (quote) {
 			bubble.append(

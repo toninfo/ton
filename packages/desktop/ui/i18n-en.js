@@ -624,7 +624,6 @@ export const STATIC_EN = {
   "直接跟我说，或者让我去查、去处理一件事。": "Talk to me directly, or let me check or handle something for you.",
   "形象更新中": "Updating look…",
   "形象更新": "Look updated",
-  "已转给 Agent": "Sent to agent",
   "待办询问": "Task question",
   "待办事项": "Task",
   "已回复": "Replied",
