@@ -28,6 +28,7 @@ import { decodeChatAttachmentBase64, saveChatAttachment } from "../src/extension
 import { requestChatCancel } from "../src/extensions/assistant/chat-progress.ts";
 import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
 import { ShuiAgentCancelledError } from "../src/extensions/assistant/shui-agent-session.ts";
+import { loadFeedbackQueue } from "../src/extensions/assistant/shui-feedback.ts";
 
 const dirs: string[] = [];
 
@@ -86,6 +87,32 @@ describe("assistant chat", () => {
 			["user", "帮我查一下"],
 			["shui", "已停止。"],
 		]);
+	});
+
+	it("keeps the user message and replies with the failure reason when the agent turn fails", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 28, 19, 13);
+		const result = await sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "为什么还没好",
+			now,
+			agentTurn: async () => {
+				throw new Error("Shui 处理超时（300 秒）");
+			},
+		});
+		expect(result.failed).toBe(true);
+		expect(result.user.text).toBe("为什么还没好");
+		expect(result.reply.author).toBe("shui");
+		expect(result.reply.text).toContain("这次没处理完：Shui 处理超时（300 秒）");
+		expect(result.reply.text).toContain("你的消息已经保留");
+		const history = chatHistory(agentDir);
+		expect(history.messages.map((message) => [message.author, message.text])).toEqual([
+			["user", "为什么还没好"],
+			["shui", result.reply.text],
+		]);
+		// Failed turns must not be queued as user-feedback reviews.
+		expect(loadFeedbackQueue(agentDir)).toEqual([]);
 	});
 
 	it("stores both turns from Shui's agent turn", async () => {

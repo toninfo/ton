@@ -154,6 +154,8 @@ export interface ChatSendResult {
 	ok: true;
 	user: ChatMessage;
 	reply: ChatMessage;
+	/** The turn failed; the user message and failure reason are still stored in the transcript. */
+	failed?: boolean;
 }
 
 function newChatId(prefix: string, now: Date): string {
@@ -1063,10 +1065,24 @@ async function appendAgentTurnReply(options: {
 	agentDir: string;
 	userMessage: ChatMessage;
 	reply: ChatMessage;
+	failed?: boolean;
 }): Promise<ChatSendResult> {
 	await appendMessages(options.agentDir, [options.userMessage, options.reply]);
 	markShuiChatSeen(options.agentDir, [options.userMessage.id, options.reply.id]);
-	return { ok: true, user: options.userMessage, reply: options.reply };
+	return {
+		ok: true,
+		user: options.userMessage,
+		reply: options.reply,
+		...(options.failed ? { failed: true } : {}),
+	};
+}
+
+function chatFailureReplyText(error: unknown): string {
+	const message = (error instanceof Error ? error.message : String(error)).trim() || "未知错误";
+	if (/超时|timed?\s*out/i.test(message)) {
+		return `这次没处理完：${message}。你的消息已经保留，可以稍后重试，或把事情拆小一点再发我。`;
+	}
+	return `这次没处理完：${message}。你的消息已经保留，可以稍后重试。`;
 }
 
 async function sendShuiAgentChatMessage(
@@ -1228,8 +1244,7 @@ async function sendShuiAgentChatMessage(
 				progress.finish();
 				return result;
 			} catch (error) {
-				if (isCancelled(error)) progress.finish();
-				else progress.error(error instanceof Error ? error.message : String(error));
+				progress.finish();
 				throw error;
 			}
 		};
@@ -1317,7 +1332,12 @@ async function sendShuiAgentChatMessage(
 			});
 		} catch (error) {
 			if (isCancelled(error)) return cancelledReply(makeUserMessage());
-			throw new Error(`Shui 处理失败：${error instanceof Error ? error.message : String(error)}`);
+			return appendAgentTurnReply({
+				agentDir,
+				userMessage: makeUserMessage(),
+				reply: makeSimpleReply(chatFailureReplyText(error)),
+				failed: true,
+			});
 		}
 		const userMessage = makeUserMessage();
 		if (turn.pendingApproval) {
@@ -1363,10 +1383,12 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	if (!text && attachments.length === 0) throw new Error("消息不能为空");
 	const now = options.now ?? new Date();
 	const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
-	if (detectUserFeedback(result.user.text)) {
-		await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
-	} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
-		await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
+	if (!result.failed) {
+		if (detectUserFeedback(result.user.text)) {
+			await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
+		} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
+			await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
+		}
 	}
 	return result;
 }

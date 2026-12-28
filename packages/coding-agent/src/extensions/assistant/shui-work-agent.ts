@@ -16,6 +16,17 @@ import type { AssistantSettings } from "./types.ts";
 const DEFAULT_TIMEOUT_MINUTES = 5;
 const MAX_TIMEOUT_MINUTES = 30;
 const OUTPUT_TAIL_CHARS = 7000;
+/** Keep enough time inside the chat turn for the model to report the delegated result. */
+const TURN_REPLY_RESERVE_SECONDS = 30;
+const MIN_DELEGATE_TIMEOUT_SECONDS = 15;
+
+function stripAgentNoise(output: string): string {
+	return output
+		.split(/\r?\n/)
+		.filter((line) => !line.startsWith("[claude-code:unrecognized_model]"))
+		.join("\n")
+		.trim();
+}
 
 export interface ShuiDelegateRunInput {
 	agent: ResolvedAgent;
@@ -45,6 +56,8 @@ export interface ShuiDelegateToolOptions {
 	/** Tests inject a fake agent/resolved worker. */
 	agentOverride?: ResolvedAgent;
 	run?: (input: ShuiDelegateRunInput) => Promise<ShuiDelegateRunResult>;
+	/** Remaining milliseconds in the current chat turn; delegated work is capped below it. */
+	remainingMs?: () => number | undefined;
 }
 
 function expandDir(value: string): string {
@@ -168,6 +181,27 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			const timeoutMinutes = Number.isFinite(rawTimeout)
 				? Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(rawTimeout)))
 				: DEFAULT_TIMEOUT_MINUTES;
+			let timeoutSeconds = timeoutMinutes * 60;
+			let budgetNote = "";
+			const remaining = options.remainingMs?.();
+			if (typeof remaining === "number" && Number.isFinite(remaining)) {
+				const budget = Math.floor((remaining - TURN_REPLY_RESERVE_SECONDS * 1000) / 1000);
+				if (budget < MIN_DELEGATE_TIMEOUT_SECONDS) {
+					return {
+						content: [
+							{
+								type: "text" as const,
+								text: `本轮对话剩余时间不足（约 ${Math.max(0, Math.round(remaining / 1000))} 秒），这次没有启动工作 Agent。请直接告诉对方稍后重试，或把任务拆小一点。`,
+							},
+						],
+						details: {} as Record<string, unknown>,
+					};
+				}
+				if (budget < timeoutSeconds) {
+					timeoutSeconds = budget;
+					budgetNote = `（受本轮对话时限约束，最多等待 ${timeoutSeconds} 秒）`;
+				}
+			}
 			const logPath = join(getAssistantDir(agentDir), "chat-work", `${ulid(now)}.log`);
 			const contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
 			const prompt = [
@@ -197,7 +231,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 					agentDir,
 					prompt,
 					cwd,
-					timeoutSeconds: timeoutMinutes * 60,
+					timeoutSeconds,
 					logPath,
 					fullAuto,
 					approved,
@@ -210,12 +244,15 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 					error: error instanceof Error ? error.message : String(error),
 				};
 			}
-			const output = (result.output ?? "").trim();
+			const output = stripAgentNoise(result.output ?? "");
+			const tail = output.length > 2000 ? output.slice(-2000) : output;
 			const text = result.ok
 				? output
 					? `工作 Agent（${agent.label}）已完成：\n${output}`
 					: `工作 Agent（${agent.label}）已完成，但没有返回文本输出。`
-				: `工作 Agent（${agent.label}）执行失败（${result.status}）：${(result.error ?? output ?? "未知错误").slice(-2000)}`;
+				: result.status === "timeout"
+					? `工作 Agent（${agent.label}）超时：等待 ${timeoutSeconds} 秒后已停止${budgetNote}。${tail ? `\n中断前输出：\n${tail}` : "没有返回文本输出。"}`
+					: `工作 Agent（${agent.label}）执行失败（${result.status}）：${(result.error ?? "未知错误").slice(-2000)}${tail ? `\n\n执行日志：\n${tail}` : ""}`;
 			return {
 				content: [{ type: "text" as const, text: text.slice(0, 8000) }],
 				details: { agent: agent.id, ok: result.ok, status: result.status, log_path: logPath } as Record<

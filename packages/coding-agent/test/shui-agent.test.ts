@@ -476,6 +476,72 @@ describe("Shui work-agent delegation", () => {
 		const empty = await tool.execute("t", { task: "  " } as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(empty)).toContain("task 不能为空");
 	});
+
+	it("caps delegated work below the remaining chat turn and reports timeout output", async () => {
+		const dir = setup();
+		const agent: ResolvedAgent = {
+			choice: "claude",
+			id: "claude",
+			label: "Claude Code",
+			auto: false,
+			info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
+		};
+		let seenTimeout = 0;
+		let calls = 0;
+		const tool = createShuiDelegateTool(dir, {
+			now: new Date("2026-12-28T10:00:00Z"),
+			cwd: dir,
+			fullAuto: true,
+			agentOverride: agent,
+			remainingMs: () => 100_000,
+			run: async (input) => {
+				calls += 1;
+				seenTimeout = input.timeoutSeconds;
+				return { ok: true, status: "ok", output: "117 当前网络不可达，已确认。" };
+			},
+		});
+		const ok = await tool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(ok)).toContain("工作 Agent（Claude Code）已完成");
+		expect(seenTimeout).toBe(70);
+
+		const timeoutTool = createShuiDelegateTool(dir, {
+			now: new Date("2026-12-28T10:00:00Z"),
+			cwd: dir,
+			fullAuto: true,
+			agentOverride: agent,
+			remainingMs: () => 100_000,
+			run: async (input) => {
+				seenTimeout = input.timeoutSeconds;
+				return {
+					ok: false,
+					status: "timeout",
+					error: "timed out after 70s",
+					output: '[claude-code:unrecognized_model] {"model":"deepseek-v4-flash"}\n117 重建已进行到 80%',
+				};
+			},
+		});
+		const timedOut = await timeoutTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
+		const timeoutText = JSON.stringify(timedOut);
+		expect(timeoutText).toContain("超时：等待 70 秒后已停止");
+		expect(timeoutText).toContain("117 重建已进行到 80%");
+		expect(timeoutText).not.toContain("unrecognized_model");
+		expect(seenTimeout).toBe(70);
+
+		const noTimeTool = createShuiDelegateTool(dir, {
+			now: new Date("2026-12-28T10:00:00Z"),
+			cwd: dir,
+			fullAuto: true,
+			agentOverride: agent,
+			remainingMs: () => 20_000,
+			run: async () => {
+				calls += 1;
+				return { ok: true, status: "ok", output: "should not run" };
+			},
+		});
+		const skipped = await noTimeTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(skipped)).toContain("本轮对话剩余时间不足");
+		expect(calls).toBe(1);
+	});
 });
 
 describe("Shui agent chat routing", () => {
