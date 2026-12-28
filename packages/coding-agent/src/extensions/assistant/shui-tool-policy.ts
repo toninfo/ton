@@ -300,6 +300,307 @@ function splitShell(command: string): string[] | undefined {
 	return segments.map((segment) => segment.trim()).filter(Boolean);
 }
 
+const PYTHON_BINARY = /^python(?:3(?:\.\d+)?)?$/;
+const PYTHON_SAFE_IMPORT_ROOTS = new Set([
+	"json",
+	"sqlite3",
+	"re",
+	"collections",
+	"datetime",
+	"itertools",
+	"functools",
+	"math",
+	"pprint",
+	"csv",
+	"statistics",
+	"textwrap",
+	"base64",
+	"hashlib",
+	"string",
+	"decimal",
+	"fractions",
+	"heapq",
+	"bisect",
+	"copy",
+	"enum",
+	"dataclasses",
+	"typing",
+	"unicodedata",
+	"html",
+]);
+const PYTHON_SQLITE3_SAFE_ATTRS = new Set([
+	"connect",
+	"Row",
+	"Error",
+	"OperationalError",
+	"DatabaseError",
+	"ProgrammingError",
+	"IntegrityError",
+	"Warning",
+	"version",
+	"sqlite_version",
+]);
+
+function isPythonBinary(value: string): boolean {
+	return PYTHON_BINARY.test(value);
+}
+
+/** Blank out Python strings/comments while preserving indices and newlines. */
+function maskPython(code: string): { masked: string; malformed: boolean } {
+	const out = code.split("");
+	let i = 0;
+	let malformed = false;
+	while (i < code.length) {
+		const ch = code[i] ?? "";
+		if (ch === "#") {
+			while (i < code.length && code[i] !== "\n") {
+				out[i] = " ";
+				i += 1;
+			}
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			const triple = ch + ch + ch;
+			const quote = code.startsWith(triple, i) ? triple : ch;
+			let closed = false;
+			for (let k = 0; k < quote.length; k += 1) out[i + k] = " ";
+			i += quote.length;
+			while (i < code.length) {
+				if (code[i] === "\\" && i + 1 < code.length) {
+					out[i] = " ";
+					out[i + 1] = code[i + 1] === "\n" ? "\n" : " ";
+					i += 2;
+					continue;
+				}
+				if (code.startsWith(quote, i)) {
+					for (let k = 0; k < quote.length; k += 1) out[i + k] = " ";
+					i += quote.length;
+					closed = true;
+					break;
+				}
+				if (code[i] !== "\n") out[i] = " ";
+				i += 1;
+			}
+			if (!closed) malformed = true;
+			continue;
+		}
+		i += 1;
+	}
+	return { masked: out.join(""), malformed };
+}
+
+/** Read a top-level Python call's argument list starting at `(`. */
+function extractPythonCallArgs(code: string, openParen: number): string[] | undefined {
+	let i = openParen + 1;
+	let depth = 0;
+	let current = "";
+	const args: string[] = [];
+	let quote: string | null = null;
+	while (i < code.length) {
+		const ch = code[i] ?? "";
+		if (quote) {
+			if (ch === "\\" && i + 1 < code.length) {
+				current += ch;
+				current += code[i + 1] ?? "";
+				i += 2;
+				continue;
+			}
+			if (quote.length === 1 ? ch === quote : code.startsWith(quote, i)) {
+				current += quote.length === 1 ? ch : quote;
+				i += quote.length;
+				quote = null;
+				continue;
+			}
+			current += ch;
+			i += 1;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			const triple = ch + ch + ch;
+			quote = code.startsWith(triple, i) ? triple : ch;
+			current += quote;
+			i += quote.length;
+			continue;
+		}
+		if (ch === "#") {
+			while (i < code.length && code[i] !== "\n") {
+				current += code[i] ?? "";
+				i += 1;
+			}
+			continue;
+		}
+		if (ch === "(" || ch === "[" || ch === "{") {
+			depth += 1;
+			current += ch;
+			i += 1;
+			continue;
+		}
+		if (ch === ")" || ch === "]" || ch === "}") {
+			if (ch === ")" && depth === 0) {
+				const last = current.trim();
+				if (last || args.length > 0) args.push(last);
+				return args;
+			}
+			depth -= 1;
+			current += ch;
+			i += 1;
+			continue;
+		}
+		if (ch === "," && depth === 0) {
+			args.push(current.trim());
+			current = "";
+			i += 1;
+			continue;
+		}
+		current += ch;
+		i += 1;
+	}
+	return undefined;
+}
+
+function pythonStringLiteral(expr: string): string | undefined {
+	const trimmed = expr.trim();
+	const prefixMatch = /^([rRuUbB]*)(['"])([\s\S]*)$/.exec(trimmed);
+	if (!prefixMatch) return undefined;
+	const quote = prefixMatch[2] ?? "";
+	const body = prefixMatch[3] ?? "";
+	if (prefixMatch[1]?.length && prefixMatch[1].length > 1) return undefined;
+	if (body.length < 2 || !body.endsWith(quote)) return undefined;
+	const inner = body.slice(0, -1);
+	if (inner.includes(quote)) return undefined;
+	return inner;
+}
+
+function pythonReadOnlyModeLiteral(expr: string): boolean {
+	const trimmed = expr.trim();
+	const match = /^([rRuUbBtT]*)(['"])([rRbBtTuU]+)\2$/.exec(trimmed);
+	if (!match) return false;
+	const mode = match[3] ?? "";
+	if (/[wax+]/.test(mode)) return false;
+	return /[rR]/.test(mode);
+}
+
+function checkPythonOpenCalls(code: string, masked: string): string | undefined {
+	const re = /\bopen\b/g;
+	for (let match = re.exec(masked); match; match = re.exec(masked)) {
+		const start = match.index;
+		const previous = masked[start - 1] ?? "";
+		if (previous && /[A-Za-z0-9_.]/.test(previous)) continue;
+		let index = start + 4;
+		while (index < masked.length && /\s/.test(masked[index] ?? "")) index += 1;
+		if (masked[index] !== "(") return "open 仅允许直接调用";
+		const args = extractPythonCallArgs(code, index);
+		if (!args || args.length === 0) return "无法解析 open 调用";
+		for (let argIndex = 0; argIndex < args.length; argIndex += 1) {
+			const arg = args[argIndex]?.trim() ?? "";
+			if (!arg) return "open 参数为空";
+			const keyword = /^(mode|opener)\s*=\s*([\s\S]+)$/.exec(arg);
+			if (keyword) {
+				if (keyword[1] === "opener") return "open 不允许 opener 参数";
+				if (!pythonReadOnlyModeLiteral(keyword[2] ?? "")) return "open 只允许只读模式";
+				continue;
+			}
+			if (argIndex === 1 && !pythonReadOnlyModeLiteral(arg)) return "open 只允许只读模式";
+			if (argIndex >= 7) return "open 位置参数过多";
+		}
+	}
+	return undefined;
+}
+
+function checkPythonSqliteCalls(code: string, masked: string): string | undefined {
+	const attrRe = /\bsqlite3\.([A-Za-z_][A-Za-z0-9_]*)/g;
+	for (let attrMatch = attrRe.exec(masked); attrMatch; attrMatch = attrRe.exec(masked)) {
+		const attr = attrMatch[1] ?? "";
+		if (!PYTHON_SQLITE3_SAFE_ATTRS.has(attr)) return `sqlite3.${attr}`;
+	}
+	const connectRe = /\bsqlite3\s*\.\s*connect\b/g;
+	for (let match = connectRe.exec(masked); match; match = connectRe.exec(masked)) {
+		let index = connectRe.lastIndex;
+		while (index < masked.length && /\s/.test(masked[index] ?? "")) index += 1;
+		if (masked[index] !== "(") return "sqlite3.connect 必须直接调用";
+		const args = extractPythonCallArgs(code, index);
+		if (!args || args.length === 0) return "无法解析 sqlite3.connect";
+		const uri = pythonStringLiteral(args[0] ?? "");
+		if (!uri || !uri.startsWith("file:")) return "sqlite3.connect 需要只读 file: URI";
+		const queryIndex = uri.indexOf("?");
+		const query = queryIndex >= 0 ? uri.slice(queryIndex + 1) : "";
+		if (!/(?:^|&)mode=ro(?:&|$)/.test(query)) return "sqlite3.connect 需要 mode=ro";
+		const hasUriTrue = args.slice(1).some((arg) => /^uri\s*=\s*(?:True|1)$/.test(arg.trim()));
+		if (!hasUriTrue) return "sqlite3.connect 需要 uri=True";
+	}
+	return undefined;
+}
+
+function classifyPythonCode(code: string): ShuiBashDecision {
+	if (!code.trim()) return { safe: false, reason: "Python 脚本为空" };
+	if (code.length > 20_000) return { safe: false, reason: "Python 脚本过长" };
+	const { masked, malformed } = maskPython(code);
+	if (malformed) return { safe: false, reason: "Python 脚本引号未闭合" };
+	if (masked.includes("__")) return { safe: false, reason: "Python 脚本包含受限语法" };
+	if (
+		/\b(?:eval|exec|compile|input|breakpoint|getattr|setattr|delattr|globals|locals|vars|help|exit|quit|memoryview|super|object)\s*\(/.test(
+			masked,
+		)
+	) {
+		return { safe: false, reason: "Python 脚本调用了受限内置函数" };
+	}
+	for (const rawLine of masked.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		const statement = /^(import|from)\s+(.+)$/.exec(line);
+		if (!statement) continue;
+		const kind = statement[1];
+		const rest = (statement[2] ?? "").replace(/;.*$/, "").trim();
+		if (kind === "from") {
+			const match = /^([A-Za-z_][A-Za-z0-9_.]*)\s+import\b/.exec(rest);
+			if (!match) return { safe: false, reason: "Python import 无法解析" };
+			const root = (match[1] ?? "").split(".")[0] ?? "";
+			if (root === "sqlite3") return { safe: false, reason: "sqlite3 只允许 import sqlite3" };
+			if (!PYTHON_SAFE_IMPORT_ROOTS.has(root)) return { safe: false, reason: `Python import ${root}` };
+			continue;
+		}
+		for (const part of rest.split(",")) {
+			const item = part.trim();
+			const match = /^([A-Za-z_][A-Za-z0-9_.]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?$/.exec(item);
+			if (!match) return { safe: false, reason: "Python import 无法解析" };
+			const root = (match[1] ?? "").split(".")[0] ?? "";
+			if (root === "sqlite3" && match[2]) return { safe: false, reason: "sqlite3 不允许别名" };
+			if (!PYTHON_SAFE_IMPORT_ROOTS.has(root)) return { safe: false, reason: `Python import ${root}` };
+		}
+	}
+	const openIssue = checkPythonOpenCalls(code, masked);
+	if (openIssue) return { safe: false, reason: openIssue };
+	const sqliteIssue = checkPythonSqliteCalls(code, masked);
+	if (sqliteIssue) return { safe: false, reason: sqliteIssue };
+	if (/\b(?:attach|detach|vacuum|backup|restore|reindex)\b/i.test(code)) {
+		return { safe: false, reason: "Python 脚本包含可能写入的 SQL/操作" };
+	}
+	if (
+		/\b(?:insert\s+into|delete\s+from|update\s+[A-Za-z_]\w*\s+set|replace\s+into|create\s+(?:table|index|view|trigger)|drop\s+(?:table|index|view|trigger)|alter\s+table|pragma\s+[A-Za-z_]\w*\s*=)/i.test(
+			code,
+		)
+	) {
+		return { safe: false, reason: "Python 脚本包含可能写入的 SQL/操作" };
+	}
+	return { safe: true };
+}
+
+function classifyPythonTokens(tokens: ShellToken[]): ShuiBashDecision {
+	const args = tokens.slice(1).map((token) => token.value);
+	if (args.length === 2 && args[0] === "-c") return classifyPythonCode(args[1] ?? "");
+	return { safe: false, reason: "Python 仅允许只读的 -c 或 heredoc 脚本" };
+}
+
+function checkPythonHeredoc(command: string): ShuiBashDecision | undefined {
+	const match =
+		/^(python(?:3(?:\.\d+)?)?)[ \t]+(?:-[ \t]*)?<<-?[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\3[ \t]*\r?\n?$/.exec(
+			command,
+		);
+	if (!match) return undefined;
+	const code = match[4] ?? "";
+	const result = classifyPythonCode(code);
+	return result.safe ? { safe: true } : { safe: false, reason: `Python 脚本：${result.reason ?? "可能修改数据"}` };
+}
+
 function checkRedirection(segment: string): string | undefined {
 	let quote: "'" | '"' | null = null;
 	let escaped = false;
@@ -825,6 +1126,9 @@ function classifyCommandTokens(rawTokens: ShellToken[]): ShuiBashDecision {
 	if (tokens.length === 0) return { safe: true };
 	const base = tokens[0]?.value ?? "";
 	if (!base) return { safe: true };
+	if (isPythonBinary(base)) {
+		return classifyPythonTokens(tokens);
+	}
 	if (base === "find") {
 		const bad = isSafeFind(tokens);
 		return bad ? { safe: false, reason: bad } : { safe: true };
@@ -1062,6 +1366,8 @@ export function checkBashCommand(command: string): ShuiBashDecision {
 	const trimmed = command.trim();
 	if (!trimmed) return { safe: false, reason: "空命令" };
 	if (trimmed.includes("\0")) return { safe: false, reason: "命令包含非法字符" };
+	const pythonHeredoc = checkPythonHeredoc(trimmed);
+	if (pythonHeredoc) return pythonHeredoc;
 	const segments = splitShell(trimmed);
 	if (!segments) return { safe: false, reason: "命令含命令替换、子shell或未闭合引号" };
 	for (const segment of segments) {

@@ -65,6 +65,18 @@ describe("Shui shell/tool risk policy", () => {
 			"ip addr show",
 			"hostname",
 			"date +%s",
+			`python3 - <<'PY'
+import sqlite3
+c=sqlite3.connect('file:/home/silen/.ton/agent/kb/index.sqlite?mode=ro',uri=True)
+print([r[0] for r in c.execute("select name from sqlite_master where type='table'")][:20])
+PY`,
+			`python3 -c "
+import json
+c=json.load(open('/home/silen/.ton/agent/memory/repo/fleet/config.json'))
+print(json.dumps(c, ensure_ascii=False)[:800])
+"`,
+			"python3 -c \"import json; print(json.load(open('/tmp/a.json', 'r', encoding='utf-8')))\"",
+			"python3 -c \"import sqlite3; sqlite3.connect('file:/tmp/a.db?mode=ro', uri=True).execute('select 1')\"",
 		]) {
 			expect(checkBashCommand(command).safe, command).toBe(true);
 		}
@@ -100,6 +112,21 @@ describe("Shui shell/tool risk policy", () => {
 			"ip addr add 1.2.3.4/24 dev eth0",
 			"hostname newname",
 			'date -s "2026-01-01"',
+			"python3 -c \"import os; os.remove('/tmp/x')\"",
+			"python3 -c \"open('/tmp/x', 'w').write('x')\"",
+			"python3 -c \"open('/tmp/x', mode='a')\"",
+			"python3 -c \"import sqlite3; sqlite3.connect('/tmp/a.db')\"",
+			"python3 -c \"import sqlite3; sqlite3.connect('file:/tmp/a.db?mode=ro', uri=True).execute('ATTACH DATABASE \\'/tmp/y\\' AS y')\"",
+			"python3 -c \"import subprocess; subprocess.run(['ls'])\"",
+			'python3 -c "().__class__.__bases__"',
+			`python3 - <<PY
+import json
+print(json.load(open("/tmp/a.json")))
+PY`,
+			`python3 - <<'PY'
+import os
+print(os.listdir("."))
+PY`,
 		]) {
 			expect(checkBashCommand(command).safe, command).toBe(false);
 		}
