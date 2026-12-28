@@ -161,6 +161,22 @@ describe("debounced feedback queue and per-task profiles", () => {
 		}
 	});
 
+	it("accepts --drain through the self CLI", async () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const { values, out } = collectorOut();
+			await runSelfCommand(
+				["micro-review", "--drain", "--debounce-ms", "0", "--json"],
+				{ agentDir: dir, store, settings: { maxTriageMs: 1000 } } as never,
+				out,
+			);
+			expect(values.at(-1)?.value).toMatchObject({ ok: true, processed: 0, runs: 0 });
+		} finally {
+			store.close();
+		}
+	});
+
 	it("resolves dedicated task profiles with maintenance inheritance and budget overrides", async () => {
 		const dir = setup();
 		const models = loadModels(dir);

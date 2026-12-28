@@ -93,6 +93,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		name: "value",
 		snapshot: "value",
 		label: "value",
+		drain: "flag",
 		"debounce-ms": "value",
 	});
 	const [action = "show"] = parsed.positionals;
