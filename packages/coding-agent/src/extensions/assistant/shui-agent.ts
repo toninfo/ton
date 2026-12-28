@@ -694,7 +694,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 						const consumed = consumeApprovedToolApproval(
 							agentDir,
 							{ toolName: record.toolName, fingerprint: record.fingerprint },
-							new Date(),
+							now,
 						);
 						if (!consumed) throw new Error("这条待确认操作已失效或已经执行过了");
 						const definition = session.getToolDefinition(record.toolName);
