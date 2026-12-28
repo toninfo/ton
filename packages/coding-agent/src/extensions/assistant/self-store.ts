@@ -47,6 +47,9 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		options.mutate(draft, current);
 		draft.revision = current.revision + 1;
 		draft.updated_at = new Date().toISOString();
+		if (draft.intro !== current.intro && draft.intro.trim()) {
+			draft.intro_updated_at = draft.updated_at;
+		}
 		if (draft.narrative !== current.narrative && draft.narrative.trim()) {
 			draft.narrative_history = [
 				...(draft.narrative_history ?? current.narrative_history ?? []),

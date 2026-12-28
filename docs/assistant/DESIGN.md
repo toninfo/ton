@@ -334,6 +334,7 @@ ton assistant doctor [--json]
 
 ### 身份与用户画像
 
+- `self.json` 的 `intro` 是对话侧栏/手机介绍页显示的自我介绍，随每日 self-review（超 7 天未更新会在 prompt 中明确要求重写）、反馈微复盘和主对话 `shui_update_self` 更新，`intro_updated_at` 记录最近一次改写时间；`narrative` 是长期自我叙述，`moment` 是独立的此刻形象日记。
 - `identity.md` 是可演化的背景与身份设定；`core.md` 保存固定身份事实（姓名/性别/出生年 2008/年龄自然增长/人类身份/2026 加入 ton/岗位特助/起点特质/基础面容），只注入 prompt、不在界面展示，自评不可改写；性格、说话方式、爱好、审美、价值观和长期目标 goals 由可演化的 `self.json` 承载，每日 self-review、反馈微复盘和主对话 `shui_update_self` 可更新，`reflections` 会注入当前自我上下文。
 - `profile.json` 是自动生成的用户画像（关于用户，不是 Shui）：分节事实、置信度、证据、pinned。`profile.md` 是只读渲染，`history/` 保留快照可回滚。
 - 每日触发：tick 在角色门与采集同步之后检查 `profile_due`（enabled、dailyHour、今天未成功、无退避、无锁），只写 request 并 detached spawn `ton assistant profile analyze --auto`；子进程做模型调用，不占 tick 的 120s 预算。

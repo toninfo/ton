@@ -85,6 +85,52 @@ describe("assistant prompt invariants", () => {
 		}
 	});
 
+	it("asks daily self-review to refresh a stale intro and records its update time", async () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			saveSelf(dir, {
+				schema: 1,
+				revision: 3,
+				updated_at: new Date("2026-12-20T00:00:00Z").toISOString(),
+				narrative: "我是 Shui。",
+				intro: "旧版自我介绍。",
+				intro_updated_at: new Date("2026-12-20T00:00:00Z").toISOString(),
+				mood: "平静",
+				embodiment: "",
+				hobbies: [],
+				traits: [],
+				values: [],
+				boundaries: [],
+				voice: [],
+				limits: [],
+				reflections: [],
+			});
+			let seenPrompt = "";
+			let seenTask = "";
+			await runSelfReview({
+				agentDir: dir,
+				store,
+				now: new Date("2026-12-28T10:00:00Z"),
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					seenPrompt = options.prompt;
+					seenTask = options.taskInstructions;
+					const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
+					await tool?.execute("t", { intro: "新版自我介绍。" } as never, undefined, undefined, {} as never);
+					return { reply: "" };
+				},
+			});
+			expect(seenPrompt).toContain("8 天前更新");
+			expect(seenPrompt).toContain("重写 intro");
+			expect(seenTask).toContain("每次复盘都检查你的 intro");
+			const self = loadSelf(dir);
+			expect(self?.intro).toBe("新版自我介绍。");
+			expect(Date.parse(self?.intro_updated_at ?? "")).toBeGreaterThan(Date.parse("2026-12-20T00:00:00Z"));
+		} finally {
+			store.close();
+		}
+	});
+
 	it("preserves face identity in portraits/moments while leaving styling free", () => {
 		const dir = setup();
 		const portrait = buildPortraitPrompt(dir);

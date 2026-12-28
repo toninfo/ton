@@ -25,6 +25,8 @@ export interface SelfModel {
 	updated_at: string;
 	narrative: string;
 	intro: string;
+	/** When intro was last rewritten; older files may not have this field. */
+	intro_updated_at?: string;
 	mood: string;
 	embodiment: string;
 	hobbies: string[];
@@ -97,6 +99,9 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			updated_at: typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
 			narrative: typeof raw.narrative === "string" ? raw.narrative.slice(0, 8000) : "",
 			intro: typeof raw.intro === "string" ? raw.intro.slice(0, 2000) : "",
+			...(typeof raw.intro_updated_at === "string" && raw.intro_updated_at
+				? { intro_updated_at: raw.intro_updated_at }
+				: {}),
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "平静",
 			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 4000) : "",
 			hobbies: normalizeList(raw.hobbies),
