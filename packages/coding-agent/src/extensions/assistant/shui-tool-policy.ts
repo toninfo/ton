@@ -1707,6 +1707,7 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_resolve_colleague",
 	"shui_task_add",
 	"shui_task_list",
+	"shui_schedule_task",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",

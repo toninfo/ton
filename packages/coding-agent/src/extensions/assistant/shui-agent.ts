@@ -20,7 +20,9 @@ import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-s
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
+import { createShuiScheduleTool } from "./shui-schedule-tools.ts";
 import { createShuiUpdateSelfTool } from "./shui-self-tools.ts";
+import { warmShuiRetrieval } from "./shui-semantic-warm.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 import { createShuiTaskTools } from "./shui-task-tools.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
@@ -50,6 +52,7 @@ const SHUI_AGENT_TOOLS = [
 	"shui_resolve_colleague",
 	"shui_task_add",
 	"shui_task_list",
+	"shui_schedule_task",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
@@ -623,6 +626,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		});
 	};
 
+	await warmShuiRetrieval(agentDir, options.prompt);
 	const systemPrompt = buildShuiAgentSystemPrompt({
 		agentDir,
 		now,
@@ -662,6 +666,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			shuiReadStateTool(agentDir),
 			...createShuiKnowledgeTools(agentDir, cwd),
 			...createShuiTaskTools(agentDir),
+			createShuiScheduleTool(agentDir, { now, cwd }),
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),

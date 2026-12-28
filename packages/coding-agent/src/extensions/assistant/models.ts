@@ -39,7 +39,27 @@ export interface PortraitPolicy {
 	maxDays: number;
 }
 
-export type AgentProfileRole = "chat" | "maintenance" | "triage" | "draft" | "profile";
+export const AGENT_PROFILE_ROLES = [
+	"chat",
+	"maintenance",
+	"triage",
+	"draft",
+	"profile",
+	"self-review",
+	"mood",
+	"moment",
+	"feedback",
+	"memory",
+] as const;
+export type AgentProfileRole = (typeof AGENT_PROFILE_ROLES)[number];
+/** Background tasks inherit unset fields from the maintenance profile. */
+const MAINTENANCE_CHILD_ROLES: ReadonlySet<AgentProfileRole> = new Set([
+	"self-review",
+	"mood",
+	"moment",
+	"feedback",
+	"memory",
+]);
 export type AgentThinkingLevel = "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AgentProfile {
@@ -69,13 +89,13 @@ function defaultAgentProfile(): AgentProfile {
 	return { model: "", thinkingLevel: "", maxTokens: 0, timeoutMs: 0 };
 }
 
-const DEFAULT_AGENT_PROFILES: AgentProfiles = {
-	chat: defaultAgentProfile(),
-	maintenance: defaultAgentProfile(),
-	triage: defaultAgentProfile(),
-	draft: defaultAgentProfile(),
-	profile: defaultAgentProfile(),
-};
+function defaultAgentProfiles(): AgentProfiles {
+	const profiles = {} as AgentProfiles;
+	for (const role of AGENT_PROFILE_ROLES) profiles[role] = defaultAgentProfile();
+	return profiles;
+}
+
+const DEFAULT_AGENT_PROFILES: AgentProfiles = defaultAgentProfiles();
 
 const DEFAULT_TEXT_MODELS: Record<string, TextModelEntry> = {
 	"deepseek-flash": {
@@ -151,7 +171,6 @@ function parseTextModel(value: unknown): TextModelEntry | undefined {
 	};
 }
 
-const AGENT_PROFILE_ROLES: readonly AgentProfileRole[] = ["chat", "maintenance", "triage", "draft", "profile"];
 const THINKING_LEVELS: readonly AgentThinkingLevel[] = ["", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 function parseAgentProfile(value: unknown, fallback: AgentProfile): AgentProfile {
@@ -181,17 +200,25 @@ function parseAgentProfiles(value: unknown): AgentProfiles {
 	return profiles;
 }
 
-/** Resolve a role profile, applying the legacy role model fallback when profile.model is empty. */
+/**
+ * Resolve a role profile. Background task roles inherit unset fields from maintenance; legacy
+ * triage/draft/profile roles fall back to the triage model when no profile model is configured.
+ */
 export function resolveAgentProfile(
 	models: AssistantModels,
 	role: AgentProfileRole,
 	fallbackModel = "",
 ): AgentProfile & { model: string } {
 	const profile = models.agentProfiles[role] ?? defaultAgentProfile();
+	const parent = MAINTENANCE_CHILD_ROLES.has(role)
+		? (models.agentProfiles.maintenance ?? defaultAgentProfile())
+		: defaultAgentProfile();
 	const legacyFallback = role === "triage" || role === "draft" || role === "profile" ? models.triage : "";
 	return {
-		...profile,
-		model: profile.model || fallbackModel || legacyFallback,
+		model: profile.model || fallbackModel || parent.model || legacyFallback,
+		thinkingLevel: profile.thinkingLevel || parent.thinkingLevel,
+		maxTokens: profile.maxTokens || parent.maxTokens,
+		timeoutMs: profile.timeoutMs || parent.timeoutMs,
 	};
 }
 

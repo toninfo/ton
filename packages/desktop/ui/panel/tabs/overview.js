@@ -562,14 +562,15 @@ function pollReplyWatch(ctx) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, momentData, maintenanceLog, memoryData] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData, maintenanceLog, memoryData, evolutionData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
 		ton("moment", "show").catch(() => null),
-		ton("self", "log", "--limit", "5").catch(() => null),
+		ton("self", "log", "--limit", "8").catch(() => null),
 		ton("self", "memory").catch(() => null),
+		ton("self", "evolution").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
@@ -619,6 +620,59 @@ async function renderOverview(ctx) {
 						"div.ov-links",
 						{},
 						el("button.link", { type: "button", text: "查看汇报", onclick: () => void ctx.navigate("activity") }),
+					),
+				)
+			: null;
+	const evolutionGoals = Array.isArray(evolutionData?.goals) ? evolutionData.goals : [];
+	const evolutionReflections = Array.isArray(evolutionData?.reflections) ? evolutionData.reflections : [];
+	const evolutionSummary = typeof evolutionData?.weekly_summary === "string" ? evolutionData.weekly_summary : "";
+	const snapshotCounts = evolutionData?.snapshots?.counts ?? {};
+	const snapshotText = Object.entries(snapshotCounts)
+		.map(([category, count]) => `${category} ${count}`)
+		.join(" · ");
+	const evolutionGroup =
+		evolutionSummary || evolutionGoals.length || evolutionReflections.length
+			? el(
+					"details.ov-group.ov-fold",
+					{},
+					el("summary.ov-summary", {}, el("h3", { text: "进化" })),
+					el(
+						"div.ov-runs",
+						{},
+						evolutionSummary
+							? el(
+									"article.ov-run",
+									{},
+									el("div.ov-run-note.ov-memory-text", { text: evolutionSummary }),
+								)
+							: null,
+						evolutionGoals.length
+							? el(
+									"article.ov-run",
+									{},
+									el("div.ov-run-meta", { text: "长期目标" }),
+									el("div.ov-run-note.ov-memory-text", { text: evolutionGoals.join("；") }),
+								)
+							: null,
+						...evolutionReflections
+							.slice(-3)
+							.reverse()
+							.map((entry) =>
+								el(
+									"article.ov-run",
+									{},
+									el(
+										"div.ov-run-head",
+										{},
+										el("span.ov-run-title", { text: "反思" }),
+										el("span.ov-run-meta", { text: String(entry?.at ?? "").slice(0, 10) }),
+									),
+									el("div.ov-run-note", { text: String(entry?.text ?? "") }),
+								),
+							),
+						snapshotText
+							? el("div.ov-run-meta", { text: `快照：${snapshotText}` })
+							: null,
 					),
 				)
 			: null;
@@ -774,6 +828,7 @@ async function renderOverview(ctx) {
 		{},
 		assistant,
 		usageSection(ctx),
+		evolutionGroup,
 		memoryGroup,
 		maintenanceGroup,
 		statusGroup,

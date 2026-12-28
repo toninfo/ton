@@ -9,8 +9,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "../time.ts";
+import { snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
+import { semanticScoreText } from "./shui-semantic.ts";
 
 export interface ExperienceScope {
 	server?: string;
@@ -56,9 +58,11 @@ function read(agentDir: string): ExperienceFile {
 	}
 }
 
-function write(agentDir: string, file: ExperienceFile): void {
+function write(agentDir: string, file: ExperienceFile, snapshotLabel = ""): void {
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
-	writeFileSync(filePath(agentDir), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+	const path = filePath(agentDir);
+	if (snapshotLabel) snapshotAssistantFile(agentDir, "experience", path, snapshotLabel);
+	writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
 }
 
 export function listExperience(agentDir: string): ExperienceEntry[] {
@@ -91,7 +95,7 @@ export function recordExperience(
 		existing.hits += 1;
 		existing.updated_at = timestamp;
 		existing.evidence = [...new Set([...existing.evidence, ...(input.evidence ?? [])])].slice(-10);
-		write(agentDir, file);
+		write(agentDir, file, "record");
 		return existing;
 	}
 	const entry: ExperienceEntry = {
@@ -107,7 +111,7 @@ export function recordExperience(
 	};
 	file.entries.push(entry);
 	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
-	write(agentDir, file);
+	write(agentDir, file, "record");
 	return entry;
 }
 
@@ -118,8 +122,12 @@ export function removeExperience(agentDir: string, id: string): boolean {
 	const before = file.entries.length;
 	file.entries = file.entries.filter((entry) => entry.id !== key);
 	if (file.entries.length === before) return false;
-	write(agentDir, file);
+	write(agentDir, file, "remove");
 	return true;
+}
+
+export function experienceSemanticText(entry: Pick<ExperienceEntry, "text" | "scope">): string {
+	return `${entry.text}${scopeLabel(entry.scope)}`;
 }
 
 function scopeLabel(scope: ExperienceScope): string {
@@ -140,12 +148,22 @@ export function renderExperienceForPrompt(
 	query?: string,
 ): string {
 	const all = listExperience(agentDir);
-	const terms = query?.trim() ? retrievalTerms(query) : [];
+	const queryText = query?.trim() ?? "";
+	const terms = queryText ? retrievalTerms(queryText) : [];
 	let entries = all.slice(-maxEntries).reverse();
-	if (terms.length > 0) {
+	if (queryText) {
 		const relevant = all
-			.map((entry) => ({ entry, score: scoreRetrieval(`${entry.text} ${scopeLabel(entry.scope)}`, terms) }))
-			.filter((item) => item.score > 0)
+			.map((entry) => {
+				const semantic = semanticScoreText(agentDir, queryText, experienceSemanticText(entry));
+				const lexical = terms.length > 0 ? scoreRetrieval(experienceSemanticText(entry), terms) : 0;
+				return {
+					entry,
+					semantic,
+					lexical,
+					score: semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical,
+				};
+			})
+			.filter((item) => (item.semantic !== undefined && item.semantic >= 0.35) || item.lexical > 0)
 			.sort((a, b) => b.score - a.score || b.entry.updated_at.localeCompare(a.entry.updated_at))
 			.slice(0, Math.max(1, Math.floor(maxEntries / 2)))
 			.map((item) => item.entry);

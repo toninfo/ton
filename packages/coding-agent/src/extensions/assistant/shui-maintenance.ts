@@ -9,11 +9,12 @@ import { join } from "node:path";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { rotateFileIfLarge } from "./fs-atomic.ts";
-import { sessionProfileOptions } from "./models.ts";
+import { type AgentProfileRole, sessionProfileOptions } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { buildShuiMaintenanceSystemPrompt } from "./shui-prompt.ts";
+import { warmShuiRetrieval } from "./shui-semantic-warm.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 
 export const SHUI_MAINTENANCE_SESSION_FILENAME = "shui-maintenance.jsonl";
@@ -49,12 +50,28 @@ export interface ShuiMaintenanceTurnOptions {
 	now?: Date;
 	/** Short task label for logs: mood, self-review, moment, moment-reply, portrait-direction, ... */
 	task: string;
+	/** Optional explicit model-profile role; defaults to the task label mapping. */
+	profileRole?: AgentProfileRole;
 	prompt: string;
 	taskInstructions: string;
 	customTools: readonly ToolDefinition[];
 	timeoutMs?: number;
 	createSession?: typeof createAgentSession;
 	lockWaitMs?: number;
+}
+
+const TASK_PROFILE_ROLES: Record<string, AgentProfileRole> = {
+	"self-review": "self-review",
+	"feedback-review": "feedback",
+	mood: "mood",
+	moment: "moment",
+	"moment-reply": "moment",
+	"memory-consolidation": "memory",
+};
+
+/** Map a maintenance task label to its dedicated profile (unknown tasks use maintenance). */
+export function maintenanceTaskProfileRole(task: string): AgentProfileRole {
+	return TASK_PROFILE_ROLES[task] ?? "maintenance";
 }
 
 export interface ShuiMaintenanceTurnResult {
@@ -185,6 +202,7 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 	];
 	const calls: MaintenanceToolCall[] = [];
 	const instrumentedTools = toolList.map((tool) => instrumentTool(tool, calls));
+	await warmShuiRetrieval(options.agentDir, options.prompt);
 	const systemPrompt = buildShuiMaintenanceSystemPrompt({
 		agentDir: options.agentDir,
 		now,
@@ -193,7 +211,8 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 		compact: true,
 		query: options.prompt,
 	});
-	const profile = sessionProfileOptions(options.agentDir, "maintenance");
+	const profileRole = options.profileRole ?? maintenanceTaskProfileRole(options.task);
+	const profile = sessionProfileOptions(options.agentDir, profileRole);
 	try {
 		const result = await runShuiAgentSession({
 			agentDir: options.agentDir,

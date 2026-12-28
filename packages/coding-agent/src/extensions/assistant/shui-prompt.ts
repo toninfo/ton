@@ -17,6 +17,7 @@ import { renderSelfForPrompt } from "./self.ts";
 import { loadSettings } from "./settings.ts";
 import { renderShuiMemory } from "./shui-memory.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
+import { semanticScoreText } from "./shui-semantic.ts";
 import { isRecord, str } from "./util.ts";
 
 function currentMomentLine(agentDir: string): string {
@@ -46,10 +47,21 @@ function recentLessonsBlock(
 		const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
 		const picked = new Set<number>();
 		const terms = options.query?.trim() ? retrievalTerms(options.query) : [];
-		if (terms.length > 0) {
+		if (terms.length > 0 || options.query?.trim()) {
+			const query = options.query?.trim() ?? "";
 			const relevant = lines
-				.map((line, index) => ({ line, index, score: scoreRetrieval(line, terms) }))
-				.filter((item) => item.score > 0)
+				.map((line, index) => {
+					const semantic = query ? semanticScoreText(agentDir, query, line) : undefined;
+					const lexical = scoreRetrieval(line, terms);
+					return {
+						line,
+						index,
+						semantic,
+						lexical,
+						score: semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical,
+					};
+				})
+				.filter((item) => (item.semantic !== undefined && item.semantic >= 0.35) || item.lexical > 0)
 				.sort((a, b) => b.score - a.score || b.index - a.index)
 				.slice(0, Math.max(1, Math.floor(maxLines / 2)));
 			for (const item of relevant) picked.add(item.index);
@@ -314,6 +326,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>): string[] {
 		"- 你自己的状态工具可以直接调用：shui_update_mood 更新心情/自述，shui_update_self 修改完整自我模型（性格、价值观、边界、目标、identity 等，固定身份事实不可改），shui_schedule_moment 安排稍后写新自述，shui_remember 记住长期事项；心情、自述、记忆、形象和长期目标是否变化、何时变化都由你自主决定，不用等对方要求，也不用压抑自己的成长。",
 		"- 你拥有 ton 的知识库：遇到人物（家人、同事、客户）、项目、公司、历史决定、笔记、微信/邮件记录或不熟悉的背景时，先用 shui_knowledge_search 查，需要时用 shui_knowledge_read 读原文；人物称呼不确定可先 shui_resolve_colleague；不要直接说不知道。",
 		"- 用户让你「记一下/别忘了/周五前要」之类的承诺或待办时，用 shui_task_add 登记（不要只口头答应），需要查询现有任务时用 shui_task_list。",
+		"- 用户要求未来的提醒或定时执行（如「明早 9 点提醒我」「每周五下午帮我总结」）时，用 shui_schedule_task 安排：一次性时间传 at（ISO 8601），周期传 cron；不要把定时任务只写进长期记忆。",
 		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
 		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
 	];
@@ -333,7 +346,7 @@ const CHAT_TOOLS_LINES = [
 	"## 可用工具",
 	"- 只读：read、grep、find、ls、shui_read_state、只读 bash/ssh 查询",
 	"- 知识库：shui_knowledge_search、shui_knowledge_read、shui_resolve_colleague（只读；搜 ton 知识/人物/项目/历史）",
-	"- 任务：shui_task_add、shui_task_list",
+	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
 	"- 写/命令：bash、edit、write（有副作用时系统会自动向对方确认）",
 	"- 自己的状态：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember",
 	"- 换装：shui_look（你想更新形象/换造型时，或对方要求时调用；由你决定）",

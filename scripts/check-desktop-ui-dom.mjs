@@ -239,6 +239,15 @@ function fixture(command, payload) {
 					].join("\n"),
 				};
 			case "self":
+				if (args[1] === "evolution") {
+					return {
+						schema: 1,
+						goals: ["持续成长"],
+						reflections: [{ at: "2026-12-27T10:00:00.000Z", text: "先查再答" }],
+						snapshots: { counts: { self: 1, memory: 2 } },
+						weekly_summary: "最近 7 天：后台维护 2 次（成功 2，失败 0）",
+					};
+				}
 				if (args[1] === "memory") {
 					if (args[2] === "forget") {
 						const id = String(args[args.indexOf("--id") + 1] ?? "");
@@ -755,6 +764,14 @@ async function runTab(tab) {
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
 		assert(photo, "overview: current assistant photo missing");
+		const evolutionGroup = [...window.document.querySelectorAll(".ov-group")].find(
+			(group) => group.querySelector("h3")?.textContent === "进化",
+		);
+		assert(evolutionGroup, "overview: evolution group missing");
+		assert(
+			evolutionGroup.textContent?.includes("持续成长") && evolutionGroup.textContent?.includes("先查再答"),
+			"overview: evolution goals/reflections missing",
+		);
 		const memoryGroup = [...window.document.querySelectorAll(".ov-group")].find(
 			(group) => group.querySelector("h3")?.textContent === "长期记忆",
 		);

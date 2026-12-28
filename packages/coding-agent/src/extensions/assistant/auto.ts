@@ -11,6 +11,7 @@ import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
 import { parseAgentUsage } from "./agent-usage.ts";
 import { agentInvocation, resolveCodingAgent } from "./agents.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
+import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "./auto-writeback.ts";
 import { postItemResult } from "./chat.ts";
 import { type GhRun, ghRunList } from "./github-runs.ts";
 import { acquireWorkspaceLock } from "./locks.ts";
@@ -369,6 +370,11 @@ export async function executeAutoItem(
 				bubbleNotify(agentDir, settings, item, "recovered", item.title, recoveredMessage, "P3");
 				await syncChatResult(agentDir, item, "done", recoveredMessage, evidence || undefined, now);
 				appendLesson(agentDir, `跳过 ${item.title}：更新的运行已成功 ${evidence}`);
+				writeAutoOutcomeMemory(
+					agentDir,
+					{ title: item.title, status: "done", message: recoveredMessage, evidence },
+					now,
+				);
 				return { ok: true, status: "already-recovered" };
 			}
 			if (assessment.state === "waiting") {
@@ -411,6 +417,7 @@ export async function executeAutoItem(
 					}
 				})
 				.filter(Boolean);
+			if (answers.length > 0) writeAutoAnswerMemories(agentDir, item.title, answers, new Date());
 			// Heartbeat: liveness for the tick's stale-run reclaim, independent of model output.
 			interval = setInterval(() => {
 				try {
@@ -516,6 +523,23 @@ export async function executeAutoItem(
 			}
 			if (result.ok && ["waiting_user", "blocked", "verifying"].includes(noteStatus)) {
 				appendLesson(agentDir, `awaiting ${item.title}：${noteStatus}`);
+				if ((noteStatus === "waiting_user" || noteStatus === "blocked") && lastNote) {
+					try {
+						const detail = JSON.parse(lastNote.detail ?? "{}") as { message?: string; evidence?: string };
+						writeAutoOutcomeMemory(
+							agentDir,
+							{
+								title: item.title,
+								status: noteStatus,
+								message: String(detail.message ?? ""),
+								evidence: typeof detail.evidence === "string" ? detail.evidence : undefined,
+							},
+							new Date(),
+						);
+					} catch {
+						// Deterministic writeback is best-effort.
+					}
+				}
 				return { ok: true, status: `awaiting-${noteStatus}` };
 			}
 			if (verification?.checked && verification.verdict && verification.verdict !== "done") {
@@ -542,6 +566,16 @@ export async function executeAutoItem(
 					if (finalChat) {
 						await syncChatResult(agentDir, item, "done", finalChat.message, finalChat.evidence, new Date());
 					}
+					writeAutoOutcomeMemory(
+						agentDir,
+						{
+							title: item.title,
+							status: "done",
+							message: finalChat?.message ?? final.message,
+							evidence: finalChat?.evidence,
+						},
+						new Date(),
+					);
 				} else if (final?.status === "failed") {
 					bubbleNotify(agentDir, settings, item, "failed", item.title, final.message, "P2");
 					if (finalChat) {

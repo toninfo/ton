@@ -1,4 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
+import {
+	EVOLUTION_SNAPSHOT_CATEGORIES,
+	isEvolutionSnapshotCategory,
+	listEvolutionSnapshotsDetailed,
+	restoreEvolutionSnapshot,
+	snapshotEvolutionCurrent,
+} from "../evolution-snapshots.ts";
+import { evolutionOverview } from "../evolution-summary.ts";
 import { runMemoryConsolidation } from "../memory-consolidation.ts";
 import {
 	buildPortraitPrompt,
@@ -12,6 +20,7 @@ import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { runMicroReview, runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
+import { drainFeedbackQueue } from "../shui-feedback.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
 import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
 import { parse, parsePositiveInt, text } from "./parse.ts";
@@ -80,6 +89,11 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		kind: "value",
 		id: "value",
 		reply: "value",
+		category: "value",
+		name: "value",
+		snapshot: "value",
+		label: "value",
+		"debounce-ms": "value",
 	});
 	const [action = "show"] = parsed.positionals;
 	if (action === "show") {
@@ -89,6 +103,77 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 			{ schema: 1, path: getSelfPath(service.agentDir), self, markdown },
 			() => markdown || "还没有自我模型；运行 `ton assistant self review` 生成。",
 		);
+		return 0;
+	}
+	if (action === "evolution") {
+		const overview = evolutionOverview(service.agentDir);
+		out({ ...overview }, () =>
+			[
+				overview.weekly_summary,
+				"",
+				overview.goals.length
+					? `自我目标：\n${overview.goals.map((goal) => `- ${goal}`).join("\n")}`
+					: "自我目标：暂无",
+				overview.reflections.length
+					? `最近反思：\n${overview.reflections
+							.slice(-5)
+							.map((entry) => `- ${entry.at.slice(0, 10)} ${entry.text}`)
+							.join("\n")}`
+					: "最近反思：暂无",
+				`快照：${Object.entries(overview.snapshots.counts)
+					.map(([category, count]) => `${category} ${count}`)
+					.join(" · ")}`,
+			].join("\n"),
+		);
+		return 0;
+	}
+	if (action === "snapshots") {
+		const category = parsed.positionals[1] ?? text(parsed, "category");
+		const entries = listEvolutionSnapshotsDetailed(service.agentDir, category);
+		const counts: Record<string, number> = {};
+		for (const entry of entries) counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+		out({ schema: 1, categories: EVOLUTION_SNAPSHOT_CATEGORIES, counts, entries }, () =>
+			entries.length === 0
+				? "还没有进化快照。"
+				: entries
+						.map(
+							(entry) =>
+								`${entry.category}/${entry.name} · ${entry.size} B · ${entry.modifiedAt.slice(0, 19).replace("T", " ")}`,
+						)
+						.join("\n"),
+		);
+		return 0;
+	}
+	if (action === "snapshot") {
+		const categoryRaw = parsed.positionals[1] ?? text(parsed, "category") ?? "";
+		const categories = categoryRaw ? [categoryRaw] : [...EVOLUTION_SNAPSHOT_CATEGORIES];
+		const saved: { category: string; path: string | null }[] = [];
+		for (const category of categories) {
+			if (!isEvolutionSnapshotCategory(category)) {
+				throw new AssistantError(
+					`unknown snapshot category "${category}" (${EVOLUTION_SNAPSHOT_CATEGORIES.join("|")})`,
+				);
+			}
+			saved.push({
+				category,
+				path: snapshotEvolutionCurrent(service.agentDir, category, text(parsed, "label") ?? "manual") ?? null,
+			});
+		}
+		out({ schema: 1, ok: true, saved }, () =>
+			saved.map((entry) => `${entry.category}: ${entry.path ?? "（文件不存在，跳过）"}`).join("\n"),
+		);
+		return 0;
+	}
+	if (action === "restore") {
+		const category = (parsed.positionals[1] ?? text(parsed, "category") ?? "").trim();
+		const snapshot = (parsed.positionals[2] ?? text(parsed, "name") ?? text(parsed, "snapshot") ?? "latest").trim();
+		if (!category)
+			throw new AssistantError("snapshot category is required (self|identity|memory|lessons|experience|goals)");
+		if (!isEvolutionSnapshotCategory(category)) {
+			throw new AssistantError(`unknown snapshot category "${category}"`);
+		}
+		const result = restoreEvolutionSnapshot(service.agentDir, category, snapshot);
+		out({ schema: 1, ok: true, ...result }, () => `已恢复 ${category}：${result.restored_from} → ${result.path}`);
 		return 0;
 	}
 	if (action === "log") {
@@ -147,6 +232,25 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		return result.ok ? 0 : 1;
 	}
 	if (action === "micro-review") {
+		if (parsed.flag("drain")) {
+			const rawDebounce = text(parsed, "debounce-ms");
+			const debounceMs = rawDebounce === undefined ? undefined : Number(rawDebounce);
+			if (debounceMs !== undefined && (!Number.isFinite(debounceMs) || debounceMs < 0)) {
+				throw new AssistantError("--debounce-ms must be a non-negative integer");
+			}
+			const result = await drainFeedbackQueue({
+				agentDir: service.agentDir,
+				store: service.store,
+				...(debounceMs !== undefined ? { debounceMs } : {}),
+				timeoutMs: service.settings.maxTriageMs,
+			});
+			out(
+				{ schema: 1, ok: result.errors.length === 0, ...result },
+				() =>
+					`反馈复盘队列：处理 ${result.processed} 条，执行 ${result.runs} 次${result.errors.length ? `，失败 ${result.errors.length} 次` : ""}`,
+			);
+			return result.errors.length === 0 ? 0 : 1;
+		}
 		const feedback = text(parsed, "text")?.trim() ?? "";
 		if (!feedback) throw new AssistantError("feedback text is required (--text <text>)");
 		const now = new Date();

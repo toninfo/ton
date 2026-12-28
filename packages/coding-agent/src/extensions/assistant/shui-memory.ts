@@ -10,9 +10,11 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { ulid } from "../time.ts";
+import { snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
+import { semanticScoreText } from "./shui-semantic.ts";
 import { isRecord, str } from "./util.ts";
 
 export const SHUI_MEMORY_FILENAME = "shui-memory.json";
@@ -29,6 +31,10 @@ export interface ShuiMemoryEntry {
 	at: string;
 	kind: ShuiMemoryKind;
 	text: string;
+}
+
+export function memorySemanticText(entry: Pick<ShuiMemoryEntry, "kind" | "text">): string {
+	return `${entry.kind} ${entry.text}`;
 }
 
 export function shuiMemoryPath(agentDir: string): string {
@@ -72,11 +78,10 @@ export function loadShuiMemory(agentDir: string): ShuiMemoryEntry[] {
 	}
 }
 
-function saveShuiMemory(agentDir: string, entries: ShuiMemoryEntry[]): void {
-	atomicWriteFile(
-		shuiMemoryPath(agentDir),
-		`${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_ENTRIES) }, null, 2)}\n`,
-	);
+function saveShuiMemory(agentDir: string, entries: ShuiMemoryEntry[], snapshotLabel = ""): void {
+	const path = shuiMemoryPath(agentDir);
+	if (snapshotLabel) snapshotAssistantFile(agentDir, "memory", path, snapshotLabel);
+	atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_ENTRIES) }, null, 2)}\n`);
 }
 
 export function appendShuiMemory(
@@ -92,7 +97,7 @@ export function appendShuiMemory(
 	if (duplicate) return { entry: duplicate, added: false };
 	const entry: ShuiMemoryEntry = { id: `mem_${ulid(now)}`, at: now.toISOString(), kind, text };
 	entries.push(entry);
-	saveShuiMemory(agentDir, entries);
+	saveShuiMemory(agentDir, entries, `add-${kind}`);
 	return { entry, added: true };
 }
 
@@ -119,7 +124,9 @@ export function applyShuiMemoryConsolidation(
 	let removed = 0;
 	let replaced = 0;
 	let added = 0;
-	const entries = loadShuiMemory(agentDir).filter((entry) => {
+	const before = loadShuiMemory(agentDir);
+	const beforeCount = before.length;
+	const entries = before.filter((entry) => {
 		if (!removeIds.has(entry.id)) return true;
 		removed += 1;
 		return false;
@@ -135,12 +142,14 @@ export function applyShuiMemoryConsolidation(
 	}
 	// Deduplicate exact normalized texts after edits (keep the newest occurrence).
 	const seen = new Set<string>();
+	let deduped = 0;
 	for (let index = entries.length - 1; index >= 0; index -= 1) {
 		const entry = entries[index];
 		if (!entry) continue;
 		const key = entry.text.replace(/\s+/g, " ").trim().toLowerCase();
 		if (!key || seen.has(key)) {
 			entries.splice(index, 1);
+			deduped += 1;
 			continue;
 		}
 		seen.add(key);
@@ -159,7 +168,8 @@ export function applyShuiMemoryConsolidation(
 		seen.add(key);
 		added += 1;
 	}
-	saveShuiMemory(agentDir, entries);
+	const changed = removed > 0 || replaced > 0 || added > 0 || deduped > 0 || beforeCount !== entries.length;
+	saveShuiMemory(agentDir, entries, changed ? "consolidate" : "");
 	return { removed, replaced, added, total: Math.min(entries.length, MAX_ENTRIES) };
 }
 
@@ -171,7 +181,7 @@ export function removeShuiMemory(agentDir: string, id: string): ShuiMemoryEntry 
 	const index = entries.findIndex((entry) => entry.id === key);
 	if (index < 0) return null;
 	const [removed] = entries.splice(index, 1);
-	saveShuiMemory(agentDir, entries);
+	saveShuiMemory(agentDir, entries, "remove");
 	return removed ?? null;
 }
 
@@ -183,12 +193,23 @@ export function renderShuiMemory(
 	const maxBytes = options.maxBytes ?? 1600;
 	const entries = loadShuiMemory(agentDir);
 	const selected = new Set<string>();
-	const terms = options.query?.trim() ? retrievalTerms(options.query) : [];
-	if (terms.length > 0) {
+	const query = options.query?.trim() ?? "";
+	const terms = query ? retrievalTerms(query) : [];
+	if (query) {
 		const scored = entries
-			.map((entry) => ({ entry, score: scoreRetrieval(`${entry.kind} ${entry.text}`, terms) }))
-			.filter((item) => item.score > 0)
-			.sort((a, b) => b.score - a.score || b.entry.at.localeCompare(a.entry.at))
+			.map((entry) => {
+				const semantic = semanticScoreText(agentDir, query, memorySemanticText(entry));
+				const lexical = terms.length > 0 ? scoreRetrieval(`${entry.kind} ${entry.text}`, terms) : 0;
+				return { entry, semantic, lexical };
+			})
+			.filter((item) => (item.semantic !== undefined && item.semantic >= 0.35) || item.lexical > 0)
+			.sort((a, b) => {
+				const semanticDelta = (b.semantic ?? 0) - (a.semantic ?? 0);
+				if (Math.abs(semanticDelta) > 0.05) return semanticDelta;
+				const combined =
+					(b.semantic ?? 0) * 50 + Math.min(b.lexical, 30) - ((a.semantic ?? 0) * 50 + Math.min(a.lexical, 30));
+				return combined || b.entry.at.localeCompare(a.entry.at);
+			})
 			.slice(0, Math.max(1, Math.floor(limit / 2)));
 		for (const item of scored) selected.add(item.entry.id);
 	}

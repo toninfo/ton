@@ -7,6 +7,7 @@
 import { readCollectorStatus } from "../../../collector/service.ts";
 import { MINUTE, toStored } from "../../../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "../../archive-sync.ts";
+import { snapshotEvolutionCurrent } from "../../evolution-snapshots.ts";
 import {
 	MEMORY_CONSOLIDATION_KEY,
 	memoryConsolidationDue,
@@ -48,6 +49,7 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 	// 0c. Daily self-review: Shui revises her own self-model, no approval step.
 	if (!options.snapshots && !options.mockTriage && selfReviewDue(store, now)) {
 		try {
+			snapshotEvolutionCurrent(options.agentDir, "goals", "daily");
 			const review = await runSelfReview({
 				agentDir: options.agentDir,
 				store,

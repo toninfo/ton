@@ -16,6 +16,8 @@ import { renderExperienceForPrompt } from "./experience.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
 import type { WorkspaceConfig } from "./repo-match.ts";
 import { renderShuiMemory } from "./shui-memory.ts";
+import { semanticScoreText } from "./shui-semantic.ts";
+import { warmShuiRetrieval } from "./shui-semantic-warm.ts";
 
 export interface AutoContextSettings {
 	repoRoots: readonly string[];
@@ -175,6 +177,7 @@ function appendLessonLine(agentDir: string, line: string): void {
 	const current = existsSync(path) ? readFileSync(path, "utf8") : "";
 	if (current.split("\n").some((entry) => entry.trim() === line)) return;
 	const prefix = current === "" || current.endsWith("\n") ? current : `${current}\n`;
+	if (current) snapshotAssistantFile(agentDir, "lessons", path, "append");
 	writeFileSync(path, `${prefix}${line}\n`);
 }
 
@@ -224,7 +227,7 @@ export function compactLessons(
 	return { before, after: unique.length, removed: before - unique.length };
 }
 
-export function recentLessons(agentDir: string, terms: readonly string[]): string[] {
+export function recentLessons(agentDir: string, terms: readonly string[], query = ""): string[] {
 	const path = lessonsPath(agentDir);
 	if (!existsSync(path)) return [];
 	let lines: string[];
@@ -235,15 +238,24 @@ export function recentLessons(agentDir: string, terms: readonly string[]): strin
 	} catch {
 		return [];
 	}
-	const scored = lines.map((line) => ({ line, score: scoreText(terms, line) }));
-	scored.sort((a, b) => b.score - a.score);
+	const scored = lines.map((line) => {
+		const semantic = query.trim() ? semanticScoreText(agentDir, query, line) : undefined;
+		const lexical = scoreText(terms, line);
+		return {
+			line,
+			semantic,
+			lexical,
+			score: semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical,
+		};
+	});
+	scored.sort((a, b) => b.score - a.score || b.line.localeCompare(a.line));
 	const picked: string[] = [];
 	// Explicit instructions from the user are durable: keep the newest ones even when the current
 	// item shares no keywords with them.
 	for (const line of lines.filter((entry) => entry.includes("用户叮嘱：")).slice(-2)) picked.push(line);
 	for (const entry of scored) {
 		if (picked.length >= 5) break;
-		if (entry.score > 0 && !picked.includes(entry.line)) picked.push(entry.line);
+		if (((entry.semantic ?? 0) >= 0.35 || entry.lexical > 0) && !picked.includes(entry.line)) picked.push(entry.line);
 	}
 	return picked;
 }
@@ -256,7 +268,8 @@ export async function gatherAutoContext(
 ): Promise<AutoContext> {
 	const text = `${item.title}\n${item.context ?? ""}`;
 	const terms = extractTerms(text);
-	const context: AutoContext = { memories: [], kb: [], skills: [], lessons: recentLessons(agentDir, terms) };
+	await warmShuiRetrieval(agentDir, text);
+	const context: AutoContext = { memories: [], kb: [], skills: [], lessons: recentLessons(agentDir, terms, text) };
 	try {
 		const agentActivity = formatRecentAgentContext(agentDir, { limit: 5, sinceDays: 14 });
 		if (agentActivity) context.agentActivity = agentActivity;

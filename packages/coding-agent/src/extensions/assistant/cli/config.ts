@@ -5,6 +5,7 @@ import { formatLocalIso } from "../../time.ts";
 import { CODING_AGENT_ORDER, detectCodingAgents, resolveCodingAgent } from "../agents.ts";
 import { maskModels } from "../config-value.ts";
 import {
+	AGENT_PROFILE_ROLES,
 	type AgentThinkingLevel as AgentModelsThinkingLevel,
 	type AssistantModels,
 	agnesKeyConfigured,
@@ -238,12 +239,10 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 				[
 					`助理模型：${models.triage}`,
 					`判官模型：${models.judge}`,
-					`角色模型：${(["chat", "maintenance", "triage", "draft", "profile"] as const)
-						.map((role) => {
-							const p = models.agentProfiles[role];
-							return `${role}=${p.model || "默认"}/${p.thinkingLevel || "默认"}/${p.maxTokens || "默认"}/${p.timeoutMs || "默认"}`;
-						})
-						.join(" ")}`,
+					`角色模型：${AGENT_PROFILE_ROLES.map((role) => {
+						const p = models.agentProfiles[role];
+						return `${role}=${p.model || "默认"}/${p.thinkingLevel || "默认"}/${p.maxTokens || "默认"}/${p.timeoutMs || "默认"}`;
+					}).join(" ")}`,
 					`生图模型：${models.imageGen}`,
 					`编图模型：${models.imageEdit}`,
 					`Agnes Key：${agnesKeyConfigured(service.agentDir) ? "*****" : "未配置"}`,
@@ -295,10 +294,9 @@ export async function runModelsCommand(rest: string[], service: AssistantService
 					models.portrait.maxDays = Math.max(0, Math.floor(Number(value) || 0));
 					break;
 				default: {
-					const match =
-						/^agent\.(chat|maintenance|triage|draft|profile)\.(model|thinkingLevel|maxTokens|timeoutMs)$/.exec(
-							key,
-						);
+					const match = new RegExp(
+						`^agent\\.(${AGENT_PROFILE_ROLES.join("|")})\\.(model|thinkingLevel|maxTokens|timeoutMs)$`,
+					).exec(key);
 					if (!match) throw new AssistantError(`unknown models key "${key}"`);
 					const role = match[1] as keyof AssistantModels["agentProfiles"];
 					const field = match[2];
