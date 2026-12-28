@@ -146,6 +146,8 @@ export interface InvocationOptions {
 	usageJson?: boolean;
 	/** Assistant data directory; when set, external agents get a scoped CIFS shell guard. */
 	agentDir?: string;
+	/** Full Auto: bypass external agent approval prompts where the CLI supports it. */
+	fullAuto?: boolean;
 }
 
 /** Build a one-shot, unattended invocation for the configured agent. */
@@ -158,7 +160,12 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 		guardEnv ? { ...invocation, env: guardEnv } : invocation;
 	switch (id) {
 		case "claude": {
-			const args = ["-p", "--permission-mode", "auto", "--no-session-persistence"];
+			const args = [
+				"-p",
+				"--permission-mode",
+				options.fullAuto ? "bypassPermissions" : "auto",
+				"--no-session-persistence",
+			];
 			if (options.usageJson) args.push("--output-format", "json");
 			if (options.allowedTools && options.allowedTools.length > 0) {
 				args.push(`--allowedTools=${options.allowedTools.join(",")}`);
@@ -173,7 +180,7 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 					"-a",
 					"never",
 					"-s",
-					"workspace-write",
+					options.fullAuto ? "danger-full-access" : "workspace-write",
 					...guardArgs,
 					"exec",
 					"--skip-git-repo-check",

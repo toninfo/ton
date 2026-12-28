@@ -1503,6 +1503,7 @@ export class AssistantService {
 			machine: hostname(),
 			enabled: this.settings.enabled,
 			auto_handle: this.settings.autoHandle,
+			full_auto: this.settings.fullAuto,
 			coding_agent: this.settings.codingAgent,
 			coding_agent_resolved: agent.id,
 			coding_agent_label: agent.label,

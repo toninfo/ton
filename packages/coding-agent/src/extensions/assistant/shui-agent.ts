@@ -16,6 +16,7 @@ import { createMomentScheduleTool, refreshMoment as defaultRefreshMoment, loadMo
 import { createMoodUpdateTool } from "./mood.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
+import { loadSettings } from "./settings.ts";
 import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
@@ -26,6 +27,7 @@ import { warmShuiRetrieval } from "./shui-semantic-warm.ts";
 import { shuiReadStateTool } from "./shui-state.ts";
 import { createShuiTaskTools } from "./shui-task-tools.ts";
 import { classifyShuiToolCall } from "./shui-tool-policy.ts";
+import { createShuiDelegateTool } from "./shui-work-agent.ts";
 import { isRecord, str } from "./util.ts";
 
 export { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
@@ -42,9 +44,6 @@ const SHUI_AGENT_TOOLS = [
 	"grep",
 	"find",
 	"ls",
-	"bash",
-	"edit",
-	"write",
 	"shui_look",
 	"shui_read_state",
 	"shui_knowledge_search",
@@ -562,6 +561,12 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 	const agentDir = options.agentDir;
 	const cwd = options.cwd?.trim() || homedir();
 	const now = options.now ?? new Date();
+	let fullAuto = false;
+	try {
+		fullAuto = loadSettings(agentDir).settings.fullAuto === true;
+	} catch {
+		fullAuto = false;
+	}
 	const turnState: {
 		pendingApproval?: ToolApprovalRecord;
 		reusedQuestion?: boolean;
@@ -577,7 +582,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 
 	const gateExtension = (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
-			const decision = classifyShuiToolCall(event.toolName, event.input);
+			const decision = classifyShuiToolCall(event.toolName, event.input, { fullAuto });
 			if (decision.safe) return undefined;
 			if (
 				turnState.resumed &&
@@ -630,8 +635,9 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 	const systemPrompt = buildShuiAgentSystemPrompt({
 		agentDir,
 		now,
-		openApprovals: openToolApprovals(agentDir, now),
+		openApprovals: fullAuto ? [] : openToolApprovals(agentDir, now),
 		query: options.prompt,
+		fullAuto,
 	});
 	const profile = sessionProfileOptions(agentDir, "chat");
 	const approvedResume = options.approvedTool?.toolInput !== undefined ? options.approvedTool : undefined;
@@ -666,6 +672,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			shuiReadStateTool(agentDir),
 			...createShuiKnowledgeTools(agentDir, cwd),
 			...createShuiTaskTools(agentDir),
+			createShuiDelegateTool(agentDir, { now, cwd, fullAuto }),
 			createShuiScheduleTool(agentDir, { now, cwd }),
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),

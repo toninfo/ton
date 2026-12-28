@@ -30,6 +30,8 @@ export interface AutoTask {
 	env?: Record<string, string>;
 	/** External coding agent; omitted means the built-in ton agent. */
 	command?: AutoTaskCommand;
+	/** Optional cancellation hook; kills the child process tree. */
+	signal?: AbortSignal;
 }
 
 export interface AutoTaskResult {
@@ -52,6 +54,7 @@ export async function runAutoTask(task: AutoTask): Promise<AutoTaskResult> {
 		if (written >= LOG_LIMIT) log.write("\n[log truncated at 5 MB]\n");
 	};
 	let timedOut = false;
+	let aborted = false;
 	let code: number | null = null;
 	let errorText = "";
 	try {
@@ -68,6 +71,14 @@ export async function runAutoTask(task: AutoTask): Promise<AutoTaskResult> {
 				env: { ...process.env, TON_CODING_AGENT_DIR: task.agentDir, ...task.env },
 			},
 		);
+		const abortHandler = (): void => {
+			aborted = true;
+			if (child.pid) killProcessTree(child.pid);
+		};
+		if (task.signal) {
+			if (task.signal.aborted) abortHandler();
+			else task.signal.addEventListener("abort", abortHandler, { once: true });
+		}
 		child.stdout?.on("data", (chunk: Buffer) => write(chunk.toString("utf8")));
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
@@ -84,6 +95,7 @@ export async function runAutoTask(task: AutoTask): Promise<AutoTaskResult> {
 			code = await waitForChildProcess(child);
 		} finally {
 			clearTimeout(timer);
+			task.signal?.removeEventListener("abort", abortHandler);
 		}
 	} catch (error) {
 		errorText = error instanceof Error ? error.message : String(error);
@@ -91,6 +103,7 @@ export async function runAutoTask(task: AutoTask): Promise<AutoTaskResult> {
 		// Wait for the buffered log to reach the file: callers may read it as soon as this resolves.
 		await new Promise<void>((resolve) => log.end(resolve));
 	}
+	if (aborted) return { ok: false, status: "cancelled", error: "cancelled" };
 	if (timedOut) return { ok: false, status: "timeout", error: `timed out after ${task.timeoutSeconds}s` };
 	if (code === 0) return { ok: true, status: "ok" };
 	if (code === null) return { ok: false, status: "spawn failed", error: errorText };

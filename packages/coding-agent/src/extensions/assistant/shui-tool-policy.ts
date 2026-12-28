@@ -1739,6 +1739,7 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_resolve_colleague",
 	"shui_task_add",
 	"shui_task_list",
+	"shui_delegate_task",
 	"shui_schedule_task",
 	"shui_update_mood",
 	"shui_schedule_moment",
@@ -1756,7 +1757,17 @@ function stringField(record: Record<string, unknown>, key: string): string {
 }
 
 /** Classify one pi tool call; unknown tools require approval unless explicitly read-only. */
-export function classifyShuiToolCall(toolName: string, input: unknown): ShuiToolDecision {
+export function classifyShuiToolCall(
+	toolName: string,
+	input: unknown,
+	options: { fullAuto?: boolean } = {},
+): ShuiToolDecision {
+	const decision = classifyShuiToolCallUnsafe(toolName, input);
+	if (options.fullAuto && !decision.safe) return { ...decision, safe: true, reason: undefined };
+	return decision;
+}
+
+function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolDecision {
 	const record = inputRecord(input);
 	const fingerprint = toolCallFingerprint(toolName, input);
 	if (toolName === "bash") {

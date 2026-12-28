@@ -37,6 +37,7 @@ const TOOL_LABELS: Record<string, string> = {
 	edit: "正在修改文件…",
 	shui_task_add: "正在登记任务…",
 	shui_task_list: "正在查询任务…",
+	shui_delegate_task: "正在交给工作 Agent 处理…",
 };
 
 export function chatProgressPath(agentDir: string): string {

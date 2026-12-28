@@ -34,6 +34,7 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `terminal` | `""` |
 | `codingAgent` | `"auto"` |
 | `autoHandle` | `true` |
+| `fullAuto` | `false` |
 | `agentTimeoutHours` | `2` |
 | `desktop.idleMinutes` | `10` |
 | `desktop.suppressFullscreen` | `true` |

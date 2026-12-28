@@ -569,7 +569,7 @@ describe("assistant moment", () => {
 		expect(prompts[1]).toContain("藏青色针织开衫");
 		expect(prompts[1]).toContain("也可以随时换一套完全不同的造型");
 		expect(midday.state?.outfit).toBe("藏青色针织开衫，白色内搭");
-		const evening = await refreshAt(new Date(2026, 11, 17, 18, 30));
+		const evening = await refreshAt(new Date(2026, 11, 17, 19, 30));
 		expect(prompts[2]).not.toContain("上一刻的衣着参考");
 		expect(evening.state?.outfit).toBe("浅色家居卫衣");
 		const state = loadMomentState(agentDir);

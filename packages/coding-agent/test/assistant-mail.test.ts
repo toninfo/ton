@@ -444,4 +444,42 @@ describe("assistant outbound mail", () => {
 		expect(prompt).toContain("若返回 duplicate");
 		expect(SYSTEM_PROMPT).toContain("低风险内部提醒邮件");
 	});
+
+	it("removes approval waits from background auto prompts in Full Auto mode", () => {
+		const item: ItemRow = {
+			id: "item-full-auto",
+			server: "ton-memory",
+			stream: "tasks",
+			item_key: "task:full-auto",
+			title: "处理一项外部变更",
+			why: "需要自动完成",
+			context: "高风险操作也已授权",
+			urgency: "P2",
+			state: "working",
+			suggested: "none",
+			auto_kind: "agent",
+			needs_approval: 0,
+			needs_answer: 0,
+			payload: JSON.stringify({ title: "处理一项外部变更", body: "需要自动完成" }),
+			first_seen_at: NOW.toISOString(),
+			last_seen_at: NOW.toISOString(),
+			reported_at: NOW.toISOString(),
+			notified_at: null,
+			snooze_until: null,
+			muted_until: null,
+			closed_at: null,
+			close_reason: null,
+			batch_id: null,
+		};
+		const prompt = autoTaskPrompt(
+			item,
+			{ ...defaultSettings(), fullAuto: true },
+			{ memories: [], kb: [], skills: [], lessons: [] },
+			[],
+		);
+		expect(prompt).toContain("Full Auto（完全自主）模式");
+		expect(prompt).not.toContain("--status waiting_user --approval");
+		expect(prompt).not.toContain("必须先停下确认");
+		expect(prompt).toContain("高风险动作也已由对方授权");
+	});
 });

@@ -54,6 +54,10 @@ describe("coding agent registry", () => {
 		expect(agentInvocation("opencode", "do it").args).toEqual(["run", "--auto", "do it"]);
 		expect(agentInvocation("cursor", "do it").args).toEqual(["-p", "--force", "do it"]);
 		expect(agentInvocation("ton", "do it").args.at(-1)).toBe("do it");
+		const claudeFull = agentInvocation("claude", "do it", { fullAuto: true });
+		expect(claudeFull.args[claudeFull.args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+		const codexFull = agentInvocation("codex", "do it", { fullAuto: true });
+		expect(codexFull.args[codexFull.args.indexOf("-s") + 1]).toBe("danger-full-access");
 	});
 
 	it("runs an external command with the prompt on stdin", async () => {

@@ -299,6 +299,11 @@ export interface AssistantSettings {
 	 */
 	autoHandle: boolean;
 	/**
+	 * Full Auto: Shui's chat tools and background auto tasks execute without asking for approval.
+	 * Explicit opt-in; read-only policy and approval flow still apply when off.
+	 */
+	fullAuto: boolean;
+	/**
 	 * A launched coding agent that never reports back (terminal closed, wrapper killed, machine
 	 * rebooted) would leave its item at `working` forever. After this many hours without a note the
 	 * tick writes one timeout note itself. 0 disables.

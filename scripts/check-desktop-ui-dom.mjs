@@ -35,6 +35,7 @@ const fixtureState = {
 	closePanelCalls: 0,
 	momentLikes: 0,
 	memoryForgotten: [],
+	settingsSet: [],
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
 
@@ -90,6 +91,12 @@ function fixture(command, payload) {
 	if (command === "ton") {
 		const args = payload?.args ?? [];
 		switch (args[0]) {
+			case "settings":
+				if (args[1] === "set") {
+					fixtureState.settingsSet.push(...args.slice(2));
+					return { schema: 1, ok: true };
+				}
+				return { schema: 1, settings: {} };
 			case "status":
 				return {
 					enabled: true,
@@ -686,8 +693,20 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,手机,工作 Agent,待办复查,汇报频率",
+				"上班,MCP,手机,工作 Agent,待办复查,汇报频率,Full Auto",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
+		);
+		const fullAutoField = [...window.document.querySelectorAll(".assistant-settings-grid .field")].find(
+			(node) => node.querySelector(".field-label")?.textContent === "Full Auto",
+		);
+		const fullAutoBox = fullAutoField?.querySelector('input[type="checkbox"]');
+		assert(fullAutoBox, "settings: Full Auto switch missing");
+		fullAutoBox.checked = true;
+		fullAutoBox.dispatchEvent(new window.Event("change", { bubbles: true }));
+		await sleep(20);
+		assert(
+			fixtureState.settingsSet.includes("fullAuto=true"),
+			"settings: toggling Full Auto should save fullAuto=true",
 		);
 		const mcpControl = window.document.querySelector(".assistant-mcp-control");
 		assert(

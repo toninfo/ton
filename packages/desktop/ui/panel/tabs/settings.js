@@ -1014,6 +1014,22 @@ async function renderSettings(ctx) {
 		),
 		el("label.switch", {}, webEnabledInput, el("span.switch-track")),
 	);
+	const fullAutoInput = el("input", { type: "checkbox" });
+	fullAutoInput.checked = settings.fullAuto === true;
+	fullAutoInput.title = "Full Auto：所有操作直接执行，不再询问确认";
+	fullAutoInput.addEventListener("change", async () => {
+		const next = fullAutoInput.checked;
+		fullAutoInput.disabled = true;
+		try {
+			await ton("settings", "set", `fullAuto=${next}`);
+			ctx.toast(next ? "Full Auto 已开启" : "Full Auto 已关闭");
+		} catch (error) {
+			fullAutoInput.checked = !next;
+			ctx.toast(`失败：${errorText(error)}`);
+		} finally {
+			fullAutoInput.disabled = false;
+		}
+	});
 	const assistantSettingsGrid = el(
 		"div.settings-grid.assistant-settings-grid",
 		{},
@@ -1036,6 +1052,11 @@ async function renderSettings(ctx) {
 			"汇报频率",
 			null,
 			el("div.assistant-inline-control", {}, assistantTick, el("span", { text: "分钟" })),
+		),
+		field(
+			"Full Auto",
+			"所有操作直接执行，不再询问确认",
+			el("label.switch", {}, fullAutoInput, el("span.switch-track")),
 		),
 	);
 	const assistantCard = el(

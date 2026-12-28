@@ -38,6 +38,7 @@ export function defaultSettings(): AssistantSettings {
 		terminal: "",
 		codingAgent: "auto",
 		autoHandle: true,
+		fullAuto: false,
 		agentTimeoutHours: 2,
 		desktop: { idleMinutes: 10, suppressFullscreen: true, suppressLocked: true },
 		logWatch: { enabled: true, paths: ["~/.ton/agent/ton-desktop.log"] },

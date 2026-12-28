@@ -46,12 +46,19 @@ export function autoTaskPrompt(
 	const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 	const roots = settings.repoRoots.filter(Boolean);
 	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
+	const fullAuto = settings.fullAuto === true;
 	const personaBlock = persona?.identity.trim()
 		? `你的设定：\n${persona.identity.trim()}`
 		: `你是用户本人的助理（${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}）。`;
 	const lines = [
 		`${personaBlock}\n\n替用户处理这条事项，先判断你能否在本地完成或准备好：`,
 		"",
+		...(fullAuto
+			? [
+					"当前已开启 Full Auto（完全自主）模式：所有操作由你自行判断并执行，不再需要停下请求用户确认，也不要使用 waiting_user --approval 或审批气泡；完成后照常回写结果和证据。",
+					"",
+				]
+			: []),
 		persona?.profile.trim() ? `关于用户（画像，可能过时，以现场事实为准）：\n${persona.profile.trim()}` : "",
 		"",
 		`标题：${view.title}`,
@@ -103,19 +110,29 @@ export function autoTaskPrompt(
 			"通用处理流程：",
 			"- 你收到的是所有渠道进来的需求（邮件、消息、任务、提醒等），不按来源特殊处理。先判断你有没有把握自己把它办完。",
 			"- 有把握的：先查清事实（知识库/归档/来源/只读排查），直接完成并把结果回复/同步给相关人；不要只写草稿或把问题丢回给用户。",
-			"- 没把握、需要用户本人决策/提供信息/权限，或属于高风险动作的，才停下用 waiting_user / chat ask 问用户。",
+			fullAuto
+				? "- 没把握或需要用户本人决策/提供信息的，才停下用 waiting_user / chat ask 问用户。"
+				: "- 没把握、需要用户本人决策/提供信息/权限，或属于高风险动作的，才停下用 waiting_user / chat ask 问用户。",
 			"",
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
 			"- 只读动作可以直接做，不需要确认：查 ton 知识库、禅道、Jenkins/CI、git log/status、只读 SQL、SSH 上去做只读排查、curl GET。",
 			"- Shui 的自我、长期记忆和经验随时可查：`ton assistant self show --json`、`ton assistant self memory --json`、`ton kb search '<query>' --json`；处理完若得到值得长期保留的事实/偏好，用 `ton assistant self remember --text '<...>' --kind fact|preference|followup` 写回她的长期记忆。",
 			"- 可回滚的对外动作可以直接做：发布可回滚的升级包、创建/更新内部工单、推送有测试保护的代码。",
-			"- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
-			`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体命令/接口、目标、影响、回滚方式>'`,
-			`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明高风险动作>' --urgency P1`,
-			allowPublish
-				? "- 这条任务已获准执行任务说明里写明的对外发布动作（仅限该范围）；范围外的动作仍按上面的规则处理。"
-				: "- 除下面允许的自主邮件外，任务正文没有写明的高风险对外动作不要做；只写清楚需要用户做什么。",
+			fullAuto
+				? "- 包括删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更等高风险动作也已由对方授权你自行判断执行：先核实事实、优先备份或选择可回滚方案，完成后写明命令、影响和结果；只有确实无法自行决定时才用 chat ask 说明卡点。"
+				: "- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
+			...(fullAuto
+				? []
+				: [
+						`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体命令/接口、目标、影响、回滚方式>'`,
+						`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明高风险动作>' --urgency P1`,
+					]),
+			fullAuto
+				? "- 任务正文没有写明的高风险对外动作也可以按你的判断执行，但先核实、尽量可回滚并记录证据。"
+				: allowPublish
+					? "- 这条任务已获准执行任务说明里写明的对外发布动作（仅限该范围）；范围外的动作仍按上面的规则处理。"
+					: "- 除下面允许的自主邮件外，任务正文没有写明的高风险对外动作不要做；只写清楚需要用户做什么。",
 			workspace
 				? `最可能的工作区：${workspace.path}（匹配方式：${workspace.how}）。动手前先用 git remote origin 核实。`
 				: "涉及代码时在配置的本地仓库里找；先用 git remote origin 精确匹配，不确定就 blocked，不要猜。",
@@ -130,7 +147,9 @@ export function autoTaskPrompt(
 		"",
 		"自主判断与对外发邮件：",
 		"- 你是替用户做事的特助，不是只会汇报的工具。发现某件事最好由你直接发邮件提醒或同步给相关人时（比如任务卡在同事那里、机器或环境资源即将耗尽、部署/变更可能影响他人、需要同事配合确认等，任何类似场景都算），可以主动发信；如果能确定合适的内部同事、内容客观且语气客气、自己评估无风险，就直接发送，不必先问用户。",
-		"- 发送前自行评估风险：低风险（收件人是明确的内部同事、只陈述已核实的事实和需要对方关注/协助的事项、语气礼貌克制、不催不压、不涉及敏感信息或承诺）可自主发；拿不准或有风险时不要发，按下面的方式请求确认。高风险包括：外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等。",
+		fullAuto
+			? "- 发送前自行评估：Full Auto 下所有邮件都可以由你自行判断发送，不再需要向用户请求确认；高风险邮件（外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等）也要先核实事实、保持客观克制，必要时记录依据并告知用户。"
+			: "- 发送前自行评估风险：低风险（收件人是明确的内部同事、只陈述已核实的事实和需要对方关注/协助的事项、语气礼貌克制、不催不压、不涉及敏感信息或承诺）可自主发；拿不准或有风险时不要发，按下面的方式请求确认。高风险包括：外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等。",
 		`- 发信命令（可先 \`ton assistant mail accounts --json\` 查看可用账号）：`,
 		`  ton assistant mail send --to '<内部同事邮箱>' [--cc '<...>'] --subject '<主题>' --body '<正文>' --item ${item.id} --dedupe-key '<这件事的稳定标识>' --reason '<为什么判断低风险且值得发>'`,
 		"- 正文较长时先写入临时文件再用 `--body-file <path>`。",
@@ -140,9 +159,13 @@ export function autoTaskPrompt(
 		"- 防重复是硬要求：发前可用 `ton assistant mail sent --json` 查看近期发送记录；`--dedupe-key` 用事项/资源/收件人等稳定标识，不要用会变化的措辞。同一事项、同一收件人或近期相似主题会被工具拒绝；若返回 duplicate，不要换说法重发，在回写里说明已有发送即可。",
 		"- 如果是在回复对方的来信/邮件，加 `--reply`（有原邮件 Message-ID 时加 `--in-reply-to '<message-id>'`；主题带 `Re:` / `回复:` 也会自动识别）。回复邮件不受 24h 相似主题/同收件人防重复限制，但不要复用之前提醒邮件的 `--dedupe-key`；同一封回复仍不要重复发送。",
 		"- 发出后在给用户的回写或气泡里说明：发给了谁、主题是什么、依据是什么。",
-		"- 高风险邮件/消息如确需发送，必须先停下确认：",
-		`  ton assistant note ${item.id} --status waiting_user --approval --message '<要发什么、为什么>' --evidence '<收件人、主题、正文、风险与原因>'`,
-		`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明要发的邮件>' --urgency P1`,
+		...(fullAuto
+			? []
+			: [
+					"- 高风险邮件/消息如确需发送，必须先停下确认：",
+					`  ton assistant note ${item.id} --status waiting_user --approval --message '<要发什么、为什么>' --evidence '<收件人、主题、正文、风险与原因>'`,
+					`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明要发的邮件>' --urgency P1`,
+				]),
 		"",
 		"工作方式：",
 		"- 先读下面的记忆/知识/技能线索并核实，再动手；它们可能过时。",
@@ -462,7 +485,9 @@ export async function executeAutoItem(
 			}
 			const prompt = autoTaskPrompt(item, settings, context, answers, persona, approval);
 			const invocation =
-				agent.id === "ton" ? undefined : agentInvocation(agent.id, prompt, { usageJson: true, agentDir });
+				agent.id === "ton"
+					? undefined
+					: agentInvocation(agent.id, prompt, { usageJson: true, agentDir, fullAuto: settings.fullAuto });
 			const logPath = getAutoLogPath(agentDir, item.id);
 			let logOffset = 0;
 			try {

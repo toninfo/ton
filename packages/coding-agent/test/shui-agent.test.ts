@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineTool } from "../src/core/extensions/types.ts";
+import type { ResolvedAgent } from "../src/extensions/assistant/agents.ts";
 import { chatHistory, sendChatMessage } from "../src/extensions/assistant/chat.ts";
 import { routePendingChatReply } from "../src/extensions/assistant/chat-submit.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
@@ -22,7 +23,9 @@ import {
 } from "../src/extensions/assistant/shui-agent.ts";
 import { readAgentCallLog } from "../src/extensions/assistant/shui-agent-log.ts";
 import { readShuiMaintenanceLog, runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
+import { buildShuiAgentStableSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
+import { createShuiDelegateTool } from "../src/extensions/assistant/shui-work-agent.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -258,6 +261,21 @@ describe("Shui tool approvals", () => {
 		expect(expireApprovedApprovalIfUnused(dir, fourth.id, now)?.status).toBe("expired");
 	});
 
+	it("bypasses tool approvals in Full Auto mode and advertises the mode in the prompt", () => {
+		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }).safe).toBe(false);
+		expect(classifyShuiToolCall("bash", { command: "systemctl restart nginx" }, { fullAuto: true }).safe).toBe(true);
+		expect(classifyShuiToolCall("write", { path: "/etc/a", content: "x" }, { fullAuto: true }).safe).toBe(true);
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		expect(buildShuiAgentSystemPrompt({ agentDir: dir, now })).not.toContain("Full Auto（完全自主）模式");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ fullAuto: true }));
+		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now });
+		expect(prompt).toContain("Full Auto（完全自主）模式");
+		expect(prompt).toContain("工作 Agent 会直接执行操作");
+		expect(buildShuiAgentStableSystemPrompt({ agentDir: dir })).toContain("Full Auto（完全自主）模式");
+	});
+
 	it("renders Shui's prompt with concise behavior and open approvals", () => {
 		const dir = setup();
 		const now = new Date("2026-12-27T10:00:00Z");
@@ -270,7 +288,8 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("说话方式");
 		expect(prompt).toContain("1–3 句");
 		expect(prompt).toContain("只读工具");
-		expect(prompt).toContain("仍会被系统拦住并发起一次确认");
+		expect(prompt).toContain("shui_delegate_task");
+		expect(prompt).toContain("工作 Agent");
 		expect(prompt).toContain("opennews.com.cn");
 		expect(prompt).toContain(approval.summary);
 	});
@@ -375,12 +394,62 @@ describe("Shui tool approvals", () => {
 				"shui_schedule_moment",
 				"shui_remember",
 				"shui_read_state",
+				"shui_delegate_task",
 			]),
 		);
+		expect(tools).not.toContain("bash");
+		expect(tools).not.toContain("edit");
+		expect(tools).not.toContain("write");
 		const resourceLoader = captured?.resourceLoader as { getSystemPrompt?: () => string | undefined } | undefined;
 		const systemPrompt = String(resourceLoader?.getSystemPrompt?.() ?? "");
 		expect(systemPrompt).toContain("ton 的知识库");
 		expect(systemPrompt).toContain("shui_knowledge_search");
+	});
+});
+
+describe("Shui work-agent delegation", () => {
+	it("hands operations to the configured work Agent with Full Auto passed through", async () => {
+		const dir = setup();
+		const agent: ResolvedAgent = {
+			choice: "claude",
+			id: "claude",
+			label: "Claude Code",
+			auto: false,
+			info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
+		};
+		let seen: { cwd?: string; prompt?: string; fullAuto?: boolean; timeoutSeconds?: number } = {};
+		const tool = createShuiDelegateTool(dir, {
+			now: new Date("2026-12-28T10:00:00Z"),
+			cwd: dir,
+			fullAuto: true,
+			agentOverride: agent,
+			run: async (input) => {
+				seen = {
+					cwd: input.cwd,
+					prompt: input.prompt,
+					fullAuto: input.fullAuto,
+					timeoutSeconds: input.timeoutSeconds,
+				};
+				return { ok: true, status: "ok", output: "117 当前网络不可达，已确认。" };
+			},
+		});
+		expect(classifyShuiToolCall("shui_delegate_task", { task: "检查 117" }).safe).toBe(true);
+		const result = await tool.execute(
+			"t",
+			{ task: "检查 117 状态", timeout_minutes: 3 } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(result)).toContain("工作 Agent（Claude Code）已完成");
+		expect(JSON.stringify(result)).toContain("117 当前网络不可达");
+		expect(seen.cwd).toBe(dir);
+		expect(seen.fullAuto).toBe(true);
+		expect(seen.timeoutSeconds).toBe(180);
+		expect(seen.prompt).toContain("Full Auto 已开启");
+		expect(seen.prompt).toContain("检查 117 状态");
+		const empty = await tool.execute("t", { task: "  " } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(empty)).toContain("task 不能为空");
 	});
 });
 
