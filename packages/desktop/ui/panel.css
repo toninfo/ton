@@ -5495,12 +5495,14 @@ button.load-more:hover {
   background: #232a33;
   object-fit: cover;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
+  opacity: 0.5;
   cursor: zoom-in;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, opacity 0.15s ease;
 }
 
 .chat-avatar:hover {
   border-color: rgba(96, 165, 250, 0.65);
+  opacity: 1;
 }
 
 .chat-body {
