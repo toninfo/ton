@@ -19,6 +19,7 @@ import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { ensurePortraitBase } from "./portrait.ts";
 import { assistantName, DEFAULT_ASSISTANT_NAME, shuiCoreFacts } from "./profile/core.ts";
+import { recentEventDigest } from "./shui-events.ts";
 import {
 	runShuiMaintenanceTurn,
 	type ShuiMaintenanceRunner,
@@ -45,6 +46,7 @@ export interface MomentHistoryEntry {
 	mood: string;
 	narrative: string;
 	scene: string;
+	format?: "photo" | "thought";
 	outfit?: string;
 	phase?: MomentPhase;
 	trigger?: string;
@@ -59,6 +61,7 @@ export interface MomentState {
 	mood: string;
 	narrative: string;
 	scene: string;
+	format?: "photo" | "thought";
 	outfit?: string;
 	phase?: MomentPhase;
 	next_at?: string;
@@ -532,6 +535,7 @@ function momentEntryById(agentDir: string, momentId: string) {
 			mood: state.mood,
 			narrative: state.narrative,
 			scene: state.scene,
+			...(state.format ? { format: state.format } : {}),
 			is_current: true,
 		};
 	}
@@ -608,31 +612,6 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 		.join("\n");
 }
 
-function recentChatForPrompt(agentDir: string, limit = 6, maxChars = 1200): string {
-	const path = join(getAssistantDir(agentDir), "chat.json");
-	if (!existsSync(path)) return "";
-	try {
-		const raw = JSON.parse(readFileSync(path, "utf8")) as { messages?: unknown };
-		if (!Array.isArray(raw.messages)) return "";
-		const lines = raw.messages
-			.slice(-limit)
-			.map((entry) => {
-				if (!entry || typeof entry !== "object") return "";
-				const row = entry as { author?: unknown; text?: unknown; at?: unknown };
-				const who = row.author === "user" ? "对方" : row.author === "shui" ? "你" : "";
-				const text = typeof row.text === "string" ? row.text.replace(/\s+/g, " ").trim().slice(0, 220) : "";
-				if (!who || !text) return "";
-				const at = typeof row.at === "string" ? row.at.slice(0, 16) : "";
-				return `- ${at ? `${at} ` : ""}${who}：${text}`;
-			})
-			.filter(Boolean);
-		const text = lines.join("\n");
-		return text.length > maxChars ? text.slice(-maxChars) : text;
-	} catch {
-		return "";
-	}
-}
-
 export function loadMomentState(agentDir: string): MomentState | undefined {
 	const path = momentStatePath(agentDir);
 	if (!existsSync(path)) return undefined;
@@ -651,6 +630,11 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "",
 			narrative,
 			scene: typeof raw.scene === "string" ? raw.scene.slice(0, 4000) : "",
+			...((raw as Record<string, unknown>).format === "thought"
+				? { format: "thought" as const }
+				: (raw as Record<string, unknown>).format === "photo"
+					? { format: "photo" as const }
+					: {}),
 			...(typeof raw.outfit === "string" && raw.outfit.trim() ? { outfit: raw.outfit.trim().slice(0, 500) } : {}),
 			...(phase ? { phase } : {}),
 			...(typeof raw.next_at === "string" && raw.next_at ? { next_at: raw.next_at } : {}),
@@ -667,6 +651,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 							const at = typeof entry.at === "string" ? entry.at : "";
 							const entryNarrative = entry.narrative.slice(0, 8000);
 							const entryPhase = normalizePhase(entry.phase);
+							const entryFormat = (entry as { format?: unknown }).format;
 							return {
 								id: typeof entry.id === "string" && entry.id ? entry.id : momentIdFor(at, entryNarrative),
 								at,
@@ -679,6 +664,11 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 									? { outfit: entry.outfit.trim().slice(0, 500) }
 									: {}),
 								...(entryPhase ? { phase: entryPhase } : {}),
+								...(entryFormat === "thought"
+									? { format: "thought" as const }
+									: entryFormat === "photo"
+										? { format: "photo" as const }
+										: {}),
 								...(typeof entry.trigger === "string" && entry.trigger ? { trigger: entry.trigger } : {}),
 							};
 						})
@@ -714,7 +704,11 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 		Number.isFinite(skippedAt) ? skippedAt : Number.NEGATIVE_INFINITY,
 	);
 	const elapsed = Number.isFinite(lastActivityAt) ? now.getTime() - lastActivityAt : Number.POSITIVE_INFINITY;
-	const missing = !state.activity.trim() || !state.mood.trim() || !state.narrative.trim() || !state.scene.trim();
+	const missing =
+		!state.activity.trim() ||
+		!state.mood.trim() ||
+		!state.narrative.trim() ||
+		(state.format !== "thought" && !state.scene.trim());
 	const dutyDue = state.duty !== duty;
 	const wish = loadMomentWish(agentDir);
 	const wishAt = wish?.not_before ? Date.parse(wish.not_before) : Number.NaN;
@@ -742,7 +736,7 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 	else if (staleDue) reasons.push("stale");
 	const textDue = reasons.length > 0;
 	const hasImage = existsSync(momentImagePath(agentDir));
-	const imageDue = textDue || !hasImage || !state.image_at;
+	const imageDue = textDue || (state.format !== "thought" && (!hasImage || !state.image_at));
 	const attempted = state.attempted_at ? Date.parse(state.attempted_at) : Number.NaN;
 	const backingOff =
 		Boolean(state.error) && Number.isFinite(attempted) && now.getTime() - attempted < RETRY_BACKOFF_MS;
@@ -770,6 +764,7 @@ function momentPromptHistory(previous: MomentState | undefined): MomentHistoryEn
 				mood: previous.mood,
 				narrative: previous.narrative,
 				scene: previous.scene,
+				...(previous.format ? { format: previous.format } : {}),
 				...(previous.outfit ? { outfit: previous.outfit } : {}),
 				...(previous.phase ? { phase: previous.phase } : {}),
 				...(previous.trigger ? { trigger: previous.trigger } : {}),
@@ -847,6 +842,7 @@ interface MomentDraft {
 	mood: string;
 	narrative: string;
 	scene: string;
+	withImage?: boolean;
 	outfit?: string;
 	nextAfterMinutes?: number;
 }
@@ -858,7 +854,8 @@ shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长
 - activity、narrative 是你的自由表达：可以写感受、状态、计划、想象或你此刻真正做过的事；只是不要把没发生过的工作说成真实工作回执（形象日记不是工作记录；有没有真实完成的工作，以实际记录为准）。
 - 固定身份事实不可变：姓名、性别、出生年/年龄、人类身份、基础面容（照片必须基于基础照片保持同一张脸，不换脸/不整容）；除此之外你的衣着、造型、发型、场景和气质都可以随时延续或彻底改变，完全由你决定。
 - 不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以不提交；系统提供了 shui_skip_moment 时可以直接跳过本次。
-需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative、scene；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（正整数分钟，表示你想过多久再记录；没有明确想再写的时间就省略或填 0，不要按固定节奏预约）。`;
+这一次可以是纯文字念头（photo=false）：短句、问题、观察、吐槽、一句话都可以，不必硬凑 scene 或配图；只有想展示自己的形象时才给 scene 配图（默认 photo=true）。
+需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative；默认 photo=true 时还需要 scene（给生图模型的完整形象描述）；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（正整数分钟，表示你想过多久再记录；没有明确想再写的时间就省略或填 0，不要按固定节奏预约）。`;
 }
 
 function buildMomentPrompt(
@@ -888,7 +885,7 @@ function buildMomentPrompt(
 		.join("\n");
 	const loopPhrase = options.look?.trim() ? "" : repeatedMomentPhrase(history);
 	const conversations = formatRecentRepliesForPrompt(agentDir);
-	const recentChat = recentChatForPrompt(agentDir);
+	const recentEvents = recentEventDigest(agentDir, { now, maxChars: 1400 });
 	const trigger = options.trigger ?? "";
 	const triggerLine =
 		!options.look?.trim() && trigger && trigger !== "missing"
@@ -928,12 +925,13 @@ function buildMomentPrompt(
 		triggerLine,
 		skipLine,
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
-		recentChat ? `最近的真实对话（只用于判断有没有新的感受或事情，不必照搬）：\n${recentChat}` : "",
+		recentEvents ? `最近真实发生的事（只用于判断有没有新的感受或事情，不必照搬）：\n${recentEvents}` : "",
 		"",
 		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容，也不要复读最近已经写过多次的场景、物件或句子。",
 		"时间只是让你知道此刻的语境；要不要在自述里写时间、怎么写，也完全随你。",
 		"activity 与 narrative 是你的自由表达，可以写任何状态、感受、念头、计划或经历；只要别把没发生过的工作说成真实工作回执。你不受固定题材、固定人设或固定写法限制。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
+		"这一次可以是纯文字念头（调用 shui_save_moment 时传 photo=false）：短句、问题、观察、吐槽、一句话都可以，不必硬凑 scene 或配图；只有想展示形象时才传 scene 配图（默认 photo=true）。",
 		"不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以跳过本次，不要为了维持更新而续写。",
 		"如果你确实预感到明确的后续事件、或强烈想稍后再表达，可以可选给出 next_after_minutes（正整数分钟，不设最短间隔）；没有就不给，不要按固定节奏预约。",
 	].filter(Boolean);
@@ -944,12 +942,16 @@ function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
 	return defineTool({
 		name: "shui_save_moment",
 		label: "提交此刻自述",
-		description: "提交 Shui 此刻的自述、心情、场景和衣着；系统随后生成此刻照片。每轮只调用一次。",
+		description:
+			"提交 Shui 此刻的自述、心情和可选的形象场景；photo=false 为纯文字念头，photo=true（默认）生成此刻照片。每轮只调用一次。",
 		parameters: Type.Object({
 			activity: Type.String({ description: "此刻在做什么或此刻状态（只写状态/感受/计划/念头）" }),
 			mood: Type.String({ description: "你自己的心情" }),
 			narrative: Type.String({ description: "你自己的自述，体例长短随你" }),
-			scene: Type.String({ description: "给生图模型的完整形象描述：妆造、服装、姿态、场域、光线和氛围" }),
+			photo: Type.Optional(Type.Boolean({ description: "是否生成形象照片；默认 true，false 为纯文字念头" })),
+			scene: Type.Optional(
+				Type.String({ description: "photo=true 时给生图模型的完整形象描述：妆造、服装、姿态、场域、光线和氛围" }),
+			),
 			outfit: Type.Optional(Type.String({ description: "此刻的衣服、配饰和发型简述" })),
 			next_after_minutes: Type.Optional(Type.Number({ description: "正整数分钟，不设最短间隔；没有就省略或填 0" })),
 		}),
@@ -957,11 +959,18 @@ function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
 			const activity = text(params.activity, 200);
 			const mood = text(params.mood, 200);
 			const narrative = text(params.narrative, 4000);
+			const photo = params.photo !== false;
 			const scene = text(params.scene, 4000);
 			const outfit = text(params.outfit, 500);
-			if (!activity || !mood || !narrative || !scene) {
+			if (!activity || !mood || !narrative) {
 				return {
-					content: [{ type: "text" as const, text: "缺少 activity、mood、narrative 或 scene。" }],
+					content: [{ type: "text" as const, text: "缺少 activity、mood 或 narrative。" }],
+					details: {},
+				};
+			}
+			if (photo && !scene) {
+				return {
+					content: [{ type: "text" as const, text: "photo=true 时需要 scene；或者传 photo=false 发纯文字念头。" }],
 					details: {},
 				};
 			}
@@ -976,7 +985,8 @@ function createMomentTool(capture: { moment?: MomentDraft }): ToolDefinition {
 				activity,
 				mood,
 				narrative,
-				scene,
+				scene: photo ? scene : "",
+				...(photo ? {} : { withImage: false }),
 				...(outfit ? { outfit } : {}),
 				...(nextAfterMinutes ? { nextAfterMinutes } : {}),
 			};
@@ -1250,6 +1260,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					mood: state.mood,
 					narrative: state.narrative,
 					scene: state.scene,
+					...(state.format ? { format: state.format } : {}),
 					...(state.outfit ? { outfit: state.outfit } : {}),
 					...(state.phase ? { phase: state.phase } : {}),
 					...(state.trigger ? { trigger: state.trigger } : {}),
@@ -1306,6 +1317,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					mood: moment.mood,
 					narrative: moment.narrative,
 					scene: moment.scene,
+					format: moment.withImage === false ? "thought" : "photo",
 					...(outfit ? { outfit } : {}),
 					...(nextAt ? { next_at: nextAt } : {}),
 					trigger,
@@ -1315,6 +1327,19 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 				saveMomentState(options.agentDir, state);
 				clearMomentWish(options.agentDir, attemptAt);
 				const refPath = momentOutfitRefPath(options.agentDir);
+				if (moment.withImage === false) {
+					try {
+						unlinkSync(refPath);
+					} catch {
+						// No reference image to clear.
+					}
+					try {
+						unlinkSync(momentImagePath(options.agentDir));
+					} catch {
+						// No previous image to remove.
+					}
+					return { ok: true, trigger, state };
+				}
 				if (keepOutfit && existsSync(momentImagePath(options.agentDir))) {
 					try {
 						copyFileSync(momentImagePath(options.agentDir), refPath);
@@ -1344,6 +1369,7 @@ export async function refreshMoment(options: MomentRefreshOptions): Promise<Mome
 					updated_at: state?.updated_at ?? "",
 					duty: state?.duty ?? options.duty,
 					...(state?.phase ? { phase: state.phase } : {}),
+					...(state?.format ? { format: state.format } : {}),
 					activity: state?.activity ?? "",
 					mood: state?.mood ?? "",
 					narrative: state?.narrative ?? "",
@@ -1466,6 +1492,7 @@ export async function momentHistoryPage(
 			mood: state.mood,
 			narrative: state.narrative,
 			scene: state.scene,
+			...(state.format ? { format: state.format } : {}),
 			is_current: true,
 		});
 		seen.add(currentId);

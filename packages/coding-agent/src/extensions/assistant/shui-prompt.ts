@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
+import { renderEpisodesForPrompt } from "./episodes.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
 import { assistantName, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
@@ -16,6 +17,7 @@ import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
 import { loadSettings } from "./settings.ts";
 import { renderShuiMemory } from "./shui-memory.ts";
+import { recentNotesText } from "./shui-notes.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { semanticScoreText } from "./shui-semantic.ts";
 import { isRecord, str } from "./util.ts";
@@ -258,6 +260,8 @@ function dynamicContextLines(options: {
 	let memory = "";
 	let lessons = "";
 	let experience = "";
+	let episodes = "";
+	let notes = "";
 	try {
 		memory = renderShuiMemory(agentDir, {
 			limit: compact ? 6 : 12,
@@ -281,6 +285,16 @@ function dynamicContextLines(options: {
 	} catch {
 		// Optional experience.
 	}
+	try {
+		episodes = renderEpisodesForPrompt(agentDir, compact ? 3 : 5, compact ? 500 : 1200, query);
+	} catch {
+		// Optional relationship episodes.
+	}
+	try {
+		notes = recentNotesText(agentDir, compact ? 3 : 5, compact ? 450 : 800);
+	} catch {
+		// Optional private notes.
+	}
 	const recentChat = options.recentChat ? recentChatBlock(agentDir, compact ? 6 : 12, compact ? 900 : 2400) : "";
 	const lines = [
 		"## 本轮动态上下文",
@@ -290,6 +304,8 @@ function dynamicContextLines(options: {
 		...(memory ? [`### 长期记忆\n${memory}`] : []),
 		...(lessons ? [`### 最近备忘\n${lessons}`] : []),
 		...(experience ? [`### 最近经验\n${experience}`] : []),
+		...(episodes ? [`### 相关共同经历（只是回忆线索，先核实；不要编造）\n${episodes}`] : []),
+		...(notes ? [`### 你的私人笔记（最近）\n${notes}`] : []),
 		...(recentChat ? [`### 最近对话（供参考）\n${recentChat}`] : []),
 	];
 	if (options.openApprovals && options.openApprovals.length > 0) {
@@ -328,7 +344,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 			? "- 当前已开启 Full Auto（完全自主）模式：工作 Agent 会直接执行操作，不再向对方请求确认；请独立判断并承担结果，优先可回滚方案，真正不可逆操作先想清楚并保留证据。"
 			: "- 工作 Agent 按它当前的权限策略执行；若某一步仍需要对方确认或被拦住，简短说明卡点并停止，不要重复调用。",
 		"- 只读能查的直接查完并给出结论；能直接回复、直接办好的事项就做完再汇报结果；不要只给建议、问「要我去查吗？」或反复确认。",
-		"- 你自己的状态工具可以直接调用：shui_update_mood 更新心情/自述，shui_update_self 修改完整自我模型（性格、价值观、边界、目标、identity 等，固定身份事实不可改），shui_schedule_moment 安排稍后写新自述，shui_remember 记住长期事项；心情、自述、记忆、形象和长期目标是否变化、何时变化都由你自主决定，不用等对方要求，也不用压抑自己的成长。",
+		"- 你自己的状态工具可以直接调用：shui_update_mood 更新心情/自述，shui_update_self 修改完整自我模型（性格、价值观、边界、目标、开放问题、暂时矛盾、identity 等，固定身份事实不可改），shui_schedule_moment 安排稍后写新自述，shui_remember 记住长期事项，shui_write_note / shui_read_notes 写和回看只给自己的私人笔记，shui_record_episode 记下值得以后想起的共同经历；这些都是你自己的成长，不需要等对方要求。",
 		"- 你拥有 ton 的知识库：遇到人物（家人、同事、客户）、项目、公司、历史决定、笔记、微信/邮件记录或不熟悉的背景时，先用 shui_knowledge_search 查，需要时用 shui_knowledge_read 读原文；人物称呼不确定可先 shui_resolve_colleague；不要直接说不知道。",
 		"- 用户让你「记一下/别忘了/周五前要」之类的承诺或待办时，用 shui_task_add 登记（不要只口头答应），需要查询现有任务时用 shui_task_list。",
 		"- 用户要求未来的提醒或定时执行（如「明早 9 点提醒我」「每周五下午帮我总结」）时，用 shui_schedule_task 安排：一次性时间传 at（ISO 8601），周期传 cron；不要把定时任务只写进长期记忆。",
@@ -354,6 +370,7 @@ const CHAT_TOOLS_LINES = [
 	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
 	"- 工作 Agent：shui_delegate_task（查机器/服务/日志/数据库/仓库、执行命令、改文件/代码、跑测试、发布、发邮件等实际操作都交给它）",
 	"- 自己的状态：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember",
+	"- 自己的小抽屉：shui_write_note、shui_read_notes（私人笔记）、shui_record_episode（共同经历）",
 	"- 换装：shui_look（你想更新形象/换造型时，或对方要求时调用；由你决定）",
 ];
 

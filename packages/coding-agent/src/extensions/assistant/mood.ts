@@ -11,6 +11,7 @@ import { formatLocalIso } from "../time.ts";
 import { requestMomentRefresh } from "./moment.ts";
 import { loadSelf } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
+import { recentEventDigest } from "./shui-events.ts";
 import {
 	runShuiMaintenanceTurn,
 	type ShuiMaintenanceRunner,
@@ -210,9 +211,11 @@ export async function runMoodCheck(options: {
 	const recentNarratives = (current.narrative_history ?? [])
 		.slice(-5)
 		.map((entry) => `- ${entry.at.slice(0, 16)} ${entry.text.slice(0, 240)}`);
+	const eventDigest = recentEventDigest(options.agentDir, { now: options.now, maxChars: 1200 });
 	const basePrompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		"",
+		eventDigest ? `最近真实发生的事：\n${eventDigest}` : "",
 		`当前心情：${current.mood}`,
 		`当前自述：\n${current.narrative || "（还没有自述）"}`,
 		recentNarratives.length > 0 ? `最近自述历史（只用来避免复读，不是限制）：\n${recentNarratives.join("\n")}` : "",

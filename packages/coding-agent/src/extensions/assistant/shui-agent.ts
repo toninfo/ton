@@ -10,6 +10,7 @@ import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
+import { createEpisodeTool } from "./episodes.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { sessionProfileOptions } from "./models.ts";
 import { createMomentScheduleTool, refreshMoment as defaultRefreshMoment, loadMomentState } from "./moment.ts";
@@ -20,6 +21,7 @@ import { loadSettings } from "./settings.ts";
 import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
+import { createShuiNotesTools } from "./shui-notes.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
 import { createShuiScheduleTool } from "./shui-schedule-tools.ts";
 import { createShuiUpdateSelfTool } from "./shui-self-tools.ts";
@@ -55,6 +57,9 @@ const SHUI_AGENT_TOOLS = [
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
+	"shui_write_note",
+	"shui_read_notes",
+	"shui_record_episode",
 ] as const;
 
 export type ToolApprovalStatus = "open" | "approved" | "rejected" | "consumed" | "expired";
@@ -677,6 +682,8 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),
+			...createShuiNotesTools(agentDir, { now }),
+			createEpisodeTool(agentDir, { now }),
 			createShuiUpdateSelfTool(agentDir),
 		],
 		extensionFactories: [{ name: "shui-tool-gate", factory: gateExtension, hidden: true }],

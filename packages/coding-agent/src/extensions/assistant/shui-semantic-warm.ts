@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { episodeSemanticText, listEpisodes } from "./episodes.ts";
 import { experienceSemanticText, listExperience } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadShuiMemory, memorySemanticText } from "./shui-memory.ts";
@@ -30,6 +31,7 @@ export async function warmShuiRetrieval(
 		const texts = [
 			...loadShuiMemory(agentDir).map(memorySemanticText).slice(-80),
 			...listExperience(agentDir).map(experienceSemanticText).slice(-200),
+			...listEpisodes(agentDir).map(episodeSemanticText).slice(-100),
 			...lessonsForSemantic(agentDir).slice(-120),
 		];
 		if (texts.length === 0) return;

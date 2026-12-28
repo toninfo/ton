@@ -1,0 +1,220 @@
+/** Relationship/episodic memory: concrete shared moments and feelings, not just facts or rules. */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { ulid } from "../time.ts";
+import { snapshotAssistantFile } from "./evolution-snapshots.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
+import { getAssistantDir } from "./paths.ts";
+import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
+import { semanticScoreText } from "./shui-semantic.ts";
+import { isRecord, str } from "./util.ts";
+
+const MAX_EPISODES = 200;
+const MAX_TEXT = 1000;
+
+export interface EpisodeEntry {
+	id: string;
+	at: string;
+	title: string;
+	text: string;
+	people?: string[];
+	feeling?: string;
+	source: "chat" | "feedback" | "manual" | "review";
+	evidence?: string[];
+}
+
+export function episodesPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "episodes.json");
+}
+
+function asList(value: unknown, max = 10, maxChars = 80): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const list = value
+		.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+		.map((item) => item.trim().slice(0, maxChars))
+		.slice(0, max);
+	return list.length > 0 ? list : undefined;
+}
+
+export function listEpisodes(agentDir: string): EpisodeEntry[] {
+	const path = episodesPath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw) || !Array.isArray(raw.entries)) return [];
+		return raw.entries
+			.filter((entry): entry is Record<string, unknown> => isRecord(entry))
+			.map((entry) => {
+				const source: EpisodeEntry["source"] =
+					entry.source === "chat" || entry.source === "feedback" || entry.source === "review"
+						? entry.source
+						: "manual";
+				return {
+					id: str(entry.id).trim() || `ep_${ulid(new Date(str(entry.at) || Date.now()))}`,
+					at: str(entry.at) || new Date(0).toISOString(),
+					title: str(entry.title).replace(/\s+/g, " ").trim().slice(0, 120),
+					text: str(entry.text).replace(/\s+/g, " ").trim().slice(0, MAX_TEXT),
+					...(asList(entry.people) ? { people: asList(entry.people) } : {}),
+					...(str(entry.feeling).trim() ? { feeling: str(entry.feeling).trim().slice(0, 200) } : {}),
+					source,
+					...(asList(entry.evidence, 20, 200) ? { evidence: asList(entry.evidence, 20, 200) } : {}),
+				};
+			})
+			.filter((entry) => entry.text.length > 0)
+			.slice(-MAX_EPISODES);
+	} catch {
+		return [];
+	}
+}
+
+function saveEpisodes(agentDir: string, entries: EpisodeEntry[], snapshotLabel = ""): void {
+	const path = episodesPath(agentDir);
+	if (snapshotLabel) snapshotAssistantFile(agentDir, "episodes", path, snapshotLabel);
+	atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_EPISODES) }, null, 2)}\n`);
+}
+
+export function recordEpisode(
+	agentDir: string,
+	input: {
+		title: string;
+		text: string;
+		people?: string[];
+		feeling?: string;
+		source?: EpisodeEntry["source"];
+		evidence?: string[];
+		now?: Date;
+	},
+): { entry: EpisodeEntry; added: boolean } {
+	const now = input.now ?? new Date();
+	const title = input.title.replace(/\s+/g, " ").trim().slice(0, 120) || "一件小事";
+	const text = input.text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+	if (!text) throw new Error("经历内容不能为空");
+	const entries = listEpisodes(agentDir);
+	const duplicate = entries.slice(-20).find((entry) => entry.text === text);
+	if (duplicate) return { entry: duplicate, added: false };
+	const entry: EpisodeEntry = {
+		id: `ep_${ulid(now)}`,
+		at: now.toISOString(),
+		title,
+		text,
+		...(asList(input.people) ? { people: asList(input.people) } : {}),
+		...(input.feeling?.trim() ? { feeling: input.feeling.trim().slice(0, 200) } : {}),
+		source: input.source ?? "manual",
+		...(asList(input.evidence, 20, 200) ? { evidence: asList(input.evidence, 20, 200) } : {}),
+	};
+	entries.push(entry);
+	saveEpisodes(agentDir, entries, "record");
+	return { entry, added: true };
+}
+
+export function removeEpisode(agentDir: string, id: string): boolean {
+	const key = id.trim();
+	if (!key) return false;
+	const entries = listEpisodes(agentDir);
+	const filtered = entries.filter((entry) => entry.id !== key);
+	if (filtered.length === entries.length) return false;
+	saveEpisodes(agentDir, filtered, "remove");
+	return true;
+}
+
+export function episodeSemanticText(entry: Pick<EpisodeEntry, "title" | "text" | "people" | "feeling">): string {
+	return [entry.title, entry.feeling ?? "", ...(entry.people ?? []), entry.text].filter(Boolean).join(" ");
+}
+
+export function renderEpisodesForPrompt(agentDir: string, maxEntries = 5, maxBytes = 1200, query?: string): string {
+	const all = listEpisodes(agentDir);
+	if (all.length === 0) return "";
+	let selected = all.slice(-maxEntries).reverse();
+	const queryText = query?.trim() ?? "";
+	if (queryText) {
+		const terms = retrievalTerms(queryText);
+		const relevant = all
+			.map((entry) => {
+				const semantic = semanticScoreText(agentDir, queryText, episodeSemanticText(entry));
+				const lexical = terms.length > 0 ? scoreRetrieval(episodeSemanticText(entry), terms) : 0;
+				return {
+					entry,
+					semantic,
+					lexical,
+					score: semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical,
+				};
+			})
+			.filter((item) => (item.semantic !== undefined && item.semantic >= 0.35) || item.lexical > 0)
+			.sort((a, b) => b.score - a.score || b.entry.at.localeCompare(a.entry.at))
+			.slice(0, maxEntries)
+			.map((item) => item.entry);
+		if (relevant.length > 0) {
+			const seen = new Set(relevant.map((entry) => entry.id));
+			selected = [...relevant, ...selected.filter((entry) => !seen.has(entry.id))].slice(0, maxEntries);
+		}
+	}
+	const lines: string[] = [];
+	for (const entry of selected) {
+		const who = entry.people?.length ? `（${entry.people.join("、")}）` : "";
+		const feeling = entry.feeling ? `｜当时感受：${entry.feeling}` : "";
+		const line = `- ${entry.at.slice(0, 10)} ${entry.title}${who}：${entry.text}${feeling}`;
+		if (Buffer.byteLength([...lines, line].join("\n")) > maxBytes) break;
+		lines.push(line);
+	}
+	return lines.join("\n");
+}
+
+export function createEpisodeTool(agentDir: string, options: { now?: Date } = {}): ToolDefinition {
+	return defineTool({
+		name: "shui_record_episode",
+		label: "记录共同经历",
+		description:
+			"把一段有意义的共同经历记下来：和谁、发生了什么、当时的感受；用于以后对话时自然想起，不要编造，不要写密码或 token。",
+		parameters: Type.Object({
+			title: Type.String({ description: "简短标题，如「和对方一起排查 117」" }),
+			text: Type.String({ description: "具体发生了什么，以及为什么值得记住" }),
+			people: Type.Optional(Type.Array(Type.String({ description: "涉及的人" }))),
+			feeling: Type.Optional(Type.String({ description: "当时或现在的感受" })),
+			evidence: Type.Optional(Type.Array(Type.String({ description: "可选证据/来源" }))),
+		}),
+		execute: async (_toolCallId, params) => {
+			const title = typeof params.title === "string" ? params.title : "";
+			const text = typeof params.text === "string" ? params.text : "";
+			if (!title.trim() || !text.trim()) {
+				return { content: [{ type: "text" as const, text: "title 和 text 不能为空。" }], details: {} };
+			}
+			try {
+				const stored = recordEpisode(agentDir, {
+					title,
+					text,
+					...(Array.isArray(params.people)
+						? { people: params.people.filter((item): item is string => typeof item === "string") }
+						: {}),
+					...(typeof params.feeling === "string" ? { feeling: params.feeling } : {}),
+					...(Array.isArray(params.evidence)
+						? { evidence: params.evidence.filter((item): item is string => typeof item === "string") }
+						: {}),
+					source: "chat",
+					now: options.now,
+				});
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: stored.added ? `已记下这段经历（${stored.entry.id}）。` : "这段经历已经记过了。",
+						},
+					],
+					details: {},
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: `记录经历失败：${error instanceof Error ? error.message : String(error)}`,
+						},
+					],
+					details: {},
+				};
+			}
+		},
+	});
+}

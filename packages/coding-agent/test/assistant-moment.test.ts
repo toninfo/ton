@@ -821,7 +821,7 @@ describe("assistant moment", () => {
 		expect(skipped.state?.trigger).toBe("skip:followup");
 		expect(promptSeen).toContain("shui_skip_moment");
 		expect(promptSeen).toContain("不必为了发而发");
-		expect(promptSeen).toContain("最近的真实对话");
+		expect(promptSeen).toContain("最近真实发生的事");
 		expect(promptSeen).toContain("新消息测试");
 		expect(momentDue(agentDir, new Date(later.getTime() + 60_000), "on").due).toBe(false);
 

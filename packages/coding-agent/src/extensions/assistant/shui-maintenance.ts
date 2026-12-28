@@ -63,6 +63,7 @@ export interface ShuiMaintenanceTurnOptions {
 const TASK_PROFILE_ROLES: Record<string, AgentProfileRole> = {
 	"self-review": "self-review",
 	"feedback-review": "feedback",
+	"conversation-review": "feedback",
 	mood: "mood",
 	moment: "moment",
 	"moment-reply": "moment",

@@ -13,6 +13,8 @@ import type { AssistantStore } from "./store.ts";
 
 const FEEDBACK_RE =
 	/啥好了|什么好了|不合理|不对(?:啊|吧|呀|。|！|!|$)|别老|不要这样|怎么又|又错|没收到|不是这样|重新(?:查|看|做)|你(?:弄|搞)错|确认啊|^\s*[?？]+\s*$|为什么.*(?:没|不)/;
+const MEANINGFUL_RE =
+	/记住|以后|下次|约定|答应|别忘了|我们|一起|喜欢|不喜欢|希望|担心|难受|生气|谢谢|对不起|其实|我觉得|我想|回忆|上次/;
 
 export const FEEDBACK_QUEUE_FILENAME = "feedback-queue.json";
 export const DEFAULT_FEEDBACK_DEBOUNCE_MS = 15_000;
@@ -23,10 +25,21 @@ export interface FeedbackQueueEntry {
 	at: string;
 	feedback: string;
 	reply?: string;
+	kind?: "feedback" | "conversation";
 }
 
 export function detectUserFeedback(text: string): boolean {
 	return FEEDBACK_RE.test(text.trim());
+}
+
+/** Whether a normal (non-correction) exchange is substantial enough for a lightweight relationship review. */
+export function detectMeaningfulConversation(userText: string, replyText = ""): boolean {
+	const clean = userText.trim();
+	if (clean.length < 8) return false;
+	const taskLike = /^(?:帮我|请你|请|查一下|看看|修复|改一下|运行|执行|部署|发|整理|总结|继续|处理)/.test(clean);
+	if (clean.length >= 32 && !taskLike) return true;
+	if (MEANINGFUL_RE.test(clean)) return true;
+	return replyText.trim().length >= 120 && clean.length >= 16 && !taskLike;
 }
 
 export function feedbackQueuePath(agentDir: string): string {
@@ -48,6 +61,10 @@ export function loadFeedbackQueue(agentDir: string): FeedbackQueueEntry[] {
 					typeof (entry as FeedbackQueueEntry).at === "string" &&
 					typeof (entry as FeedbackQueueEntry).feedback === "string",
 			)
+			.map((entry) => ({
+				...entry,
+				...(entry.kind === "conversation" ? { kind: "conversation" as const } : {}),
+			}))
 			.slice(-MAX_QUEUE_ENTRIES);
 	} catch {
 		return [];
@@ -65,12 +82,12 @@ function queueId(now: Date): string {
 	return `fb_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Queue one correction and make sure a debounced worker is running. */
-export async function enqueueFeedbackReview(
+async function enqueueReview(
 	agentDir: string,
 	feedback: string,
-	reply = "",
-	now = new Date(),
+	reply: string,
+	kind: "feedback" | "conversation",
+	now: Date,
 ): Promise<FeedbackQueueEntry | undefined> {
 	const text = feedback.trim().slice(0, 1000);
 	if (!text) return undefined;
@@ -81,6 +98,7 @@ export async function enqueueFeedbackReview(
 		at: now.toISOString(),
 		feedback: text,
 		...(reply.trim() ? { reply: reply.trim().slice(0, 1000) } : {}),
+		...(kind === "conversation" ? { kind: "conversation" as const } : {}),
 	};
 	try {
 		const entries = loadFeedbackQueue(agentDir);
@@ -91,6 +109,26 @@ export async function enqueueFeedbackReview(
 	}
 	spawnFeedbackWorker(agentDir);
 	return entry;
+}
+
+/** Queue one correction and make sure a debounced worker is running. */
+export async function enqueueFeedbackReview(
+	agentDir: string,
+	feedback: string,
+	reply = "",
+	now = new Date(),
+): Promise<FeedbackQueueEntry | undefined> {
+	return enqueueReview(agentDir, feedback, reply, "feedback", now);
+}
+
+/** Queue a meaningful conversation for a lightweight post-conversation review. */
+export async function enqueueConversationReview(
+	agentDir: string,
+	userText: string,
+	reply = "",
+	now = new Date(),
+): Promise<FeedbackQueueEntry | undefined> {
+	return enqueueReview(agentDir, userText, reply, "conversation", now);
 }
 
 /** Spawn the detached debounced worker; a named lock guarantees only one worker drains at a time. */
@@ -184,12 +222,14 @@ export async function drainFeedbackQueue(options: FeedbackDrainOptions): Promise
 			if (claimed.length === 0) break;
 			const combined = combinedFeedback(claimed);
 			const startedAt = now();
+			const mode = claimed.every((entry) => entry.kind === "conversation") ? "conversation" : "feedback";
 			const run = await runMicroReview({
 				agentDir: options.agentDir,
 				store: options.store,
 				now: startedAt,
 				feedback: combined.feedback,
 				reply: combined.reply,
+				mode,
 				...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
 				...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),
 			});

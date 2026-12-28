@@ -6,7 +6,16 @@ import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 
 const MAX_SNAPSHOTS_PER_CATEGORY = 40;
-export const EVOLUTION_SNAPSHOT_CATEGORIES = ["self", "identity", "memory", "lessons", "experience", "goals"] as const;
+export const EVOLUTION_SNAPSHOT_CATEGORIES = [
+	"self",
+	"identity",
+	"memory",
+	"lessons",
+	"experience",
+	"goals",
+	"notes",
+	"episodes",
+] as const;
 export type EvolutionSnapshotCategory = (typeof EVOLUTION_SNAPSHOT_CATEGORIES)[number];
 
 export interface EvolutionSnapshotEntry {
@@ -38,6 +47,10 @@ export function evolutionCategoryPath(agentDir: string, category: string): strin
 			return join(assistant, "experience.json");
 		case "goals":
 			return base;
+		case "notes":
+			return join(assistant, "shui-notes.json");
+		case "episodes":
+			return join(assistant, "episodes.json");
 		default:
 			return undefined;
 	}

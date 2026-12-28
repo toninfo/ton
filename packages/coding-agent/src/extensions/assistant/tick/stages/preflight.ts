@@ -8,6 +8,7 @@ import { readCollectorStatus } from "../../../collector/service.ts";
 import { MINUTE, toStored } from "../../../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "../../archive-sync.ts";
 import { snapshotEvolutionCurrent } from "../../evolution-snapshots.ts";
+import { EXPLORATION_KEY, explorationDue, runExploration } from "../../exploration.ts";
 import {
 	MEMORY_CONSOLIDATION_KEY,
 	memoryConsolidationDue,
@@ -124,6 +125,36 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				now,
 				actor: "system",
 				action: "memory_consolidation_error",
+				runId,
+				detail: { error: error instanceof Error ? error.message : String(error) },
+			});
+		}
+	}
+
+	// 0e. Low-risk internal exploration every few days (read a little, optionally leave a private note).
+	if (!options.snapshots && !options.mockTriage && explorationDue(store, now)) {
+		try {
+			const exploration = await runExploration({
+				agentDir: options.agentDir,
+				store,
+				now,
+				timeoutMs: Math.min(settings.maxTriageMs, 45_000),
+			});
+			ctx.modelCalls += exploration.calls;
+			store.setCursor(EXPLORATION_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: exploration.ok ? "exploration" : "exploration_error",
+				runId,
+				detail: { calls: exploration.calls, notes: exploration.notes ?? 0, error: exploration.error ?? "" },
+			});
+		} catch (error) {
+			store.setCursor(EXPLORATION_KEY, toStored(now), now);
+			store.event({
+				now,
+				actor: "system",
+				action: "exploration_error",
 				runId,
 				detail: { error: error instanceof Error ? error.message : String(error) },
 			});

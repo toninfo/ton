@@ -54,7 +54,7 @@ export function identityFixedFactViolation(agentDir: string, text: string): stri
 
 export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpdateToolOptions = {}): ToolDefinition {
 	const now = options.now ?? new Date();
-	const current = options.current ?? loadSelf(agentDir) ?? ensureSelf(agentDir, readIdentity(agentDir).text);
+	const configuredCurrent = options.current;
 	return defineTool({
 		name: "shui_update_self",
 		label: "更新自我模型",
@@ -72,11 +72,16 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 			boundaries: Type.Optional(Type.Array(Type.String())),
 			voice: Type.Optional(Type.Array(Type.String())),
 			limits: Type.Optional(Type.Array(Type.String())),
-			goals: Type.Optional(Type.Array(Type.String({ description: "长期目标与想成为的样子" }))),
+			current_focus: Type.Optional(Type.String({ description: "最近在琢磨的事" })),
+			open_questions: Type.Optional(Type.Array(Type.String({ description: "还没想明白的开放问题" }))),
+			tensions: Type.Optional(Type.Array(Type.String({ description: "暂时保留的矛盾/纠结" }))),
+			goals: Type.Optional(Type.Array(Type.String({ description: "长期目标与想成为的样子；可修改或放弃目标" }))),
+			goal_reason: Type.Optional(Type.String({ description: "这次增删/修改目标的原因（会记入目标变化）" })),
 			reflection: Type.Optional(Type.String()),
 			identity: Type.Optional(Type.String({ description: "重写 identity.md 身份设定；不得改动固定身份事实" })),
 		}),
 		execute: async (_toolCallId, params) => {
+			const current = configuredCurrent ?? loadSelf(agentDir) ?? ensureSelf(agentDir, readIdentity(agentDir).text);
 			const narrative = textField(params.narrative, 8000);
 			const intro = textField(params.intro, 2000);
 			const mood = textField(params.mood, 200);
@@ -87,7 +92,11 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 			const boundaries = normalizeList(params.boundaries);
 			const voice = normalizeList(params.voice);
 			const limits = normalizeList(params.limits);
+			const currentFocus = textField(params.current_focus, 1000);
+			const openQuestions = normalizeList(params.open_questions);
+			const tensions = normalizeList(params.tensions);
 			const goals = normalizeList(params.goals);
+			const goalReason = textField(params.goal_reason, 300);
 			const reflection = textField(params.reflection, 1500);
 			const identityText = textField(params.identity, 12000);
 			const hasSelfMutation =
@@ -101,6 +110,9 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 				boundaries !== undefined ||
 				voice !== undefined ||
 				limits !== undefined ||
+				currentFocus !== undefined ||
+				openQuestions !== undefined ||
+				tensions !== undefined ||
 				goals !== undefined ||
 				reflection !== undefined;
 			if (!hasSelfMutation && identityText === undefined) {
@@ -125,6 +137,7 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 					owner: "review",
 					expectedRevision: current.revision,
 					waitMs: 5000,
+					...(goalReason ? { reason: goalReason } : {}),
 					mutate: (draft) => {
 						if (narrative !== undefined) draft.narrative = narrative;
 						if (intro !== undefined) draft.intro = intro;
@@ -136,6 +149,9 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 						if (boundaries) draft.boundaries = boundaries;
 						if (voice) draft.voice = voice;
 						if (limits) draft.limits = limits;
+						if (currentFocus !== undefined) draft.current_focus = currentFocus;
+						if (openQuestions) draft.open_questions = openQuestions;
+						if (tensions) draft.tensions = tensions;
 						if (goals) draft.goals = goals;
 						if (reflection !== undefined) {
 							draft.reflections = appendSelfReflection(draft.reflections, reflection, now.toISOString());

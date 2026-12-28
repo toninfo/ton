@@ -4,10 +4,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { listEpisodes } from "./episodes.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
 import { getAssistantDir, getStateDbPath } from "./paths.ts";
 import { loadSelf } from "./self.ts";
 import { loadShuiMemory } from "./shui-memory.ts";
+import { loadShuiNotes } from "./shui-notes.ts";
 import { AssistantStore } from "./store.ts";
 import { isRecord, str } from "./util.ts";
 
@@ -145,6 +147,8 @@ function readState(agentDir: string): Record<string, unknown> {
 		})(),
 		recent_chat: recentChat(agentDir),
 		pending_items: activeItems(agentDir),
+		recent_notes: loadShuiNotes(agentDir).slice(-10),
+		recent_episodes: listEpisodes(agentDir).slice(-10),
 	};
 }
 
@@ -153,7 +157,7 @@ export function shuiReadStateTool(agentDir: string): ToolDefinition {
 		name: "shui_read_state",
 		label: "读取自身状态",
 		description:
-			"只读查看 Shui 当前的自我、心情、长期记忆、此刻自述、最近自述与留言、最近对话、经验、形象状态、最近备忘，以及助理收件盒里的活跃/待处理事项（pending_items）。",
+			"只读查看 Shui 当前的自我、心情、长期记忆、此刻自述、最近自述与留言、最近对话、经验、私人笔记、共同经历、形象状态、最近备忘，以及助理收件盒里的活跃/待处理事项（pending_items）。",
 		parameters: Type.Object({}),
 		execute: async () => {
 			const text = JSON.stringify(readState(agentDir), null, 2).slice(0, 12000);

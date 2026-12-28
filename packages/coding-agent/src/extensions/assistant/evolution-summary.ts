@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from "./evolution-snapshots.ts";
+import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSelf } from "./self.ts";
 import { readShuiMaintenanceLog } from "./shui-maintenance.ts";
@@ -17,6 +18,8 @@ const TASK_LABEL: Record<string, string> = {
 	moment: "此刻自述",
 	"moment-reply": "留言回复",
 	"portrait-direction": "形象方向",
+	"conversation-review": "对话复盘",
+	explore: "自处探索",
 };
 
 function goalsPath(agentDir: string): string {
@@ -52,6 +55,7 @@ export interface EvolutionOverview {
 		week_failed: number;
 		by_task: Record<string, number>;
 	};
+	naturalness: NaturalnessMetrics;
 	weekly_summary: string;
 }
 
@@ -76,6 +80,7 @@ export function weeklyEvolutionSummary(agentDir: string, now = new Date()): stri
 	});
 	const goals = self?.goals ?? [];
 	const goalDoc = readGoals(agentDir);
+	const naturalness = naturalnessReport(agentDir, now);
 	const lines = [
 		`最近 7 天（截至 ${now.toISOString().slice(0, 10)}）：`,
 		`- 后台维护 ${entries.length} 次（成功 ${ok}，失败 ${failed}）${
@@ -99,6 +104,7 @@ export function weeklyEvolutionSummary(agentDir: string, now = new Date()): stri
 				: ""
 		}`,
 		`- GOALS.md：${goalDoc.exists ? `已维护（${goalDoc.text.length} 字符）` : "未创建"}`,
+		`- 自述自然度：${naturalness.lines.join("；")}`,
 	];
 	return lines.join("\n");
 }
@@ -138,6 +144,7 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 			week_failed: week.filter((entry) => !entry.ok).length,
 			by_task: byTask,
 		},
+		naturalness: naturalnessReport(agentDir, now),
 		weekly_summary: weeklyEvolutionSummary(agentDir, now),
 	};
 }

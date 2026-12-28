@@ -30,6 +30,8 @@ const TASK_LABEL: Record<string, string> = {
 	mood: "心情更新",
 	"self-review": "每日复盘",
 	"feedback-review": "反馈复盘",
+	"conversation-review": "对话复盘",
+	explore: "自处探索",
 	"memory-consolidation": "记忆整理",
 	moment: "此刻自述",
 	"moment-reply": "自述留言回复",

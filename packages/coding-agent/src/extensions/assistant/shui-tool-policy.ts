@@ -1756,6 +1756,9 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
+	"shui_write_note",
+	"shui_read_notes",
+	"shui_record_episode",
 	"shui_update_self",
 ]);
 

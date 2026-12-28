@@ -19,6 +19,13 @@ export interface SelfNarrativeEntry {
 	text: string;
 }
 
+export interface SelfGoalChange {
+	at: string;
+	text: string;
+	change: "added" | "abandoned" | "revised";
+	reason?: string;
+}
+
 export interface SelfModel {
 	schema: 1;
 	revision: number;
@@ -28,6 +35,10 @@ export interface SelfModel {
 	/** When intro was last rewritten; older files may not have this field. */
 	intro_updated_at?: string;
 	mood: string;
+	/** 最近在琢磨的事 / 开放问题 / 暂时矛盾，让自我保持未完成感。 */
+	current_focus?: string;
+	open_questions?: string[];
+	tensions?: string[];
 	embodiment: string;
 	hobbies: string[];
 	traits: string[];
@@ -35,14 +46,15 @@ export interface SelfModel {
 	boundaries: string[];
 	voice: string[];
 	limits: string[];
-	/** 长期目标与想成为的样子；可随自我演化自由更新。 */
+	/** 长期目标与想成为的样子；可随自我演化自由更新或放弃。 */
 	goals?: string[];
+	goal_history?: SelfGoalChange[];
 	reflections: SelfReflection[];
 	/** 最近自述历史（用于防复读；旧文件缺省为空）。 */
 	narrative_history?: SelfNarrativeEntry[];
 }
 
-export const SELF_MAX_BYTES = 12000;
+export const SELF_MAX_BYTES = 16000;
 
 function filePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "self.json");
@@ -56,6 +68,9 @@ function emptySelf(now = new Date()): SelfModel {
 		narrative: "",
 		intro: "",
 		mood: "平静",
+		current_focus: "",
+		open_questions: [],
+		tensions: [],
 		embodiment: "",
 		hobbies: [],
 		traits: [],
@@ -64,6 +79,7 @@ function emptySelf(now = new Date()): SelfModel {
 		voice: [],
 		limits: [],
 		goals: [],
+		goal_history: [],
 		reflections: [],
 		narrative_history: [],
 	};
@@ -103,6 +119,9 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 				? { intro_updated_at: raw.intro_updated_at }
 				: {}),
 			mood: typeof raw.mood === "string" ? raw.mood.slice(0, 200) : "平静",
+			current_focus: typeof raw.current_focus === "string" ? raw.current_focus.slice(0, 1000) : "",
+			open_questions: normalizeList(raw.open_questions),
+			tensions: normalizeList(raw.tensions),
 			embodiment: typeof raw.embodiment === "string" ? raw.embodiment.slice(0, 4000) : "",
 			hobbies: normalizeList(raw.hobbies),
 			traits: normalizeList(raw.traits),
@@ -111,6 +130,26 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			voice: normalizeList(raw.voice),
 			limits: normalizeList(raw.limits),
 			goals: normalizeList(raw.goals),
+			goal_history: Array.isArray((raw as Record<string, unknown>).goal_history)
+				? ((raw as Record<string, unknown>).goal_history as unknown[])
+						.filter(
+							(item): item is Record<string, unknown> =>
+								typeof item === "object" &&
+								item !== null &&
+								typeof (item as { text?: unknown }).text === "string",
+						)
+						.map((item) => ({
+							at: typeof item.at === "string" ? item.at : "",
+							text: String(item.text).slice(0, 400),
+							change: (item.change === "added" || item.change === "abandoned" || item.change === "revised"
+								? item.change
+								: "revised") as SelfGoalChange["change"],
+							...(typeof item.reason === "string" && item.reason.trim()
+								? { reason: item.reason.trim().slice(0, 300) }
+								: {}),
+						}))
+						.slice(-50)
+				: [],
 			reflections: Array.isArray(raw.reflections)
 				? raw.reflections
 						.filter(
@@ -222,6 +261,10 @@ function isPristineSelf(model: SelfModel): boolean {
 	return (
 		!model.narrative.trim() &&
 		!model.intro.trim() &&
+		!model.current_focus?.trim() &&
+		(model.open_questions?.length ?? 0) === 0 &&
+		(model.tensions?.length ?? 0) === 0 &&
+		(model.goals?.length ?? 0) === 0 &&
 		model.mood === "平静" &&
 		!model.embodiment.trim() &&
 		model.hobbies.length === 0 &&
@@ -241,6 +284,9 @@ export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES)
 	if (model.narrative.trim()) lines.push(model.narrative.trim(), "");
 	if (model.intro.trim()) lines.push("## 自我介绍", model.intro.trim(), "");
 	if (model.mood.trim()) lines.push(`## 当前心情`, model.mood.trim(), "");
+	if (model.current_focus?.trim()) lines.push("## 最近在琢磨", model.current_focus.trim(), "");
+	lines.push(...section("开放问题", model.open_questions ?? []));
+	lines.push(...section("暂时矛盾", model.tensions ?? []));
 	if (model.embodiment.trim()) lines.push("## 身体与感受", model.embodiment.trim(), "");
 	lines.push(...section("爱好", model.hobbies));
 	lines.push(...section("性格", model.traits));
@@ -249,6 +295,16 @@ export function renderSelfForPrompt(agentDir: string, maxBytes = SELF_MAX_BYTES)
 	lines.push(...section("说话方式", model.voice));
 	lines.push(...section("自知之明", model.limits));
 	lines.push(...section("目标", model.goals ?? []));
+	if ((model.goal_history ?? []).length > 0) {
+		lines.push("## 目标变化");
+		for (const change of (model.goal_history ?? []).slice(-5)) {
+			const label = change.change === "abandoned" ? "放下" : change.change === "added" ? "新增" : "调整";
+			lines.push(
+				`- ${change.at.slice(0, 10)} ${label}「${change.text.slice(0, 120)}」${change.reason ? `：${change.reason}` : ""}`,
+			);
+		}
+		lines.push("");
+	}
 	const reflections = model.reflections.slice(-5);
 	if (reflections.length > 0) {
 		lines.push("## 最近反思");

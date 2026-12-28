@@ -31,7 +31,12 @@ import {
 	type ToolApprovalRecord,
 } from "./shui-agent.ts";
 import { ShuiAgentCancelledError } from "./shui-agent-session.ts";
-import { detectUserFeedback, enqueueFeedbackReview } from "./shui-feedback.ts";
+import {
+	detectMeaningfulConversation,
+	detectUserFeedback,
+	enqueueConversationReview,
+	enqueueFeedbackReview,
+} from "./shui-feedback.ts";
 import { isRecord } from "./util.ts";
 
 const CHAT_LOCK = "chat";
@@ -1364,6 +1369,8 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
 	if (detectUserFeedback(result.user.text)) {
 		await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
+	} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
+		await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
 	}
 	return result;
 }
