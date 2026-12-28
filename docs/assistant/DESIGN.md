@@ -317,11 +317,11 @@ ton assistant doctor [--json]
 - 对话发送期间写 `assistant/chat-progress.json`（思考/工具活动/流式正文/自动重试/上下文压缩，15 秒心跳避免长思考被判定过期），桌面每 700ms 调 `ton assistant chat progress --json`，手机端轮询 `/api/progress`，在输入区上方显示「正在查 ton 知识库…」或流式回复文本；请求结束即隐藏。运行中可点「停止」：桌面调用 `ton assistant chat cancel --json`（跨进程写 `chat-cancel.json` 由发送进程轮询中止），手机调用 `POST /api/cancel`（进程内直接 abort），已中止回合记录为用户消息 +「已停止。」。
 - 长期记忆存 `assistant/shui-memory.json`（最多 80 条，按正文去重，每条带稳定 `id`；手写/旧条目缺 id 时按内容派生）；每天 preflight 做一次记忆整理（合并同义项、清理一次性内容、整理经验规则并压缩 `lessons.md`，改前快照）。Prompt 注入时先保留 `preference` / `followup` / `fact` 等长期条目，再用最近条目补足，避免被每日自查的 `summary` 挤出上下文。`ton assistant self memory [--json]` 查看、`self remember --text <text> [--kind <kind>]` 手工添加、`self forget --id <id>` 删除；桌面概况「长期记忆」列出条目并可逐条删除。
 - 知识库工具（只读）：`shui_knowledge_search`（可按 `source` 限定 all/knowledge/wechat/mail/memory，结果单条截断）、`shui_knowledge_read`（单次最多 8KB）和 `shui_resolve_colleague`（按本地别名表解析同事称呼）；问人物、项目、公司、历史决定时先查再答。Prompt 同时注入用户画像摘要、人物与关系、工作与项目、沟通偏好、长期记忆、`lessons.md` 用户叮嘱和 experience，避免只靠 1.4KB 摘要截断人物信息。
-- 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录，但保留 `self.json`、长期记忆、维护会话和对外 Support 会话。
+- 未确认的操作 30 分钟后失效；`chat clear` 会同时清除主会话、同步游标与待确认记录，但保留 `self.json`、长期记忆、维护会话和历史的 Support 留痕。
 
 ### 后台维护（同一 Shui Agent 引擎）
 
-- 心情更新、每日自查、此刻自述与留言回复、自动换形象方向、对外 `shui_ask` 都运行在同一 pi `AgentSession` 引擎和同一套人设/状态上下文上（`shui-agent-session.ts`、`shui-prompt.ts`、`shui-maintenance.ts`），不再各自直接调用一次性文本模型。
+- 心情更新、每日自查、此刻自述与留言回复、自动换形象方向都运行在同一 pi `AgentSession` 引擎和同一套人设/状态上下文上（`shui-agent-session.ts`、`shui-prompt.ts`、`shui-maintenance.ts`），不再各自直接调用一次性文本模型；对外 Support MCP 的请求统一走事项 + 自动处理链路。
 - 后台维护按任务拆分独立会话 `assistant/shui-maintenance-<task>.jsonl`（权限 `600`、超过 4 MB 自动归档、自动压缩、命名锁单飞，默认最多等待 60 秒；交互式 `shui_look` 触发的自述等待 120 秒），不阻塞也不污染主聊天会话或彼此；维护提示使用紧凑上下文（起点设定/身份/self + 精简画像 + 按任务相关检索的记忆/lessons/experience + 最近 6 条对话截图），避免每次心情检查都带完整 16KB 画像；通用只读 `shui_read_state` 与知识库搜索/读取对每个维护任务可用。
 - 任务工具为 `shui_update_mood`、`shui_update_self`（自评/微复盘可同时 `shui_remember`/`shui_record_lesson`）、`shui_save_moment`、`shui_skip_moment`（没有新感受/事件时跳过本次自述，不必为了发而发）、`shui_reply_moment`、`shui_portrait_direction`。所有状态写入仍由代码校验、加锁并落盘；图片生成仍由图片模型完成。用户明确纠正/追问（如「啥好了」「别老找我确认」「?」）会异步触发一次 `feedback-review` 微复盘，立即沉淀经验、记忆或自我调整；自我/identity 每次变更写入 `self-iteration/snapshots/` 历史快照。
 - 用户纠正/追问会进入 `assistant/feedback-queue.json`，由命名锁单飞的 worker 按 15 秒静默窗口合并去重后再跑一次 `feedback-review`（避免连续纠正触发多次模型调用；运行期间新到的纠正下一轮再合并处理）。不同维护任务使用独立模型 profile 和预算：`self-review` / `mood` / `moment` / `feedback` / `memory`，未设置的字段继承 `maintenance` profile。
@@ -330,8 +330,8 @@ ton assistant doctor [--json]
 - 同事邮件称呼：`people-aliases.yaml` 的 `preferred` 会注入自动任务、委托工作 Agent 与 Shui 对话上下文作为「同事称呼参考」；邮件 prompt 明确要求使用 preferred 尊称、不确定时「姓+老师」、严禁直呼全名；`sendAssistantMail` 还会在落库/发送前确定性把裸姓名 + 你好这类称呼改写为 preferred + 您好（未知中文姓名回退为「姓+老师」），防重复和审计使用改写后的正文。
 - 自动处理事项结束时确定性写回：用户回答写入 `preference` 记忆、完成结果写入 `fact` 记忆、等待用户/阻塞项写入 `followup` 记忆（与 agent 自己调用 `shui_remember` 互补且按正文去重）；失败与终态仍追加到 `lessons.md`。
 - 每次维护回合（成功或失败、调用工具、耗时、回复摘要）追加到 `assistant/shui-maintenance-log.jsonl`；`ton assistant self log [--limit <n>] [--json]` 和桌面概况页「最近维护」查看最近记录。
-- 所有 AgentSession 调用（chat/maintenance/task/support）另写统一 `assistant/agent-calls.jsonl`：任务、类型、耗时、模型、token/cost（含 `cacheRead`/`cacheWrite`）、工具列表、prompt/回复长度、错误；日志超过 2 MB 轮转（维护日志超过 4 MB 轮转，`daemon.log` 超过 2 MB 轮转）；`ton assistant self calls [--limit <n>] [--json]` 查看。
-- 对外 Support MCP 的 `shui_ask` 使用独立会话 `assistant/support-sessions/shui-support-<colleague>.jsonl`，只注入公开资料与安全约束；唯一可调用工具为 `shui_support_lookup`，只读搜索 `assistant/support-public/` 下的 md/txt，不能访问私有文件。
+- 所有 AgentSession 调用（chat/maintenance/task）另写统一 `assistant/agent-calls.jsonl`：任务、类型、耗时、模型、token/cost（含 `cacheRead`/`cacheWrite`）、工具列表、prompt/回复长度、错误；日志超过 2 MB 轮转（维护日志超过 4 MB 轮转，`daemon.log` 超过 2 MB 轮转）；`ton assistant self calls [--limit <n>] [--json]` 查看。
+- 对外 Support MCP 的旧 `shui_ask` 已合并进统一的 `shui_request`：同事提问与任务不再分两个工具，也不为每次提问单独起一次性会话，而是都作为 `shui-support` 事项走自动处理链路并把回答/结果写入请求状态；历史 ask 会话文件与 `assistant/channels/<同事ID>/chat.json` 留痕继续可读。
 - triage、草稿起草、用户画像抽取也改为通过一次性（内存会话）pi `AgentSession` 与结构化提交工具（`shui_triage_submit` / `shui_draft_submit` / `shui_profile_submit`）运行（`shui-task-agent.ts`），不再直调一次性文本模型。它们保留各自的专用系统提示（triage 判官、用户口吻草稿、画像分析器），与 Shui 自身对话/维护人设区分。
 
 ### 身份与用户画像
@@ -468,7 +468,7 @@ ton assistant doctor [--json]
 
 ### 同事助理 MCP
 
-`ton assistant support-mcp` 管理同事 token（`~/.ton/agent/assistant/support-mcp.json`，只存 SHA-256 哈希；明文只显示一次）和独立的 HTTP MCP 服务（`/mcp` 需要 Bearer token，`/health` 返回 `{ok,name:"shui-support"}`）。同事通过 `shui_ask` 提问、`shui_request` 提交需要执行的操作、`shui_check` 查询进度；`shui_request` 会生成一条 `ton/notify`（`source=shui-support`）审批事项，发到主人对话并立刻弹一次气泡，同时写 `notified_at` 与 `notified` 事件，所以下一轮 tick 不会重复弹；卡片来源显示「同事请求」。助理上班开关关闭或 `support-mcp.json` 的 `enabled=false` 时 token 一律拒绝（503）。守护进程启动时和每轮 tick 后都会对账：配置要求启用且助理在岗时，若 `/health` 不回答就重启 detached 服务（pid 文件可能被重启后的其他进程复用，不单独采信）；配置关闭或助理不在岗时停掉仍在运行的本机服务。设置页的 MCP 管理窗在已启用但未运行时提供启动按钮，工具栏的「留痕」按钮（`ton assistant support-mcp traces [--id <同事>] [--limit <n>] [--json]`）按同事汇总 `shui_request` 请求（含审批与执行结果，来源于 `support-mcp-requests.json` 与 state.db）和 `shui_ask` 问答（`assistant/channels/<同事ID>/chat.json`，每人保留最近 100 条；已删除 token 的留痕不在界面显示，磁盘文件保留）；请求结果只回给同事的 `shui_check`/`shui_wait`，不再镜像到主人对话；MCP 工具描述、initialize instructions 以及 pending 响应的 `next_action` 都会明确要求返回 `pending_approval`/`timed_out` 后继续用 `shui_wait` 轮询，不能因一次等待到期就结束本轮。
+`ton assistant support-mcp` 管理同事 token（`~/.ton/agent/assistant/support-mcp.json`，只存 SHA-256 哈希；明文只显示一次）和独立的 HTTP MCP 服务（`/mcp` 需要 Bearer token，`/health` 返回 `{ok,name:"shui-support"}`）。同事通过统一的 `shui_request` 提问或提交需要执行的操作、`shui_wait`/`shui_check` 查询进度（`shui_ask` 已合并，旧名仅保留隐藏兼容别名，不再出现在 tools/list）。默认每个请求生成一条 `ton/notify`（`source=shui-support`）审批事项，发到主人对话并立刻弹一次气泡，同时写 `notified_at` 与 `notified` 事件，所以下一轮 tick 不会重复弹；卡片来源显示「同事请求」。开启 `settings.fullAuto` 时，`support-policy.ts` 会先按确定性规则判定：普通请求直接置为 `auto_kind=agent` 并交给自动处理代理后台执行（不建审批、不弹审批卡，同事直接 `shui_wait` 等结果）；只有疑似涉及主人隐私/敏感数据（聊天/邮件/微信/密码凭证/个人信息/主人私人资料等）或疑似高风险操作（删除/重启/发布部署/生产环境/对外发信/支付合同/权限凭证/数据库写入等）才走审批；自动处理代理的提示词也会在此类同事请求中要求遇到隐私或高风险时停下请求审批，且不预加载主人画像、长期记忆、私人经验或内部 lessons。未开启 Full Auto 时全部请求都走审批。助理上班开关关闭或 `support-mcp.json` 的 `enabled=false` 时 token 一律拒绝（503）。守护进程启动时和每轮 tick 后都会对账：配置要求启用且助理在岗时，若 `/health` 不回答就重启 detached 服务（pid 文件可能被重启后的其他进程复用，不单独采信）；配置关闭或助理不在岗时停掉仍在运行的本机服务。设置页的 MCP 管理窗在已启用但未运行时提供启动按钮，工具栏的「留痕」按钮（`ton assistant support-mcp traces [--id <同事>] [--limit <n>] [--json]`）按同事汇总 `shui_request` 请求（含审批与执行结果，来源于 `support-mcp-requests.json` 与 state.db）及历史 ask 留痕（`assistant/channels/<同事ID>/chat.json`；已删除 token 的留痕不在界面显示，磁盘文件保留）；请求结果只回给同事的 `shui_check`/`shui_wait`，不再镜像到主人对话；MCP 工具描述、initialize instructions 以及 pending 响应的 `next_action` 都会明确要求返回非终态或 `timed_out` 后继续用 `shui_wait` 轮询，不能因一次等待到期就结束本轮。
 
 ### 自动处理边界与高风险审批
 

@@ -3,7 +3,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { APP_NAME } from "../../config.ts";
 import {
-	askSupportShui,
 	authenticateSupportToken,
 	createSupportRequest,
 	loadSupportMcpConfig,
@@ -38,7 +37,7 @@ const WAIT_NEXT_ACTION =
 	"请求尚未结束（等待审批、排队、执行中或等待补充），请继续调用 shui_wait 轮询（wait_seconds 可设 60–300 秒，视客户端超时限制），直到状态变为 done/failed/blocked/rejected；不要仅因尚未结束或 timed_out=true 就结束本轮或让用户事后通知。";
 
 const MCP_INSTRUCTIONS =
-	"使用 shui_request 提交需要 Shui/主人审批执行的请求后，如果返回 status 不是终态或 timed_out=true，必须继续调用 shui_wait 轮询（每次可等待较长，最大 300 秒），直到状态进入终态 done/failed/blocked/rejected，或你已确认无法继续等待；不要就此结束本轮让用户事后通知。shui_check 只用于立即查询，不能替代持续轮询。";
+	"使用 shui_request 向 Shui 提问或提交任务（问答与执行统一入口）。提交后如果返回 status 不是终态或 timed_out=true，必须继续调用 shui_wait 轮询（每次可等待较长，最大 300 秒），直到状态进入终态 done/failed/blocked/rejected，或你已确认无法继续等待；不要就此结束本轮让用户事后通知。shui_check 只用于立即查询，不能替代持续轮询。";
 
 const tools = [
 	{
@@ -47,22 +46,13 @@ const tools = [
 		inputSchema: { type: "object", properties: {} },
 	},
 	{
-		name: "shui_ask",
-		description: "向 Shui 提问。只适合问答和读取类请求；涉及写操作、发消息、改配置等请用 shui_request。",
-		inputSchema: {
-			type: "object",
-			properties: { question: { type: "string", description: "要问 Shui 的问题" } },
-			required: ["question"],
-		},
-	},
-	{
 		name: "shui_request",
 		description:
-			"提交任何需要 Shui/主人执行的请求（写操作、发消息、改配置等）。会创建审批事项推给主人并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 不是终态或 timed_out=true，只表示本次等待窗口到期、请求尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
+			"向 Shui 提问或提交任务/操作请求（问答与执行统一入口）。Full Auto 时普通请求自动执行，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启 Full Auto 时全部需主人审批。会创建事项并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 不是终态或 timed_out=true，只表示本次等待窗口到期、请求尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
 		inputSchema: {
 			type: "object",
 			properties: {
-				request: { type: "string", description: "完整说明要做什么、对象、范围、期望结果" },
+				request: { type: "string", description: "完整说明问题或要做的事、对象、范围、期望结果" },
 				title: { type: "string", description: "可选短标题" },
 				wait_seconds: {
 					type: "number",
@@ -126,10 +116,10 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 		case "shui_profile":
 			return json(supportPublicProfile(ctx.agentDir));
 		case "shui_ask": {
+			// Legacy alias for clients configured before ask/request were merged.
 			const question = stringArg(args, "question").trim();
 			if (!question) return text("question 不能为空", true);
-			const result = await askSupportShui(ctx.agentDir, ctx.colleague, question);
-			return json({ schema: 1, reply: result.reply });
+			return callTool("shui_request", { ...args, request: question }, ctx);
 		}
 		case "shui_request": {
 			const request = stringArg(args, "request").trim();
@@ -139,9 +129,10 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 				request,
 				...(title ? { title } : {}),
 			});
+			const initialMessage = created.status === "running" ? "已交给 Shui 自动处理" : "等待主人审批";
 			const waitSeconds = supportWaitSeconds(args.wait_seconds);
 			if (waitSeconds <= 0) {
-				return json({ schema: 1, ...created, message: "等待主人审批", next_action: WAIT_NEXT_ACTION });
+				return json({ schema: 1, ...created, message: initialMessage, next_action: WAIT_NEXT_ACTION });
 			}
 			const latest = await waitSupportRequestStatus(ctx.agentDir, ctx.colleague.id, created.request_id, {
 				waitSeconds,
@@ -151,7 +142,7 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 				schema: 1,
 				...created,
 				status: latest?.status ?? created.status,
-				message: latest?.message ?? "暂时无法读取请求状态",
+				message: latest?.message ?? initialMessage,
 				...(active ? { timed_out: true, next_action: WAIT_NEXT_ACTION } : {}),
 			});
 		}

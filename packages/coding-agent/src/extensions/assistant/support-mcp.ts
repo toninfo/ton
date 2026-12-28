@@ -17,8 +17,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
-import { runShuiSupportTurn, shuiSupportSessionPath } from "./shui-maintenance.ts";
-import { supportPublicDocsTool } from "./support-docs.ts";
+import { assessSupportRequest } from "./support-policy.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
 import { toView } from "./view.ts";
@@ -46,7 +45,7 @@ export interface SupportMcpConfig {
 }
 
 /** Bumped when the detached server needs a restart to pick up new request handling. */
-export const SUPPORT_MCP_API_VERSION = 5;
+export const SUPPORT_MCP_API_VERSION = 6;
 
 export interface SupportRequestRecord {
 	id: string;
@@ -359,18 +358,28 @@ function saveSupportRequests(agentDir: string, requests: Record<string, SupportR
 	atomicWriteFile(supportMcpRequestsPath(agentDir), `${JSON.stringify({ schema: 1, requests }, null, 2)}\n`);
 }
 
+export interface CreateSupportRequestOptions {
+	/** Tests inject this; production starts the detached auto runner. */
+	spawnAuto?: (itemId: string) => void;
+}
+
 export async function createSupportRequest(
 	agentDir: string,
 	colleague: SupportColleague,
 	input: { title?: string; request: string },
 	now = new Date(),
-): Promise<{ request_id: string; item_id: string; status: "pending_approval"; title: string }> {
+	options: CreateSupportRequestOptions = {},
+): Promise<{ request_id: string; item_id: string; status: "pending_approval" | "running"; title: string }> {
 	const request = input.request.trim().slice(0, 4000);
 	if (!request) throw new Error("request 不能为空");
 	const id = `req-${randomBytes(5).toString("hex")}`;
 	const title = (input.title?.trim() || request.split(/\r?\n/)[0] || "同事请求").slice(0, 40);
 	const itemKey = `shui-support:${id}`;
-	const service = new AssistantService({ agentDir, cwd: homedir() });
+	const service = new AssistantService({
+		agentDir,
+		cwd: homedir(),
+		...(options.spawnAuto ? { spawnAuto: options.spawnAuto } : {}),
+	});
 	try {
 		const candidate: Candidate = {
 			id: itemKey,
@@ -397,37 +406,52 @@ export async function createSupportRequest(
 		const inserted = service.store.insertItem(candidate, now);
 		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
 		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
-		service.note(
-			inserted.id,
-			{
-				status: "waiting_user",
-				message: `同事${colleague.name}请求：${title}`,
-				evidence: request.slice(0, 2000),
-				approval: true,
-			},
-			now,
-		);
-		await postChatQuestion(agentDir, {
-			text: `同事 ${colleague.name} 通过助理 MCP 提交了请求：${title}\n\n${request}\n\n回复「同意」开始执行，回复「拒绝」放弃。`,
-			itemId: inserted.id,
-			itemTitle: clip(`同事${colleague.name}请求：${title}`, 120),
-			now,
-			supportRequestId: id,
-			approval: true,
-		});
-		const view = toView(service.store.getItem(inserted.id) ?? inserted);
-		// Present the approval card immediately when the assistant is on duty and mark it delivered,
-		// so the next tick's notify policy does not queue the same card a second time.
-		if (service.settings.enabled) {
-			enqueueBubble(agentDir, view);
-			service.store.updateItem(inserted.id, { notified_at: toStored(now) });
-			service.store.event({
+		let autoStarted = false;
+		const risk = service.settings.fullAuto === true ? assessSupportRequest(title, request) : { needsApproval: true };
+		const riskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
+		if (!risk.needsApproval) {
+			service.store.updateItem(inserted.id, { auto_kind: "agent" });
+			try {
+				await service.dispatchSupportAuto(inserted.id, now);
+				autoStarted = true;
+			} catch {
+				// The detached runner could not start; fall back to the owner approval path below.
+				service.store.updateItem(inserted.id, { auto_kind: null });
+			}
+		}
+		if (!autoStarted) {
+			service.note(
+				inserted.id,
+				{
+					status: "waiting_user",
+					message: `同事${colleague.name}请求：${title}`,
+					evidence: request.slice(0, 2000),
+					approval: true,
+				},
 				now,
-				actor: "system",
-				action: "notified",
+			);
+			await postChatQuestion(agentDir, {
+				text: `同事 ${colleague.name} 通过助理 MCP 提交了请求：${title}\n\n${request}\n\n${riskReason ? `${riskReason}。\n\n` : ""}回复「同意」开始执行，回复「拒绝」放弃。`,
 				itemId: inserted.id,
-				detail: { bubble: true },
+				itemTitle: clip(`同事${colleague.name}请求：${title}`, 120),
+				now,
+				supportRequestId: id,
+				approval: true,
 			});
+			const view = toView(service.store.getItem(inserted.id) ?? inserted);
+			// Present the approval card immediately when the assistant is on duty and mark it delivered,
+			// so the next tick's notify policy does not queue the same card a second time.
+			if (service.settings.enabled) {
+				enqueueBubble(agentDir, view);
+				service.store.updateItem(inserted.id, { notified_at: toStored(now) });
+				service.store.event({
+					now,
+					actor: "system",
+					action: "notified",
+					itemId: inserted.id,
+					detail: { bubble: true },
+				});
+			}
 		}
 		const requests = loadSupportRequests(agentDir);
 		requests[id] = {
@@ -440,7 +464,12 @@ export async function createSupportRequest(
 			createdAt: now.toISOString(),
 		};
 		saveSupportRequests(agentDir, requests);
-		return { request_id: id, item_id: inserted.id, status: "pending_approval", title };
+		return {
+			request_id: id,
+			item_id: inserted.id,
+			status: autoStarted ? "running" : "pending_approval",
+			title,
+		};
 	} finally {
 		await service.close();
 	}
@@ -778,15 +807,6 @@ function loadSupportChat(agentDir: string, colleagueId: string): SupportChatMess
 	}
 }
 
-function saveSupportChat(agentDir: string, colleagueId: string, messages: SupportChatMessage[]): void {
-	const dir = supportChannelDir(agentDir, colleagueId);
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	atomicWriteFile(
-		join(dir, "chat.json"),
-		`${JSON.stringify({ schema: 1, messages: messages.slice(-100) }, null, 2)}\n`,
-	);
-}
-
 export function supportPublicProfile(agentDir: string) {
 	const facts = shuiCoreFacts(agentDir);
 	const self = loadSelf(agentDir);
@@ -795,51 +815,9 @@ export function supportPublicProfile(agentDir: string) {
 		role: facts.role,
 		intro: self?.intro?.trim().slice(0, 600) || "",
 		capabilities: [
-			"shui_ask：向 Shui 提问，直接返回回答",
-			"shui_request：提交需要执行的操作（写操作、发消息、改配置等），会先请主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回 pending_approval 或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
+			"shui_request：向 Shui 提问或提交任务/操作（查资料、问答、写操作、发消息、查实时数据、改配置等统一入口）；Full Auto 时普通请求自动执行并把结果写入状态，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启 Full Auto 时全部需主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回非终态或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
 			"shui_wait：继续等待/轮询已提交请求，可重复调用；每次 wait_seconds 可设 60–300 秒；超时仍非终态时应继续调用",
 			"shui_check：立即查询请求状态与结果，不等待（恢复上下文时使用，不替代持续轮询）",
 		],
 	};
-}
-
-export async function askSupportShui(
-	agentDir: string,
-	colleague: SupportColleague,
-	question: string,
-): Promise<{ reply: string }> {
-	const text = question.trim().slice(0, 4000);
-	if (!text) throw new Error("question 不能为空");
-	const profile = supportPublicProfile(agentDir);
-	const history = loadSupportChat(agentDir, colleague.id);
-	const recent = history.slice(-12);
-	const system = `你是 ${profile.name}，用户的助理，现在通过 Shui Support MCP 为同事 ${colleague.name} 提供工作支持。
-${profile.intro ? `你的公开简介：${profile.intro}\n` : ""}
-回答要基于事实和已有上下文；不知道就直说，不要编造。需要查公开资料时可以调用 shui_support_lookup（只读搜索公开资料目录，不含个人数据）；找不到就说没有相关资料。不要访问或透露任何人的信息、私人对话、私人画像、密码、令牌或其他敏感信息。
-涉及需要实际写入系统、发送消息、修改配置、删除数据等有副作用的操作时，不要声称已经执行；请提示对方用 shui_request 提交，由用户审批后再执行。`;
-	const lines = recent.map(
-		(message) => `${message.role === "user" ? `同事 ${colleague.name}` : profile.name}：${message.text}`,
-	);
-	const firstTurn = !existsSync(shuiSupportSessionPath(agentDir, colleague.id));
-	const prompt = firstTurn
-		? [...lines, `同事 ${colleague.name}：${text}`].join("\n")
-		: `同事 ${colleague.name}：${text}`;
-	const { reply: raw } = await runShuiSupportTurn({
-		agentDir,
-		cwd: homedir(),
-		colleagueId: colleague.id,
-		systemPrompt: system,
-		prompt,
-		customTools: [supportPublicDocsTool(agentDir)],
-		timeoutMs: 60_000,
-	});
-	const reply = clip(raw.trim(), 4000);
-	if (!reply) throw new Error("Shui 没有返回内容");
-	const now = new Date().toISOString();
-	saveSupportChat(agentDir, colleague.id, [
-		...history,
-		{ role: "user", at: now, text },
-		{ role: "assistant", at: now, text: reply },
-	]);
-	return { reply };
 }

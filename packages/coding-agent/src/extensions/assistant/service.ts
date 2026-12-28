@@ -1239,6 +1239,23 @@ export class AssistantService {
 		return { schema: 1, ok: true, item: toView(this.store.getItem(item.id) ?? item), message };
 	}
 
+	/** Full Auto colleague request: hand it straight to the detached auto agent without approval. */
+	async dispatchSupportAuto(itemId: string, now: Date): Promise<void> {
+		const item = this.store.getItem(itemId);
+		if (!item) throw new AssistantError("事项已不存在");
+		this.spawnAuto(item.id);
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor: "system",
+				action: "auto_handle",
+				itemId: item.id,
+				detail: { kind: "agent", ok: true, result: "launched", message: "Full Auto 自动执行同事请求" },
+			});
+			this.store.setState(item.id, { to: "working", now, actor: "system", reason: "support_full_auto" });
+		});
+	}
+
 	/** Explicit rerun from the desktop: generic items go back through the detached auto runner. */
 	async retry(ref: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);

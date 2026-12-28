@@ -47,6 +47,7 @@ export function autoTaskPrompt(
 	const roots = settings.repoRoots.filter(Boolean);
 	const pushAllowed = settings.autoPush === "all" || (ci && settings.autoPush === "ci");
 	const fullAuto = settings.fullAuto === true;
+	const supportRequest = payload.origin === "shui-support";
 	const personaBlock = persona?.identity.trim()
 		? `你的设定：\n${persona.identity.trim()}`
 		: `你是用户本人的助理（${settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME}）。`;
@@ -54,10 +55,15 @@ export function autoTaskPrompt(
 		`${personaBlock}\n\n替用户处理这条事项，先判断你能否在本地完成或准备好：`,
 		"",
 		...(fullAuto
-			? [
-					"当前已开启 Full Auto（完全自主）模式：一般操作由你自行判断并执行，不再需要停下请求用户确认，也不要使用 waiting_user --approval 或审批气泡；完成后照常回写结果和证据。极其危险的命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过；遇到时在回写里说明该命令需要用户确认。",
-					"",
-				]
+			? supportRequest
+				? [
+						"当前已开启 Full Auto（完全自主）模式，这条是同事通过助理 MCP 提交的请求：普通低风险任务可直接执行并回复/回写结果；但疑似涉及主人隐私/私密数据或高风险操作时，必须停下请求主人审批（见下方边界），不要自行执行。极危险命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过。",
+						"",
+					]
+				: [
+						"当前已开启 Full Auto（完全自主）模式：一般操作由你自行判断并执行，不再需要停下请求用户确认，也不要使用 waiting_user --approval 或审批气泡；完成后照常回写结果和证据。极其危险的命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过；遇到时在回写里说明该命令需要用户确认。",
+						"",
+					]
 			: []),
 		persona?.profile.trim() ? `关于用户（画像，可能过时，以现场事实为准）：\n${persona.profile.trim()}` : "",
 		"",
@@ -116,23 +122,36 @@ export function autoTaskPrompt(
 			"",
 			"边界：",
 			"- 能在本地做的（代码、脚本、文档、查资料、整理数据）直接做完；只能准备的，把方案/草稿/清单准备好。",
-			"- 只读动作可以直接做，不需要确认：查 ton 知识库、禅道、Jenkins/CI、git log/status、只读 SQL、SSH 上去做只读排查、curl GET。",
-			"- Shui 的自我、长期记忆和经验随时可查：`ton assistant self show --json`、`ton assistant self memory --json`、`ton kb search '<query>' --json`；处理完若得到值得长期保留的事实/偏好，用 `ton assistant self remember --text '<...>' --kind fact|preference|followup` 写回她的长期记忆。",
-			"- 可回滚的对外动作可以直接做：发布可回滚的升级包、创建/更新内部工单、推送有测试保护的代码。",
-			fullAuto
-				? "- 包括删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更等高风险动作也已由对方授权你自行判断执行：先核实事实、优先备份或选择可回滚方案，完成后写明命令、影响和结果；只有确实无法自行决定时才用 chat ask 说明卡点。注意 rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等极危险命令仍会被守卫拦截，需要用户确认后另行授权。"
-				: "- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
-			...(fullAuto
-				? []
-				: [
-						`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体命令/接口、目标、影响、回滚方式>'`,
-						`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明高风险动作>' --urgency P1`,
-					]),
-			fullAuto
-				? "- 任务正文没有写明的高风险对外动作也可以按你的判断执行，但先核实、尽量可回滚并记录证据。"
-				: allowPublish
-					? "- 这条任务已获准执行任务说明里写明的对外发布动作（仅限该范围）；范围外的动作仍按上面的规则处理。"
-					: "- 除下面允许的自主邮件外，任务正文没有写明的高风险对外动作不要做；只写清楚需要用户做什么。",
+			supportRequest
+				? "- 只读动作（公开资料、代码仓库、只读服务状态、只读 SQL）可以直接做；不要读取或泄露主人的私人记忆、聊天记录、邮件、私人文件或凭证，涉及这些数据时先停下请主人审批。"
+				: "- 只读动作可以直接做，不需要确认：查 ton 知识库、禅道、Jenkins/CI、git log/status、只读 SQL、SSH 上去做只读排查、curl GET。",
+			supportRequest
+				? ""
+				: "- Shui 的自我、长期记忆和经验随时可查：`ton assistant self show --json`、`ton assistant self memory --json`、`ton kb search '<query>' --json`；处理完若得到值得长期保留的事实/偏好，用 `ton assistant self remember --text '<...>' --kind fact|preference|followup` 写回她的长期记忆。",
+			supportRequest
+				? ""
+				: "- 可回滚的对外动作可以直接做：发布可回滚的升级包、创建/更新内部工单、推送有测试保护的代码。",
+			...(fullAuto && supportRequest
+				? [
+						"- 这是同事通过助理 MCP 提交的请求：只有疑似涉及主人隐私/私密数据，或属于高风险操作时才需要停下请主人审批。隐私/私密包括聊天记录、邮件内容、私人文件、账号密码/token/密钥、家庭/财务/健康信息、通讯录、长期记忆等；高风险包括删除清空、发布部署上线/回滚、生产或线上环境写入修改、对外发邮件/消息、删除远端数据、force push、支付/下单/退款、合同/报价/承诺、权限或凭证/账号变更、关机重启停服、修改数据库等。",
+						"- 普通低风险操作（查资料、只读排查、整理文档/数据、写测试、可回滚的本地修改、内部低风险提醒）直接完成并把结果回复给同事/回写事项，不要因为只是同事请求就一律拒绝。",
+						"- 如果疑似命中隐私或高风险：不要执行，先停下请主人审批：",
+						`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体操作、目标、影响、回滚方式>'`,
+						`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明隐私或高风险点>' --urgency P1`,
+					]
+				: fullAuto
+					? [
+							"- 包括删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更等高风险动作也已由对方授权你自行判断执行：先核实事实、优先备份或选择可回滚方案，完成后写明命令、影响和结果；只有确实无法自行决定时才用 chat ask 说明卡点。注意 rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等极危险命令仍会被守卫拦截，需要用户确认后另行授权。",
+							"- 任务正文没有写明的高风险对外动作也可以按你的判断执行，但先核实、尽量可回滚并记录证据。",
+						]
+					: [
+							"- 其他不可逆或高风险动作必须先停下确认：删除远端数据、force push、支付/下单/退款、生产库写入/迁移/批量改数据、权限或凭证变更。不要先执行；用下面的命令请求确认：",
+							`  ton assistant note ${item.id} --status waiting_user --approval --message '<要做什么、为什么>' --evidence '<具体命令/接口、目标、影响、回滚方式>'`,
+							`  同时发一条气泡：ton assistant notify --bubble --source auto --ref ${item.id} --kind approval --title '需要你确认' --body '<一句话说明高风险动作>' --urgency P1`,
+							allowPublish
+								? "- 这条任务已获准执行任务说明里写明的对外发布动作（仅限该范围）；范围外的动作仍按上面的规则处理。"
+								: "- 除下面允许的自主邮件外，任务正文没有写明的高风险对外动作不要做；只写清楚需要用户做什么。",
+						]),
 			workspace
 				? `最可能的工作区：${workspace.path}（匹配方式：${workspace.how}）。动手前先用 git remote origin 核实。`
 				: "涉及代码时在配置的本地仓库里找；先用 git remote origin 精确匹配，不确定就 blocked，不要猜。",
@@ -147,9 +166,11 @@ export function autoTaskPrompt(
 		"",
 		"自主判断与对外发邮件：",
 		"- 你是替用户做事的特助，不是只会汇报的工具。发现某件事最好由你直接发邮件提醒或同步给相关人时（比如任务卡在同事那里、机器或环境资源即将耗尽、部署/变更可能影响他人、需要同事配合确认等，任何类似场景都算），可以主动发信；如果能确定合适的内部同事、内容客观且语气客气、自己评估无风险，就直接发送，不必先问用户。",
-		fullAuto
+		fullAuto && !supportRequest
 			? "- 发送前自行评估：Full Auto 下所有邮件都可以由你自行判断发送，不再需要向用户请求确认；高风险邮件（外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等）也要先核实事实、保持客观克制，必要时记录依据并告知用户。"
-			: "- 发送前自行评估风险：低风险（收件人是明确的内部同事、只陈述已核实的事实和需要对方关注/协助的事项、语气礼貌克制、不催不压、不涉及敏感信息或承诺）可自主发；拿不准或有风险时不要发，按下面的方式请求确认。高风险包括：外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等。",
+			: supportRequest && fullAuto
+				? "- 发送前自行评估：同事请求涉及主人隐私、敏感/保密信息、外部或未知收件人、价格/合同/法律/人事/财务、需要主人承诺或催促施压、群发、冒用身份等风险时，先停下请主人审批；明确的内部低风险提醒/同步才可直接发。"
+				: "- 发送前自行评估风险：低风险（收件人是明确的内部同事、只陈述已核实的事实和需要对方关注/协助的事项、语气礼貌克制、不催不压、不涉及敏感信息或承诺）可自主发；拿不准或有风险时不要发，按下面的方式请求确认。高风险包括：外部或未知收件人、敏感/保密信息、价格/合同/法律/人事/财务/对外表态、需要用户承诺或催促施压、群发、冒用他人身份等。",
 		`- 发信命令（可先 \`ton assistant mail accounts --json\` 查看可用账号）：`,
 		`  ton assistant mail send --to '<内部同事邮箱>' [--cc '<...>'] --subject '<主题>' --body '<正文>' --item ${item.id} --dedupe-key '<这件事的稳定标识>' --reason '<为什么判断低风险且值得发>'`,
 		"- 正文较长时先写入临时文件再用 `--body-file <path>`。",
@@ -159,7 +180,7 @@ export function autoTaskPrompt(
 		"- 防重复是硬要求：发前可用 `ton assistant mail sent --json` 查看近期发送记录；`--dedupe-key` 用事项/资源/收件人等稳定标识，不要用会变化的措辞。同一事项、同一收件人或近期相似主题会被工具拒绝；若返回 duplicate，不要换说法重发，在回写里说明已有发送即可。",
 		"- 如果是在回复对方的来信/邮件，加 `--reply`（有原邮件 Message-ID 时加 `--in-reply-to '<message-id>'`；主题带 `Re:` / `回复:` 也会自动识别）。回复邮件不受 24h 相似主题/同收件人防重复限制，但不要复用之前提醒邮件的 `--dedupe-key`；同一封回复仍不要重复发送。",
 		"- 发出后在给用户的回写或气泡里说明：发给了谁、主题是什么、依据是什么。",
-		...(fullAuto
+		...(fullAuto && !supportRequest
 			? []
 			: [
 					"- 高风险邮件/消息如确需发送，必须先停下确认：",
@@ -417,7 +438,20 @@ export async function executeAutoItem(
 		}
 
 		// 2. Context, workspace and the per-workspace lock.
-		const context = await gatherAutoContext(agentDir, settings, item);
+		const gathered = await gatherAutoContext(agentDir, settings, item);
+		// Colleague requests run with full filesystem access under Full Auto; do not preload
+		// Shui's private memories, owner profile or internal lessons into that prompt.
+		const context =
+			payload.origin === "shui-support"
+				? {
+						...gathered,
+						memories: [],
+						lessons: [],
+						shuiMemory: undefined,
+						experience: undefined,
+						agentActivity: undefined,
+					}
+				: gathered;
 		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 		const target = workspace?.path ?? homedir();
 		const lock = await acquireWorkspaceLock(agentDir, target, item.id);
@@ -457,7 +491,9 @@ export async function executeAutoItem(
 				await syncChatResult(agentDir, item, "blocked", unavailable, undefined, unavailableAt);
 				return { ok: false, status: "agent-unavailable" };
 			}
-			const persona = readShuiContext(agentDir);
+			const shuiPersona = readShuiContext(agentDir);
+			const persona =
+				payload.origin === "shui-support" ? { identity: shuiPersona.identity, profile: "" } : shuiPersona;
 			// A one-shot approval only applies to the run it was granted for: ignore it once a newer
 			// waiting_user note exists (the agent asked again, so the old approval is stale).
 			const waiting = store.db
