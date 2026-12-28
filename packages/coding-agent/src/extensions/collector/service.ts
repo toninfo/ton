@@ -22,7 +22,9 @@ import { AGENT_KB_ROOT_ID } from "../kb/agents/types.ts";
 import { archiveSlotRootId, enabledCollectorSlots, loadCollectorsConfig } from "../kb/archive/collectors-config.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { runCollector } from "../kb/archive/sync.ts";
+import { collectRootFiles } from "../kb/ingest.ts";
 import { createKbService } from "../kb/service.ts";
+import type { KbRoot } from "../kb/types.ts";
 import { resolveWechatArchiveRoot } from "../kb/wechat/archive-index.ts";
 import { runWechatJudge } from "../kb/wechat/judge.ts";
 import { runWechatOcr } from "../kb/wechat/ocr.ts";
@@ -82,21 +84,57 @@ function logLine(agentDir: string, line: string): void {
 	}
 }
 
-function peerIndexDue(agentDir: string): boolean {
-	const file = join(getCollectorDir(agentDir), "peer-index.json");
+const PEER_INDEX_INTERVAL_MS = 30 * 60_000;
+
+interface PeerRootSignature {
+	count: number;
+	newestMtimeMs: number;
+}
+
+interface PeerIndexState {
+	at?: number;
+	roots?: Record<string, PeerRootSignature>;
+}
+
+function peerIndexPath(agentDir: string): string {
+	return join(getCollectorDir(agentDir), "peer-index.json");
+}
+
+function readPeerIndexState(agentDir: string): PeerIndexState {
 	try {
-		const raw = JSON.parse(readFileSync(file, "utf8")) as { at?: number };
-		if (typeof raw.at === "number" && Date.now() - raw.at < 30 * 60_000) return false;
+		const raw = JSON.parse(readFileSync(peerIndexPath(agentDir), "utf8")) as unknown;
+		if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as PeerIndexState;
 	} catch {
 		// 首次运行没有记录
 	}
+	return {};
+}
+
+function writePeerIndexState(agentDir: string, state: PeerIndexState): void {
 	try {
 		mkdirSync(getCollectorDir(agentDir), { recursive: true });
-		writeFileSync(file, `${JSON.stringify({ at: Date.now() })}\n`, "utf8");
+		writeFileSync(peerIndexPath(agentDir), `${JSON.stringify(state)}\n`, "utf8");
 	} catch {
-		// 写失败仍继续本次索引
+		// 写失败不影响本次索引结果
 	}
-	return true;
+}
+
+function rootFileSignature(root: KbRoot): PeerRootSignature {
+	const files = collectRootFiles(root);
+	let newestMtimeMs = 0;
+	for (const file of files) {
+		try {
+			const info = statSync(file);
+			if (info.mtimeMs > newestMtimeMs) newestMtimeMs = info.mtimeMs;
+		} catch {
+			// 文件在扫描间隙消失
+		}
+	}
+	return { count: files.length, newestMtimeMs: Math.round(newestMtimeMs) };
+}
+
+function sameRootSignature(a: PeerRootSignature | undefined, b: PeerRootSignature | undefined): boolean {
+	return Boolean(a && b && a.count === b.count && a.newestMtimeMs === b.newestMtimeMs);
 }
 
 function writeStatus(agentDir: string, status: CollectorStatus): void {
@@ -243,17 +281,42 @@ export async function runCollectorOnce(
 			const kb = createKbService(agentDir);
 			const status = await kb.status();
 			const peerRoots = status.roots.filter((root) => root.id.startsWith("archive-") && !enabledRoots.has(root.id));
-			const due = peerRoots.length > 0 ? peerIndexDue(agentDir) : false;
-			let indexed = 0;
-			for (const root of peerRoots) {
-				if (!due && root.docs > 0) continue;
-				const results = await kb.reindex(root.id, { embed: false });
-				indexed += results.reduce((sum, result) => sum + result.upserted, 0);
-			}
-			if (indexed > 0) {
-				const note = `对端归档补索引 ${indexed} 条`;
-				notes.push(note);
-				health({ id: "peer-index", kind: "service", ok: true, note });
+			if (peerRoots.length > 0) {
+				const fullRoots = new Map(kb.listRoots().map((root) => [root.id, root]));
+				const state = readPeerIndexState(agentDir);
+				const due =
+					typeof state.at !== "number" ||
+					!Number.isFinite(state.at) ||
+					Date.now() - state.at >= PEER_INDEX_INTERVAL_MS;
+				const nextRoots: Record<string, PeerRootSignature> = { ...(state.roots ?? {}) };
+				let indexed = 0;
+				for (const root of peerRoots) {
+					const fullRoot = fullRoots.get(root.id);
+					let signature: PeerRootSignature | undefined;
+					if (fullRoot) {
+						try {
+							signature = rootFileSignature(fullRoot);
+						} catch {
+							signature = undefined;
+						}
+					}
+					const previous = state.roots?.[root.id];
+					const changed = Boolean(signature && !sameRootSignature(previous, signature));
+					const shouldIndex = due || changed || root.docs === 0;
+					if (!shouldIndex) continue;
+					const results = await kb.reindex(root.id, { embed: false });
+					indexed += results.reduce((sum, result) => sum + result.upserted, 0);
+					if (signature) nextRoots[root.id] = signature;
+				}
+				writePeerIndexState(agentDir, {
+					at: due ? Date.now() : (state.at ?? Date.now()),
+					roots: nextRoots,
+				});
+				if (indexed > 0) {
+					const note = `对端归档补索引 ${indexed} 条`;
+					notes.push(note);
+					health({ id: "peer-index", kind: "service", ok: true, note });
+				}
 			}
 		} catch (error) {
 			notes.push(`对端归档补索引失败：${error instanceof Error ? error.message : String(error)}`);
