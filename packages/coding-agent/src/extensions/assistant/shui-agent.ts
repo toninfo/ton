@@ -344,9 +344,17 @@ function approvalInputPreview(record: ToolApprovalRecord): string {
 export function approvalQuestionText(record: ToolApprovalRecord): string {
 	const detail = record.detail?.trim();
 	const preview = approvalInputPreview(record);
+	const heading =
+		preview && record.toolName === "bash"
+			? "执行命令"
+			: preview && record.toolName === "write"
+				? "写入文件"
+				: preview && record.toolName === "edit"
+					? "修改文件"
+					: record.summary;
 	const showDetail = detail && detail !== record.summary && !preview ? `\n${detail.slice(0, 600)}` : "";
 	const showPreview = preview ? `\n${preview}` : "";
-	return `需要你确认：${record.summary}${showDetail}${showPreview}\n回复「同意」执行，回复「拒绝」取消。`;
+	return `需要你确认：${heading}${showDetail}${showPreview}\n回复「同意」执行，回复「拒绝」取消。`;
 }
 
 export interface ShuiSeedMessage {

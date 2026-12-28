@@ -1166,6 +1166,11 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 		if (SAFE_TON_ASSISTANT_SUBCOMMANDS.has(sub)) return undefined;
 		return `ton assistant ${sub} 写操作`;
 	}
+	if (rest[0] === "collector") {
+		const action = rest[1] ?? "";
+		if (action === "" || action === "help" || action === "--help" || action === "-h") return undefined;
+		return action === "status" || action === "logs" ? undefined : "ton collector 写操作";
+	}
 	if (rest[0] === "schedule") return rest[1] === "list" ? undefined : "ton schedule 写操作";
 	return "ton 非只读命令";
 }
