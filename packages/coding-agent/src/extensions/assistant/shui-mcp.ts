@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "../../core/extensions/types.ts";
 import { isMcpToolName, validateMcpServerConfig } from "../../core/mcp-servers.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
@@ -180,15 +180,6 @@ const JENKINS_READ_TOOLS = new Set([
 	"jenkins_nodes",
 ]);
 
-const PROMETHEUS_READ_TOOLS = new Set([
-	"prometheus_ping",
-	"prometheus_query",
-	"prometheus_query_range",
-	"prometheus_top",
-	"prometheus_alerts",
-	"prometheus_targets",
-]);
-
 const TON_KNOWLEDGE_READ_TOOLS = new Set([
 	"knowledge_search",
 	"knowledge_read",
@@ -243,48 +234,17 @@ export function isReadOnlyMcpTool(toolName: string): boolean {
 	const tool = parsed.tool.toLowerCase();
 	if (server === "zentao") return /^get_/.test(tool);
 	if (server === "jenkins") return JENKINS_READ_TOOLS.has(tool) || isSharedContractReadTool(tool);
-	if (server === "prometheus") return PROMETHEUS_READ_TOOLS.has(tool) || isSharedContractReadTool(tool);
-	if (server === "context7") return tool === "resolve_library_id" || tool === "query_docs";
-	if (server === "nextcloud") return tool === "unified_search" || /^(?:get|list|search)_/.test(tool);
 	if (server === "ton_knowledge") return TON_KNOWLEDGE_READ_TOOLS.has(tool) || isSharedContractReadTool(tool);
 	return GENERIC_READ_TOOL.test(tool) && !GENERIC_WRITE_TOOL.test(tool);
 }
 
-function withinRoots(candidate: string, roots: readonly string[]): boolean {
-	const isInside = (path: string, root: string): boolean => {
-		const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-		return path === root || path.startsWith(prefix);
-	};
-	const lexical = resolve(candidate);
-	const real = safeRealpath(candidate);
-	return roots.some((root) => {
-		const resolvedRoot = resolve(root);
-		if (isInside(lexical, resolvedRoot)) return true;
-		return isInside(real, safeRealpath(resolvedRoot));
-	});
-}
-
-/**
- * Tool gate shared by Shui's main chat and support Q&A. It blocks MCP writes (which belong to the
- * work agent) and, when `allowReadPaths` is set, limits the `read` tool to skill files.
- */
-export function createShuiMcpGuard(options: { reason: string; allowReadPaths?: readonly string[] }): ExtensionFactory {
+/** Tool gate shared by Shui's main chat and support Q&A. It blocks MCP writes (work-agent work). */
+export function createShuiMcpGuard(options: { reason: string }): ExtensionFactory {
 	return (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
 			if (isMcpToolName(event.toolName)) {
 				if (isReadOnlyMcpTool(event.toolName)) return undefined;
 				return { block: true, terminate: false, reason: options.reason };
-			}
-			if (options.allowReadPaths && event.toolName === "read") {
-				const input = isRecord(event.input) ? event.input : {};
-				const path = typeof input.path === "string" ? input.path : "";
-				if (!path.trim() || !withinRoots(expandLocalPath(path, homedir()), options.allowReadPaths)) {
-					return {
-						block: true,
-						terminate: false,
-						reason: "只允许读取技能说明文件，不能读取其他本地文件。",
-					};
-				}
 			}
 			return undefined;
 		});

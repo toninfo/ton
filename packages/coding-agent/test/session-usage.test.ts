@@ -265,41 +265,37 @@ describe("collectSessionUsage", () => {
 		]);
 		const dir = join(agentDir, "usage");
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(
-			join(dir, "usage.jsonl"),
-			[
-				{
-					type: "usage",
-					id: "work-agent-1",
-					timestamp: DAY2.toISOString(),
-					provider: "deepseek",
-					model: "deepseek-flash",
-					usage: usage({ input: 5000, output: 1000, cacheRead: 0, cacheWrite: 0, totalTokens: 6000, cost: 2.5 }),
-					source: "agent",
-					agent: "claude",
-				},
-				{
-					type: "usage",
-					id: "triage-1",
-					timestamp: DAY2.toISOString(),
-					provider: "deepseek",
-					model: "deepseek-flash",
-					usage: usage({ input: 200, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 220, cost: 0.02 }),
-					source: "triage",
-				},
-				{
-					type: "usage",
-					id: "maint-1",
-					timestamp: DAY2.toISOString(),
-					provider: "deepseek",
-					model: "deepseek-flash",
-					usage: usage({ input: 300, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 330, cost: 0.03 }),
-					source: "automation",
-				},
-			]
-				.map((entry) => JSON.stringify(entry))
-				.join("\n") + "\n",
-		);
+		const entries = [
+			{
+				type: "usage",
+				id: "work-agent-1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: usage({ input: 5000, output: 1000, cacheRead: 0, cacheWrite: 0, totalTokens: 6000, cost: 2.5 }),
+				source: "agent",
+				agent: "claude",
+			},
+			{
+				type: "usage",
+				id: "triage-1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: usage({ input: 200, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 220, cost: 0.02 }),
+				source: "triage",
+			},
+			{
+				type: "usage",
+				id: "maint-1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: usage({ input: 300, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 330, cost: 0.03 }),
+				source: "automation",
+			},
+		];
+		writeFileSync(join(dir, "usage.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 		const report = collectSessionUsage({ agentDir, from: DAY2, to: DAY2, now: NOW });
 		expect(report.totals).toMatchObject({ calls: 3, totalTokens: 600 });
 		expect(report.totals.cost).toBeCloseTo(0.1);

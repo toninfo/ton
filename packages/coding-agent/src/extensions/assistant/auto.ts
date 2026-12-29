@@ -467,11 +467,10 @@ export async function executeAutoItem(
 				: gathered;
 		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 		const target = workspace?.path ?? homedir();
-		// Colleague requests without a matched project workspace are independent chats; serializing
-		// all of them on the home directory makes newer requests wait behind a long task.
-		const needsLock = Boolean(workspace) || payload.origin !== "shui-support";
-		const lock = needsLock ? await acquireWorkspaceLock(agentDir, target, item.id) : undefined;
-		if (needsLock && !lock) {
+		// The lock protects a matched project workspace; tasks that fall back to home are not
+		// serialized on the home directory.
+		const lock = workspace ? await acquireWorkspaceLock(agentDir, workspace.path, item.id) : undefined;
+		if (workspace && !lock) {
 			wrapperNote(store, item, "progress", "另一个自动任务正在使用同一个工作区，已排队，下一轮再试。", new Date(), {
 				queued: true,
 			});

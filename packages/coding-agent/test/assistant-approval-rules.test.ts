@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,6 +72,19 @@ describe("approval rules storage", () => {
 			description: "同事的请求：向 Shui 要几张自己的照片",
 			exampleRequest: "请发几张你的照片过来",
 		});
+		writeFileSync(
+			join(dir, "assistant", "support-mcp-requests.json"),
+			JSON.stringify({
+				requests: {
+					"req-1": {
+						title: "向 Shui 要几张自己的照片",
+						request: "请发几张你的照片过来",
+						colleagueId: "c-1",
+						colleagueName: "同事甲",
+					},
+				},
+			}),
+		);
 		const draft = approvalRuleDraftFromItem(
 			dir,
 			{

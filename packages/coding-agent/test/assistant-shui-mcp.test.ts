@@ -101,11 +101,6 @@ describe("shui read-only MCP policy", () => {
 			"mcp__jenkins__jenkins_builds",
 			"mcp__jenkins__jenkins_build_status",
 			"mcp__jenkins__jenkins_ping",
-			"mcp__prometheus__prometheus_query",
-			"mcp__context7__resolve_library_id",
-			"mcp__nextcloud__get_file",
-			"mcp__nextcloud__list_directory",
-			"mcp__nextcloud__unified_search",
 			"mcp__ton_knowledge__knowledge_search",
 			"mcp__ton_knowledge__wechat_archive_search",
 			"mcp__ton_knowledge__resolve_colleague",
@@ -162,18 +157,6 @@ describe("shui MCP guard", () => {
 		expect(blocked).toMatchObject({ block: true, terminate: false, reason: SHUI_MCP_WRITE_REASON });
 		const allowed = await handler({ toolName: "mcp__jenkins__jenkins_ping", input: {} });
 		expect(allowed).toBeUndefined();
-	});
-
-	it("restricts read to skill roots when configured", async () => {
-		const skillRoot = setup();
-		const skillDir = join(skillRoot, "demo");
-		mkdirSync(skillDir, { recursive: true });
-		const skillFile = join(skillDir, "SKILL.md");
-		writeFileSync(skillFile, "# demo\n");
-		const handler = handlerFor(createShuiMcpGuard({ reason: "read-only", allowReadPaths: [skillRoot] }));
-		expect(await handler({ toolName: "read", input: { path: skillFile } })).toBeUndefined();
-		const blocked = await handler({ toolName: "read", input: { path: "/etc/hostname" } });
-		expect(blocked).toMatchObject({ block: true, terminate: false });
 	});
 
 	it("loads shared skills through additionalSkillPaths", async () => {

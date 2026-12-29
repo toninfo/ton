@@ -211,10 +211,6 @@ function parsePayloadText(payload: string): Record<string, unknown> {
 	}
 }
 
-function requestTitleFromItemTitle(title: string): string {
-	return title.replace(/^同事.+?请求[:：]\s*/, "").trim() || title;
-}
-
 export interface ApprovalRuleItem {
 	id: string;
 	title: string;
@@ -235,7 +231,7 @@ export function approvalRuleDraftFromItem(
 		const record = requestId ? readSupportRequestRecord(agentDir, requestId) : undefined;
 		const colleagueId = str(payload.colleague_id) || record?.colleagueId || "";
 		const colleagueName = str(payload.colleague_name) || record?.colleagueName || "";
-		const requestTitle = str(payload.request_title) || record?.title || requestTitleFromItemTitle(item.title);
+		const requestTitle = str(payload.request_title) || record?.title || item.title;
 		const requestText =
 			str(payload.request_text) ||
 			record?.request ||
