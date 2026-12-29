@@ -342,17 +342,17 @@ describe("support-mcp requests", () => {
 		const created = await createSupportRequest(
 			dir,
 			colleague,
-			{ title: "今天有什么事儿", request: "请告诉我今天有哪些事项" },
+			{ title: "介绍一下你自己", request: "请介绍一下你自己" },
 			new Date(),
 			{
 				spawnAuto: (itemId) => spawned.push(itemId),
 				judge: async () => ({ needsApproval: false, route: "answer" }),
-				answer: async ({ request }) => `今天有这些事项：${request}`,
+				answer: async ({ request }) => `介绍：${request}`,
 			},
 		);
 		expect(created).toMatchObject({
 			status: "done",
-			reply: "今天有这些事项：请告诉我今天有哪些事项",
+			reply: "介绍：请介绍一下你自己",
 		});
 		expect(spawned).toEqual([]);
 		const bubbleCount = () =>
@@ -447,7 +447,7 @@ describe("support-mcp requests", () => {
 		expect(result).toMatchObject({ needsApproval: true, category: "privacy", reason: "涉及家庭信息" });
 		expect(seenUrl).toBe("http://judge.test/v1/chat/completions");
 		expect(seenBody).toContain("小明");
-		const allow = await judgeSupportRequest(dir, "今天有什么事儿", "今天有哪些待办", [], {
+		const allow = await judgeSupportRequest(dir, "介绍一下你自己", "请介绍一下你自己", [], {
 			fetchImpl: (async () =>
 				new Response(
 					JSON.stringify({
@@ -472,6 +472,8 @@ describe("support-mcp requests", () => {
 		expect(assessSupportRequest("看部署文档", "帮我看看今天部署文档里说的端口").needsApproval).toBe(false);
 		expect(assessSupportRequest("发信", "给张三发邮件说明这件事").needsApproval).toBe(false);
 		expect(assessSupportRequest("清理临时文件", "清理测试目录下的临时文件").needsApproval).toBe(false);
+		expect(assessSupportRequest("今天有什么事儿", "请告诉我今天有哪些事项").needsApproval).toBe(true);
+		expect(assessSupportRequest("要今天事项的完整清单", "要今天事项的完整清单").reason).toContain("隐私");
 		expect(
 			assessSupportRequest(
 				"查询手机号 15021004723 绑定产品及用户详情",

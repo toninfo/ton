@@ -6,16 +6,11 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Type } from "typebox";
-import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
-import { createMemoryService } from "../memory/service.ts";
-import { formatLocalIso } from "../time.ts";
 import { sessionProfileOptions } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { readShuiCore, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
-import { AssistantStore } from "./store.ts";
 import { supportPublicDocsTool } from "./support-docs.ts";
 import { clip } from "./util.ts";
 
@@ -69,66 +64,6 @@ function supportSessionPath(agentDir: string, colleagueId: string): string {
 	return join(getAssistantDir(agentDir), "support-sessions", `shui-support-${safe}.jsonl`);
 }
 
-function supportStateSnapshot(agentDir: string): Record<string, unknown> {
-	let pending: Array<Record<string, unknown>> = [];
-	let store: AssistantStore | undefined;
-	try {
-		store = AssistantStore.open(agentDir);
-		pending = store
-			.listByStates(["new", "reported", "working", "later", "muted"])
-			.slice(0, 30)
-			.map((item) => ({
-				id: item.id,
-				state: item.state,
-				urgency: item.urgency,
-				title: item.title,
-				why: clip(item.why, 300),
-				needs_approval: item.needs_approval === 1,
-				needs_answer: item.needs_answer === 1,
-			}));
-	} catch {
-		pending = [];
-	} finally {
-		store?.close();
-	}
-	return {
-		now: formatLocalIso(new Date()),
-		pending_items: pending,
-		active_tasks: [],
-	};
-}
-
-async function supportStateSnapshotWithTasks(agentDir: string): Promise<Record<string, unknown>> {
-	const snapshot = supportStateSnapshot(agentDir);
-	try {
-		const tasks = await createMemoryService(agentDir).listTasks({ status: "active", limit: 30 });
-		snapshot.active_tasks = tasks.map((task) => ({
-			id: task.id,
-			title: task.title,
-			status: task.status,
-			...(task.due ? { due: task.due } : {}),
-			...(task.priority ? { priority: task.priority } : {}),
-			...(task.peer ? { peer: task.peer } : {}),
-		}));
-	} catch {
-		// Task memory is optional.
-	}
-	return snapshot;
-}
-
-export function supportStateTool(agentDir: string): ToolDefinition {
-	return defineTool({
-		name: "shui_support_state",
-		label: "查看事项与待办",
-		description: "只读查看当前需要关注的事项、助理收件盒待办与任务库待办（不含私人聊天或私人记忆）。",
-		parameters: Type.Object({}),
-		execute: async () => {
-			const text = JSON.stringify(await supportStateSnapshotWithTasks(agentDir), null, 2).slice(0, 10000);
-			return { content: [{ type: "text" as const, text }], details: {} };
-		},
-	});
-}
-
 export function supportQaSystemPrompt(agentDir: string, colleagueName: string): string {
 	const facts = shuiCoreFacts(agentDir);
 	const core = readShuiCore(agentDir).text.trim();
@@ -138,10 +73,9 @@ ${intro ? `你的公开简介：${intro}\n` : ""}
 你的身份资料（只用于回答关于你自己的问题，不要整段复述，也不要提“固定身份事实”“内部文件”“设计文档”“自然增长”等实现细节）：\n${core}\n
 回答规则：
 - 中文，第一人称，简洁自然，直接说结论；不要编造不知道的信息。
-- 问到“今天有什么事儿 / 有哪些待办 / 需要关注什么”时，先调用 shui_support_state 查看事项和待办，再按优先级整理回答。
-- 需要查公开资料时可以调用 shui_support_lookup。
-- 不要提 shui_support_state、shui_support_lookup 等工具名，也不要提“状态视图”“内部数据来源”等实现细节。
-- 你不能执行写操作、发消息、改文件或访问外部系统；如果对方问的是需要实际执行或查询外部系统的事，直接说明这需要走任务处理。`;
+- 你只能回答关于你自己的公开介绍、公开资料和通用常识；需要查公开资料时可以调用 shui_support_lookup。
+- 不要提工具名，也不要提“状态视图”“内部数据来源”等实现细节。
+- 你不能访问主人的日程、待办清单、工作安排、私人聊天或私人记忆，也不能执行写操作、发消息、改文件或访问外部系统；对方问这些时要说明需要主人确认或走任务处理，不要猜测或透露任何工作清单内容。`;
 }
 
 export async function answerSupportQuestion(options: {
@@ -167,7 +101,7 @@ export async function answerSupportQuestion(options: {
 		prompt,
 		sessionPath: supportSessionPath(options.agentDir, options.colleagueId),
 		tools: [],
-		customTools: [supportStateTool(options.agentDir), supportPublicDocsTool(options.agentDir)],
+		customTools: [supportPublicDocsTool(options.agentDir)],
 		task: "support",
 		kind: "support",
 		...(profile.modelRef ? { modelRef: profile.modelRef } : {}),
