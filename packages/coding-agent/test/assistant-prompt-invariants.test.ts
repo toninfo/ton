@@ -85,7 +85,7 @@ describe("assistant prompt invariants", () => {
 		}
 	});
 
-	it("asks daily self-review to refresh a stale intro and records its update time", async () => {
+	it("lets daily self-review update its intro and records the change time", async () => {
 		const dir = setup();
 		const store = AssistantStore.open(dir);
 		try {
@@ -121,8 +121,7 @@ describe("assistant prompt invariants", () => {
 				},
 			});
 			expect(seenPrompt).toContain("8 天前更新");
-			expect(seenPrompt).toContain("重写 intro");
-			expect(seenTask).toContain("每次复盘都检查你的 intro");
+			expect(seenTask).toContain("intro 是你的个人介绍");
 			const self = loadSelf(dir);
 			expect(self?.intro).toBe("新版自我介绍。");
 			expect(Date.parse(self?.intro_updated_at ?? "")).toBeGreaterThan(Date.parse("2026-12-20T00:00:00Z"));
