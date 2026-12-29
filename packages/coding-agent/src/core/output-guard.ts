@@ -7,6 +7,7 @@ interface StdoutTakeoverState {
 let stdoutTakeoverState: StdoutTakeoverState | undefined;
 
 const RAW_STDOUT_RETRY_DELAY_MS = 10;
+const RAW_STDOUT_MAX_RETRIES = 300;
 
 let rawStdoutWriteTail: Promise<void> = Promise.resolve();
 
@@ -18,7 +19,7 @@ function getRawStdoutWrite(): StdoutTakeoverState["rawStdoutWrite"] {
 }
 
 async function writeRawStdoutChunk(text: string): Promise<void> {
-	while (true) {
+	for (let attempt = 0; ; attempt += 1) {
 		try {
 			await new Promise<void>((resolve, reject) => {
 				try {
@@ -34,7 +35,7 @@ async function writeRawStdoutChunk(text: string): Promise<void> {
 		} catch (error) {
 			const writeError = error instanceof Error ? error : new Error(String(error));
 			const code = (writeError as Error & { code?: unknown }).code;
-			if (code !== "ENOBUFS" && code !== "EAGAIN" && code !== "EWOULDBLOCK") {
+			if ((code !== "ENOBUFS" && code !== "EAGAIN" && code !== "EWOULDBLOCK") || attempt >= RAW_STDOUT_MAX_RETRIES) {
 				throw writeError;
 			}
 			await new Promise<void>((resolve) => setTimeout(resolve, RAW_STDOUT_RETRY_DELAY_MS));

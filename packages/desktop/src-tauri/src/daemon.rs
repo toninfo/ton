@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -90,12 +92,40 @@ fn notify_failure(app: &AppHandle, ton: &Ton, message: String) {
     });
 }
 
+/// Count one consecutive failure; notify at 3 and stop auto-restarting at the cap. The panel
+/// start action re-enables the daemon with a fresh retry budget.
+fn record_failure(app: &AppHandle, ton: &Ton, message: String, fail_streak: &mut u32) -> bool {
+    *fail_streak += 1;
+    if *fail_streak == 3 {
+        notify_failure(app, ton, message);
+    }
+    if *fail_streak >= MAX_CONSECUTIVE_FAILURES {
+        log(format!(
+            "collector: stopped after {} consecutive failures",
+            *fail_streak
+        ));
+        update(app, |state| {
+            state.running = false;
+            state.pid = None;
+            state.last_error = Some("连续失败，已停止自动重启".into());
+        });
+        app.state::<Shared>()
+            .daemon_enabled
+            .store(false, Ordering::Relaxed);
+        *fail_streak = 0;
+        return true;
+    }
+    false
+}
+
 pub async fn run(app: AppHandle) {
     let mut backoff = 1_000u64;
     let mut fail_streak = 0u32;
     loop {
         let enabled = app.state::<Shared>().daemon_enabled.load(Ordering::Relaxed);
         if !enabled {
+            fail_streak = 0;
+            backoff = 1_000;
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
         }
@@ -116,10 +146,14 @@ pub async fn run(app: AppHandle) {
                 state.last_error = Some(error.clone());
             });
             log(format!("collector spawn failed: {error}"));
-            fail_streak += 1;
-            if fail_streak >= 3 {
-                notify_failure(&app, &ton, format!("采集器启动失败：{error}"));
-                fail_streak = 0;
+            if record_failure(
+                &app,
+                &ton,
+                format!("采集器启动失败：{error}"),
+                &mut fail_streak,
+            ) {
+                backoff = 1_000;
+                continue;
             }
             tokio::time::sleep(Duration::from_millis(backoff)).await;
             backoff = (backoff * 2).min(30_000);
@@ -168,12 +202,13 @@ pub async fn run(app: AppHandle) {
                         log(format!("collector exited code={code:?}"));
                         if code == Some(0) {
                             fail_streak = 0;
-                        } else {
-                            fail_streak += 1;
-                            if fail_streak >= 3 {
-                                notify_failure(&app, &ton, format!("采集器连续退出：{code:?}"));
-                                fail_streak = 0;
-                            }
+                        } else if record_failure(
+                            &app,
+                            &ton,
+                            format!("采集器连续退出：{code:?}"),
+                            &mut fail_streak,
+                        ) {
+                            backoff = 1_000;
                         }
                     }
                     Err(error) => {
@@ -183,10 +218,13 @@ pub async fn run(app: AppHandle) {
                             state.last_error = Some(error.clone());
                         });
                         log(format!("collector wait error: {error}"));
-                        fail_streak += 1;
-                        if fail_streak >= 3 {
-                            notify_failure(&app, &ton, format!("采集器状态读取失败：{error}"));
-                            fail_streak = 0;
+                        if record_failure(
+                            &app,
+                            &ton,
+                            format!("采集器状态读取失败：{error}"),
+                            &mut fail_streak,
+                        ) {
+                            backoff = 1_000;
                         }
                     }
                 }

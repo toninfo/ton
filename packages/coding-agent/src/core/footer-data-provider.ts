@@ -1,7 +1,12 @@
 import { type ExecFileException, execFile, spawnSync } from "child_process";
 import { existsSync, type FSWatcher, readFileSync, type Stats, statSync, unwatchFile, watchFile } from "fs";
 import { dirname, join, resolve } from "path";
-import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
+import {
+	closeWatcher,
+	FS_WATCH_MAX_RETRIES,
+	FS_WATCH_RETRY_DELAY_MS,
+	watchWithErrorHandler,
+} from "../utils/fs-watch.ts";
 
 export type GitPaths = {
 	repoDir: string;
@@ -113,6 +118,7 @@ export class FooterDataProvider {
 	private availableProviderCount = 0;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private gitWatcherRetryTimer: ReturnType<typeof setTimeout> | null = null;
+	private gitWatcherRetryCount = 0;
 	private refreshInFlight = false;
 	private refreshPending = false;
 	private disposed = false;
@@ -289,9 +295,10 @@ export class FooterDataProvider {
 	}
 
 	private scheduleGitWatcherRetry(): void {
-		if (this.disposed || this.gitWatcherRetryTimer) {
+		if (this.disposed || this.gitWatcherRetryTimer || this.gitWatcherRetryCount >= FS_WATCH_MAX_RETRIES) {
 			return;
 		}
+		this.gitWatcherRetryCount += 1;
 
 		this.gitWatcherRetryTimer = setTimeout(() => {
 			this.gitWatcherRetryTimer = null;
@@ -378,6 +385,7 @@ export class FooterDataProvider {
 				});
 			}
 		}
+		this.gitWatcherRetryCount = 0;
 	}
 }
 

@@ -8,9 +8,12 @@ use crate::state::{log, Shared};
 use crate::ton::Ton;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
+
+const MAX_RESTART_FAILURES: u32 = 5;
+const STABLE_RUN: Duration = Duration::from_secs(60);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -53,6 +56,8 @@ fn cli_alive() -> bool {
 
 pub async fn run(app: AppHandle) {
     let mut backoff = 1_000u64;
+    let mut failures = 0u32;
+    let mut spawned_at: Option<Instant> = None;
     loop {
         let (has_child, alive) = {
             let shared = app.state::<Shared>();
@@ -75,11 +80,18 @@ pub async fn run(app: AppHandle) {
             };
             if let Err(error) = spawn(&app, &ton) {
                 log(format!("assistant daemon spawn failed: {error}"));
+                failures += 1;
+                if failures >= MAX_RESTART_FAILURES {
+                    log(format!(
+                        "assistant daemon supervisor stopped after {failures} consecutive failures"
+                    ));
+                    return;
+                }
                 tokio::time::sleep(Duration::from_millis(backoff)).await;
                 backoff = (backoff * 2).min(30_000);
                 continue;
             }
-            backoff = 1_000;
+            spawned_at = Some(Instant::now());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
         let exited = {
@@ -107,6 +119,19 @@ pub async fn run(app: AppHandle) {
             match result {
                 Ok(code) => log(format!("assistant daemon exited code={code:?}")),
                 Err(error) => log(format!("assistant daemon wait error: {error}")),
+            }
+            if let Some(started) = spawned_at.take() {
+                if started.elapsed() >= STABLE_RUN {
+                    failures = 0;
+                    backoff = 1_000;
+                }
+            }
+            failures += 1;
+            if failures >= MAX_RESTART_FAILURES {
+                log(format!(
+                    "assistant daemon supervisor stopped after {failures} consecutive failures"
+                ));
+                return;
             }
             tokio::time::sleep(Duration::from_millis(backoff)).await;
             backoff = (backoff * 2).min(30_000);
