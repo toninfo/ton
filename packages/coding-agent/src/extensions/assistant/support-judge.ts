@@ -73,22 +73,16 @@ function parseJudgeJson(text: string): SupportJudgeResult | undefined {
 	}
 }
 
-export async function judgeSupportRequest(
+async function callJudgeModel(
 	agentDir: string,
-	title: string,
-	request: string,
-	sensitiveTerms: readonly string[] = [],
+	systemPrompt: string,
+	userPayload: unknown,
 	options: SupportJudgeOptions = {},
-): Promise<SupportJudgeResult | undefined> {
+): Promise<string | undefined> {
 	const config = loadJudgeConfig(agentDir);
 	if (!config.baseUrl.trim() || !config.model.trim()) return undefined;
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (config.apiKey) headers.authorization = `Bearer ${config.apiKey}`;
-	const userPayload = {
-		title,
-		request,
-		...(sensitiveTerms.length > 0 ? { 私有敏感词: sensitiveTerms } : {}),
-	};
 	const timeoutMs = Math.max(1000, Math.min(options.timeoutMs ?? 20_000, 30_000));
 	const fetchImpl = options.fetchImpl ?? fetch;
 	try {
@@ -99,7 +93,7 @@ export async function judgeSupportRequest(
 				model: config.model,
 				temperature: 0,
 				messages: [
-					{ role: "system", content: SYSTEM_PROMPT },
+					{ role: "system", content: systemPrompt },
 					{ role: "user", content: JSON.stringify(userPayload) },
 				],
 			}),
@@ -109,8 +103,88 @@ export async function judgeSupportRequest(
 		const data = (await response.json()) as {
 			choices?: Array<{ message?: { content?: string } }>;
 		};
-		const content = data.choices?.[0]?.message?.content ?? "";
-		return parseJudgeJson(content);
+		return data.choices?.[0]?.message?.content ?? "";
+	} catch {
+		return undefined;
+	}
+}
+
+export async function judgeSupportRequest(
+	agentDir: string,
+	title: string,
+	request: string,
+	sensitiveTerms: readonly string[] = [],
+	options: SupportJudgeOptions = {},
+): Promise<SupportJudgeResult | undefined> {
+	const content = await callJudgeModel(
+		agentDir,
+		SYSTEM_PROMPT,
+		{ title, request, ...(sensitiveTerms.length > 0 ? { 私有敏感词: sensitiveTerms } : {}) },
+		options,
+	);
+	return content ? parseJudgeJson(content) : undefined;
+}
+
+export interface SupportDuplicateCandidate {
+	id: string;
+	title: string;
+	request: string;
+}
+
+export interface SupportDuplicateJudgeResult {
+	duplicateOf?: string;
+	reason?: string;
+}
+
+const DUPLICATE_SYSTEM_PROMPT = `你是 Shui 的判官。判断同事新提交的请求，是否与下面仍在处理中的请求是同一件事（语义重复）。
+
+判为重复：
+- 目标、对象、要做的操作实质相同，只是措辞不同；
+- 上一次提交等待超时、被中断或报错后，重新提交/换种说法再次提交同一个任务；
+- 追问确认刚才那个操作是否完成（同一件事）。
+
+不判重复：
+- 不同目标/对象/操作；
+- 对同一对象的新问题或新操作（例如先查产品，再要求延期）；
+- 只是相关话题或补充无关信息。
+
+只输出一个 JSON 对象，不要 Markdown：
+{"duplicate_of":"候选中的 request_id，否则空字符串","reason":"一句话原因"}
+拿不准时 duplicate_of 留空。`;
+
+export async function judgeDuplicateSupportRequest(
+	agentDir: string,
+	incoming: { title: string; request: string },
+	candidates: readonly SupportDuplicateCandidate[],
+	options: SupportJudgeOptions = {},
+): Promise<SupportDuplicateJudgeResult | undefined> {
+	if (candidates.length === 0) return undefined;
+	const content = await callJudgeModel(
+		agentDir,
+		DUPLICATE_SYSTEM_PROMPT,
+		{
+			new_request: incoming,
+			active_requests: candidates.map((item) => ({
+				request_id: item.id,
+				title: item.title,
+				request: item.request,
+			})),
+		},
+		options,
+	);
+	if (!content) return undefined;
+	const cleaned = content.replace(/```(?:json)?/gi, "").trim();
+	const start = cleaned.indexOf("{");
+	const end = cleaned.lastIndexOf("}");
+	if (start < 0 || end <= start) return undefined;
+	try {
+		const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+		const duplicateOf = typeof parsed.duplicate_of === "string" ? parsed.duplicate_of.trim() : "";
+		const reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 200) : "";
+		if (!duplicateOf || !candidates.some((item) => item.id === duplicateOf)) {
+			return { ...(reason ? { reason } : {}) };
+		}
+		return { duplicateOf, ...(reason ? { reason } : {}) };
 	} catch {
 		return undefined;
 	}

@@ -17,7 +17,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
-import { judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
+import { judgeDuplicateSupportRequest, judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
 import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
 import { answerSupportQuestion } from "./support-qa.ts";
 import type { Candidate } from "./types.ts";
@@ -394,6 +394,12 @@ export interface CreateSupportRequestOptions {
 	) => Promise<SupportJudgeResult | undefined>;
 	/** Tests inject this; production answers simple questions with Shui's lightweight session. */
 	answer?: (input: { title: string; request: string }) => Promise<string | undefined>;
+	/** Tests inject this; production asks the judge whether the request duplicates an active one. */
+	duplicateJudge?: (input: {
+		title: string;
+		request: string;
+		active: SupportRequestRecord[];
+	}) => Promise<{ duplicateOf?: string } | undefined>;
 }
 
 export async function createSupportRequest(
@@ -421,18 +427,45 @@ export async function createSupportRequest(
 	});
 	try {
 		const requests = loadSupportRequests(agentDir);
+		const activeCandidates: SupportRequestRecord[] = [];
 		for (const existing of Object.values(requests)) {
 			if (existing.colleagueId !== colleague.id) continue;
-			if (!similarSupportRequests(existing, { title, request })) continue;
 			const createdMs = Date.parse(existing.createdAt);
 			if (!Number.isFinite(createdMs) || now.getTime() - createdMs > 30 * 60_000) continue;
 			const status = supportRequestStatusForItem(service, existing);
 			if (
-				status.status === "pending_approval" ||
-				status.status === "approved" ||
-				status.status === "running" ||
-				status.status === "waiting_user"
+				status.status !== "pending_approval" &&
+				status.status !== "approved" &&
+				status.status !== "running" &&
+				status.status !== "waiting_user"
 			) {
+				continue;
+			}
+			if (similarSupportRequests(existing, { title, request })) {
+				return {
+					request_id: existing.id,
+					item_id: existing.itemId,
+					status: status.status === "pending_approval" ? "pending_approval" : "running",
+					title: existing.title,
+				};
+			}
+			activeCandidates.push(existing);
+		}
+		if (activeCandidates.length > 0) {
+			const duplicateJudge =
+				options.duplicateJudge ??
+				((input: { title: string; request: string; active: SupportRequestRecord[] }) =>
+					judgeDuplicateSupportRequest(agentDir, input, input.active));
+			let duplicateOf = "";
+			try {
+				const result = await duplicateJudge({ title, request, active: activeCandidates });
+				duplicateOf = result?.duplicateOf ?? "";
+			} catch {
+				duplicateOf = "";
+			}
+			const existing = activeCandidates.find((item) => item.id === duplicateOf);
+			if (existing) {
+				const status = supportRequestStatusForItem(service, existing);
 				return {
 					request_id: existing.id,
 					item_id: existing.itemId,

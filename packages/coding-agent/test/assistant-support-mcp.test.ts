@@ -15,7 +15,7 @@ import { judgePendingReply } from "../src/extensions/assistant/pending-reply-jud
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { loadSettings, updateSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
-import { judgeSupportRequest } from "../src/extensions/assistant/support-judge.ts";
+import { judgeDuplicateSupportRequest, judgeSupportRequest } from "../src/extensions/assistant/support-judge.ts";
 import {
 	addSupportColleague,
 	authenticateSupportToken,
@@ -553,6 +553,54 @@ describe("support-mcp requests", () => {
 				: 0;
 		expect(bubbleCount()).toBe(1);
 		expect(chatHistory(dir).messages.filter((message) => message.kind === "question")).toHaveLength(1);
+	});
+
+	it("uses the judge to dedupe semantically identical active requests", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "张三" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const now = new Date("2026-12-29T11:40:00+08:00");
+		const first = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "处理 Alpha 服务", request: "把 Alpha 服务升级到 2.0 并验证" },
+			now,
+		);
+		const second = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "确认刚才的事", request: "刚才那个弄完了吗，麻烦看一下结果" },
+			new Date(now.getTime() + 60_000),
+			{ duplicateJudge: async ({ active }) => ({ duplicateOf: active[0]?.id }) },
+		);
+		expect(second.request_id).toBe(first.request_id);
+		expect(second.item_id).toBe(first.item_id);
+		expect(chatHistory(dir).messages.filter((message) => message.kind === "question")).toHaveLength(1);
+	});
+
+	it("parses and validates the judge semantic-dedupe verdict", async () => {
+		const dir = setup();
+		mkdirSync(join(dir, "kb"), { recursive: true });
+		writeFileSync(
+			join(dir, "kb", "judge.json"),
+			JSON.stringify({ enabled: true, baseUrl: "http://judge.test/v1", model: "test-judge" }),
+		);
+		const fake = (content: string) =>
+			(async () =>
+				new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				})) as typeof fetch;
+		const candidates = [{ id: "req-old", title: "旧任务", request: "把服务升级" }];
+		expect(
+			await judgeDuplicateSupportRequest(dir, { title: "新任务", request: "确认刚才的升级" }, candidates, {
+				fetchImpl: fake('{"duplicate_of":"req-old","reason":"同一任务"}'),
+			}),
+		).toMatchObject({ duplicateOf: "req-old" });
+		const unknown = await judgeDuplicateSupportRequest(dir, { title: "新任务", request: "完全不相关" }, candidates, {
+			fetchImpl: fake('{"duplicate_of":"req-other","reason":"?"}'),
+		});
+		expect(unknown?.duplicateOf).toBeUndefined();
 	});
 
 	it("quotes the todo question when a bubble answer is mirrored into chat", async () => {
