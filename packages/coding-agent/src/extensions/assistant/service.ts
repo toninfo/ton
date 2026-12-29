@@ -1257,6 +1257,9 @@ export class AssistantService {
 				message: result.message,
 			};
 		}
+		// Approval items (colleague requests in particular) were not marked as agent work at
+		// creation. Record it now so a queued/failed launch can be retried by the tick or retry.
+		this.store.updateItem(item.id, { auto_kind: "agent" });
 		this.spawnAuto(item.id);
 		this.store.transaction(() => {
 			this.store.event({
