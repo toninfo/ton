@@ -81,7 +81,7 @@ function workAgentInvocation(job: Job, agentDir: string, prompt: string): JobInv
 		throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
 	}
 	if (agent.id === "ton") return tonInvocation(job, prompt);
-	const invocation = agentInvocation(agent.id, prompt, { agentDir });
+	const invocation = agentInvocation(agent.id, prompt, { agentDir, autoMcp: true });
 	return { file: invocation.file, args: invocation.args, env: invocation.env };
 }
 

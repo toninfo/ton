@@ -527,7 +527,12 @@ export async function executeAutoItem(
 			const invocation =
 				agent.id === "ton"
 					? undefined
-					: agentInvocation(agent.id, prompt, { usageJson: true, agentDir, fullAuto: settings.fullAuto });
+					: agentInvocation(agent.id, prompt, {
+							usageJson: true,
+							agentDir,
+							fullAuto: settings.fullAuto,
+							autoMcp: true,
+						});
 			const logPath = getAutoLogPath(agentDir, item.id);
 			let logOffset = 0;
 			try {

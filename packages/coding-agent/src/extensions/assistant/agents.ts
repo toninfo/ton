@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
-import { prepareExternalAgentGuard } from "./external-guards.ts";
+import { prepareClaudeAutoMcpConfig, prepareExternalAgentGuard } from "./external-guards.ts";
 
 export type CodingAgentId = "claude" | "codex" | "ton" | "opencode" | "cursor";
 export type CodingAgentChoice = "auto" | CodingAgentId;
@@ -150,6 +150,8 @@ export interface InvocationOptions {
 	fullAuto?: boolean;
 	/** Block catastrophic commands in external work agents unless this specific task was approved. */
 	dangerGuard?: boolean;
+	/** Background auto task: for Claude Code load only the minimal ton + Jenkins MCP config. */
+	autoMcp?: boolean;
 }
 
 /** Build a one-shot, unattended invocation for the configured agent. */
@@ -178,6 +180,10 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 				"--no-session-persistence",
 			];
 			if (options.usageJson) args.push("--output-format", "json");
+			if (options.autoMcp && options.agentDir) {
+				const mcp = prepareClaudeAutoMcpConfig(options.agentDir, env);
+				args.push("--strict-mcp-config", "--mcp-config", mcp.path);
+			}
 			if (options.allowedTools && options.allowedTools.length > 0) {
 				args.push(`--allowedTools=${options.allowedTools.join(",")}`);
 			}

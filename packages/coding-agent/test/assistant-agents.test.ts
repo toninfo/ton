@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,6 +58,31 @@ describe("coding agent registry", () => {
 		expect(claudeFull.args[claudeFull.args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
 		const codexFull = agentInvocation("codex", "do it", { fullAuto: true });
 		expect(codexFull.args[codexFull.args.indexOf("-s") + 1]).toBe("danger-full-access");
+	});
+
+	it("restricts Claude auto tasks to ton + Jenkins MCP via strict config", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-auto-mcp-"));
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(
+			join(dir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					jenkins: { command: "node", args: ["/tmp/jenkins-server.mjs"] },
+					zentao: { command: "npx", args: ["zentao"] },
+				},
+			}),
+		);
+		const invocation = agentInvocation("claude", "do it", { agentDir: dir, autoMcp: true });
+		const flag = invocation.args.indexOf("--strict-mcp-config");
+		expect(flag).toBeGreaterThanOrEqual(0);
+		const configIndex = invocation.args.indexOf("--mcp-config");
+		expect(configIndex).toBeGreaterThan(flag);
+		const config = JSON.parse(readFileSync(invocation.args[configIndex + 1] ?? "", "utf8")) as {
+			mcpServers: Record<string, unknown>;
+		};
+		expect(Object.keys(config.mcpServers).sort()).toEqual(["jenkins", "ton-knowledge"]);
+		expect(config.mcpServers.jenkins).toMatchObject({ command: "node" });
+		expect(invocation.args.at(-1)).toBe("do it");
 	});
 
 	it("runs an external command with the prompt on stdin", async () => {

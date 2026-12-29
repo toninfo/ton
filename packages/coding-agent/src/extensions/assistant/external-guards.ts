@@ -10,6 +10,7 @@
  */
 
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tonCommand } from "../../utils/ton-command.ts";
@@ -194,6 +195,51 @@ export default ShuiCifsGuard;
 		`${JSON.stringify({ $schema: "https://opencode.ai/config.json", plugin: [pathToFileURL(pluginPath).href] }, null, 2)}\n`,
 	);
 	return { OPENCODE_CONFIG: configPath };
+}
+
+function readMcpServers(path: string): Record<string, Record<string, unknown>> {
+	try {
+		if (!existsSync(path)) return {};
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as { mcpServers?: unknown };
+		if (!parsed || typeof parsed !== "object" || !parsed.mcpServers || typeof parsed.mcpServers !== "object") {
+			return {};
+		}
+		const out: Record<string, Record<string, unknown>> = {};
+		for (const [name, value] of Object.entries(parsed.mcpServers as Record<string, unknown>)) {
+			if (value && typeof value === "object" && !Array.isArray(value)) {
+				out[name] = value as Record<string, unknown>;
+			}
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Build a minimal Claude Code MCP config for background auto tasks: only the built-in ton
+ * knowledge MCP and Jenkins MCP are loaded, instead of every MCP server configured for the
+ * owner's interactive sessions.
+ */
+export function prepareClaudeAutoMcpConfig(
+	agentDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+): { path: string; servers: string[] } {
+	const homeServers = readMcpServers(join(homedir(), ".claude.json"));
+	const tonServers = readMcpServers(join(agentDir, "mcp.json"));
+	const servers: Record<string, Record<string, unknown>> = {};
+	const tonServer = homeServers["ton-knowledge"] ?? tonServers["ton-knowledge"];
+	if (tonServer) {
+		servers["ton-knowledge"] = tonServer;
+	} else {
+		const [file, ...prefix] = tonCommand(env);
+		servers["ton-knowledge"] = { command: file, args: [...prefix, "mcp", "serve"] };
+	}
+	const jenkins = homeServers.jenkins ?? tonServers.jenkins;
+	if (jenkins) servers.jenkins = jenkins;
+	const path = join(guardDir(agentDir), "claude-auto-mcp.json");
+	writeIfChanged(path, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
+	return { path, servers: Object.keys(servers) };
 }
 
 /** Prepare scoped guard files and return extra args/env for one external agent invocation. */
