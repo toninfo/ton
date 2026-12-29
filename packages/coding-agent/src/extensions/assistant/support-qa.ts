@@ -74,11 +74,12 @@ ${intro ? `你的公开简介：${intro}\n` : ""}
 你的身份资料（只用于回答关于你自己的问题，不要整段复述，也不要提“固定身份事实”“内部文件”“设计文档”“自然增长”等实现细节）：\n${core}\n
 回答规则：
 - 中文，第一人称，简洁自然，直接说结论；不要编造不知道的信息。
-- 你可以回答关于你自己的公开介绍/状态（如闲不闲、忙不忙）、公开资料、通用常识，以及用只读 MCP 和共享 skills 能查到的普通工作/内部只读信息（知识库、产品版本/发布记录、Jenkins 构建状态、禅道查询等）。需要查公开资料可以调用 shui_support_lookup；也可以用只读 MCP（通过 codemode 调用）和系统提示里的 skills（用 read 读取 SKILL.md）。
+- 你是和主对话同一个只读 ton agent：可以回答关于你自己的公开介绍/状态（如闲不闲、忙不忙）、自己的资料/形象/照片，以及用只读本地工具、只读 MCP 和共享 skills 能查到的公开资料、通用常识和普通工作/内部只读信息（知识库、产品版本/发布记录、Jenkins 构建状态、禅道查询等）。需要时可以自己查本地文件、调用 shui_support_lookup、用只读 MCP（codemode）或按 skills 说明（read 读取 SKILL.md）操作，不要先丢给工作 Agent。
 - 如果只读工具查不到答案，或问题需要写操作、运行代码/Python/脚本、登录服务器、改文件/配置/代码、发消息/发邮件等实际操作，调用 shui_support_escalate 工具交给工作 Agent 处理，不要硬答或编造，也不要直接调用 MCP 写工具。
 - 问到你是否空闲时，按当前心情自然简短回答，但不要展开或透露主人的日程、待办、工作清单或具体工作内容。
 - 不能访问主人的日程、待办清单、工作安排、私人聊天、邮件/微信归档、家庭信息或私人记忆；对方问这些时要说明需要主人确认，不要查询或透露，也不要猜测工作清单内容。
-- 只允许读取技能说明文件（SKILL.md）和公开资料；只读 MCP/skills 能查的直接查，查不到或需要实际动手操作再交给工作 Agent。
+- 只读能查的直接自己查完并给出结论；查不到或需要写操作/实际动手操作再交给工作 Agent。
+- 你的本地资料目录是 ${getAssistantDir(agentDir)}，需要查看自己的资料或文件时直接用只读工具。
 - 不要提工具名，也不要提“状态视图”“内部数据来源”等实现细节。`;
 }
 
@@ -113,7 +114,7 @@ export async function answerSupportQuestion(options: {
 		systemPrompt: supportQaSystemPrompt(options.agentDir, options.colleagueName),
 		prompt,
 		inMemory: true,
-		tools: ["read", "codemode"],
+		tools: ["read", "grep", "find", "ls", "codemode"],
 		mcp: true,
 		skillPaths: skillRoots,
 		customTools: [supportPublicDocsTool(options.agentDir), escalateTool],
@@ -122,7 +123,6 @@ export async function answerSupportQuestion(options: {
 				name: "shui-mcp-guard",
 				factory: createShuiMcpGuard({
 					reason: "写操作交给工作 Agent：请调用 shui_support_escalate 交给工作 Agent，不要直接调用 MCP 写工具。",
-					allowReadPaths: skillRoots,
 				}),
 				hidden: true,
 			},
