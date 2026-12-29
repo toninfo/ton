@@ -280,7 +280,9 @@ export async function runAssistantDaemon(
 			status.note = "idle";
 			status.updatedAt = clock().toISOString();
 			writeStatus(agentDir, status);
-			await sleep(Math.max(1, status.tickMinutes) * 60_000, options.signal);
+			const failed = status.lastExitCode !== null && status.lastExitCode !== 0;
+			const waitMinutes = failed ? Math.min(1, status.tickMinutes) : status.tickMinutes;
+			await sleep(Math.max(1, waitMinutes) * 60_000, options.signal);
 			if (options.signal?.aborted) break;
 			await tickOnce();
 		}

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
+import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -27,7 +28,7 @@ export interface VerifyResult {
 	model?: boolean;
 }
 
-const VERIFY_TIMEOUT_SECONDS = 300;
+const VERIFY_TIMEOUT_SECONDS = 600;
 const LOG_TAIL = 8_000;
 
 function detailOf(event: EventRow): Record<string, unknown> {
@@ -101,24 +102,53 @@ function deterministic(payload: Record<string, unknown>, evidence: string): Veri
 	return undefined;
 }
 
-function parseVerdict(text: string): { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined {
-	const matches = [...text.matchAll(/\{[\s\S]*?\}/g)];
-	for (const match of matches.reverse()) {
+function jsonObjects(text: string): string[] {
+	const objects: string[] = [];
+	for (let start = 0; start < text.length; start++) {
+		if (text[start] !== "{") continue;
+		let depth = 0;
+		let inString = false;
+		let escaped = false;
+		for (let i = start; i < text.length; i++) {
+			const ch = text[i];
+			if (inString) {
+				if (escaped) escaped = false;
+				else if (ch === "\\") escaped = true;
+				else if (ch === '"') inString = false;
+				continue;
+			}
+			if (ch === '"') inString = true;
+			else if (ch === "{") depth++;
+			else if (ch === "}") {
+				depth--;
+				if (depth === 0) {
+					objects.push(text.slice(start, i + 1));
+					break;
+				}
+			}
+		}
+	}
+	return objects;
+}
+
+export function parseVerdict(text: string): { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined {
+	let found: { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined;
+	for (const candidate of jsonObjects(text)) {
 		try {
-			const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+			const parsed = JSON.parse(candidate) as Record<string, unknown>;
 			const verdict = parsed.verdict;
 			if (verdict === "done" || verdict === "blocked" || verdict === "needs_user") {
-				return {
+				found = {
 					verdict,
 					reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "",
 					evidence: typeof parsed.evidence === "string" ? parsed.evidence.slice(0, 1000) : undefined,
 				};
 			}
 		} catch {
-			// Keep scanning older JSON-looking fragments.
+			// Keep scanning other JSON-looking fragments.
 		}
 	}
-	return undefined;
+	return found;
 }
 
 export async function verifyAgentItem(agentDir: string, itemId: string): Promise<VerifyResult> {
@@ -170,14 +200,33 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 		]
 			.filter(Boolean)
 			.join("\n");
+		const [command, ...commandPrefix] = tonCommand();
+		const name = `verify:${item.title}`.slice(0, 60);
 		const result = await runAutoTask({
-			name: `verify:${item.title}`.slice(0, 60),
+			name,
 			agentDir,
 			cwd: workspace?.path ?? homedir(),
 			prompt,
 			timeoutSeconds: VERIFY_TIMEOUT_SECONDS,
 			logPath: join(getAssistantDir(agentDir), "auto", `${item.id}.verify.log`),
 			env: { TON_VERIFY_ITEM: item.id },
+			// Verification needs no MCP servers or skills; skipping them avoids startup overhead and
+			// keeps the prompt small. Low thinking is enough to compare claims against evidence.
+			command: {
+				file: command,
+				args: [
+					...commandPrefix,
+					"-p",
+					"--no-session",
+					"--no-approve",
+					"--no-mcp",
+					"--no-skills",
+					"--thinking",
+					"low",
+					"--name",
+					name,
+				],
+			},
 		});
 		const parsed = parseVerdict(
 			`${readTail(join(getAssistantDir(agentDir), "auto", `${item.id}.verify.log`))}\n${result.error ?? ""}`,

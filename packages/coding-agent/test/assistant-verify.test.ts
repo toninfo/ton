@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
-import { verifyAgentItem } from "../src/extensions/assistant/verify.ts";
+import { parseVerdict, verifyAgentItem } from "../src/extensions/assistant/verify.ts";
 
 function setup() {
 	const agentDir = mkdtempSync(join(tmpdir(), "ton-verify-"));
@@ -45,5 +45,35 @@ describe("agent acceptance", () => {
 		const store = AssistantStore.open(agentDir);
 		expect(store.getItem(itemId)?.state).toBe("reported");
 		store.close();
+	});
+});
+
+describe("verify verdict parsing", () => {
+	it("keeps braces inside reason and evidence strings", () => {
+		const text = `{"verdict":"needs_user","reason":"步骤 {10383.png} 与 %7B10210.png%7D 不一致","evidence":"{png.ID} / {10348.png}"}`;
+		expect(parseVerdict(text)).toEqual({
+			verdict: "needs_user",
+			reason: "步骤 {10383.png} 与 %7B10210.png%7D 不一致",
+			evidence: "{png.ID} / {10348.png}",
+		});
+	});
+
+	it("ignores earlier fragments and picks the last valid verdict", () => {
+		const text = [
+			"log line {not json}",
+			'prefix {"verdict":"blocked","reason":"old"} suffix',
+			"```json",
+			String.raw`{"verdict":"done","reason":"escaped \"quote\" and } brace","evidence":"nested {\"a\":1}"}`,
+			"```",
+		].join("\n");
+		expect(parseVerdict(text)).toEqual({
+			verdict: "done",
+			reason: 'escaped "quote" and } brace',
+			evidence: 'nested {"a":1}',
+		});
+	});
+
+	it("returns undefined when no verdict object exists", () => {
+		expect(parseVerdict("日志 {10348.png} 无结论")).toBeUndefined();
 	});
 });

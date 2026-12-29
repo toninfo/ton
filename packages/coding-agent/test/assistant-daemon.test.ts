@@ -109,6 +109,33 @@ describe("assistant daemon", () => {
 		expect(saved?.note).toBe("stopped");
 	});
 
+	it("retries after a failed tick sooner than the normal tick interval", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		writeFreshMoment(dir, now);
+		const controller = new AbortController();
+		const service = fakeService(dir, async (_trigger, tickNow) => ({
+			finished_at: tickNow.toISOString(),
+			exit_code: 2,
+			reason: "模型判断失败",
+			degraded: ["triage"],
+			decision: "silent",
+		}));
+		service.settings.tickMinutes = 5;
+		const sleeps: number[] = [];
+		await runAssistantDaemon(dir, dir, {
+			service,
+			immediate: true,
+			signal: controller.signal,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+				controller.abort();
+			},
+			now: () => now,
+		});
+		expect(sleeps).toEqual([60_000]);
+	});
+
 	it("reconciles the colleague support MCP server and logs starts once", async () => {
 		const dir = setup();
 		const now = new Date("2026-12-14T06:00:00.000Z");
