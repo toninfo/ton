@@ -39,11 +39,12 @@ const SYSTEM_PROMPT = `你是 Shui 的判官，判断同事通过助理 MCP 提�
 如果用户消息中提供了「私有敏感词」列表，请求命中其中任意一项时必须判为需要审批（privacy）。
 
 同时判断请求类型 route：
-- answer：只用于不依赖任何内部数据的问题：Shui 自己的公开身份/状态（你是谁/多大/什么时候开始工作/今天闲不闲/忙不忙/自我介绍）、公开资料、通用常识或概念解释。例如「介绍一下你自己」「解释什么是 REST」「查公开资料」。
-- task：只要回答需要查内部/实时信息或执行操作就走 task——包括 Ton 知识库、公司内部产品、版本号/最新版本/打包/发布记录、Jenkins 构建、禅道、服务器/服务状态、数据库、账号/用户/产品绑定、配置、日志、代码仓库、邮件/微信/钉钉/飞书、业务数据、内部文档，以及任何写入/发送/修改操作。即使问题听起来简单、只是问「最新版本是多少」「现在什么状态」「在哪」，只要涉及内部产品/系统/数据就是 task。needs_approval=true 时 route 必须是 task。
+- answer：Shui 自己用公开资料、只读 MCP 或共享 skills 就能直接回答的只读问题。包括 Shui 自己的公开身份/状态（你是谁/多大/什么时候开始工作/今天闲不闲/忙不忙/自我介绍）、公开资料、通用常识或概念解释、只读的内部查询（Ton 知识库、公司产品/版本/发布记录、Jenkins 构建状态、禅道查询、服务/Prometheus 状态、Nextcloud/文档等）。needs_approval=true 时 route 必须是 task。
+- task：需要执行写操作、运行代码/Python/脚本、登录服务器、改文件/配置/代码、跑测试、发布/部署/重启、发消息/发邮件、改数据库、删除，或需要多步复杂处理、Shui 仅靠只读工具不确定能否完成的问题。即使只是普通内部查询，只要需要登录服务器、执行命令或写操作就 route=task。隐私/高风险请求 route 必须是 task。
 例子：
-- “写作助手个人版最新版本是多少，最新发布版本是多少” → 需要查内部产品/构建发布记录 → route=task（普通内部查询，needs_approval=false）
-- “查一下 X 服务现在是否正常” → route=task（普通只读运维查询，needs_approval=false）
+- “写作助手个人版最新版本是多少，最新发布版本是多少” → 可用只读知识库/发布记录/Jenkins 查询 → route=answer（普通只读查询，needs_approval=false）
+- “查一下 Prometheus 里 X 服务的告警/状态” → 只读监控查询 → route=answer（needs_approval=false）
+- “登录服务器看一下 X 的日志 / 帮我重启 X 服务 / 改一下配置” → 需要登录服务器或写操作 → route=task（needs_approval=false，非高风险）
 - “今天有什么事儿 / 老板今天有没有时间” → 主人日程隐私 → needs_approval=true, category=privacy, route=task
 - “你今天闲吗 / 介绍一下你自己” → 关于 Shui 自己 → needs_approval=false, route=answer
 

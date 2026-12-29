@@ -113,9 +113,9 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 		name: "shui_delegate_task",
 		label: "交给工作 Agent",
 		description:
-			"把需要实际动手的任务交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）执行并取回结果。" +
-			"查机器/服务/日志/数据库/仓库、执行命令、改文件或配置、跑测试、发布、发邮件等都通过它完成；" +
-			"把目标、背景、路径/主机、约束和验收要求写清楚。",
+			"把写操作或需要实际动手的任务交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）执行并取回结果。" +
+			"运行 Python/其它脚本、登录服务器、写代码、改文件或配置、跑测试、发布、改数据库、发邮件等通过它完成；" +
+			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚。",
 		parameters: Type.Object({
 			task: Type.String({
 				description: "要工作 Agent 完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果",

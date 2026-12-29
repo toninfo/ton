@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire, isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -248,6 +248,10 @@ if (dirname(imageResizeOutput) !== dirname(imageResizeWorkerOutput)) {
 if (dirname(configOutput) !== dirname(bedrockLoaderOutput)) {
 	throw new Error("config.ts and the codemode worker were emitted into different directories");
 }
+// The QuickJS wasm VM lives beside the config chunk so bundled Node installs do not need the
+// quickjs-wasi package in their node_modules.
+const quickjsWasmSource = createRequire(join(repoRoot, "package.json")).resolve("quickjs-wasi/quickjs.wasm");
+copyFileSync(quickjsWasmSource, join(dirname(configOutput), "quickjs.wasm"));
 
 const metafiles = [mainResult.metafile, lazyResult.metafile, codemodeWorkerResult.metafile];
 validateExternalImports(metafiles);

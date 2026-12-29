@@ -507,7 +507,17 @@ export function setEmbeddedQuickJSWasmPath(path: string): void {
  * compiled module cached per path keeps working after an update removes this install (#10439).
  */
 export function getQuickJSWasmPath(): string {
-	quickJSWasmPath ??= createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm");
+	if (!quickJSWasmPath) {
+		try {
+			quickJSWasmPath = createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm");
+		} catch (error) {
+			// Bundled Node installs ship the wasm beside the bundle chunk; the package itself is not
+			// present in ~/.local/share/ton-app/node_modules.
+			const bundled = fileURLToPath(new URL("./quickjs.wasm", import.meta.url));
+			if (!existsSync(bundled)) throw error;
+			quickJSWasmPath = bundled;
+		}
+	}
 	return quickJSWasmPath;
 }
 

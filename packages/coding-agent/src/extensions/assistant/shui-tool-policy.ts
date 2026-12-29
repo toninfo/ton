@@ -11,6 +11,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkCriticalDangerCommand } from "../../core/danger-safety.ts";
+import { isMcpToolName } from "../../core/mcp-servers.ts";
+import { isReadOnlyMcpTool } from "./shui-mcp.ts";
 
 export interface ShuiToolDecision {
 	safe: boolean;
@@ -1760,6 +1762,7 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_read_notes",
 	"shui_record_episode",
 	"shui_update_self",
+	"codemode",
 ]);
 
 function inputRecord(input: unknown): Record<string, unknown> {
@@ -1849,6 +1852,20 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 	}
 	if (SAFE_TOOL_NAMES.has(toolName)) {
 		return { safe: true, fingerprint, summary: `调用 ${toolName}`, scope: "只读" };
+	}
+	if (isMcpToolName(toolName)) {
+		if (isReadOnlyMcpTool(toolName)) {
+			return { safe: true, fingerprint, summary: `调用只读 MCP 工具：${toolName}`, scope: "只读 MCP" };
+		}
+		return {
+			safe: false,
+			critical: true,
+			fingerprint,
+			summary: `调用 MCP 写工具：${toolName}`,
+			scope: "MCP",
+			detail: clip(stableStringify(record), 400),
+			reason: "MCP 写操作应交给工作 Agent",
+		};
 	}
 	return {
 		safe: false,

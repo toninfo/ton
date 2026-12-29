@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
+import { isMcpToolName } from "../../core/mcp-servers.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { createEpisodeTool } from "./episodes.ts";
@@ -20,6 +21,7 @@ import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
 import { loadSettings } from "./settings.ts";
 import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
+import { isReadOnlyMcpTool, SHUI_MCP_WRITE_REASON, shuiSkillRoots } from "./shui-mcp.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
 import { createShuiNotesTools } from "./shui-notes.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
@@ -587,6 +589,9 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 
 	const gateExtension = (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
+			if (isMcpToolName(event.toolName) && !isReadOnlyMcpTool(event.toolName)) {
+				return { block: true, terminate: false, reason: SHUI_MCP_WRITE_REASON };
+			}
 			const decision = classifyShuiToolCall(event.toolName, event.input, { fullAuto });
 			if (decision.safe) return undefined;
 			if (
@@ -654,7 +659,9 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 		systemPrompt,
 		prompt: options.prompt,
 		sessionPath: shuiSessionPath(agentDir),
-		tools: SHUI_AGENT_TOOLS,
+		tools: [...SHUI_AGENT_TOOLS, "codemode"],
+		mcp: true,
+		skillPaths: shuiSkillRoots(agentDir),
 		task: "chat",
 		kind: "chat",
 		...(profile.modelRef ? { modelRef: profile.modelRef } : {}),

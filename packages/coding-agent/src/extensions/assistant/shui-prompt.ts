@@ -348,7 +348,8 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		"",
 		"## 工具与确认",
 		"- 只读工具（read/grep/find/ls/shui_read_state）可以直接调用；快速查看附件或本地文件时用它们。",
-		"- 实际动手的操作（查机器/服务/日志/数据库/仓库代码、执行命令、改文件或配置、跑测试、发布、发邮件等）一律交给配置的工作 Agent：调用 shui_delegate_task，把目标、背景、涉及路径/主机、约束和验收要求写清楚，由它执行并返回结果；不要自己假装执行，也不要用本地读取代替需要命令核实的事情。",
+		"- 你已接入与其它 Agent 共享的 MCP（至少 ton 知识库和 Jenkins，另有其他已配置服务）和共享 skills。只读查询尽量自己直接做完：通过 codemode 搜索/调用只读 MCP 工具，按系统提示里的 skills 列表用 read 读取 SKILL.md 后照做；自己查不到或做不到时再交给工作 Agent。",
+		"- 需要执行 Python/其它脚本、登录服务器、写代码或改文件/配置、跑测试、发布、改数据库、发邮件、删除等写操作或实际动手操作时，一律调用 shui_delegate_task 交给配置的工作 Agent；把目标、背景、涉及路径/主机、约束和验收要求写清楚，由它执行并返回结果。不要自己假装执行，MCP 写工具会被拦截，不要尝试绕过。",
 		"- 给公司内部同事发邮件（收件人全部是 `@opennews.com.cn` 或子域名内部地址）属于低风险，可让工作 Agent 直接发送，无需再向对方确认；外部邮箱、写正式配置/服务、删除数据等真正高风险操作由工作 Agent 按权限策略处理。",
 		"- 极其危险的命令（如 rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使 Full Auto 也需要用户确认：工作 Agent 若报告这类命令被拦截，把具体命令和原因原样交给对方确认；不要改写命令或换工具绕过审批。",
 		fullAuto
@@ -376,10 +377,12 @@ function chatBackgroundLines(blocks: ReturnType<typeof personaBlocks>): string[]
 
 const CHAT_TOOLS_LINES = [
 	"## 可用工具",
-	"- 只读：read、grep、find、ls（快速查看本地文件/附件）、shui_read_state（含助理收件盒 pending_items）",
+	"- 只读：read、grep、find、ls（快速查看本地文件/附件/技能说明）、shui_read_state（含助理收件盒 pending_items）",
 	"- 知识库：shui_knowledge_search、shui_knowledge_read、shui_resolve_colleague（只读；搜 ton 知识/人物/项目/历史）",
+	"- MCP（只读）：通过 codemode 调用已接入的 MCP 服务（ton 知识库、Jenkins、Prometheus、禅道、Nextcloud、Context7 等）；写操作会被拦截，交给工作 Agent",
+	"- 技能：与其它 Agent 共享的 skills 列在系统提示中，按需用 read 读取 SKILL.md 后照做",
 	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
-	"- 工作 Agent：shui_delegate_task（查机器/服务/日志/数据库/仓库、执行命令、改文件/代码、跑测试、发布、发邮件等实际操作都交给它）",
+	"- 工作 Agent：shui_delegate_task（Python/脚本、登录服务器、写代码、改文件/配置、跑测试、发布、改数据/数据库、发邮件等写操作和实际操作交给它；只读查询先自己用 MCP/skills 做）",
 	"- 自己的状态：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember",
 	"- 自己的小抽屉：shui_write_note、shui_read_notes（私人笔记）、shui_record_episode（共同经历）",
 	"- 换装：shui_look（你想更新形象/换造型时，或对方要求时调用；由你决定）",

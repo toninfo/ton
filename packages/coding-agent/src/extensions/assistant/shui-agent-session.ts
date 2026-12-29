@@ -9,6 +9,7 @@ import { basename, dirname, join } from "node:path";
 import type { Usage } from "@ton/pi-ai";
 import type { ThinkingLevel } from "@ton/pi-ai/compat";
 import type { AgentSession } from "../../core/agent-session.ts";
+import { emitSessionShutdownEvent } from "../../core/extensions/runner.ts";
 import type { InlineExtension, ToolDefinition } from "../../core/extensions/types.ts";
 import { resolveCliModel } from "../../core/model-resolver.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
@@ -19,6 +20,7 @@ import { SettingsManager } from "../../core/settings-manager.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { type AgentCallUsage, appendAgentCallLog } from "./shui-agent-log.ts";
+import { shuiMcpExtensionFactories } from "./shui-mcp.ts";
 
 export interface ShuiAgentSessionLock {
 	name: string;
@@ -50,6 +52,10 @@ export interface ShuiAgentSessionRunOptions {
 	inMemory?: boolean;
 	tools?: readonly string[];
 	customTools?: readonly ToolDefinition[];
+	/** Connect the shared MCP servers (reached through codemode) for this session. */
+	mcp?: boolean;
+	/** Shared skill directories/files loaded for this session. */
+	skillPaths?: readonly string[];
 	/** Optional model override for task agents (assistant models catalog / ton model ref). */
 	modelRef?: string;
 	thinkingLevel?: string;
@@ -279,6 +285,8 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 		}
 		options.prepareSession?.(sessionManager);
 		const settingsManager = SettingsManager.create(cwd, options.agentDir, { projectTrusted: false });
+		const extensionFactories: InlineExtension[] = [...(options.extensionFactories ?? [])];
+		if (options.mcp) extensionFactories.push(...shuiMcpExtensionFactories(options.agentDir));
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir: options.agentDir,
@@ -290,7 +298,8 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			noContextFiles: true,
 			systemPrompt: options.systemPrompt,
 			appendSystemPromptOverride: () => [],
-			extensionFactories: [...(options.extensionFactories ?? [])],
+			additionalSkillPaths: [...(options.skillPaths ?? [])],
+			extensionFactories,
 		});
 		await resourceLoader.reload();
 		const customTools = [...(options.customTools ?? [])];
@@ -328,6 +337,29 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			customTools,
 		});
 		const session = created.session;
+		let extensionsBound = false;
+		const disposeSession = async (): Promise<void> => {
+			if (extensionsBound) {
+				try {
+					await emitSessionShutdownEvent(session.extensionRunner, {
+						type: "session_shutdown",
+						reason: "quit",
+					});
+				} catch {
+					// Shutdown hooks are best-effort; dispose still has to run.
+				}
+			}
+			session.dispose();
+		};
+		if (options.mcp && typeof session.bindExtensions === "function") {
+			try {
+				await session.bindExtensions({ mode: "print" });
+				extensionsBound = true;
+			} catch (error) {
+				session.dispose();
+				throw error;
+			}
+		}
 		activeModel = session.model ? `${session.model.provider}/${session.model.id}` : undefined;
 		let assistantText = "";
 		let streamText = "";
@@ -337,7 +369,7 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			void session.abort();
 		};
 		if (options.signal?.aborted) {
-			session.dispose();
+			await disposeSession();
 			if (!options.inMemory && options.sessionPath) tryChmod600(options.sessionPath);
 			throw new ShuiAgentCancelledError();
 		}
@@ -453,7 +485,7 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 			};
 		} finally {
 			options.signal?.removeEventListener("abort", abortFromSignal);
-			session.dispose();
+			await disposeSession();
 			if (!options.inMemory && options.sessionPath) tryChmod600(options.sessionPath);
 		}
 	} catch (error) {
