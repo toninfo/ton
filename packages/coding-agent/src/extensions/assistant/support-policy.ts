@@ -121,18 +121,6 @@ export function loadPrivacyTerms(agentDir: string): string[] {
 	}
 }
 
-const SELF_QUESTION_TOPIC =
-	/闲不闲|忙不忙|闲吗|忙吗|有空吗|有没有空|有空|空闲|是谁|多大|几岁|年龄|什么时候开始工作|入职|自我介绍|介绍.{0,3}你自己|你叫什么|在干嘛|在干什么|喜欢什么|性格|性别/;
-
-/** Questions about Shui herself (who she is, age, availability) are not owner privacy. */
-export function isSupportSelfQuestion(title: string, request: string): boolean {
-	const text = `${title}\n${request}`;
-	// Ignore mentions like "你老板" / "你主人"; those ask about the owner, not Shui.
-	const cleaned = text.replace(/你的?(?:老板|主人)/g, "");
-	const subject = /你(?!们)|Shui|shui/.test(cleaned);
-	return subject && SELF_QUESTION_TOPIC.test(cleaned);
-}
-
 /** Decide whether a colleague request needs owner approval even in Full Auto. */
 export function assessSupportRequest(
 	title: string,

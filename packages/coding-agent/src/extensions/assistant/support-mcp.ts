@@ -18,7 +18,7 @@ import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
 import { judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
-import { assessSupportRequest, isSupportSelfQuestion, loadPrivacyTerms } from "./support-policy.ts";
+import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
 import { answerSupportQuestion } from "./support-qa.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
@@ -425,10 +425,7 @@ export async function createSupportRequest(
 			? deterministic
 			: { needsApproval: service.settings.fullAuto !== true };
 		let route: "answer" | "task" = "task";
-		if (!deterministic.needsApproval && isSupportSelfQuestion(title, request)) {
-			route = "answer";
-			risk = { needsApproval: false };
-		} else if (!deterministic.needsApproval) {
+		if (!deterministic.needsApproval) {
 			const judge =
 				options.judge ??
 				((t: string, r: string, list: readonly string[]) => judgeSupportRequest(agentDir, t, r, list));
