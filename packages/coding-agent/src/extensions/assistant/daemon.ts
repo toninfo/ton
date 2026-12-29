@@ -20,6 +20,7 @@ import { reconcileWebProcess, type WebReconcileResult } from "./web-process.ts";
 const DAY_MS = 24 * 60 * 60_000;
 const LOCK_MAX_AGE_MS = 30 * DAY_MS;
 const HEARTBEAT_SLACK_MS = 5 * 60_000;
+const FAST_FAILED_TICK_RETRIES = 2;
 
 export interface AssistantDaemonStatus {
 	pid: number;
@@ -187,6 +188,7 @@ export async function runAssistantDaemon(
 	const sleep = options.sleep ?? defaultSleep;
 	const service = options.service ?? new AssistantService({ agentDir, cwd });
 	const startedAt = clock().toISOString();
+	let consecutiveFailures = 0;
 	const status: AssistantDaemonStatus = {
 		pid: process.pid,
 		startedAt,
@@ -280,8 +282,10 @@ export async function runAssistantDaemon(
 			status.note = "idle";
 			status.updatedAt = clock().toISOString();
 			writeStatus(agentDir, status);
-			const failed = status.lastExitCode !== null && status.lastExitCode !== 0;
-			const waitMinutes = failed ? Math.min(1, status.tickMinutes) : status.tickMinutes;
+			// Retry a failed tick after one minute, but at most twice before returning to the normal
+			// interval so an extended model outage does not keep hammering the API every minute.
+			const fastRetry = consecutiveFailures > 0 && consecutiveFailures <= FAST_FAILED_TICK_RETRIES;
+			const waitMinutes = fastRetry ? Math.min(1, status.tickMinutes) : status.tickMinutes;
 			await sleep(Math.max(1, waitMinutes) * 60_000, options.signal);
 			if (options.signal?.aborted) break;
 			await tickOnce();
@@ -312,10 +316,12 @@ export async function runAssistantDaemon(
 			status.lastReason = output.reason;
 			status.lastError = output.degraded.length > 0 ? `degraded: ${output.degraded.join(", ")}` : null;
 			status.note = output.decision === "report" ? "reported" : "silent";
+			consecutiveFailures = output.exit_code === 0 ? 0 : consecutiveFailures + 1;
 			writeLastTick(agentDir, output);
 			appendLog(agentDir, `tick #${status.runs} exit=${output.exit_code} ${output.reason}`);
 		} catch (error) {
 			status.runs += 1;
+			consecutiveFailures += 1;
 			status.lastTickAt = now.toISOString();
 			status.lastExitCode = 1;
 			status.lastError = error instanceof Error ? error.message : String(error);

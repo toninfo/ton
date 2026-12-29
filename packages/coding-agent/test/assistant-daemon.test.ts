@@ -129,11 +129,11 @@ describe("assistant daemon", () => {
 			signal: controller.signal,
 			sleep: async (ms) => {
 				sleeps.push(ms);
-				controller.abort();
+				if (sleeps.length >= 4) controller.abort();
 			},
 			now: () => now,
 		});
-		expect(sleeps).toEqual([60_000]);
+		expect(sleeps).toEqual([60_000, 60_000, 300_000, 300_000]);
 	});
 
 	it("reconciles the colleague support MCP server and logs starts once", async () => {
