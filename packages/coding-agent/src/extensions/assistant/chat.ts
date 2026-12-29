@@ -778,19 +778,28 @@ export async function markItemQuestionAnswered(
 		const messages = loadChatMessages(agentDir);
 		const stamp = options.now.toISOString();
 		let updated = false;
+		let question: ChatMessage | undefined;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const message = messages[i];
 			if (message?.kind !== "question" || message.ref_item_id !== options.itemId || message.answered_at) continue;
 			message.answered_at = stamp;
+			question ??= message;
 			updated = true;
 		}
 		if (!updated) return { updated: false };
 		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		const quoteText = question?.text.trim().slice(0, 800) || "";
+		const quoteAuthor = question?.author === "user" ? "user" : "shui";
 		messages.push({
 			id: newChatId("cm", options.now),
 			at: stamp,
 			author: "user",
 			text,
+			...(quoteText
+				? { quote: { ...(question?.id ? { id: question.id } : {}), author: quoteAuthor, text: quoteText } }
+				: {}),
+			ref_item_id: options.itemId,
+			...(question?.ref_title ? { ref_title: question.ref_title } : {}),
 		});
 		saveChatMessages(agentDir, messages);
 		syncChatUnread(agentDir, loadChatMessages(agentDir));

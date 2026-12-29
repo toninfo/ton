@@ -290,6 +290,9 @@ function bubbleNotify(
 	body: string,
 	urgency: "P2" | "P3",
 ): void {
+	// Colleague MCP requests are fulfilled back through their request status; do not send duplicate
+	// owner bubbles with the same title on finish/failure.
+	if (parsePayload(item).origin === "shui-support") return;
 	notifyAutoTask({
 		title,
 		body,

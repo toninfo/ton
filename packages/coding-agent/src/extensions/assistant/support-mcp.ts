@@ -388,6 +388,28 @@ export async function createSupportRequest(
 		...(options.spawnAuto ? { spawnAuto: options.spawnAuto } : {}),
 	});
 	try {
+		const requests = loadSupportRequests(agentDir);
+		const normalizedRequest = request.replace(/\s+/g, " ").trim();
+		for (const existing of Object.values(requests)) {
+			if (existing.colleagueId !== colleague.id) continue;
+			if (existing.request.replace(/\s+/g, " ").trim() !== normalizedRequest) continue;
+			const createdMs = Date.parse(existing.createdAt);
+			if (!Number.isFinite(createdMs) || now.getTime() - createdMs > 30 * 60_000) continue;
+			const status = supportRequestStatusForItem(service, existing);
+			if (
+				status.status === "pending_approval" ||
+				status.status === "approved" ||
+				status.status === "running" ||
+				status.status === "waiting_user"
+			) {
+				return {
+					request_id: existing.id,
+					item_id: existing.itemId,
+					status: status.status === "pending_approval" ? "pending_approval" : "running",
+					title: existing.title,
+				};
+			}
+		}
 		const candidate: Candidate = {
 			id: itemKey,
 			server: "ton",
@@ -482,7 +504,6 @@ export async function createSupportRequest(
 				});
 			}
 		}
-		const requests = loadSupportRequests(agentDir);
 		requests[id] = {
 			id,
 			colleagueId: colleague.id,

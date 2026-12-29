@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .artifacts/
+/status/
 *.log
 .DS_Store
 *.tsbuildinfo
