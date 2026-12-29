@@ -360,6 +360,29 @@ function saveSupportRequests(agentDir: string, requests: Record<string, SupportR
 	atomicWriteFile(supportMcpRequestsPath(agentDir), `${JSON.stringify({ schema: 1, requests }, null, 2)}\n`);
 }
 
+function supportRequestBigrams(text: string): Set<string> {
+	const compact = text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+	const grams = new Set<string>();
+	for (let i = 0; i + 2 <= compact.length; i += 1) grams.add(compact.slice(i, i + 2));
+	return grams;
+}
+
+/** Same colleague sending the same request in another wording should reuse the active one. */
+function similarSupportRequests(
+	existing: { title: string; request: string },
+	incoming: { title: string; request: string },
+): boolean {
+	const norm = (value: string) => value.replace(/\s+/g, " ").trim();
+	if (norm(existing.request) === norm(incoming.request)) return true;
+	if (existing.title.trim() && norm(existing.title) === norm(incoming.title)) return true;
+	const a = supportRequestBigrams(`${existing.title}\n${existing.request}`);
+	const b = supportRequestBigrams(`${incoming.title}\n${incoming.request}`);
+	if (a.size === 0 || b.size === 0) return false;
+	let shared = 0;
+	for (const gram of a) if (b.has(gram)) shared += 1;
+	return shared / Math.min(a.size, b.size) >= 0.55 || shared / (a.size + b.size - shared) >= 0.45;
+}
+
 export interface CreateSupportRequestOptions {
 	/** Tests inject this; production starts the detached auto runner. */
 	spawnAuto?: (itemId: string) => void;
@@ -398,10 +421,9 @@ export async function createSupportRequest(
 	});
 	try {
 		const requests = loadSupportRequests(agentDir);
-		const normalizedRequest = request.replace(/\s+/g, " ").trim();
 		for (const existing of Object.values(requests)) {
 			if (existing.colleagueId !== colleague.id) continue;
-			if (existing.request.replace(/\s+/g, " ").trim() !== normalizedRequest) continue;
+			if (!similarSupportRequests(existing, { title, request })) continue;
 			const createdMs = Date.parse(existing.createdAt);
 			if (!Number.isFinite(createdMs) || now.getTime() - createdMs > 30 * 60_000) continue;
 			const status = supportRequestStatusForItem(service, existing);

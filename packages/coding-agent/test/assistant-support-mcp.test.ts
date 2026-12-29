@@ -521,6 +521,40 @@ describe("support-mcp requests", () => {
 		expect(chatHistory(dir).messages.filter((message) => message.kind === "question")).toHaveLength(1);
 	});
 
+	it("deduplicates paraphrased active requests from the same colleague", async () => {
+		const dir = setup();
+		addSupportColleague(dir, { name: "张三" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const now = new Date("2026-12-29T11:30:00+08:00");
+		const first = await createSupportRequest(
+			dir,
+			colleague,
+			{
+				title: "测试账号两个产品延期到 2036 年",
+				request: "把测试账号下的两个已到期产品做延期：产品甲、产品乙，都延期到 2036-12-31，完成后告诉我结果。",
+			},
+			now,
+		);
+		const second = await createSupportRequest(
+			dir,
+			colleague,
+			{
+				title: "确认测试账号两个产品延期到 2036 年是否完成",
+				request:
+					"把测试账号下的两个已到期产品做延期：产品甲、产品乙，都延期到 2036 年。刚才提交超时，确认一下是否完成。",
+			},
+			new Date(now.getTime() + 60_000),
+		);
+		expect(second.request_id).toBe(first.request_id);
+		expect(second.item_id).toBe(first.item_id);
+		const bubbleCount = () =>
+			existsSync(getBubbleDir(dir))
+				? readdirSync(getBubbleDir(dir)).filter((name) => name.endsWith(".json")).length
+				: 0;
+		expect(bubbleCount()).toBe(1);
+		expect(chatHistory(dir).messages.filter((message) => message.kind === "question")).toHaveLength(1);
+	});
+
 	it("quotes the todo question when a bubble answer is mirrored into chat", async () => {
 		const dir = setup();
 		const now = new Date("2026-12-29T10:00:00+08:00");
