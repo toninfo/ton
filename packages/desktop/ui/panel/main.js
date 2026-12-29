@@ -17,9 +17,12 @@ import { createPanelContext } from "./context.js";
 import { activityTab } from "./tabs/activity.js";
 import { chatTab } from "./tabs/chat.js";
 import { collectorTab } from "./tabs/collector.js";
+import { evolutionTab } from "./tabs/evolution.js";
 import { historyTab } from "./tabs/history.js";
 import { inboxTab } from "./tabs/inbox.js";
 import { knowledgeTab } from "./tabs/knowledge.js";
+import { maintenanceTab } from "./tabs/maintenance.js";
+import { memoryTab } from "./tabs/memory.js";
 import { overviewTab } from "./tabs/overview.js";
 import { runsTab } from "./tabs/runs.js";
 import { scheduleTab } from "./tabs/schedule.js";
@@ -110,6 +113,9 @@ export const TABS = {
 	collector: collectorTab,
 	knowledge: knowledgeTab,
 	runs: runsTab,
+	evolution: evolutionTab,
+	memory: memoryTab,
+	maintenance: maintenanceTab,
 	settings: settingsTab,
 };
 
@@ -121,7 +127,7 @@ let lastWorkbenchTab = "inbox";
 function primaryTabFor(tab) {
 	if (tab === "overview" || tab === "chat" || tab === "settings") return tab;
 	if (WORKBENCH_TABS.includes(tab)) return "workbench";
-	if (tab === "history" || tab === "runs") return "overview";
+	if (TABS[tab]?.hidden) return "overview";
 	return tab;
 }
 

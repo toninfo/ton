@@ -19,6 +19,9 @@ const TABS = [
 	"collector",
 	"knowledge",
 	"runs",
+	"evolution",
+	"memory",
+	"maintenance",
 	"settings",
 ];
 const WORKBENCH = new Set(["inbox", "activity", "schedule", "collector", "knowledge"]);
@@ -266,6 +269,20 @@ function fixture(command, payload) {
 						entries: [
 							{ id: "mem_1", at: "2026-12-27T10:00:00.000Z", kind: "preference", text: "喜欢简短回复" },
 							{ id: "mem_2", at: "2026-12-26T10:00:00.000Z", kind: "followup", text: "周五前跟进发布" },
+						],
+					};
+				}
+				if (args[1] === "log") {
+					return {
+						schema: 1,
+						entries: [
+							{
+								at: "2026-12-27T10:00:00.000Z",
+								task: "mood",
+								ok: true,
+								tools: [{ name: "shui_save_mood", ok: true }],
+								reply: "心情更新完成",
+							},
 						],
 					};
 				}
@@ -632,7 +649,7 @@ function tabIsActive(window, tab) {
 			Boolean(window.document.querySelector(`.wb-tab.active[data-tab="${tab}"]`))
 		);
 	}
-	if (tab === "history" || tab === "runs") {
+	if (["history", "runs", "evolution", "memory", "maintenance"].includes(tab)) {
 		return active === "overview" && Boolean(window.document.querySelector(".subnav"));
 	}
 	return active === tab;
@@ -783,29 +800,19 @@ async function runTab(tab) {
 	if (tab === "overview") {
 		const photo = window.document.querySelector(".ov-assistant-photo");
 		assert(photo, "overview: current assistant photo missing");
-		const evolutionGroup = [...window.document.querySelectorAll(".ov-group")].find(
-			(group) => group.querySelector("h3")?.textContent === "进化",
+		const summaryLinks = [...window.document.querySelectorAll(".ov-summary-links button.link")].map(
+			(node) => node.textContent,
 		);
-		assert(evolutionGroup, "overview: evolution group missing");
 		assert(
-			evolutionGroup.textContent?.includes("持续成长") && evolutionGroup.textContent?.includes("先查再答"),
-			"overview: evolution goals/reflections missing",
+			["历史", "日志", "进化", "长期记忆", "最近维护"].every((label) => summaryLinks.includes(label)),
+			`overview: missing overview entry links: ${summaryLinks.join(",")}`,
 		);
-		const memoryGroup = [...window.document.querySelectorAll(".ov-group")].find(
-			(group) => group.querySelector("h3")?.textContent === "长期记忆",
-		);
-		assert(memoryGroup, "overview: long-term memory group missing");
 		assert(
-			memoryGroup.textContent?.includes("喜欢简短回复") && memoryGroup.textContent?.includes("偏好"),
-			"overview: long-term memory entries missing",
+			![...window.document.querySelectorAll(".ov-group h3")].some((heading) =>
+				["进化", "长期记忆", "最近维护"].includes(heading.textContent ?? ""),
+			),
+			"overview: evolution/memory/maintenance should not be inline sections",
 		);
-		const forgetButton = memoryGroup.querySelector('button[aria-label="删除这条记忆"]');
-		assert(forgetButton, "overview: memory delete button missing");
-		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-		await sleep(20);
-		assert(fixtureState.memoryForgotten.includes("mem_1"), "overview: deleting memory should call self forget");
-		assert(!memoryGroup.textContent?.includes("喜欢简短回复"), "overview: deleted memory should disappear");
 		const withMoment = process.env.TON_DOM_MOMENT === "1";
 		assert(
 			Boolean(photo.getAttribute("src")?.startsWith("data:image/")) === withMoment,
@@ -1249,6 +1256,33 @@ async function runTab(tab) {
 		assert(visible.length >= TOP_TABS.length, "tab registry is incomplete");
 	}
 
+	if (tab === "evolution") {
+		assert(
+			window.document.body.textContent.includes("持续成长") && window.document.body.textContent.includes("先查再答"),
+			"evolution: goals/reflections missing",
+		);
+	}
+	if (tab === "memory") {
+		assert(
+			window.document.body.textContent.includes("喜欢简短回复") && window.document.body.textContent.includes("偏好"),
+			"memory: entries missing",
+		);
+		const forgetButton = window.document.querySelector('button[aria-label="删除这条记忆"]');
+		assert(forgetButton, "memory: delete button missing");
+		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		forgetButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		await sleep(20);
+		assert(fixtureState.memoryForgotten.includes("mem_1"), "memory: deleting should call self forget");
+		assert(!window.document.body.textContent.includes("喜欢简短回复"), "memory: deleted entry should disappear");
+	}
+	if (tab === "maintenance") {
+		assert(
+			window.document.body.textContent.includes("心情更新") &&
+				window.document.body.textContent.includes("shui_save_mood") &&
+				window.document.body.textContent.includes("心情更新完成"),
+			"maintenance: entries missing",
+		);
+	}
 	if (tab === "knowledge") {
 		assert(window.document.body.textContent.includes("Agent 记忆"), "knowledge: Agent memory section missing");
 		assert(window.document.body.textContent.includes("Claude Code"), "knowledge: Claude Code source missing");

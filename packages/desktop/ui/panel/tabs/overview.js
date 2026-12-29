@@ -12,26 +12,11 @@ import {
 	ton,
 } from "../../common.js";
 import { icon } from "../../icons.js";
-import { confirmIconButton, formatBytes, healthRow } from "../../ui-kit.js";
+import { formatBytes, healthRow } from "../../ui-kit.js";
 import { AGENT_STATUS_LABEL, AGENT_STATUS_TONE } from "../items.js";
 import { usageSection } from "./usage.js";
 
 const RUNNING_STATUS = new Set(["launched", "running", "progress"]);
-const MAINTENANCE_TASK_LABEL = {
-	mood: "心情更新",
-	"self-review": "每日复盘",
-	moment: "此刻自述",
-	"moment-reply": "自述留言回复",
-	"portrait-direction": "形象方向",
-};
-const MEMORY_KIND_LABEL = {
-	summary: "摘要",
-	preference: "偏好",
-	followup: "跟进",
-	fact: "事实",
-	note: "备注",
-};
-
 function elapsedSince(ts) {
 	const ms = Date.now() - Date.parse(ts);
 	if (!Number.isFinite(ms) || ms < 0) return "";
@@ -562,15 +547,12 @@ function pollReplyWatch(ctx) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, momentData, maintenanceLog, memoryData, evolutionData] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
 		ton("moment", "show").catch(() => null),
-		ton("self", "log", "--limit", "8").catch(() => null),
-		ton("self", "memory").catch(() => null),
-		ton("self", "evolution").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
@@ -623,129 +605,6 @@ async function renderOverview(ctx) {
 					),
 				)
 			: null;
-	const evolutionGoals = Array.isArray(evolutionData?.goals) ? evolutionData.goals : [];
-	const evolutionReflections = Array.isArray(evolutionData?.reflections) ? evolutionData.reflections : [];
-	const evolutionSummary = typeof evolutionData?.weekly_summary === "string" ? evolutionData.weekly_summary : "";
-	const snapshotCounts = evolutionData?.snapshots?.counts ?? {};
-	const snapshotText = Object.entries(snapshotCounts)
-		.map(([category, count]) => `${category} ${count}`)
-		.join(" · ");
-	const evolutionGroup =
-		evolutionSummary || evolutionGoals.length || evolutionReflections.length
-			? el(
-					"details.ov-group.ov-fold",
-					{},
-					el("summary.ov-summary", {}, el("h3", { text: "进化" })),
-					el(
-						"div.ov-runs",
-						{},
-						evolutionSummary
-							? el(
-									"article.ov-run",
-									{},
-									el("div.ov-run-note.ov-memory-text", { text: evolutionSummary }),
-								)
-							: null,
-						evolutionGoals.length
-							? el(
-									"article.ov-run",
-									{},
-									el("div.ov-run-meta", { text: "长期目标" }),
-									el("div.ov-run-note.ov-memory-text", { text: evolutionGoals.join("；") }),
-								)
-							: null,
-						...evolutionReflections
-							.slice(-3)
-							.reverse()
-							.map((entry) =>
-								el(
-									"article.ov-run",
-									{},
-									el(
-										"div.ov-run-head",
-										{},
-										el("span.ov-run-title", { text: "反思" }),
-										el("span.ov-run-meta", { text: String(entry?.at ?? "").slice(0, 10) }),
-									),
-									el("div.ov-run-note", { text: String(entry?.text ?? "") }),
-								),
-							),
-						snapshotText
-							? el("div.ov-run-meta", { text: `快照：${snapshotText}` })
-							: null,
-					),
-				)
-			: null;
-	const memoryEntries = Array.isArray(memoryData?.entries) ? memoryData.entries : [];
-	const memoryList = el("div.ov-runs", {});
-	const memoryGroup =
-		memoryEntries.length > 0
-			? el(
-					"details.ov-group.ov-fold",
-					{ open: true },
-					el("summary.ov-summary", {}, el("h3", { text: "长期记忆" })),
-					memoryList,
-				)
-			: null;
-	for (const entry of memoryEntries) {
-		const when = new Date(entry.at);
-		const time = Number.isFinite(when.getTime()) ? shortTime(entry.at) : entry.at || "";
-		const article = el("article.ov-run.ov-memory");
-		const remove = confirmIconButton("trash", "删除这条记忆", () => {
-			void ton("self", "memory", "forget", "--id", entry.id)
-				.then(() => {
-					article.remove();
-					if (!memoryList.querySelector(".ov-run")) memoryGroup?.remove();
-					ctx.toast("已删除这条长期记忆");
-				})
-				.catch((error) => ctx.toast(`删除失败：${errorText(error)}`));
-		});
-		article.append(
-			el(
-				"div.ov-run-head",
-				{},
-				el("span.badge.muted", { text: MEMORY_KIND_LABEL[entry.kind] ?? entry.kind ?? "备注" }),
-				el("span.spacer"),
-				el("span.ov-run-meta", { text: time }),
-				remove,
-			),
-			el("div.ov-run-note.ov-memory-text", { text: entry.text || "" }),
-		);
-		memoryList.append(article);
-	}
-	const maintenanceEntries = Array.isArray(maintenanceLog?.entries) ? maintenanceLog.entries : [];
-	const maintenanceGroup =
-		maintenanceEntries.length > 0
-			? el(
-					"details.ov-group.ov-fold",
-					{ open: true },
-					el("summary.ov-summary", {}, el("h3", { text: "最近维护" })),
-					el(
-						"div.ov-runs",
-						{},
-						maintenanceEntries.map((entry) => {
-							const when = new Date(entry.at);
-							const time = Number.isFinite(when.getTime()) ? shortTime(entry.at) : entry.at || "";
-							const tools = (entry.tools ?? [])
-								.map((call) => `${call.name}${call.ok === false ? "（失败）" : ""}`)
-								.join("、");
-							const note = entry.ok ? entry.reply || "" : entry.error || "失败";
-							return el(
-								"article.ov-run",
-								{},
-								el(
-									"div.ov-run-head",
-									{},
-									el("span.ov-run-title", { text: MAINTENANCE_TASK_LABEL[entry.task] ?? entry.task ?? "维护" }),
-									el("span.ov-run-meta", { text: entry.ok ? time : `${time} · 失败` }),
-								),
-								tools ? el("div.ov-run-meta", { text: `工具：${tools}` }) : null,
-								note ? el("div.ov-run-note", { text: note }) : null,
-							);
-						}),
-					),
-				)
-			: null;
 	const health = Object.entries(status.health ?? {});
 	const healthOK = health.length > 0 && health.every(([, entry]) => entry.enabled && !(entry.failing > 0));
 	const lastRunText = status.last_run
@@ -765,8 +624,15 @@ async function renderOverview(ctx) {
 			{},
 			el("h3", { text: "运行状态" }),
 			el("span.spacer"),
-			ovSummaryLink("历史", () => ctx.navigate("history")),
-			ovSummaryLink("日志", () => ctx.navigate("runs")),
+			el(
+				"span.ov-summary-links",
+				{},
+				ovSummaryLink("历史", () => ctx.navigate("history")),
+				ovSummaryLink("日志", () => ctx.navigate("runs")),
+				ovSummaryLink("进化", () => ctx.navigate("evolution")),
+				ovSummaryLink("长期记忆", () => ctx.navigate("memory")),
+				ovSummaryLink("最近维护", () => ctx.navigate("maintenance")),
+			),
 		),
 		el(
 			"dl.ov-fields",
@@ -828,9 +694,6 @@ async function renderOverview(ctx) {
 		{},
 		assistant,
 		usageSection(ctx),
-		evolutionGroup,
-		memoryGroup,
-		maintenanceGroup,
 		statusGroup,
 		infraGroup,
 		runningGroup,

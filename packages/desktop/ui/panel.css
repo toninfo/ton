@@ -2293,6 +2293,13 @@ details.origin .origin-path {
   user-select: none;
 }
 
+.ov-summary-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
+}
+
 .ov-fold > summary::-webkit-details-marker {
   display: none;
 }
