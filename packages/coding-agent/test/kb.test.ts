@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +170,30 @@ describe("kb FTS", () => {
 		});
 		expect(searchCode).toBe(0);
 		expect(lines.join("\n").toLowerCase()).toContain("quantum");
+	});
+
+	it("archive status never rewrites the archive root; unknown subcommands fail", async () => {
+		const agentDir = tempAgentDir();
+		const root = join(agentDir, "archive-root");
+		mkdirSync(root, { recursive: true });
+		const lines: string[] = [];
+		const opts = {
+			cwd: agentDir,
+			agentDir,
+			log: (l: string) => lines.push(l),
+			error: (l: string) => lines.push(`ERR:${l}`),
+		};
+		expect(await runKbCommand(["archive", "set", root], opts)).toBe(0);
+		const archiveFile = join(agentDir, "kb", "archive.json");
+		const before = JSON.parse(readFileSync(archiveFile, "utf8")) as { root: string };
+		expect(before.root).toBe(root);
+		lines.length = 0;
+		expect(await runKbCommand(["archive", "status"], opts)).toBe(0);
+		expect(lines.join("\n")).toContain(root);
+		expect((JSON.parse(readFileSync(archiveFile, "utf8")) as { root: string }).root).toBe(root);
+		lines.length = 0;
+		expect(await runKbCommand(["archive", "bogus"], opts)).toBe(1);
+		expect((JSON.parse(readFileSync(archiveFile, "utf8")) as { root: string }).root).toBe(root);
 	});
 });
 

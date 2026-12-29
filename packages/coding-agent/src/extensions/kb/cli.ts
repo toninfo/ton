@@ -236,7 +236,17 @@ export async function runKbCommand(args: string[], options: KbCommandOptions): P
 					log(result.note);
 					return result.failed > 0 ? 1 : 0;
 				}
-				const pathArg = sub === "set" ? rest[1] : sub;
+				if (sub === "status") {
+					const layout = ensureArchiveLayout(options.agentDir);
+					log(`Archive root ${layout.root}`);
+					for (const [slot, dir] of Object.entries(layout.slots)) log(`  ${slot}: ${dir}`);
+					return 0;
+				}
+				if (sub !== "set") {
+					error(`Unknown archive subcommand: ${sub ?? "(missing)"}. Use "archive set <path>".\n${HELP_HINT}`);
+					return 1;
+				}
+				const pathArg = rest[1];
 				if (!pathArg) {
 					error(`Missing archive root.\n${HELP_HINT}`);
 					return 1;
