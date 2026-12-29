@@ -150,8 +150,7 @@ export function toView(item: ItemRow): ItemView {
 			item.suggested === "draft_reply" ||
 			item.suggested === "open" ||
 			isRecord(payload.reply) ||
-			!!payload.url ||
-			!!payload.path);
+			(item.suggested !== "none" && (!!payload.url || !!payload.path)));
 	return {
 		id: item.id,
 		server: item.server,

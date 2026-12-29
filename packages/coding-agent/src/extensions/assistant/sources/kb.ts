@@ -91,7 +91,11 @@ export function probeKb(agentDir: string, now: Date): SourceSnapshot {
 		const entry = channels.get(channelOf(root));
 		if (!entry) continue;
 		const channel = channelOf(root);
-		const email = channel === "email" ? parseEmailMeta(doc.snippet ?? "", internalEmailDomains) : undefined;
+		const snippet = (doc.snippet ?? "").trim();
+		const email = channel === "email" ? parseEmailMeta(snippet, internalEmailDomains) : undefined;
+		// Archive rows without indexed text (often a race between file creation and chunk indexing)
+		// otherwise surface as useless "only a date title" cards; wait for the next sync instead.
+		if (channel !== "email" && !snippet) continue;
 		kept += 1;
 		const payload: Candidate["payload"] = {
 			channel,
@@ -123,10 +127,10 @@ export function probeKb(agentDir: string, now: Date): SourceSnapshot {
 							.join("\n"),
 						1600,
 					)
-				: "",
+				: clip(snippet, 1600),
 			urgencyHint: email?.protected ? "P2" : "P3",
 			observedAt: new Date(doc.mtimeMs).toISOString(),
-			suggested: email?.protected ? "draft_reply" : "open",
+			suggested: email ? (email.protected ? "draft_reply" : "open") : "none",
 			payload,
 		});
 	}

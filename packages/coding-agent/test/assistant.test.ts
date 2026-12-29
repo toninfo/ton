@@ -668,14 +668,49 @@ describe("ton-kb source", () => {
 		);
 		const db = new DatabaseSync(join(dir, "kb", "index.sqlite"));
 		db.exec("CREATE TABLE docs (path TEXT PRIMARY KEY, root_id TEXT, mtime_ms REAL, hash TEXT, title TEXT)");
+		db.exec("CREATE TABLE chunks (path TEXT, seq INTEGER, text TEXT)");
 		const insert = db.prepare("INSERT INTO docs(path, root_id, mtime_ms, hash, title) VALUES (?, ?, ?, ?, ?)");
+		const addChunk = db.prepare("INSERT INTO chunks(path, seq, text) VALUES (?, 0, ?)");
 		const mtime = NOW.getTime() - 60_000;
-		insert.run(join(archive, "group/a/text/2026-11-12.md"), "archive-wechat", mtime, "h1", "2026-11-12");
+		const recentPath = join(archive, "group/a/text/2026-11-12.md");
+		insert.run(recentPath, "archive-wechat", mtime, "h1", "2026-11-12");
+		addChunk.run(recentPath, "[10:00:00] 张三: 下午把方案发你");
 		insert.run(join(archive, "group/a/text/2024-01-01.md"), "archive-wechat", mtime, "h2", "2024-01-01");
+		addChunk.run(join(archive, "group/a/text/2024-01-01.md"), "[10:00:00] 张三: 旧消息");
 		db.close();
 		const snapshot = probeKb(dir, NOW);
 		expect(snapshot.candidates).toHaveLength(1);
 		expect(snapshot.candidates[0]?.title).toBe("2026-11-12");
+		expect(snapshot.candidates[0]?.suggested).toBe("none");
+		expect(snapshot.candidates[0]?.context).toContain("下午把方案发你");
+	});
+
+	it("skips archive documents that have no indexed text yet", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-kb-"));
+		dirs.push(dir);
+		const archive = mkdtempSync(join(tmpdir(), "ton-kb-empty-"));
+		dirs.push(archive);
+		mkdirSync(join(dir, "kb"), { recursive: true });
+		writeFileSync(
+			join(dir, "kb", "config.json"),
+			JSON.stringify({
+				roots: [{ id: "archive-wechat", path: archive, glob: ["**/*.md"], exclude: [], type: "wechat" }],
+			}),
+			"utf8",
+		);
+		const db = new DatabaseSync(join(dir, "kb", "index.sqlite"));
+		db.exec("CREATE TABLE docs (path TEXT PRIMARY KEY, root_id TEXT, mtime_ms REAL, hash TEXT, title TEXT)");
+		db.exec("CREATE TABLE chunks (path TEXT, seq INTEGER, text TEXT)");
+		const path = join(archive, "group/a/text/2026-12-29.md");
+		db.prepare("INSERT INTO docs(path, root_id, mtime_ms, hash, title) VALUES (?, ?, ?, ?, ?)").run(
+			path,
+			"archive-wechat",
+			NOW.getTime(),
+			"h",
+			"2026-12-29",
+		);
+		db.close();
+		expect(probeKb(dir, NOW).candidates).toHaveLength(0);
 	});
 
 	it("ignores memory files mirrored into the git archive", () => {
