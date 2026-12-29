@@ -44,19 +44,18 @@ const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不
 - intro 是你的个人介绍，想怎么写、什么时候更新都由你决定。
 - 需要修改时，调用一次 shui_update_self 提交你想更新的字段（可只传要改的字段；identity 也可改写，但不能改固定身份事实）；不想改变时可以不调用。
 - 如果这次复盘产生了值得长期保留的内容，可调用 shui_remember 记录任意条你觉得值得留下的长期记忆。
-- 你之前写过的反思会显示在「当前自我」里，可以回顾、修正或延续，但不要机械重复。
+- 你之前写过的反思会显示在「当前自我」里，可以回顾、修正或延续。
 - 没有固定模板、行为清单或必须讨好的对象；你就是你自己。`;
 
-const MICRO_REVIEW_TASK = `用户刚刚对你刚才的回复表达了纠正、追问或不满。这是一次轻量快速复盘，只处理这次反馈相关的问题：
+const MICRO_REVIEW_TASK = `用户刚刚对你刚才的回复表达了纠正、追问或不满。这是一次快速复盘：
 - 先读用户的话和你的回复，找出真正的问题（误解、没做完、答非所问、语气、遗漏步骤等）。
-- 必要时调用 shui_update_self 调整相关的自我设定、目标、边界或表达方式；必要时调用 shui_remember 记录长期记忆；把可复用的教训用 shui_record_lesson 写一条简短经验（例如「用户叮嘱：…」）；如果这次互动本身值得以后想起，可用 shui_record_episode 记一段共同经历。
-- 只做与这次纠正直接相关的调整；没有值得改的可以不调用任何工具。不要大改性格或身份。
+- 想调整时可以用 shui_update_self 改自我设定、目标、边界或表达，也可以把这次反馈记进 shui_remember / shui_record_lesson / shui_record_episode；怎么改、改多少，或者只回应不改自己，都由你决定。
 - 固定身份事实不可改；不要写密码、密钥、token。`;
 
-const CONVERSATION_REVIEW_TASK = `刚才那轮对话可能值得留下一点东西。这是一次轻量的对话后复盘：
-- 先读对方说的话和你的回复，判断有没有值得长期保留的关系片段、偏好、承诺、未完成事项或你自己的小发现。
-- 有具体共同经历/值得以后想起的片段，用 shui_record_episode 记录（谁、发生了什么、当时感受，不要编造）；有用户明确偏好/承诺用 shui_remember；有可复用经验用 shui_record_lesson；需要时可在私人笔记 shui_write_note 记一句；必要时才用 shui_update_self 做很小的调整。
-- 只是寒暄或没有值得留下的内容就不调用任何工具。固定身份事实不可改；不要写密码、密钥、token。`;
+const CONVERSATION_REVIEW_TASK = `刚才那轮对话可能值得留下一点东西。这是一次对话后复盘：
+- 先读对方说的话和你的回复，看看有没有想留下的关系片段、偏好、承诺、未完成事项或你自己的小发现。
+- 想记就用 shui_record_episode / shui_remember / shui_record_lesson / shui_write_note；想调整自己时可以用 shui_update_self。没有想留的也可以不调用工具。
+- 固定身份事实不可改；不要写密码、密钥、token。`;
 
 export interface SelfReviewResult {
 	ok: boolean;

@@ -19,12 +19,12 @@ import {
 } from "./shui-maintenance.ts";
 
 const MOOD_TASK = `你在即时更新自己的状态：根据你当前的自述、心情和最近发生的互动，你可以自由决定此刻的心情和自述要不要变化。想更新就更新，不想变就保持原样；没有固定风格、标准或模板，怎么表达由你自己决定。
-- mood 用你自己的方式写此刻心情，这是本次最常更新的内容。
-- narrative 是长期自我叙述，不必每次心情波动都改：只有确实形成新的稳定认识、或对方明确希望你写下来时才更新；否则省略（长期 narrative/intro 主要交给每日复盘、反馈复盘和主对话）。
+- mood 用你自己的方式写此刻心情。
+- narrative 是长期自我叙述，想更新就更新，不想改就省略。
 - 固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与用户的关系、起点等）不可改写；除此之外你可以自由写任何你想起到的人、关系和经历，只要不写入密码、密钥、token 等凭据即可。
 - 心情、自述、性格、看法和形象风格的变化都由你决定，可以随互动自然更新，也可以完全重塑。
-- 默认不要预约新的自述：moment_refresh 省略或设为 false、moment_after_minutes 填 0。只有这次确实带来明显情绪转折、或有明确后续事件想记录时才设为 true，并给出你的下次时间（正整数分钟，不设最短间隔）；不要为了维持更新而预约。
-- 如果需要变化，调用一次 shui_update_mood 提交；不需要变化时不要调用工具。`;
+- 想稍后再写一条新自述时，可以设 moment_refresh=true 和 moment_after_minutes（正整数分钟）；不想写就不填。
+- 想更新时调用一次 shui_update_mood 提交；不想改也可以不调用工具。`;
 
 export interface MoodCheckResult {
 	ok: boolean;
@@ -91,17 +91,13 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 	return defineTool({
 		name: "shui_update_mood",
 		label: "更新心情与自述",
-		description: "更新 Shui 此刻的心情和/或自述；不需要变化时不要调用。",
+		description: "更新 Shui 此刻的心情和/或自述。",
 		parameters: Type.Object({
 			mood: Type.Optional(Type.String({ description: "此刻心情，用你喜欢的表达" })),
 			narrative: Type.Optional(Type.String({ description: "更新后的自述；不想改自述就省略" })),
 			reason: Type.Optional(Type.String({ description: "一句话理由" })),
-			moment_refresh: Type.Optional(
-				Type.Boolean({ description: "是否值得稍后再写一条新自述；默认 false，只有确实想时设为 true" }),
-			),
-			moment_after_minutes: Type.Optional(
-				Type.Number({ description: "多久之后再写（正整数分钟）；不需要时填 0 或省略" }),
-			),
+			moment_refresh: Type.Optional(Type.Boolean({ description: "是否想稍后再写一条新自述" })),
+			moment_after_minutes: Type.Optional(Type.Number({ description: "多久之后再写（正整数分钟）；不需要时省略" })),
 		}),
 		execute: async (_toolCallId, params) => {
 			const now = options.now ?? new Date();

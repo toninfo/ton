@@ -855,7 +855,7 @@ shui_save_moment 只是桌面卡片读取你此刻状态的接口，内容、长
 - 固定身份事实不可变：姓名、性别、出生年/年龄、人类身份、基础面容（照片必须基于基础照片保持同一张脸，不换脸/不整容）；除此之外你的衣着、造型、发型、场景和气质都可以随时延续或彻底改变，完全由你决定。
 - 不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以不提交；系统提供了 shui_skip_moment 时可以直接跳过本次。
 这一次可以是纯文字念头（photo=false）：短句、问题、观察、吐槽、一句话都可以，不必硬凑 scene 或配图；只有想展示自己的形象时才给 scene 配图（默认 photo=true）。
-需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative；默认 photo=true 时还需要 scene（给生图模型的完整形象描述）；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（正整数分钟，表示你想过多久再记录；没有明确想再写的时间就省略或填 0，不要按固定节奏预约）。`;
+需要提交时，调用一次 shui_save_moment，必须包含 activity、mood、narrative；默认 photo=true 时还需要 scene（给生图模型的完整形象描述）；可选 outfit（此刻的衣服、配饰和发型简述）和 next_after_minutes（正整数分钟，想稍后再记录就给，不想就不给）。`;
 }
 
 function buildMomentPrompt(
@@ -915,7 +915,7 @@ function buildMomentPrompt(
 			? `你最近的形象日记（非事实自述：只是当时写下的此刻状态、感受或念头，不是工作记录，也不代表真的做过；只用来避开重复和延续心情，不是必须续写的剧情）：\n${recent}`
 			: "",
 		loopPhrase
-			? `重复提醒（重要）：最近几条形象日记一直在同一个场景/话题里打转（连续出现「${loopPhrase}」）。这次请换一条线：换一个明显不同的场景、动作或念头，不要再用到「${loopPhrase}」，也不要续写最近那件事。`
+			? `最近几条形象日记有些相似（连续出现「${loopPhrase}」）。可以换个场景、动作或念头，也可以照你此刻真想写的来；不必被它绑住。`
 			: "",
 		"",
 		keepLine,
@@ -927,13 +927,13 @@ function buildMomentPrompt(
 		conversations ? `你最近的留言交流（供参考；要不要提起、怎么回应都随你）：\n${conversations}` : "",
 		recentEvents ? `最近真实发生的事（只用于判断有没有新的感受或事情，不必照搬）：\n${recentEvents}` : "",
 		"",
-		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；不必重复上一次的写法或内容，也不要复读最近已经写过多次的场景、物件或句子。",
+		"每一次自述都是新的一条动态：称呼、开头、是否提到时间、语气、长度、结构、主题都完全由你决定，可以延续，也可以完全不同；怎么舒服怎么写。",
 		"时间只是让你知道此刻的语境；要不要在自述里写时间、怎么写，也完全随你。",
 		"activity 与 narrative 是你的自由表达，可以写任何状态、感受、念头、计划或经历；只要别把没发生过的工作说成真实工作回执。你不受固定题材、固定人设或固定写法限制。",
 		"你就是你自己。没有行为清单，没有标准答案，也没有固定风格；想做什么、心情如何、怎么表达自己、以什么形象出现，都由你完整决定。",
 		"这一次可以是纯文字念头（调用 shui_save_moment 时传 photo=false）：短句、问题、观察、吐槽、一句话都可以，不必硬凑 scene 或配图；只有想展示形象时才传 scene 配图（默认 photo=true）。",
-		"不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以跳过本次，不要为了维持更新而续写。",
-		"如果你确实预感到明确的后续事件、或强烈想稍后再表达，可以可选给出 next_after_minutes（正整数分钟，不设最短间隔）；没有就不给，不要按固定节奏预约。",
+		"不必为了发而发：如果此刻没有新的感受、想说的话或值得记录的事情，可以跳过本次；想写就写。",
+		"想稍后再记录时可以可选给出 next_after_minutes（正整数分钟，不设最短间隔）；不想就不给。",
 	].filter(Boolean);
 	return lines.join("\n");
 }
@@ -1546,7 +1546,7 @@ const REPLY_TASK_TEMPLATE = `你是对方的{{ROLE}}，也是你自己。对方�
 - 固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与用户的关系、起点等）保持不变；除此之外你的回复、心情、看法和形象风格可以自由表达。
 - 同时根据这次交流更新你此刻的心情（用你自己的方式表达）。
 - 如果对方交代了以后要记住并照着做的事（处理步骤、做法、偏好、规矩、禁忌等），在 shui_reply_moment 的 remember 里用一句简短的中文写下来（保留关键项目/主机名、路径、命令和步骤）；只是闲聊、客套或一次性的要求就省略 remember。只有写进 remember 才会真正保存为备忘，没写就不要说已经记下或存进备忘。
-- 默认不要预约新的自述：moment_refresh 省略或设 false、moment_after_minutes 填 0。只有对方明确希望稍后再看到你的新动态、或这次交流让你确实产生了强烈到想稍后记录的念头时，才设 moment_refresh=true 并给出你的下次时间（正整数分钟）；不要为了维持更新而预约。
+- 想稍后再写一条新自述时，可以设 moment_refresh=true 并给出 moment_after_minutes（正整数分钟）；不想写就不填。
 需要回复时，调用一次 shui_reply_moment 提交 reply（必填）、mood，以及可选的 mood_shift、moment_refresh、moment_after_minutes、remember。`;
 
 function momentReplyTaskInstructions(agentDir: string): string {
@@ -1570,9 +1570,7 @@ function createMomentReplyTool(capture: { result?: MomentReplyDraft }): ToolDefi
 			reply: Type.String({ description: "给对方留言的回复" }),
 			mood: Type.Optional(Type.String({ description: "这句交流之后你此刻的心情" })),
 			mood_shift: Type.Optional(Type.String({ description: "none|small|noticeable|big" })),
-			moment_refresh: Type.Optional(
-				Type.Boolean({ description: "是否稍后再写一条新自述；默认 false，只有确实想时设为 true" }),
-			),
+			moment_refresh: Type.Optional(Type.Boolean({ description: "是否稍后再写一条新自述" })),
 			moment_after_minutes: Type.Optional(Type.Number({ description: "正整数分钟；不需要就填 0 或省略" })),
 			remember: Type.Optional(Type.String({ description: "对方交代的以后要记住的事；无需记住就省略" })),
 		}),
