@@ -11,6 +11,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 const ACT_TIMEOUT: Duration = Duration::from_secs(90);
+/// Chat turns can delegate to a work Agent and wait several minutes; do not kill them at 90s.
+const CHAT_SEND_TIMEOUT: Duration = Duration::from_secs(600);
 const PORTRAIT_TIMEOUT: Duration = Duration::from_secs(240);
 /// `contract` / `doctor` probe every source; 20 s cuts off slow MCP servers.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -702,6 +704,7 @@ pub async fn ton(app: AppHandle, args: Vec<String>, stdin: Option<String>) -> Re
         return Err("profile analyze must use --detach from the desktop".into());
     }
     let limit = match command.as_str() {
+        "chat" if args.get(1).map(String::as_str) == Some("send") => CHAT_SEND_TIMEOUT,
         "act" | "chat" => ACT_TIMEOUT,
         "portrait" => PORTRAIT_TIMEOUT,
         "contract" | "doctor" => PROBE_TIMEOUT,

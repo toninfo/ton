@@ -5875,6 +5875,10 @@ button.load-more:hover {
   white-space: nowrap;
 }
 
+.chat-queue-item.failed .chat-queue-text {
+  color: #fca5a5;
+}
+
 .chat-queue-meta {
   flex: none;
   max-width: 45%;

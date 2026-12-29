@@ -236,10 +236,11 @@ function renderChatQueue(view) {
 		bar.replaceChildren();
 		return;
 	}
+	const failed = queue.some((item) => item.failed);
 	const head = el(
 		"div.chat-queue-head",
 		{},
-		el("span", { text: `排队中 ${queue.length} 条` }),
+		el("span", { text: failed ? `发送失败 ${queue.length} 条` : `排队中 ${queue.length} 条` }),
 		!view.sending
 			? el("button.link", {
 					type: "button",
@@ -269,7 +270,7 @@ function renderChatQueue(view) {
 			icon("x", 12),
 		);
 		return el(
-			"div.chat-queue-item",
+			`div.chat-queue-item${item.failed ? ".failed" : ""}`,
 			{},
 			el("span.chat-queue-text", { text: preview, title: preview }),
 			metaParts.length > 0 ? el("span.chat-queue-meta", { text: metaParts.join(" · ") }) : null,
@@ -1353,6 +1354,7 @@ async function sendQueuedChatMessage(view, ctx, item) {
 async function drainChatQueue(view, ctx) {
 	if (view.sending) return;
 	view.sending = true;
+	for (const entry of view.queue) entry.failed = false;
 	let failed = false;
 	try {
 		while (view.queue.length > 0 && chatView === view) {
@@ -1361,6 +1363,7 @@ async function drainChatQueue(view, ctx) {
 			updateComposer(view);
 			const ok = await sendQueuedChatMessage(view, ctx, item);
 			if (!ok) {
+				item.failed = true;
 				view.queue.unshift(item);
 				failed = true;
 				break;
