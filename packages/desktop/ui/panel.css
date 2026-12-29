@@ -6302,6 +6302,30 @@ button.load-more:hover {
 .support-dialog-wide {
   width: min(680px, 94vw);
 }
+.support-traces-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.support-traces-dialog .support-dialog-head,
+.support-traces-dialog .support-traces-filter {
+  flex: none;
+}
+.support-traces-dialog .support-traces-filter {
+  min-height: 0;
+}
+.support-traces-dialog .support-traces-filter:empty {
+  display: none;
+}
+.support-traces-dialog .support-traces-filter .trace-chips {
+  margin: 0 0 10px;
+}
+.support-traces-dialog .support-traces {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
 .support-dialog-head {
   display: flex;
   align-items: center;

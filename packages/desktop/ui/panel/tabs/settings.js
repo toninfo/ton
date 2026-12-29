@@ -60,6 +60,7 @@ function openSupportTracesDialog(ctx) {
 	let loading = true;
 	let failed = "";
 	let selected = "";
+	const filter = el("div.support-traces-filter", {});
 	const body = el("div.support-traces", {});
 	const meta = el("span.assistant-mcp-meta", {});
 	const close = iconButton("x", "关闭", () => overlay.remove());
@@ -68,7 +69,7 @@ function openSupportTracesDialog(ctx) {
 		"div.support-dialog-overlay",
 		{},
 		el(
-			"div.support-dialog.support-dialog-wide",
+			"div.support-dialog.support-dialog-wide.support-traces-dialog",
 			{},
 			el(
 				"div.support-dialog-head",
@@ -76,12 +77,14 @@ function openSupportTracesDialog(ctx) {
 				el("div.support-dialog-title", {}, el("h3", { text: "助理 MCP 留痕" }), meta),
 				el("div.assistant-mcp-actions", {}, refresh, close),
 			),
+			filter,
 			body,
 		),
 	);
 	const render = () => {
 		meta.textContent = loading ? "加载中…" : failed ? "" : `${entries.length}${total > entries.length ? `/${total}` : ""} 条`;
 		const children = [];
+		filter.replaceChildren();
 		if (loading) {
 			children.push(el("div.assistant-mcp-empty", { text: "加载中…" }));
 		} else if (failed) {
@@ -111,7 +114,9 @@ function openSupportTracesDialog(ctx) {
 				};
 				addChip("", "全部");
 				for (const person of people) addChip(person.id, person.name);
-				children.push(chips);
+				filter.replaceChildren(chips);
+			} else {
+				filter.replaceChildren();
 			}
 			const visible = selected ? entries.filter((entry) => entry.colleagueId === selected) : entries;
 			if (visible.length === 0) {
