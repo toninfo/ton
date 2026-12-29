@@ -100,7 +100,10 @@ function usageLimitProgress(report, ctx) {
 			el(
 				"div.usage-limit-row",
 				{},
-				el("span.usage-limit-name", { text: "今日成本", title: "所有模型与外部 Agent 的当日累计成本" }),
+				el("span.usage-limit-name", {
+					text: "今日成本",
+					title: "定时任务、后台维护等自动化运行的当日累计成本（不含对话会话与工作 Agent）",
+				}),
 				el("div.usage-progress", {}, el(`div.usage-progress-fill.${tone}`, { style: `width:${width}%` })),
 				el("span.usage-limit-value", { text: `${formatCost(used)} / $${costLimit.toFixed(2)}` }),
 				el(`span.badge.${tone}`, { text: used >= costLimit ? "已达上限" : `${Math.round(ratio * 100)}%` }),
@@ -169,6 +172,9 @@ function usageBodyNodes(report, ctx) {
 				? usageStat("助理调用", formatCount(report.assistant.model_calls))
 				: null,
 		),
+		el("div.usage-note", {
+			text: "仅统计定时任务、后台维护等自动化运行；不含对话会话与工作 Agent。",
+		}),
 	];
 	if (report.totals.calls === 0) {
 		nodes.push(

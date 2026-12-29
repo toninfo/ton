@@ -11,7 +11,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Usage } from "@ton/pi-ai";
 
-export type UsageSource = "triage" | "print" | "agent";
+export type UsageSource = "triage" | "print" | "agent" | "automation";
 
 export interface UsageLedgerEntry {
 	provider: string;

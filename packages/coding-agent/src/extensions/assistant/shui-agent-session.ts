@@ -422,7 +422,9 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 				}
 				if (event.type !== "message_end" || event.message.role !== "assistant") return;
 				addUsage(usage, event.message);
-				if (options.inMemory) {
+				// Interactive chat sessions stay out of cost accounting; one-shot task/support
+				// sessions and background maintenance turns are automated/periodic usage.
+				if (options.inMemory || kind === "maintenance") {
 					const raw = event.message as {
 						usage?: Usage;
 						provider?: string;
@@ -442,7 +444,7 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 								provider,
 								model: modelId,
 								usage: raw.usage,
-								source: "triage",
+								source: kind === "maintenance" ? "automation" : "triage",
 							});
 						} catch {
 							// Usage accounting must never break a task turn.

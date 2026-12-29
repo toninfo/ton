@@ -100,7 +100,9 @@ function assistantEntry(options: {
 function writeSession(agentDir: string, name: string, entries: unknown[]): string {
 	const dir = join(agentDir, "sessions", "--workspace--");
 	mkdirSync(dir, { recursive: true });
-	const file = join(dir, name);
+	// Interactive sessions are excluded from cost accounting; usage tests model scheduled jobs.
+	const fileName = name.startsWith("schedule-") ? name : `schedule-${name}`;
+	const file = join(dir, fileName);
 	writeFileSync(file, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 	return file;
 }
@@ -231,6 +233,77 @@ describe("collectSessionUsage", () => {
 		expect(report.totals.totalTokens).toBe(110);
 		expect(report.today.totals.totalTokens).toBe(110);
 		expect(report.today.models[0]?.key).toBe("deepseek/deepseek-flash");
+	});
+
+	it("excludes interactive sessions and work-agent ledger records from cost accounting", () => {
+		const agentDir = tempAgentDir();
+		// An interactive ton session (session list chat) is not scheduled usage.
+		const interactiveDir = join(agentDir, "sessions", "--home-silen--");
+		mkdirSync(interactiveDir, { recursive: true });
+		writeFileSync(
+			join(interactiveDir, "2026-12-06T02-00-00-000Z_chat-session.jsonl"),
+			`${JSON.stringify({ type: "session", version: 3, id: "01a2chat", timestamp: DAY2.toISOString(), cwd: "/home" })}\n${JSON.stringify(
+				assistantEntry({
+					id: "chat-1",
+					timestamp: DAY2.toISOString(),
+					provider: "deepseek",
+					model: "deepseek-flash",
+					usage: { input: 900, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 1000, cost: 0.9 },
+				}),
+			)}\n`,
+		);
+		// Scheduled sessions stay included.
+		writeSession(agentDir, "2026-12-06T03-00-00-000Z_schedule-job.jsonl", [
+			{ type: "session", version: 3, id: "schedule-job", timestamp: DAY2.toISOString(), cwd: "/tmp" },
+			assistantEntry({
+				id: "sched-1",
+				timestamp: DAY2.toISOString(),
+				provider: "deepseek",
+				model: "deepseek-flash",
+				usage: { input: 40, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 50, cost: 0.05 },
+			}),
+		]);
+		const dir = join(agentDir, "usage");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "usage.jsonl"),
+			[
+				{
+					type: "usage",
+					id: "work-agent-1",
+					timestamp: DAY2.toISOString(),
+					provider: "deepseek",
+					model: "deepseek-flash",
+					usage: usage({ input: 5000, output: 1000, cacheRead: 0, cacheWrite: 0, totalTokens: 6000, cost: 2.5 }),
+					source: "agent",
+					agent: "claude",
+				},
+				{
+					type: "usage",
+					id: "triage-1",
+					timestamp: DAY2.toISOString(),
+					provider: "deepseek",
+					model: "deepseek-flash",
+					usage: usage({ input: 200, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 220, cost: 0.02 }),
+					source: "triage",
+				},
+				{
+					type: "usage",
+					id: "maint-1",
+					timestamp: DAY2.toISOString(),
+					provider: "deepseek",
+					model: "deepseek-flash",
+					usage: usage({ input: 300, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 330, cost: 0.03 }),
+					source: "automation",
+				},
+			]
+				.map((entry) => JSON.stringify(entry))
+				.join("\n") + "\n",
+		);
+		const report = collectSessionUsage({ agentDir, from: DAY2, to: DAY2, now: NOW });
+		expect(report.totals).toMatchObject({ calls: 3, totalTokens: 600 });
+		expect(report.totals.cost).toBeCloseTo(0.1);
+		expect(report.models.map((model) => model.key)).toEqual(["deepseek/deepseek-flash"]);
 	});
 
 	it("computes today's usage separately when the range ends in the past", () => {

@@ -604,7 +604,7 @@ ton assistant doctor [--json]
   - triage / 草稿 / 画像抽取：一次性内存会话（`shui-task-agent.ts`），只提供对应的结构化提交工具，不落 session 文件。
 - 模型解析复用 `packages/coding-agent/src/core/model-runtime.ts` 的 `ModelRuntime`，按 `agentDir + auth.json/models.json mtime` 缓存 runtime 与 modelRef 解析结果；模型/profile 文件变动后自动失效重建。
 - `assistant/models.json` 支持 `agentProfiles.{chat,maintenance,triage,draft,profile,self-review,mood,moment,feedback,memory}`：每项可配 `model`、`thinkingLevel`、`maxTokens`、`timeoutMs`；后台任务角色未设置的字段继承 `maintenance`，再空则用旧字段（chat/maintenance 用 AgentSession 默认模型，triage/draft/profile 用 `triageModel` / `profile.model`）。可用 `ton assistant models set agent.chat.model=deepseek-flash agent.feedback.timeoutMs=30000 ...` 修改。
-- 所有 AgentSession 请求仍经过 ton 的 usage-limit 检查（每日 token 上限与 `dailyCostLimit` 全局成本上限），并通过统一 `agent-calls.jsonl` 记录实际消耗。
+- 所有 AgentSession 请求仍经过 ton 的 usage-limit 检查（每日 token 上限与 `dailyCostLimit` 全局成本上限），并通过统一 `agent-calls.jsonl` 记录实际消耗。概况里的用量/成本统计（`session-usage.ts`）只统计定时任务、后台维护（`shui-maintenance` 以 `automation` 记账）、tick/triage 等自动化运行；`sessions/` 里只有 `schedule-*` 会话计入，交互式会话列表聊天和 `source=agent` 的工作 Agent 花费都不计入成本。
 - triage 单轮最多 1 次 agent 回合；候选超过 30 条时截断（按 urgency/时间排序取前 30），并在 `runs` 里标记 `truncated`。
 - triage 没提交有效结果或校验失败时只重试 1 次，第二次 prompt 追加工具提交提示。
 - 传输错误或超过 `maxTriageMs` 不重试：本轮进入 fallback，P0/P1 候选按原文展示，其余留到下一轮；原始候选列表写进 `events`，面板里可见。

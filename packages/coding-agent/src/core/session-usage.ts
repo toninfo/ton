@@ -1,14 +1,15 @@
 /**
- * Aggregate token usage and cost from session JSONL files.
+ * Aggregate token usage and cost from automated/periodic runs.
  *
- * The panel opens on a range (today, last 7/30 days, or a custom pair of dates) and the daily-token
- * guard asks for today only. Both go through this module: one directory walk, one result cache.
- * Only assistant responses and explicit `usage` entries carry a model, so those are the only
- * records grouped here; compaction summaries keep their usage inside a model-less entry.
+ * The panel's cost/token statistics and the daily limits only count scheduled jobs, background
+ * maintenance, triage and other automated ton runs. Interactive coding-agent sessions and external
+ * work agents (Claude Code/Codex/...) are excluded from cost accounting. Scheduled ton sessions
+ * live in `sessions/` with a `schedule-` session id; other automated usage is recorded in the
+ * `usage/` ledger by source (triage / print / automation).
  */
 
 import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The panel polls; a short cache keeps a render from re-reading every session file. */
@@ -194,7 +195,10 @@ function usageRecord(entry: unknown): UsageRecord | undefined {
 	}
 
 	if (entry.type === "usage" && isRecord(entry.usage)) {
-		// Cache-warming and extension usage: a real call, attributed to a model.
+		// Work-agent runs (`agent`) and future interactive chat records are not part of the
+		// automated cost the overview reports.
+		const source = text(entry.source);
+		if (source === "agent" || source === "chat") return undefined;
 		const provider = text(entry.provider);
 		const model = text(entry.model);
 		const usage = usageTotals(entry.usage);
@@ -249,6 +253,10 @@ function addRecord(window: UsageWindow, record: UsageRecord, dateKey: string): v
 	addTotals(model, record.usage);
 }
 
+function isScheduledSessionFile(file: string): boolean {
+	return basename(file).includes("schedule-");
+}
+
 /**
  * Read every file that could touch [fromMs, toMs). A file whose last write predates the window
  * cannot contain a record inside it, so old sessions are skipped without opening them. Copies made
@@ -257,7 +265,12 @@ function addRecord(window: UsageWindow, record: UsageRecord, dateKey: string): v
 function scanSessionWindow(agentDir: string, fromMs: number, toMs: number): UsageWindow {
 	const window: UsageWindow = { overall: new Map(), byDay: new Map() };
 	const seen = new Set<string>();
-	const files = [...listSessionFiles(join(agentDir, "sessions")), ...listSessionFiles(join(agentDir, "usage"))];
+	// Only scheduled jobs' persisted sessions are automated; interactive ton sessions (the session
+	// list chats) stay out of the cost report. Usage-ledger records are filtered per entry below.
+	const files = [
+		...listSessionFiles(join(agentDir, "sessions")).filter(isScheduledSessionFile),
+		...listSessionFiles(join(agentDir, "usage")),
+	];
 	for (const file of files) {
 		let stats: ReturnType<typeof statSync>;
 		try {

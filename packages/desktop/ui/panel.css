@@ -3278,7 +3278,14 @@ button.primary.icon-button.failed {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 24px;
+  margin-bottom: 6px;
+}
+
+.usage-note {
   margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .usage-stat {
