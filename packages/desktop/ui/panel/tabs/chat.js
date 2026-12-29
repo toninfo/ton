@@ -369,7 +369,8 @@ function shuiAvatar(name, extraClass = "") {
 function typingRow(name, view) {
 	const stopButton = el("button.chat-stop-btn", {
 		type: "button",
-		text: "停止",
+		title: "停止",
+		"aria-label": "停止",
 		onclick: (event) => {
 			const button = event.currentTarget;
 			if (button instanceof HTMLButtonElement) button.disabled = true;
@@ -380,7 +381,7 @@ function typingRow(name, view) {
 			}
 			void cancelChatTurn(view);
 		},
-	});
+	}, icon("stop", 12));
 	return el(
 		"div.chat-row.shui.chat-typing-row",
 		{ role: "status", "aria-label": `${name} 正在输入…` },

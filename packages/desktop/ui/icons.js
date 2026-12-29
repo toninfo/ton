@@ -111,6 +111,7 @@ const ICONS = {
 		["circle", { cx: 11.8, cy: 16.6, r: 2 }],
 	],
 	play: [["path", { d: "M8.6 5.8v12.4l9.6-6.2z" }]],
+	stop: [["rect", { x: 7, y: 7, width: 10, height: 10, rx: 2.2 }]],
 	language: [
 		["path", { d: "m5 8 6 6" }],
 		["path", { d: "m4 14 6-6 2-3" }],
