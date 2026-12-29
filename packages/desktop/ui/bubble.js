@@ -692,6 +692,11 @@ async function approveCard(card) {
 	if (result) closeCard(card, result.message ?? "已确认，继续执行");
 }
 
+async function approveAlwaysCard(card) {
+	const result = await run(card, [["approve", card.item.id, "--always"]], () => approveAlwaysCard(card));
+	if (result) closeCard(card, result.message ?? "已确认，以后同类需求直接放行");
+}
+
 async function rejectCard(card) {
 	const result = await run(card, [["reject", card.item.id, "--reason", "用户拒绝执行"]], () => rejectCard(card));
 	if (result) closeCard(card, "已拒绝");
@@ -720,6 +725,33 @@ function approveButton(card) {
 			return;
 		}
 		void approveCard(card);
+	});
+	return button;
+}
+
+function allowAlwaysButton(card) {
+	let armed = false;
+	const button = el(
+		"button.act.always",
+		{ title: "以后这类直接放行", "aria-label": "以后这类直接放行" },
+		icon(ALWAYS_ICON),
+	);
+	button.addEventListener("click", (event) => {
+		event.stopPropagation();
+		if (!armed) {
+			armed = true;
+			button.classList.add("armed");
+			button.title = "再点一次：同意并以后同类直接放行";
+			button.replaceChildren(icon("M5 12.5 9.5 17 19 7"));
+			setTimeout(() => {
+				armed = false;
+				button.classList.remove("armed");
+				button.title = "以后这类直接放行";
+				button.replaceChildren(icon(ALWAYS_ICON));
+			}, 3000);
+			return;
+		}
+		void approveAlwaysCard(card);
 	});
 	return button;
 }
@@ -768,6 +800,7 @@ function replyActionButton(card, item) {
 }
 
 const APPROVE_ICON = ["M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z", "M9 11.5l2 2 4-4.5"];
+const ALWAYS_ICON = ["m3 12.5 4 4 7.5-8", "m10.5 12.5 4 4 7.5-8"];
 
 function flowKey(item) {
 	return `flow:${item.ref}`;
@@ -847,6 +880,46 @@ function flowActions(card) {
 			{ title: "拒绝", "aria-label": "拒绝" },
 			icon(["M6 6l12 12", "M18 6 6 18"]),
 		);
+		const always = el(
+			"button.act.always",
+			{ title: "以后这类直接放行", "aria-label": "以后这类直接放行" },
+			icon(ALWAYS_ICON),
+		);
+		let alwaysArmed = false;
+		always.addEventListener("click", (event) => {
+			event.stopPropagation();
+			if (!alwaysArmed) {
+				alwaysArmed = true;
+				always.classList.add("armed");
+				always.title = "再点一次：同意并以后同类直接放行";
+				always.replaceChildren(icon("M5 12.5 9.5 17 19 7"));
+				setTimeout(() => {
+					alwaysArmed = false;
+					always.classList.remove("armed");
+					always.title = "以后这类直接放行";
+					always.replaceChildren(icon(ALWAYS_ICON));
+				}, 3000);
+				return;
+			}
+			void runFlowApproval(true);
+		});
+		const runFlowApproval = async (remember) => {
+			approve.disabled = true;
+			reject.disabled = true;
+			always.disabled = true;
+			const args = remember ? ["approve", card.item.ref, "--always"] : ["approve", card.item.ref];
+			const result = await run(card, [args], () => flowActions(card));
+			if (result) {
+				card.handled = true;
+				if (result.already) await ack(card, "已处理", "--state", "done");
+				else if (card.updates.length === 1) await ack(card, "已确认", "--state", "done");
+				else showToast(result.message ?? (remember ? "已确认，以后同类直接放行" : "已确认，继续执行"));
+			} else {
+				approve.disabled = false;
+				reject.disabled = false;
+				always.disabled = false;
+			}
+		};
 		approve.addEventListener("click", async (event) => {
 			event.stopPropagation();
 			if (!armed) {
@@ -862,26 +935,24 @@ function flowActions(card) {
 				}, 3000);
 				return;
 			}
-			approve.disabled = true;
-			reject.disabled = true;
-			const result = await run(card, [["approve", card.item.ref]], () => flowActions(card));
-			if (result) {
-				card.handled = true;
-				if (result.already) await ack(card, "已处理", "--state", "done");
-				else if (card.updates.length === 1) await ack(card, "已确认", "--state", "done");
-				else showToast(result.message ?? "已确认，继续执行");
-			} else {
-				approve.disabled = false;
-				reject.disabled = false;
-			}
+			void runFlowApproval(false);
 		});
 		reject.addEventListener("click", () => {
 			approve.disabled = true;
 			reject.disabled = true;
+			always.disabled = true;
 			void rejectFlow(card);
 		});
-		actions.append(approve, reject, el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
-			icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])));
+		actions.append(
+			approve,
+			always,
+			reject,
+			el(
+				"button.act",
+				{ title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
+				icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"]),
+			),
+		);
 		return actions;
 	}
 	actions.append(
@@ -1173,7 +1244,7 @@ function renderCard(item) {
 			"div.actions",
 			{},
 			item.needs_approval
-				? approveButton(card)
+				? [approveButton(card), allowAlwaysButton(card)]
 				: item.needs_answer
 					? replyActionButton(card, item)
 					: item.simple || item.primary === "done"

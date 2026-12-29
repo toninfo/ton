@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_NAME } from "../../../config.ts";
 import { toStored, ulid } from "../../time.ts";
+import { loadApprovalRules, removeApprovalRule } from "../approval-rules.ts";
 import { executeAutoItem, spawnDetachedAuto } from "../auto.ts";
 import { enqueueBubble } from "../bubble-queue.ts";
 import { markItemQuestionAnswered, postItemResult } from "../chat.ts";
@@ -54,16 +55,43 @@ export async function runApproveCommand(
 	service: AssistantService,
 	out: CommandOutput,
 ): Promise<number> {
-	const parsed = parse(rest, { json: "flag", actor: "value" });
+	const parsed = parse(rest, { json: "flag", actor: "value", always: "flag" });
 	const [ref] = parsed.positionals;
-	if (!ref) throw new AssistantError(`Usage: ${APP_NAME} assistant approve <id> [--json]`);
+	if (!ref) throw new AssistantError(`Usage: ${APP_NAME} assistant approve <id> [--always] [--json]`);
 	const actorText = text(parsed, "actor") ?? "user";
 	if (!["user", "desktop", "tui"].includes(actorText)) {
 		throw new AssistantError("--actor must be user, desktop or tui");
 	}
-	const result = await service.approve(ref, new Date(), actorText as Actor);
+	const result = await service.approve(ref, new Date(), actorText as Actor, {
+		remember: parsed.flag("always"),
+	});
 	out(result, () => String(result.message ?? "已确认并继续执行"));
 	return result.ok ? 0 : 1;
+}
+
+export async function runApprovalRulesCommand(
+	rest: string[],
+	service: AssistantService,
+	out: CommandOutput,
+): Promise<number> {
+	const parsed = parse(rest, { json: "flag" });
+	const [action = "list", id] = parsed.positionals;
+	if (action === "list") {
+		const rules = loadApprovalRules(service.agentDir);
+		out({ schema: 1, rules }, () =>
+			rules.length === 0
+				? "还没有放行规则"
+				: rules.map((rule) => `${rule.id} [${rule.source}] ${rule.description}（${rule.createdAt}）`).join("\n"),
+		);
+		return 0;
+	}
+	if (action === "remove" || action === "rm" || action === "delete") {
+		if (!id) throw new AssistantError(`Usage: ${APP_NAME} assistant approval-rules remove <id>`);
+		const removed = removeApprovalRule(service.agentDir, id);
+		out({ schema: 1, ok: removed, id }, () => (removed ? `已删除放行规则：${id}` : `找不到放行规则：${id}`));
+		return removed ? 0 : 1;
+	}
+	throw new AssistantError(`Usage: ${APP_NAME} assistant approval-rules list | remove <id> [--json]`);
 }
 
 export async function runRejectCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {

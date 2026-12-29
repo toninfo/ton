@@ -58,13 +58,30 @@ function inboxNodes(ctx, inbox, query) {
 							"再次点击确认执行？",
 						),
 					() =>
+						confirmIconButton(
+							"checks",
+							"以后这类直接放行",
+							async () => {
+								try {
+									const result = await ton("approve", item.id, "--always");
+									ctx.toast(result.message ?? "已确认，以后同类需求直接放行");
+									await ctx.navigate("activity");
+								} catch (error) {
+									ctx.toast(`失败：${errorText(error)}`);
+								}
+							},
+							"再点一次：同意并以后同类直接放行？",
+						),
+					() =>
 						iconButton("x", "拒绝", (event) =>
 							void ctx.action(event.currentTarget, "已拒绝", "reject", item.id, "--reason", "用户拒绝执行"),
 						),
 				]
 			: null;
 		const buttons = approvalButtons ?? (item.simple
-			? [ackButton(ctx, item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done")]
+			? item.state === "working"
+				? []
+				: [ackButton(ctx, item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done")]
 			: item.state === "ignored"
 				? [
 						ackButton(ctx, item, "转为待办", "已转回待办", "--state", "reported"),

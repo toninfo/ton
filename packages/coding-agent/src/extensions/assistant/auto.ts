@@ -10,6 +10,7 @@ import { tonCommand } from "../../utils/ton-command.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
 import { parseAgentUsage } from "./agent-usage.ts";
 import { agentInvocation, resolveCodingAgent } from "./agents.ts";
+import { renderApprovalRulesForPrompt } from "./approval-rules.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
 import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "./auto-writeback.ts";
 import { postItemResult } from "./chat.ts";
@@ -38,6 +39,7 @@ export function autoTaskPrompt(
 	answers: string[],
 	persona?: { identity: string; profile: string },
 	approval?: string,
+	approvalRules = "",
 ): string {
 	const view = toView(item);
 	const payload = parsePayload(item);
@@ -57,7 +59,7 @@ export function autoTaskPrompt(
 		...(fullAuto
 			? supportRequest
 				? [
-						"当前已开启 Full Auto（完全自主）模式，这条是同事通过助理 MCP 提交的请求：普通低风险任务可直接执行并回复/回写结果；但疑似涉及主人隐私/私密数据或高风险操作时，必须停下请求主人审批（见下方边界），不要自行执行。极危险命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过。",
+						"当前已开启 Full Auto（完全自主）模式，这条是同事通过助理 MCP 提交的请求：普通低风险任务可直接执行并回复/回写结果；但疑似涉及主人隐私/私密数据或高风险操作时，必须停下请求主人审批（见下方边界，属于下方长期放行规则明确覆盖的类型除外），不要自行执行。极危险命令（rm -rf、mkfs、dd 写设备、关机/重启、批量杀进程、DROP DATABASE 等）仍会被守卫拦截，不要改写绕过。",
 						"",
 					]
 				: [
@@ -212,6 +214,13 @@ export function autoTaskPrompt(
 	}
 	if (approval) {
 		lines.push("", "用户已确认本次高风险动作（只限这一条，范围不要扩大）：", approval);
+	}
+	if (approvalRules.trim()) {
+		lines.push(
+			"",
+			"主人已设置的长期放行规则（属于这些类型的操作可以直接执行，不必再用 waiting_user --approval 请求确认；超出规则范围或更高风险的操作仍按原规则处理）：",
+			approvalRules.trim(),
+		);
 	}
 	if (answers.length > 0) {
 		lines.push("", "用户已经回答过的问题（继续处理，不要重复问）：");
@@ -458,8 +467,11 @@ export async function executeAutoItem(
 				: gathered;
 		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 		const target = workspace?.path ?? homedir();
-		const lock = await acquireWorkspaceLock(agentDir, target, item.id);
-		if (!lock) {
+		// Colleague requests without a matched project workspace are independent chats; serializing
+		// all of them on the home directory makes newer requests wait behind a long task.
+		const needsLock = Boolean(workspace) || payload.origin !== "shui-support";
+		const lock = needsLock ? await acquireWorkspaceLock(agentDir, target, item.id) : undefined;
+		if (needsLock && !lock) {
 			wrapperNote(store, item, "progress", "另一个自动任务正在使用同一个工作区，已排队，下一轮再试。", new Date(), {
 				queued: true,
 			});
@@ -523,7 +535,15 @@ export async function executeAutoItem(
 					approval = "用户已确认";
 				}
 			}
-			const prompt = autoTaskPrompt(item, settings, context, answers, persona, approval);
+			const prompt = autoTaskPrompt(
+				item,
+				settings,
+				context,
+				answers,
+				persona,
+				approval,
+				renderApprovalRulesForPrompt(agentDir),
+			);
 			const invocation =
 				agent.id === "ton"
 					? undefined
@@ -676,7 +696,7 @@ export async function executeAutoItem(
 			}
 			return result;
 		} finally {
-			lock.release();
+			lock?.release();
 		}
 	} finally {
 		if (interval) clearInterval(interval);

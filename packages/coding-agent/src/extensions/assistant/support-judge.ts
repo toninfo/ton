@@ -8,6 +8,7 @@
  */
 
 import { loadJudgeConfig } from "../kb/wechat/judge-config.ts";
+import type { ApprovalRule } from "./approval-rules.ts";
 
 export interface SupportJudgeResult {
 	needsApproval: boolean;
@@ -191,6 +192,65 @@ export async function judgeDuplicateSupportRequest(
 			return { ...(reason ? { reason } : {}) };
 		}
 		return { duplicateOf, ...(reason ? { reason } : {}) };
+	} catch {
+		return undefined;
+	}
+}
+
+const APPROVAL_RULE_SYSTEM_PROMPT = `你是 Shui 的判官。主人之前为一些需要审批的同事请求点了「以后这种需求直接放行」，保存了下面的放行规则。
+判断这次的新请求是否属于其中某一条规则明确覆盖的同一类需求。
+
+判为匹配：
+- 对象、信息/操作范围、意图实质相同，只是措辞、数量、时间或表达方式不同；
+- 例如规则是「向 Shui 要几张 Shui 自己的照片转发」，再次「再发两张你的自拍/生活照」属于匹配。
+
+判为不匹配：
+- 对象不同或范围更广：例如向主人/老板要家庭照片、要别人的照片、导出全部用户图片；
+- 敏感度或风险更高：涉及家人、隐私数据、密码凭证、删除、生产变更、对外发送等，除非规则明确就是这一类；
+- 只是同一个人、同一系统或沾边的话题，但需求本身不同；
+- 拿不准或规则描述不清晰时一律不匹配。
+
+只输出一个 JSON 对象，不要 Markdown：
+{"rule_id":"匹配的规则 id，不匹配返回空字符串","reason":"一句话原因"}`;
+
+export interface SupportApprovalRuleJudgeResult {
+	ruleId?: string;
+	reason?: string;
+}
+
+export async function judgeSupportApprovalRule(
+	agentDir: string,
+	incoming: { title: string; request: string; colleagueName?: string },
+	rules: readonly ApprovalRule[],
+	options: SupportJudgeOptions = {},
+): Promise<SupportApprovalRuleJudgeResult | undefined> {
+	if (rules.length === 0) return undefined;
+	const content = await callJudgeModel(
+		agentDir,
+		APPROVAL_RULE_SYSTEM_PROMPT,
+		{
+			new_request: incoming,
+			allowed_rules: rules.map((rule) => ({
+				rule_id: rule.id,
+				title: rule.title,
+				description: rule.description,
+				example_title: rule.exampleTitle,
+				example_request: rule.exampleRequest,
+			})),
+		},
+		options,
+	);
+	if (!content) return undefined;
+	const cleaned = content.replace(/```(?:json)?/gi, "").trim();
+	const start = cleaned.indexOf("{");
+	const end = cleaned.lastIndexOf("}");
+	if (start < 0 || end <= start) return undefined;
+	try {
+		const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+		const rawRuleId = typeof parsed.rule_id === "string" ? parsed.rule_id.trim() : "";
+		const ruleId = rules.some((rule) => rule.id === rawRuleId) ? rawRuleId : "";
+		const reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 200) : "";
+		return { ...(ruleId ? { ruleId } : {}), ...(reason ? { reason } : {}) };
 	} catch {
 		return undefined;
 	}

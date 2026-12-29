@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { toStored } from "../time.ts";
+import { type ApprovalRule, findExactApprovalRule, loadApprovalRules } from "./approval-rules.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { postChatQuestion } from "./chat.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
@@ -17,7 +18,12 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
-import { judgeDuplicateSupportRequest, judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
+import {
+	judgeDuplicateSupportRequest,
+	judgeSupportApprovalRule,
+	judgeSupportRequest,
+	type SupportJudgeResult,
+} from "./support-judge.ts";
 import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
 import { answerSupportQuestion } from "./support-qa.ts";
 import type { Candidate } from "./types.ts";
@@ -400,6 +406,11 @@ export interface CreateSupportRequestOptions {
 		request: string;
 		active: SupportRequestRecord[];
 	}) => Promise<{ duplicateOf?: string } | undefined>;
+	/** Tests inject this; production asks the judge whether a saved always-allow rule covers the request. */
+	ruleJudge?: (
+		incoming: { title: string; request: string; colleagueName: string },
+		rules: readonly ApprovalRule[],
+	) => Promise<{ ruleId?: string } | undefined>;
 }
 
 export async function createSupportRequest(
@@ -520,6 +531,30 @@ export async function createSupportRequest(
 			// Lightweight Q&A failed; fall back to normal task flow.
 			risk = { needsApproval: service.settings.fullAuto !== true };
 		}
+		const initialRiskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
+		let matchedRule: ApprovalRule | undefined;
+		if (risk.needsApproval) {
+			const rules = loadApprovalRules(agentDir).filter((rule) => rule.source === "shui-support");
+			if (rules.length > 0) {
+				const incoming = { title, request, colleagueName: colleague.name };
+				matchedRule = findExactApprovalRule(rules, { request });
+				if (!matchedRule) {
+					try {
+						const verdict = options.ruleJudge
+							? await options.ruleJudge(incoming, rules)
+							: await judgeSupportApprovalRule(agentDir, incoming, rules);
+						matchedRule = rules.find((rule) => rule.id === verdict?.ruleId);
+					} catch {
+						matchedRule = undefined;
+					}
+				}
+				if (matchedRule) {
+					risk = { needsApproval: false };
+					route = "task";
+				}
+			}
+		}
+		const riskReason = initialRiskReason || (matchedRule ? `已按放行规则自动执行：${matchedRule.description}` : "");
 		const candidate: Candidate = {
 			id: itemKey,
 			server: "ton",
@@ -537,20 +572,37 @@ export async function createSupportRequest(
 				source: "shui-support",
 				kind: "approval",
 				request_id: id,
+				request_title: clip(title, 200),
+				request_text: clip(request, 2000),
 				colleague_id: colleague.id,
 				colleague_name: colleague.name,
 				origin: "shui-support",
+				...(riskReason ? { approval_reason: clip(riskReason, 300) } : {}),
+				...(matchedRule
+					? {
+							approval_rule_id: matchedRule.id,
+							approval_rule_title: clip(matchedRule.description, 200),
+						}
+					: {}),
 			},
 		};
 		const inserted = service.store.insertItem(candidate, now);
 		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
 		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
 		let autoStarted = false;
-		const riskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
 		if (!risk.needsApproval) {
 			service.store.updateItem(inserted.id, { auto_kind: "agent" });
 			try {
-				await service.dispatchSupportAuto(inserted.id, now);
+				await service.dispatchSupportAuto(
+					inserted.id,
+					now,
+					matchedRule
+						? {
+								message: `按放行规则自动执行同事请求（${matchedRule.id}）`,
+								reason: "support_approval_rule",
+							}
+						: undefined,
+				);
 				autoStarted = true;
 			} catch {
 				// The detached runner could not start; fall back to the owner approval path below.
@@ -685,7 +737,7 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 			request_id: requestId,
 			status: "done",
 			title: record.title,
-			message: resultMessage || item.why || "已完成",
+			message: resultMessage || "已完成",
 		};
 	if (item.state === "deleted" || item.close_reason === "deleted")
 		return { request_id: requestId, status: "rejected", title: record.title, message: "请求已删除" };
@@ -699,9 +751,9 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 	if (item.state === "done")
 		return {
 			request_id: requestId,
-			status: "done",
+			status: "failed",
 			title: record.title,
-			message: resultMessage || item.why || "已完成",
+			message: "事项已关闭，但没有收到执行结果说明；请重新提交请求或让工作 Agent 回写结果",
 		};
 	if (item.state === "working")
 		return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };

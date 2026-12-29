@@ -3,6 +3,7 @@ import { AssistantError, type AssistantService } from "../service.ts";
 import {
 	runActCommand,
 	runAnswerCommand,
+	runApprovalRulesCommand,
 	runApproveCommand,
 	runAutoCommand,
 	runBeatCommand,
@@ -87,6 +88,8 @@ export async function dispatch(
 			return runActCommand(rest, service, out);
 		case "approve":
 			return runApproveCommand(rest, service, out);
+		case "approval-rules":
+			return runApprovalRulesCommand(rest, service, out);
 		case "reject":
 			return runRejectCommand(rest, service, out);
 		case "retry":

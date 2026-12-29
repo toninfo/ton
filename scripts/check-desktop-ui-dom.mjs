@@ -1043,8 +1043,8 @@ async function runTab(tab) {
 		const approvalRow = window.document.querySelector('[data-message-id="c4"]');
 		const approvalButtons = [...(approvalRow?.querySelectorAll(".chat-question-action") ?? [])];
 		assert(
-			approvalButtons.map((node) => node.textContent).join(",") === "同意,拒绝",
-			"chat: pending approval question should show quick agree/reject buttons",
+			approvalButtons.map((node) => node.textContent).join(",") === "同意,以后这类直接放行,拒绝",
+			"chat: pending approval question should show quick agree/always/reject buttons",
 		);
 		const readDeadline = Date.now() + 3000;
 		while (Date.now() < readDeadline && fixtureState.chatReadCalls <= readsBeforeQuestion) await sleep(10);
@@ -1203,7 +1203,7 @@ async function runTab(tab) {
 		const lateApprovalButtons = [
 			...window.document.querySelectorAll('[data-message-id="c4"] .chat-question-action'),
 		];
-		assert(lateApprovalButtons.length === 2, "chat: approval buttons should still be visible");
+		assert(lateApprovalButtons.length === 3, "chat: approval buttons should still be visible");
 		lateApprovalButtons[0].click();
 		const sendDeadline = Date.now() + 3000;
 		while (

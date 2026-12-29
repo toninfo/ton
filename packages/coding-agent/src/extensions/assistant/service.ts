@@ -13,6 +13,7 @@ import {
 } from "../time.ts";
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
+import { type ApprovalRule, addApprovalRule, approvalRuleDraftFromItem } from "./approval-rules.ts";
 import { spawnDetachedAuto } from "./auto.ts";
 import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, resolveItemQuestions } from "./chat.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
@@ -1129,7 +1130,12 @@ export class AssistantService {
 		return { item: toView(this.store.getItem(item.id) ?? item), answer };
 	}
 	/** Approve the one pending high-risk action and dispatch the item again. */
-	async approve(ref: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
+	async approve(
+		ref: string,
+		now: Date,
+		actor: Actor = "user",
+		options: { remember?: boolean } = {},
+	): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);
 		if (item.state === "deleted") throw new AssistantError("这条事项已删除，不能再执行。");
 		const pending = latestPendingApprovalNote(this.store.db, item.id);
@@ -1139,19 +1145,45 @@ export class AssistantService {
 			return { schema: 1, ok: true, already: true, message: "这条审批已经处理过了" };
 		}
 		const note = parseDetail(pending.detail);
+		let remembered: ApprovalRule | undefined;
+		if (options.remember) {
+			remembered = addApprovalRule(this.agentDir, approvalRuleDraftFromItem(this.agentDir, item, note, actor), now);
+		}
 		this.store.transaction(() => {
 			this.store.event({
 				now,
 				actor,
 				action: "approval",
 				itemId: item.id,
-				detail: { scope: "once", note_id: pending.id, message: str(note.message), evidence: str(note.evidence) },
+				detail: {
+					scope: remembered ? "always" : "once",
+					...(remembered ? { rule_id: remembered.id } : {}),
+					note_id: pending.id,
+					message: str(note.message),
+					evidence: str(note.evidence),
+				},
 			});
-			this.store.updateItem(item.id, { needs_approval: 0, needs_answer: 0, why: "已确认，继续执行" });
+			this.store.updateItem(item.id, {
+				needs_approval: 0,
+				needs_answer: 0,
+				why: remembered ? "已确认，以后这类需求直接放行" : "已确认，继续执行",
+			});
 			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approved" });
 		});
 		await this.settleItemQuestions(item.id, "approved", now);
-		return this.dispatchApproved(item.id, now, actor, "用户已确认高风险操作，继续执行");
+		const result = await this.dispatchApproved(item.id, now, actor, "用户已确认高风险操作，继续执行");
+		if (remembered) {
+			return {
+				...result,
+				remembered_rule: {
+					id: remembered.id,
+					title: remembered.title,
+					description: remembered.description,
+				},
+				message: "已确认，以后同类需求直接放行",
+			};
+		}
+		return result;
 	}
 
 	/** Refuse the pending action; the item stays visible without re-dispatching. */
@@ -1240,7 +1272,11 @@ export class AssistantService {
 	}
 
 	/** Full Auto colleague request: hand it straight to the detached auto agent without approval. */
-	async dispatchSupportAuto(itemId: string, now: Date): Promise<void> {
+	async dispatchSupportAuto(
+		itemId: string,
+		now: Date,
+		options: { message?: string; reason?: string } = {},
+	): Promise<void> {
 		const item = this.store.getItem(itemId);
 		if (!item) throw new AssistantError("事项已不存在");
 		this.spawnAuto(item.id);
@@ -1250,9 +1286,19 @@ export class AssistantService {
 				actor: "system",
 				action: "auto_handle",
 				itemId: item.id,
-				detail: { kind: "agent", ok: true, result: "launched", message: "Full Auto 自动执行同事请求" },
+				detail: {
+					kind: "agent",
+					ok: true,
+					result: "launched",
+					message: options.message ?? "Full Auto 自动执行同事请求",
+				},
 			});
-			this.store.setState(item.id, { to: "working", now, actor: "system", reason: "support_full_auto" });
+			this.store.setState(item.id, {
+				to: "working",
+				now,
+				actor: "system",
+				reason: options.reason ?? "support_full_auto",
+			});
 		});
 	}
 

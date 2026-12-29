@@ -812,6 +812,18 @@ function chatAttachmentNodes(view, attachments) {
 	});
 }
 
+async function approveQuestionAlways(view, message) {
+	const itemId = message?.ref_item_id;
+	if (!itemId) return;
+	try {
+		const result = await ton("approve", itemId, "--always");
+		view.ctx.toast(result.message ?? "已确认，以后同类需求直接放行");
+		await refreshChatData(view.ctx, { force: true });
+	} catch (error) {
+		view.ctx.toast(`失败：${errorText(error)}`);
+	}
+}
+
 function isApprovalQuestion(message) {
 	return Boolean(
 		message &&
@@ -994,6 +1006,14 @@ function messageRow(view, message, tasksById, name) {
 					disabled: view.sending ? true : undefined,
 					onclick: () => void submitChatMessage(view, view.ctx, "同意", message.id),
 				}),
+				message.ref_item_id
+					? el("button.chat-question-action", {
+							type: "button",
+							text: "以后这类直接放行",
+							disabled: view.sending ? true : undefined,
+							onclick: () => void approveQuestionAlways(view, message),
+						})
+					: null,
 				el("button.chat-question-action", {
 					type: "button",
 					text: "拒绝",

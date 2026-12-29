@@ -12,7 +12,8 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant flow <id> [--limit <n>] [--json]   同一任务的通知时间线
   ${APP_NAME} assistant ack <id...> [--state later|muted|done|working|reported] [--for <duration>] [--reason <text>]   (批量；一次最多 200 个)
   ${APP_NAME} assistant act <id> [--action reply_draft|open_zentao|open] [--hint <text>]
-  ${APP_NAME} assistant approve <id> [--json]   (确认一次高风险操作并继续)
+  ${APP_NAME} assistant approve <id> [--always] [--json]   (确认高风险操作并继续；--always 以后同类直接放行)
+  ${APP_NAME} assistant approval-rules list | remove <id> [--json]   (查看/删除「以后直接放行」规则)
   ${APP_NAME} assistant reject <id> [--reason <text>] [--json]
   ${APP_NAME} assistant retry <id> [--json]     (重新运行编码代理任务)
   ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--approval] [--json]
