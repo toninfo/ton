@@ -21,6 +21,13 @@ import { loadSettings } from "./settings.ts";
 export const SHUI_MCP_WRITE_REASON =
 	"MCP 写操作由工作 Agent 处理：请调用 shui_delegate_task 完成任务，不要直接调用 MCP 写工具。";
 
+/** Servers Claude Code has configured but Shui's own sessions must not load. */
+const SHUI_EXCLUDED_MCP_SERVERS = new Set(["nextcloud", "penpot", "silentis", "context7", "prometheus"]);
+
+function isExcludedMcpServer(name: string): boolean {
+	return SHUI_EXCLUDED_MCP_SERVERS.has(name.trim().toLowerCase());
+}
+
 type ServerConfigMap = Record<string, unknown>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,9 +79,11 @@ export function loadShuiMcpConfig(agentDir: string, options: ShuiMcpConfigOption
 
 	const merged: ServerConfigMap = {};
 	for (const [name, config] of Object.entries(claudeServers)) {
-		if (!disabled.has(name)) merged[name] = config;
+		if (!disabled.has(name) && !isExcludedMcpServer(name)) merged[name] = config;
 	}
-	for (const [name, config] of Object.entries(tonServers)) merged[name] = config;
+	for (const [name, config] of Object.entries(tonServers)) {
+		if (!isExcludedMcpServer(name)) merged[name] = config;
+	}
 
 	const tonKnowledge = merged["ton-knowledge"];
 	const existingCommand =

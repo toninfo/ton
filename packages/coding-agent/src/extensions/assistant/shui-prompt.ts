@@ -379,7 +379,7 @@ const CHAT_TOOLS_LINES = [
 	"## 可用工具",
 	"- 只读：read、grep、find、ls（快速查看本地文件/附件/技能说明）、shui_read_state（含助理收件盒 pending_items）",
 	"- 知识库：shui_knowledge_search、shui_knowledge_read、shui_resolve_colleague（只读；搜 ton 知识/人物/项目/历史）",
-	"- MCP（只读）：通过 codemode 调用已接入的 MCP 服务（ton 知识库、Jenkins、Prometheus、禅道、Nextcloud、Context7 等）；写操作会被拦截，交给工作 Agent",
+	"- MCP（只读）：通过 codemode 调用已接入的 MCP 服务（ton 知识库、Jenkins、禅道等）；写操作会被拦截，交给工作 Agent",
 	"- 技能：与其它 Agent 共享的 skills 列在系统提示中，按需用 read 读取 SKILL.md 后照做",
 	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
 	"- 工作 Agent：shui_delegate_task（Python/脚本、登录服务器、写代码、改文件/配置、跑测试、发布、改数据/数据库、发邮件等写操作和实际操作交给它；只读查询先自己用 MCP/skills 做）",

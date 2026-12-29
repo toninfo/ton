@@ -39,6 +39,9 @@ describe("shui mcp config", () => {
 					"ton-knowledge": { type: "stdio", command: "ton", args: ["mcp", "serve"], env: {} },
 					jenkins: { command: "node", args: ["/old/jenkins.mjs"] },
 					penpot: { type: "http", url: "http://penpot.example.test/mcp" },
+					silentis: { type: "http", url: "http://127.0.0.1:7703/mcp" },
+					context7: { command: "npx", args: ["-y", "@upstash/context7-mcp"] },
+					nextcloud: { command: "/nc/mcp" },
 					rea: { command: "npx", args: ["-y", "rea-agents@6.4.0", "mcp"] },
 				},
 				disabledMcpServers: ["rea"],
@@ -50,13 +53,16 @@ describe("shui mcp config", () => {
 				mcpServers: {
 					jenkins: { command: "node", args: ["/ton/jenkins.mjs"] },
 					prometheus: { command: "node", args: ["/ton/prometheus.mjs"] },
+					zentao: { type: "http", url: "http://zentao.example.test/mcp" },
 				},
 			}),
 		);
 		const loaded = loadShuiMcpConfig(agentDir, { homeDir: home, env: { TON_BIN: "/opt/ton/ton" } });
 		const names = loaded.servers.map((server) => server.name).sort();
-		expect(names).toEqual(["jenkins", "penpot", "prometheus", "ton-knowledge"]);
-		expect(names).not.toContain("rea");
+		expect(names).toEqual(["jenkins", "ton-knowledge", "zentao"]);
+		for (const excluded of ["rea", "penpot", "silentis", "context7", "nextcloud", "prometheus"]) {
+			expect(names).not.toContain(excluded);
+		}
 		const jenkins = loaded.servers.find((server) => server.name === "jenkins");
 		expect((jenkins?.config as unknown as { args?: string[] }).args).toEqual(["/ton/jenkins.mjs"]);
 		const tonKnowledge = loaded.servers.find((server) => server.name === "ton-knowledge");
