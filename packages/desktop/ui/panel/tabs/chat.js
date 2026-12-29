@@ -221,7 +221,62 @@ function chatUploadsBusy(view) {
 
 function updateComposer(view) {
 	const hasContent = view.input.value.trim().length > 0 || readyChatAttachments(view).length > 0;
-	view.send.disabled = view.sending || chatUploadsBusy(view) || !hasContent;
+	const label = view.sending ? "加入队列" : "发送";
+	view.send.disabled = chatUploadsBusy(view) || !hasContent;
+	view.send.title = label;
+	view.send.setAttribute("aria-label", label);
+}
+
+function renderChatQueue(view) {
+	const bar = view.queueBar;
+	if (!bar) return;
+	const queue = view.queue || [];
+	bar.hidden = queue.length === 0;
+	if (queue.length === 0) {
+		bar.replaceChildren();
+		return;
+	}
+	const head = el(
+		"div.chat-queue-head",
+		{},
+		el("span", { text: `排队中 ${queue.length} 条` }),
+		!view.sending
+			? el("button.link", {
+					type: "button",
+					text: "重试",
+					onclick: () => void drainChatQueue(view, view.ctx),
+				})
+			: null,
+	);
+	const rows = queue.map((item) => {
+		const preview = item.text || chatAttachmentLabel(item.attachments || []);
+		const metaParts = [];
+		if (item.quote?.text) metaParts.push(`引用：${item.quote.text.replace(/\s+/g, " ").slice(0, 40)}`);
+		if (item.attachments?.length) metaParts.push(`${item.attachments.length} 个附件`);
+		const remove = el(
+			"button.chat-queue-remove",
+			{
+				type: "button",
+				title: "移出队列",
+				"aria-label": "移出队列",
+				onclick: () => {
+					const index = view.queue.indexOf(item);
+					if (index >= 0) view.queue.splice(index, 1);
+					renderChatQueue(view);
+					updateComposer(view);
+				},
+			},
+			icon("x", 12),
+		);
+		return el(
+			"div.chat-queue-item",
+			{},
+			el("span.chat-queue-text", { text: preview, title: preview }),
+			metaParts.length > 0 ? el("span.chat-queue-meta", { text: metaParts.join(" · ") }) : null,
+			remove,
+		);
+	});
+	bar.replaceChildren(head, el("div.chat-queue-list", {}, ...rows));
 }
 
 function readChatFileBase64(file) {
@@ -1217,26 +1272,9 @@ async function cancelChatTurn(view) {
 	}
 }
 
-async function submitChatMessage(view, ctx, overrideText, questionId) {
-	if (view.sending) return;
-	const override = overrideText !== undefined;
-	const text = (override ? overrideText : view.input.value).trim();
-	const attachments = override ? [] : readyChatAttachments(view);
-	if (!override && chatUploadsBusy(view)) return;
-	if (!text && attachments.length === 0) return;
-	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
-	const quote = !override && view.quote ? { ...view.quote } : null;
-	const uploadsSnapshot = override ? null : (view.uploads || []).slice();
-	view.sending = true;
+async function sendQueuedChatMessage(view, ctx, item) {
+	const { text, attachments, quote, questionId } = item;
 	view.pending = { text: text || chatAttachmentLabel(attachments), ...(quote ? { quote } : {}) };
-	if (!override) {
-		view.input.value = "";
-		clearChatDraft();
-		view.uploads = [];
-		renderChatUploads(view);
-	}
-	autosize(view.input);
-	updateComposer(view);
 	renderChatMessages(view);
 	scrollToBottom(view);
 	scheduleScrollSettle(ctx, view);
@@ -1284,7 +1322,6 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 			"--json",
 		);
 		clearInterval(progressTimer);
-		if (quote) clearChatQuote(view);
 		if (result?.question?.id) {
 			const patchQuestion = (list) =>
 				Array.isArray(list)
@@ -1296,31 +1333,10 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 		}
 	} catch (error) {
 		clearInterval(progressTimer);
-		view.pending = null;
-		view.sending = false;
-		if (!override) {
-			if (!view.input.value) {
-				view.input.value = text;
-				saveChatDraft(text);
-			}
-			if (uploadsSnapshot?.length && view.uploads.length === 0) {
-				view.uploads = uploadsSnapshot;
-				renderChatUploads(view);
-			}
-		}
-		autosize(view.input);
-		updateComposer(view);
-		if (chatView === view) {
-			renderChatMessages(view);
-			scrollToBottom(view);
-			scheduleScrollSettle(ctx, view);
-			view.input.focus();
-		}
 		ctx.toast(`发送失败：${errorText(error)}`);
-		return;
+		return false;
 	}
 	view.pending = null;
-	view.sending = false;
 	const refreshed = await refreshChatData(ctx, { force: true, scroll: true });
 	if (chatSearchActive(view)) await runChatSearch(view, ctx, view.search.query);
 	if (!refreshed && chatView === view) {
@@ -1331,7 +1347,58 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 		}
 		updateComposer(view);
 	}
-	if (chatView === view) view.input.focus();
+	return true;
+}
+
+async function drainChatQueue(view, ctx) {
+	if (view.sending) return;
+	view.sending = true;
+	let failed = false;
+	try {
+		while (view.queue.length > 0 && chatView === view) {
+			const item = view.queue.shift();
+			renderChatQueue(view);
+			updateComposer(view);
+			const ok = await sendQueuedChatMessage(view, ctx, item);
+			if (!ok) {
+				view.queue.unshift(item);
+				failed = true;
+				break;
+			}
+		}
+	} finally {
+		view.sending = false;
+		view.pending = null;
+		if (chatView === view) {
+			renderChatQueue(view);
+			updateComposer(view);
+			renderChatMessages(view);
+			if (ctx.current === "chat" && !failed && !chatSearchActive(view)) focusComposer(view);
+		}
+	}
+}
+
+async function submitChatMessage(view, ctx, overrideText, questionId) {
+	const override = overrideText !== undefined;
+	if (override && view.sending) return;
+	const text = (override ? overrideText : view.input.value).trim();
+	const attachments = override ? [] : readyChatAttachments(view);
+	if (!override && chatUploadsBusy(view)) return;
+	if (!text && attachments.length === 0) return;
+	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
+	const quote = !override && view.quote ? { ...view.quote } : null;
+	if (!override) {
+		view.input.value = "";
+		clearChatDraft();
+		if (quote) clearChatQuote(view);
+		view.uploads = [];
+		renderChatUploads(view);
+		autosize(view.input);
+	}
+	view.queue.push({ text, attachments, quote, questionId: questionId ?? "", override });
+	renderChatQueue(view);
+	updateComposer(view);
+	if (!view.sending) await drainChatQueue(view, ctx);
 }
 
 async function renderChat(ctx) {
@@ -1398,6 +1465,7 @@ async function renderChat(ctx) {
 		icon("paperclip", 16),
 	);
 	const uploadBar = el("div.chat-upload-bar", { hidden: true });
+	const queueBar = el("div.chat-queue-bar", { hidden: true });
 	const form = el("form.chat-composer", {}, fileInput, attachButton, input, send);
 	const pendingQuestionLabel = el("span");
 	const pendingQuestionButton = el(
@@ -1442,6 +1510,8 @@ async function renderChat(ctx) {
 		quoteLabel,
 		quotePreview,
 		quote: null,
+		queueBar,
+		queue: [],
 		pendingQuestionButton,
 		pendingQuestionLabel,
 		tasksButton,
@@ -1577,6 +1647,7 @@ async function renderChat(ctx) {
 	updateSelfBar(view);
 	updateProfilePanel(view);
 	renderChatMessages(view);
+	renderChatQueue(view);
 	updateComposer(view);
 	afterLayout(() => {
 		if (ctx.current !== "chat" || chatView !== view) return;
@@ -1631,6 +1702,7 @@ async function renderChat(ctx) {
 				contextBar,
 				uploadBar,
 				quoteBar,
+				queueBar,
 				form,
 			),
 			profilePanel,
