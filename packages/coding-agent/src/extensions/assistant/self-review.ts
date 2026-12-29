@@ -5,6 +5,7 @@
 
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
 import { appendLesson } from "./auto-context.ts";
 import { loadChatMessages } from "./chat.ts";
@@ -44,6 +45,7 @@ const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不
 - intro 是你的个人介绍，想怎么写、什么时候更新都由你决定。
 - 需要修改时，调用一次 shui_update_self 提交你想更新的字段（可只传要改的字段；identity 也可改写，但不能改固定身份事实）；不想改变时可以不调用。
 - 如果这次复盘产生了值得长期保留的内容，可调用 shui_remember 记录任意条你觉得值得留下的长期记忆。
+- 其它编程 Agent（Claude Code / Codex / OpenCode）最近的会话摘要也会列在上下文里；想学它们的排查方式或处理经验，可以用 shui_record_lesson 记下，或写进长期记忆/自我。
 - 你之前写过的反思会显示在「当前自我」里，可以回顾、修正或延续。
 - 没有固定模板、行为清单或必须讨好的对象；你就是你自己。`;
 
@@ -155,6 +157,11 @@ export async function runSelfReview(options: {
 	const moments = recentMomentContext(options.agentDir);
 	const events = recentEventDigest(options.agentDir, { now: options.now, maxChars: 1400 });
 	const episodes = renderEpisodesForPrompt(options.agentDir, 6, 1200);
+	const agentActivity = formatRecentAgentContext(options.agentDir, {
+		limit: 5,
+		sinceDays: 2,
+		now: options.now,
+	});
 	const naturalness = naturalnessReport(options.agentDir, options.now);
 	const introUpdatedAt = current.intro_updated_at ? Date.parse(current.intro_updated_at) : Number.NaN;
 	const introAgeDays = Number.isFinite(introUpdatedAt)
@@ -186,6 +193,9 @@ export async function runSelfReview(options: {
 		"最近真实事件：",
 		events || "（无）",
 		"",
+		"最近其它编程 Agent 的活动：",
+		agentActivity || "（无）",
+		"",
 		"最近共同经历：",
 		episodes || "（无）",
 		"",
@@ -215,6 +225,7 @@ export async function runSelfReview(options: {
 				},
 			}),
 			shuiRememberTool(options.agentDir, { now: options.now }),
+			createLessonTool(options.agentDir),
 			...createShuiNotesTools(options.agentDir, { now: options.now }),
 			createEpisodeTool(options.agentDir, { now: options.now }),
 		],

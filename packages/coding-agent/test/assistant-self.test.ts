@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -105,6 +105,70 @@ describe("Shui self-model", () => {
 			expect(self?.hobbies).toEqual(["看展", "散步"]);
 			expect(self?.traits).toEqual(["克制"]);
 			expect(self?.reflections).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("feeds recent other-agent work into self-review and lets it record lessons", async () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		mkdirSync(join(agentDir, "kb", "agents"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "kb", "agents", "recent-claude-code.json"),
+			`${JSON.stringify({
+				schema: 1,
+				agent: "claude-code",
+				updatedAt: "2026-12-29T09:57:43.994Z",
+				sessions: [
+					{
+						agent: "claude-code",
+						id: "6479d63c",
+						title: "ywpz-运维排障 (3)",
+						cwd: "/home/work/gitlab/zentao",
+						project: "zentao",
+						branch: "main",
+						model: "deepseek-v4-flash",
+						createdAt: "2026-12-29T08:00:00.000Z",
+						updatedAt: "2026-12-29T09:57:43.994Z",
+						requests: ["切换112到116为主库"],
+						conclusions: ["112 已重启，内存回到 24%"],
+						files: [],
+						messageCount: 3,
+						path: "/tmp/session.md",
+						excerpt: "112 已重启",
+					},
+				],
+			})}\n`,
+		);
+		const store = AssistantStore.open(agentDir);
+		try {
+			let seenPrompt = "";
+			let seenTask = "";
+			await runSelfReview({
+				agentDir,
+				store,
+				now: new Date("2026-12-29T12:00:00Z"),
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					seenPrompt = options.prompt;
+					seenTask = options.taskInstructions;
+					const lessonTool = options.customTools.find((entry) => entry.name === "shui_record_lesson");
+					expect(lessonTool).toBeDefined();
+					await lessonTool?.execute(
+						"lesson-1",
+						{ text: "跨端状态先翻 Claude Code 会话归档" } as never,
+						undefined,
+						undefined,
+						{} as never,
+					);
+					return { reply: "" };
+				},
+			});
+			expect(seenTask).toContain("shui_record_lesson");
+			expect(seenPrompt).toContain("最近其它编程 Agent 的活动");
+			expect(seenPrompt).toContain("ywpz-运维排障");
+			expect(seenPrompt).toContain("112 已重启");
+			expect(readFileSync(lessonsPath(agentDir), "utf8")).toContain("跨端状态先翻 Claude Code 会话归档");
 		} finally {
 			store.close();
 		}

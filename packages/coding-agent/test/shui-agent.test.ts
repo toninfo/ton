@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
@@ -22,7 +22,12 @@ import {
 	runShuiAgentTurn,
 } from "../src/extensions/assistant/shui-agent.ts";
 import { readAgentCallLog } from "../src/extensions/assistant/shui-agent-log.ts";
-import { readShuiMaintenanceLog, runShuiMaintenanceTurn } from "../src/extensions/assistant/shui-maintenance.ts";
+import {
+	MAINTENANCE_SESSION_MAX_BYTES,
+	readShuiMaintenanceLog,
+	runShuiMaintenanceTurn,
+	shuiMaintenanceSessionPath,
+} from "../src/extensions/assistant/shui-maintenance.ts";
 import { buildShuiAgentStableSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
 import { createShuiDelegateTool } from "../src/extensions/assistant/shui-work-agent.ts";
@@ -383,6 +388,48 @@ describe("Shui tool approvals", () => {
 		const calls = readAgentCallLog(dir, 5);
 		expect(calls).toHaveLength(1);
 		expect(calls[0]).toMatchObject({ task: "test", kind: "maintenance", ok: true });
+	});
+
+	it("archives oversized per-task maintenance sessions before the next turn", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-29T10:00:00Z");
+		const sessionPath = shuiMaintenanceSessionPath(dir, "mood");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		const header = JSON.stringify({ type: "session", version: 3, id: "old", timestamp: now.toISOString(), cwd: dir });
+		writeFileSync(sessionPath, `${header}\n${"x".repeat(MAINTENANCE_SESSION_MAX_BYTES + 1024)}\n`);
+		const fakeSession = {
+			setAutoCompactionEnabled() {},
+			subscribe() {
+				return () => {};
+			},
+			async prompt() {},
+			getLastAssistantText() {
+				return "处理完了";
+			},
+			dispose() {},
+		};
+		const createSession = (async () => ({ session: fakeSession, extensionsResult: {} })) as never;
+		const turn = {
+			agentDir: dir,
+			now,
+			task: "mood",
+			prompt: "更新状态",
+			taskInstructions: "保持原样",
+			customTools: [],
+			createSession,
+		};
+		await runShuiMaintenanceTurn(turn);
+		const archiveDir = join(dir, "assistant", "sessions-archive");
+		expect(readdirSync(archiveDir).some((name) => name.startsWith("shui-maintenance-mood.jsonl."))).toBe(true);
+		expect(existsSync(sessionPath)).toBe(false);
+		// A small session under the budget stays in place.
+		writeFileSync(
+			sessionPath,
+			`${JSON.stringify({ type: "session", version: 3, id: "small", timestamp: now.toISOString(), cwd: dir })}\n`,
+		);
+		await runShuiMaintenanceTurn(turn);
+		expect(existsSync(sessionPath)).toBe(true);
+		expect(readdirSync(archiveDir)).toHaveLength(1);
 	});
 
 	it("gives main chat its own state and ton knowledge tools", async () => {

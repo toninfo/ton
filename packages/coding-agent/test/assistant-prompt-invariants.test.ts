@@ -34,6 +34,8 @@ describe("assistant prompt invariants", () => {
 		expect(prompt).toContain("这些事实不可更改");
 		expect(prompt).not.toContain("固定起点（不可更改）");
 		expect(prompt).toContain("shui_update_self");
+		expect(prompt).toContain("archive-agents");
+		expect(prompt).toContain("不要拿旧数据当现状");
 		expect(renderShuiCore(dir)).toContain("固定身份与起点");
 		expect(renderShuiCore(dir)).toMatch(/年龄：\d+ 岁/);
 	});

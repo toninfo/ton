@@ -24,6 +24,13 @@ const MAINTENANCE_LOCK_WAIT_MS = 60_000;
 const MAINTENANCE_LOCK_MAX_AGE_MS = 10 * 60_000;
 const MAINTENANCE_TIMEOUT_MS = 90_000;
 const MAINTENANCE_LOG_ROTATE_BYTES = 4 * 1024 * 1024;
+/**
+ * Maintenance turns are self-contained (state, recent events and history are in the prompt), so
+ * keep only a short rolling transcript. Letting these sessions grow to the generic 4 MB limit
+ * replayed hundreds of old turns (mood reached ~263k input tokens per call) and caused 45s/90s
+ * timeouts; a 64 KB budget keeps the input context small and cheap.
+ */
+export const MAINTENANCE_SESSION_MAX_BYTES = 64 * 1024;
 
 export interface MaintenanceToolCall {
 	name: string;
@@ -56,6 +63,8 @@ export interface ShuiMaintenanceTurnOptions {
 	taskInstructions: string;
 	customTools: readonly ToolDefinition[];
 	timeoutMs?: number;
+	/** Session transcript budget before archiving; tests can lower it. */
+	maxSessionBytes?: number;
 	createSession?: typeof createAgentSession;
 	lockWaitMs?: number;
 }
@@ -221,6 +230,7 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 			systemPrompt,
 			prompt: options.prompt,
 			sessionPath: shuiMaintenanceSessionPath(options.agentDir, options.task),
+			maxSessionBytes: options.maxSessionBytes ?? MAINTENANCE_SESSION_MAX_BYTES,
 			tools: [],
 			customTools: instrumentedTools,
 			task: options.task,
