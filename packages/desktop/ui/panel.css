@@ -5121,7 +5121,7 @@ button.load-more:hover {
   width: 100%;
   aspect-ratio: 4 / 5;
   object-fit: cover;
-  opacity: 0.3;
+  opacity: 1;
   cursor: zoom-in;
   transition: opacity 0.15s ease;
 }
