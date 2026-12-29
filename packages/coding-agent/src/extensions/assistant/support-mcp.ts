@@ -19,6 +19,7 @@ import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
 import { judgeSupportRequest, type SupportJudgeResult } from "./support-judge.ts";
 import { assessSupportRequest, loadPrivacyTerms } from "./support-policy.ts";
+import { answerSupportQuestion } from "./support-qa.ts";
 import type { Candidate } from "./types.ts";
 import { clip, str } from "./util.ts";
 import { toView } from "./view.ts";
@@ -368,6 +369,8 @@ export interface CreateSupportRequestOptions {
 		request: string,
 		sensitiveTerms: readonly string[],
 	) => Promise<SupportJudgeResult | undefined>;
+	/** Tests inject this; production answers simple questions with Shui's lightweight session. */
+	answer?: (input: { title: string; request: string }) => Promise<string | undefined>;
 }
 
 export async function createSupportRequest(
@@ -376,7 +379,13 @@ export async function createSupportRequest(
 	input: { title?: string; request: string },
 	now = new Date(),
 	options: CreateSupportRequestOptions = {},
-): Promise<{ request_id: string; item_id: string; status: "pending_approval" | "running"; title: string }> {
+): Promise<{
+	request_id: string;
+	item_id: string;
+	status: "pending_approval" | "running" | "done";
+	title: string;
+	reply?: string;
+}> {
 	const request = input.request.trim().slice(0, 4000);
 	if (!request) throw new Error("request 不能为空");
 	const id = `req-${randomBytes(5).toString("hex")}`;
@@ -410,6 +419,52 @@ export async function createSupportRequest(
 				};
 			}
 		}
+		const terms = loadPrivacyTerms(agentDir);
+		const deterministic = assessSupportRequest(title, request, terms);
+		let risk: { needsApproval: boolean; reason?: string } = deterministic.needsApproval
+			? deterministic
+			: { needsApproval: service.settings.fullAuto !== true };
+		let route: "answer" | "task" = "task";
+		if (!deterministic.needsApproval) {
+			const judge =
+				options.judge ??
+				((t: string, r: string, list: readonly string[]) => judgeSupportRequest(agentDir, t, r, list));
+			let judged: SupportJudgeResult | undefined;
+			try {
+				judged = await judge(title, request, terms);
+			} catch {
+				judged = undefined;
+			}
+			if (!judged) {
+				risk = {
+					needsApproval: true,
+					...(service.settings.fullAuto === true ? { reason: "判官无法判断是否安全，先请主人确认" } : {}),
+				};
+			} else if (judged.needsApproval) {
+				risk = { needsApproval: true, reason: `判官：${judged.reason ?? "疑似隐私或高风险操作"}` };
+			} else if (judged.route === "answer") {
+				route = "answer";
+				risk = { needsApproval: false };
+			} else {
+				risk = { needsApproval: service.settings.fullAuto !== true };
+			}
+		}
+		if (route === "answer" && !risk.needsApproval) {
+			const answer = options.answer
+				? await options.answer({ title, request }).catch(() => undefined)
+				: await answerSupportQuestion({
+						agentDir,
+						cwd: homedir(),
+						colleagueId: colleague.id,
+						colleagueName: colleague.name,
+						question: request,
+					}).catch(() => undefined);
+			if (answer?.trim()) {
+				return { request_id: "", item_id: "", status: "done", reply: answer.trim(), title };
+			}
+			// Lightweight Q&A failed; fall back to normal task flow.
+			risk = { needsApproval: service.settings.fullAuto !== true };
+		}
 		const candidate: Candidate = {
 			id: itemKey,
 			server: "ton",
@@ -436,29 +491,6 @@ export async function createSupportRequest(
 		service.store.updateItem(inserted.id, { why: clip(request, 300), reported_at: toStored(now) });
 		service.store.setState(inserted.id, { to: "reported", now, actor: "system", reason: "shui-support" });
 		let autoStarted = false;
-		const terms = loadPrivacyTerms(agentDir);
-		let risk: { needsApproval: boolean; reason?: string } = { needsApproval: true };
-		if (service.settings.fullAuto === true) {
-			risk = assessSupportRequest(title, request, terms);
-			if (!risk.needsApproval) {
-				const judge =
-					options.judge ??
-					((t: string, r: string, list: readonly string[]) => judgeSupportRequest(agentDir, t, r, list));
-				let judged: SupportJudgeResult | undefined;
-				try {
-					judged = await judge(title, request, terms);
-				} catch {
-					judged = undefined;
-				}
-				if (!judged) {
-					risk = { needsApproval: true, reason: "判官无法判断是否安全，先请主人确认" };
-				} else if (judged.needsApproval) {
-					risk = { needsApproval: true, reason: `判官：${judged.reason ?? "疑似隐私或高风险操作"}` };
-				} else {
-					risk = { needsApproval: false };
-				}
-			}
-		}
 		const riskReason = "reason" in risk && typeof risk.reason === "string" ? risk.reason : "";
 		if (!risk.needsApproval) {
 			service.store.updateItem(inserted.id, { auto_kind: "agent" });

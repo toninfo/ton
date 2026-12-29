@@ -13,6 +13,8 @@ export interface SupportJudgeResult {
 	needsApproval: boolean;
 	reason?: string;
 	category?: string;
+	/** answer: Shui can answer directly with read-only context; task: needs a work task. */
+	route?: "answer" | "task";
 }
 
 export interface SupportJudgeOptions {
@@ -30,8 +32,12 @@ const SYSTEM_PROMPT = `你是 Shui 的判官，判断同事通过助理 MCP 提�
 
 如果用户消息中提供了「私有敏感词」列表，请求命中其中任意一项时必须判为需要审批（privacy）。
 
+同时判断请求类型 route：
+- answer：可以直接由 Shui 用自己的状态/收件盒待办/任务库/公开资料/常识回答的信息类问题，不需要实际操作或查询外部系统。例如「今天有什么事儿」「今天有哪些待办或需要关注的」「Shui 是谁/多大/什么时候开始工作」「解释某个概念」「查公开资料」。
+- task：需要操作、写文件、发消息、查外部机器/服务/数据库/代码/日志/网页、执行命令、真实系统只读排查，或需要审批的隐私/高风险请求。needs_approval=true 时 route 必须是 task。
+
 只输出一个 JSON 对象，不要 Markdown 或解释：
-{"needs_approval":true|false,"category":"privacy|risk|normal","reason":"一句话原因"}`;
+{"needs_approval":true|false,"category":"privacy|risk|normal","reason":"一句话原因","route":"answer|task"}`;
 
 function chatEndpoint(baseUrl: string): string {
 	const trimmed = baseUrl.replace(/\/+$/, "");
@@ -49,10 +55,12 @@ function parseJudgeJson(text: string): SupportJudgeResult | undefined {
 		const needsApproval = raw === true || raw === "true";
 		const reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 200) : "";
 		const category = typeof parsed.category === "string" ? parsed.category.trim().slice(0, 20) : "";
+		const route = parsed.route === "answer" || parsed.route === "task" ? parsed.route : undefined;
 		return {
 			needsApproval,
 			...(reason ? { reason } : {}),
 			...(category ? { category } : {}),
+			...(route ? { route } : {}),
 		};
 	} catch {
 		return undefined;

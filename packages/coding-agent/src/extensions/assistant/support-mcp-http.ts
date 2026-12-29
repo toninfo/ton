@@ -129,6 +129,15 @@ async function callTool(name: string, args: Record<string, unknown>, ctx: Suppor
 				request,
 				...(title ? { title } : {}),
 			});
+			if (created.status === "done" && created.reply) {
+				return json({
+					schema: 1,
+					status: "done",
+					title: created.title,
+					reply: created.reply,
+					message: created.reply,
+				});
+			}
 			const initialMessage = created.status === "running" ? "已交给 Shui 自动处理" : "等待主人审批";
 			const waitSeconds = supportWaitSeconds(args.wait_seconds);
 			if (waitSeconds <= 0) {

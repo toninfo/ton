@@ -333,6 +333,42 @@ describe("support-mcp requests", () => {
 		expect(chatHistory(dir).messages.some((message) => message.text.includes("判官无法判断"))).toBe(true);
 	});
 
+	it("answers simple questions directly without creating a work item", async () => {
+		const dir = setup();
+		updateSettings(dir, { fullAuto: true });
+		addSupportColleague(dir, { name: "张三" });
+		const colleague = loadSupportMcpConfig(dir).colleagues[0]!;
+		const spawned: string[] = [];
+		const created = await createSupportRequest(
+			dir,
+			colleague,
+			{ title: "今天有什么事儿", request: "请告诉我今天有哪些事项" },
+			new Date(),
+			{
+				spawnAuto: (itemId) => spawned.push(itemId),
+				judge: async () => ({ needsApproval: false, route: "answer" }),
+				answer: async ({ request }) => `今天有这些事项：${request}`,
+			},
+		);
+		expect(created).toMatchObject({
+			status: "done",
+			reply: "今天有这些事项：请告诉我今天有哪些事项",
+		});
+		expect(spawned).toEqual([]);
+		const bubbleCount = () =>
+			existsSync(getBubbleDir(dir))
+				? readdirSync(getBubbleDir(dir)).filter((name) => name.endsWith(".json")).length
+				: 0;
+		expect(bubbleCount()).toBe(0);
+		expect(chatHistory(dir).messages.some((message) => message.kind === "question")).toBe(false);
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			expect(service.store.listByStates(["new", "reported", "working"])).toHaveLength(0);
+		} finally {
+			await service.close();
+		}
+	});
+
 	it("keeps owner approval under Full Auto for suspected privacy or high-risk requests", async () => {
 		const dir = setup();
 		updateSettings(dir, { fullAuto: true });
@@ -411,18 +447,22 @@ describe("support-mcp requests", () => {
 		expect(result).toMatchObject({ needsApproval: true, category: "privacy", reason: "涉及家庭信息" });
 		expect(seenUrl).toBe("http://judge.test/v1/chat/completions");
 		expect(seenBody).toContain("小明");
-		const allow = await judgeSupportRequest(dir, "查手册", "帮我找部署手册", [], {
+		const allow = await judgeSupportRequest(dir, "今天有什么事儿", "今天有哪些待办", [], {
 			fetchImpl: (async () =>
 				new Response(
 					JSON.stringify({
 						choices: [
-							{ message: { content: '{"needs_approval":false,"category":"normal","reason":"普通查询"}' } },
+							{
+								message: {
+									content: '{"needs_approval":false,"category":"normal","reason":"普通查询","route":"answer"}',
+								},
+							},
 						],
 					}),
 					{ status: 200, headers: { "content-type": "application/json" } },
 				)) as typeof fetch,
 		});
-		expect(allow).toMatchObject({ needsApproval: false, reason: "普通查询" });
+		expect(allow).toMatchObject({ needsApproval: false, reason: "普通查询", route: "answer" });
 	});
 
 	it("classifies privacy, high-risk and ordinary colleague requests", () => {
