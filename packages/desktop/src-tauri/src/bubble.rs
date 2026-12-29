@@ -22,7 +22,7 @@ pub const LABEL: &str = "bubble";
 const RADIUS: f64 = 30.0;
 const DEFAULT_HEIGHT: f64 = 460.0;
 /// How long the mini bubble breathes at the edge before the sheet grows out of it.
-const BREATH: Duration = Duration::from_millis(10000);
+const BREATH: Duration = Duration::from_millis(4000);
 const SLIDE_OUT: Duration = Duration::from_millis(180);
 const DESTROY_AFTER: Duration = Duration::from_secs(5 * 60);
 
