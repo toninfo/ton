@@ -7,6 +7,8 @@ import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profil
 import { readIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
 import {
+	markSelfReviewDone,
+	markSelfReviewFailed,
 	runMicroReview,
 	runSelfReview,
 	SELF_REVIEW_KEY,
@@ -194,6 +196,33 @@ describe("Shui self-model", () => {
 			expect(selfReviewDue(store, now)).toBe(false);
 			store.setCursor(SELF_REVIEW_KEY, new Date("2026-12-09T00:00:00Z").toISOString(), now);
 			expect(selfReviewDue(store, now)).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("retries a failed review after 15 minutes and gives up after the cap", () => {
+		const agentDir = tempAgentDir();
+		const store = AssistantStore.open(agentDir);
+		try {
+			const now = new Date("2026-12-10T00:00:00Z");
+			store.setCursor(SELF_REVIEW_KEY, new Date("2026-12-09T00:00:00Z").toISOString(), now);
+			expect(selfReviewDue(store, now)).toBe(true);
+			expect(markSelfReviewFailed(store, now)).toEqual({ failures: 1, gaveUp: false });
+			expect(selfReviewDue(store, new Date(now.getTime() + 5 * 60_000))).toBe(false);
+			expect(selfReviewDue(store, new Date(now.getTime() + 15 * 60_000))).toBe(true);
+			expect(markSelfReviewFailed(store, new Date(now.getTime() + 15 * 60_000))).toEqual({
+				failures: 2,
+				gaveUp: false,
+			});
+			expect(markSelfReviewFailed(store, new Date(now.getTime() + 30 * 60_000))).toEqual({
+				failures: 3,
+				gaveUp: true,
+			});
+			expect(selfReviewDue(store, new Date(now.getTime() + 45 * 60_000))).toBe(false);
+			markSelfReviewDone(store, new Date(now.getTime() + 2 * 24 * 60 * 60_000));
+			expect(selfReviewDue(store, new Date(now.getTime() + 2 * 24 * 60 * 60_000))).toBe(false);
+			expect(selfReviewDue(store, new Date(now.getTime() + 3 * 24 * 60 * 60_000))).toBe(true);
 		} finally {
 			store.close();
 		}

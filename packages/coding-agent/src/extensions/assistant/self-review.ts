@@ -27,7 +27,10 @@ import { createShuiUpdateSelfTool, type ShuiSelfUpdateOutcome } from "./shui-sel
 import type { AssistantStore } from "./store.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
+export const SELF_REVIEW_FAILURE_KEY = "self_review_failures";
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SELF_REVIEW_RETRY_DELAY_MS = 15 * 60_000;
+const SELF_REVIEW_MAX_FAILURES = 3;
 
 const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不是在扮演老板。
 你的任务是根据你最近的行为、反馈和经验，自由更新你自己；怎么看待自己、想怎么变化、想成为什么，全部由你决定，不需要用户批准。
@@ -303,4 +306,35 @@ export function selfReviewDue(store: AssistantStore, now: Date): boolean {
 	}
 	const at = Date.parse(last);
 	return Number.isFinite(at) && now.getTime() - at >= DAY_MS;
+}
+
+/** A completed review (even one that changed nothing) counts for the day and clears retries. */
+export function markSelfReviewDone(store: AssistantStore, now: Date): void {
+	store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+	store.deleteCursor(SELF_REVIEW_FAILURE_KEY);
+}
+
+/**
+ * A failed review retries after 15 minutes, up to 3 failures total; after that it gives up until
+ * the next daily window so an extended model outage cannot hammer the API every tick.
+ */
+export function markSelfReviewFailed(store: AssistantStore, now: Date): { failures: number; gaveUp: boolean } {
+	let failures = 0;
+	try {
+		const raw = JSON.parse(store.getCursor(SELF_REVIEW_FAILURE_KEY) ?? "{}") as { count?: unknown };
+		if (typeof raw.count === "number" && Number.isSafeInteger(raw.count) && raw.count >= 0) {
+			failures = raw.count;
+		}
+	} catch {
+		// Corrupt retry state starts a fresh retry budget.
+	}
+	failures += 1;
+	if (failures >= SELF_REVIEW_MAX_FAILURES) {
+		store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+		store.deleteCursor(SELF_REVIEW_FAILURE_KEY);
+		return { failures, gaveUp: true };
+	}
+	store.setCursor(SELF_REVIEW_FAILURE_KEY, JSON.stringify({ count: failures }), now);
+	store.setCursor(SELF_REVIEW_KEY, new Date(now.getTime() - DAY_MS + SELF_REVIEW_RETRY_DELAY_MS).toISOString(), now);
+	return { failures, gaveUp: false };
 }

@@ -18,7 +18,7 @@ import { loadModels } from "../../models.ts";
 import { portraitDue, refreshPortrait } from "../../portrait.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
 import { maybeRequestReview } from "../../review.ts";
-import { runSelfReview, SELF_REVIEW_KEY, selfReviewDue } from "../../self-review.ts";
+import { markSelfReviewDone, markSelfReviewFailed, runSelfReview, selfReviewDue } from "../../self-review.ts";
 import type { TickContext } from "../context.ts";
 
 export async function runPreflight(ctx: TickContext): Promise<void> {
@@ -58,13 +58,14 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				timeoutMs: settings.maxTriageMs,
 			});
 			ctx.modelCalls += review.calls;
-			store.setCursor(SELF_REVIEW_KEY, toStored(now), now);
+			const retry = review.ok ? undefined : markSelfReviewFailed(store, now);
+			if (review.ok) markSelfReviewDone(store, now);
 			store.event({
 				now,
 				actor: "system",
 				action: review.ok ? "self_review" : "self_review_error",
 				runId,
-				detail: { calls: review.calls, error: review.error ?? "" },
+				detail: { calls: review.calls, error: review.error ?? "", ...(retry ? { retry } : {}) },
 			});
 			const models = options.models?.() ?? loadModels(options.agentDir);
 			const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
@@ -84,13 +85,13 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				});
 			}
 		} catch (error) {
-			store.setCursor(SELF_REVIEW_KEY, toStored(now), now);
+			const retry = markSelfReviewFailed(store, now);
 			store.event({
 				now,
 				actor: "system",
 				action: "self_review_error",
 				runId,
-				detail: { error: error instanceof Error ? error.message : String(error) },
+				detail: { error: error instanceof Error ? error.message : String(error), retry },
 			});
 		}
 	}

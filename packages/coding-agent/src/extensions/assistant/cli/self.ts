@@ -17,7 +17,7 @@ import {
 	refreshPortrait,
 } from "../portrait.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
-import { runMicroReview, runSelfReview, SELF_REVIEW_KEY } from "../self-review.ts";
+import { markSelfReviewDone, runMicroReview, runSelfReview } from "../self-review.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue } from "../shui-feedback.ts";
@@ -281,7 +281,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		});
 		let portrait: { ok: boolean; error?: string } | undefined;
 		if (result.ok) {
-			service.store.setCursor(SELF_REVIEW_KEY, now.toISOString(), now);
+			markSelfReviewDone(service.store, now);
 			if (result.mood && result.mood !== result.previousMood) {
 				const refreshed = await refreshPortrait(service.agentDir, {
 					now,
