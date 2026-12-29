@@ -11,6 +11,11 @@ export const ton = (...args) => invoke("ton", { args });
 export const tonStdin = (args, stdin) => invoke("ton", { args, stdin });
 export const schedule = (args, stdin) => invoke("schedule", { args, stdin });
 
+/** Open an http(s) or mailto URL in the system browser. */
+export async function openExternalUrl(url) {
+	return invoke("open_url", { url });
+}
+
 const ASSISTANT_AVATAR_KEY = "ton-assistant-avatar";
 
 /** Shui's generated portraits, refreshed by the assistant; loaded once per page. */

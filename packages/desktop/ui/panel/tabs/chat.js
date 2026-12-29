@@ -11,6 +11,7 @@ import {
 	el,
 	errorText,
 	openAvatarLightbox,
+	openExternalUrl,
 	refreshSelfAvatar,
 	resolveCurrentSelfImage,
 	shortTime,
@@ -1500,6 +1501,18 @@ async function renderChat(ctx) {
 		}
 		if (chatSearchActive(view)) resetChatSearch(view, view.ctx, { keepRow: false, focus: "composer" });
 		scrollToMessage(view, target.id);
+	});
+	list.addEventListener("click", (event) => {
+		const target = event.target;
+		const link = target instanceof Element ? target.closest("a[href]") : null;
+		if (!link) return;
+		const href = link.getAttribute("href") || "";
+		if (!/^(?:https?:|mailto:)/i.test(href)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		void openExternalUrl(href).catch((error) => {
+			ctx.toast?.(`打开链接失败：${errorText(error)}`);
+		});
 	});
 	chatView = view;
 	scroll.addEventListener(

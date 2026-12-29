@@ -5,6 +5,7 @@ use crate::ton::{ALLOWED, SCHEDULE_ALLOWED};
 use crate::{bubble, panel, scheduler};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
@@ -69,6 +70,48 @@ pub fn close_panel(app: AppHandle) {
 #[tauri::command]
 pub fn open_panel(app: AppHandle, tab: Option<String>) {
     crate::panel::open(&app, tab.as_deref());
+}
+
+/// Open an http(s) or mailto link in the system browser without going through a shell.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let target = url.trim();
+    let lower = target.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+        return Err("只支持打开 http/https/mailto 链接".into());
+    }
+    if target.len() > 4096 || target.chars().any(char::is_control) {
+        return Err("链接格式无效".into());
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut cmd = Command::new("rundll32");
+        cmd.args(["url.dll,FileProtocolHandler", target]);
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut cmd = Command::new("open");
+        cmd.arg(target);
+        cmd
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(target);
+        cmd
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("打开链接失败：{error}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]

@@ -82,6 +82,7 @@ fn main() {
             ipc::bubble_close,
             ipc::close_panel,
             ipc::open_panel,
+            ipc::open_url,
             ipc::tick_now,
             ipc::assistant_state,
             ipc::chat_unread,
