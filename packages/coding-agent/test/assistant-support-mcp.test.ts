@@ -38,7 +38,11 @@ import {
 	startSupportMcpProcess,
 	supportMcpHealthUrl,
 } from "../src/extensions/assistant/support-mcp-process.ts";
-import { assessSupportRequest, loadPrivacyTerms } from "../src/extensions/assistant/support-policy.ts";
+import {
+	assessSupportRequest,
+	isSupportSelfQuestion,
+	loadPrivacyTerms,
+} from "../src/extensions/assistant/support-policy.ts";
 import { runTick } from "../src/extensions/assistant/tick.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 import { toView } from "../src/extensions/assistant/view.ts";
@@ -393,6 +397,13 @@ describe("support-mcp requests", () => {
 		expect(dangerous.status).toBe("pending_approval");
 		expect(spawned).toEqual([]);
 		expect(chatHistory(dir).messages.some((message) => message.kind === "question" && message.approval)).toBe(true);
+	});
+
+	it("routes Shui self-questions to direct answers without asking the owner", () => {
+		expect(isSupportSelfQuestion("主人问 Shui 今天闲不闲", '主人在问你："你今天闲吗？"')).toBe(true);
+		expect(isSupportSelfQuestion("介绍一下你自己", "请用中文介绍一下你自己")).toBe(true);
+		expect(isSupportSelfQuestion("查询老板今天是否有时间", "帮我看看你老板今天有没有时间")).toBe(false);
+		expect(isSupportSelfQuestion("今天有什么事儿", "告诉主人今天有哪些事项")).toBe(false);
 	});
 
 	it("requires approval for family/school details and private sensitive terms", async () => {

@@ -25,19 +25,21 @@ function supportChannelDir(agentDir: string, colleagueId: string): string {
 	return join(getAssistantDir(agentDir), "channels", safe);
 }
 
-function loadSupportChat(agentDir: string, colleagueId: string): SupportChatLine[] {
+function loadSupportChatForTrace(agentDir: string, colleagueId: string): SupportChatLine[] {
 	const path = join(supportChannelDir(agentDir, colleagueId), "chat.json");
 	if (!existsSync(path)) return [];
 	try {
 		const raw = JSON.parse(readFileSync(path, "utf8")) as { messages?: unknown };
 		if (!Array.isArray(raw.messages)) return [];
-		return raw.messages.filter(
-			(entry): entry is SupportChatLine =>
-				Boolean(entry) &&
-				typeof entry === "object" &&
-				((entry as SupportChatLine).role === "user" || (entry as SupportChatLine).role === "assistant") &&
-				typeof (entry as SupportChatLine).text === "string",
-		);
+		return (raw.messages as unknown[])
+			.filter(
+				(entry): entry is SupportChatLine =>
+					Boolean(entry) &&
+					typeof entry === "object" &&
+					((entry as SupportChatLine).role === "user" || (entry as SupportChatLine).role === "assistant") &&
+					typeof (entry as SupportChatLine).text === "string",
+			)
+			.slice(-100);
 	} catch {
 		return [];
 	}
@@ -59,21 +61,17 @@ function saveSupportChat(agentDir: string, colleagueId: string, messages: Suppor
 	}
 }
 
-function supportSessionPath(agentDir: string, colleagueId: string): string {
-	const safe = colleagueId.replace(/[^a-zA-Z0-9._-]/g, "_") || "colleague";
-	return join(getAssistantDir(agentDir), "support-sessions", `shui-support-${safe}.jsonl`);
-}
-
 export function supportQaSystemPrompt(agentDir: string, colleagueName: string): string {
 	const facts = shuiCoreFacts(agentDir);
 	const core = readShuiCore(agentDir).text.trim();
-	const intro = loadSelf(agentDir)?.intro?.trim() ?? "";
+	const self = loadSelf(agentDir);
+	const intro = self?.intro?.trim() ?? "";
 	return `你是 ${facts.name}，用户的${facts.role}，现在通过 Shui Support MCP 直接为 ${colleagueName} 回答一个简单问题。
 ${intro ? `你的公开简介：${intro}\n` : ""}
 你的身份资料（只用于回答关于你自己的问题，不要整段复述，也不要提“固定身份事实”“内部文件”“设计文档”“自然增长”等实现细节）：\n${core}\n
 回答规则：
 - 中文，第一人称，简洁自然，直接说结论；不要编造不知道的信息。
-- 你只能回答关于你自己的公开介绍、公开资料和通用常识；需要查公开资料时可以调用 shui_support_lookup。
+- 你只能回答关于你自己的公开介绍/状态（如闲不闲、忙不忙）、公开资料和通用常识；需要查公开资料时可以调用 shui_support_lookup。问到你是否空闲时，按当前心情自然简短回答，但不要展开或透露主人的日程、待办、工作清单或具体工作内容。
 - 不要提工具名，也不要提“状态视图”“内部数据来源”等实现细节。
 - 你不能访问主人的日程、待办清单、工作安排、私人聊天或私人记忆，也不能执行写操作、发消息、改文件或访问外部系统；对方问这些时要说明需要主人确认或走任务处理，不要猜测或透露任何工作清单内容。`;
 }
@@ -88,18 +86,14 @@ export async function answerSupportQuestion(options: {
 }): Promise<string | undefined> {
 	const question = options.question.trim().slice(0, 4000);
 	if (!question) return undefined;
-	const history = loadSupportChat(options.agentDir, options.colleagueId).slice(-12);
-	const lines = history.map(
-		(message) => `${message.role === "user" ? `同事 ${options.colleagueName}` : "Shui"}：${clip(message.text, 800)}`,
-	);
-	const prompt = [...lines, `同事 ${options.colleagueName}：${question}`].join("\n");
+	const prompt = `同事 ${options.colleagueName}：${question}`;
 	const profile = sessionProfileOptions(options.agentDir, "chat");
 	const result = await runShuiAgentSession({
 		agentDir: options.agentDir,
 		cwd: options.cwd,
 		systemPrompt: supportQaSystemPrompt(options.agentDir, options.colleagueName),
 		prompt,
-		sessionPath: supportSessionPath(options.agentDir, options.colleagueId),
+		inMemory: true,
 		tools: [],
 		customTools: [supportPublicDocsTool(options.agentDir)],
 		task: "support",
@@ -117,8 +111,9 @@ export async function answerSupportQuestion(options: {
 	const reply = clip(result.assistantText.trim(), 4000);
 	if (!reply) return undefined;
 	const now = new Date().toISOString();
+	const prior = loadSupportChatForTrace(options.agentDir, options.colleagueId);
 	saveSupportChat(options.agentDir, options.colleagueId, [
-		...history,
+		...prior,
 		{ role: "user", at: now, text: question },
 		{ role: "assistant", at: now, text: reply },
 	]);
