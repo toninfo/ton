@@ -14,11 +14,13 @@ import {
 	SELF_REVIEW_KEY,
 	selfReviewDue,
 } from "../src/extensions/assistant/self-review.ts";
+import { updateSelf } from "../src/extensions/assistant/self-store.ts";
 import type {
 	ShuiMaintenanceRunner,
 	ShuiMaintenanceTurnOptions,
 } from "../src/extensions/assistant/shui-maintenance.ts";
 import { loadShuiMemory } from "../src/extensions/assistant/shui-memory.ts";
+import { createShuiUpdateSelfTool } from "../src/extensions/assistant/shui-self-tools.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 function tempAgentDir(): string {
@@ -226,6 +228,25 @@ describe("Shui self-model", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	it("merges self-review edits over a newer revision without failing", async () => {
+		const dir = tempAgentDir();
+		seed(dir);
+		const stale = loadSelf(dir);
+		const latest = await updateSelf(dir, {
+			owner: "mood",
+			mutate: (draft) => {
+				draft.mood = "刚更新的心情";
+			},
+		});
+		expect(latest.ok).toBe(true);
+		const tool = createShuiUpdateSelfTool(dir, stale ? { current: stale } : {});
+		const result = await tool.execute("t", { intro: "重写后的介绍" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(result)).toContain("已更新自我模型");
+		const self = loadSelf(dir);
+		expect(self?.intro).toBe("重写后的介绍");
+		expect(self?.mood).toBe("刚更新的心情");
 	});
 
 	it("seeds an empty self-model instead of copying the identity card", () => {

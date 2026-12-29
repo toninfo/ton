@@ -135,7 +135,8 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 			if (hasSelfMutation) {
 				update = await updateSelf(agentDir, {
 					owner: "review",
-					expectedRevision: current.revision,
+					// Explicit fields are merged onto whatever is current under the lock, so a concurrent
+					// mood/narrative update does not fail the review with a revision conflict.
 					waitMs: 5000,
 					...(goalReason ? { reason: goalReason } : {}),
 					mutate: (draft) => {
