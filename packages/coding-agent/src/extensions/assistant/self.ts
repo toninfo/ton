@@ -62,10 +62,15 @@ export interface SelfModel {
 	reflections: SelfReflection[];
 	/** 最近自述历史（用于防复读；旧文件缺省为空）。 */
 	narrative_history?: SelfNarrativeEntry[];
-	/** 自我介绍、性格、价值观的变更历史，便于回看与回滚。 */
+	/** 自我介绍、性格、价值观、边界、说话方式、爱好、限制、目标的变更历史，便于回看与回滚。 */
 	intro_history?: SelfTextHistoryEntry[];
 	traits_history?: SelfListHistoryEntry[];
 	values_history?: SelfListHistoryEntry[];
+	boundaries_history?: SelfListHistoryEntry[];
+	voice_history?: SelfListHistoryEntry[];
+	hobbies_history?: SelfListHistoryEntry[];
+	limits_history?: SelfListHistoryEntry[];
+	goals_history?: SelfListHistoryEntry[];
 }
 
 export const SELF_MAX_BYTES = 16000;
@@ -99,6 +104,11 @@ function emptySelf(now = new Date()): SelfModel {
 		intro_history: [],
 		traits_history: [],
 		values_history: [],
+		boundaries_history: [],
+		voice_history: [],
+		hobbies_history: [],
+		limits_history: [],
+		goals_history: [],
 	};
 }
 
@@ -216,6 +226,11 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 			intro_history: parseTextHistory(raw.intro_history),
 			traits_history: parseListHistory(raw.traits_history),
 			values_history: parseListHistory(raw.values_history),
+			boundaries_history: parseListHistory(raw.boundaries_history),
+			voice_history: parseListHistory(raw.voice_history),
+			hobbies_history: parseListHistory(raw.hobbies_history),
+			limits_history: parseListHistory(raw.limits_history),
+			goals_history: parseListHistory(raw.goals_history),
 		};
 	} catch {
 		return undefined;

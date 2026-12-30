@@ -59,6 +59,8 @@ export interface ShuiMaintenanceTurnOptions {
 	task: string;
 	/** Optional explicit model-profile role; defaults to the task label mapping. */
 	profileRole?: AgentProfileRole;
+	/** Include the recent-chat block in system context; task prompts already carry their own context. */
+	includeRecentChat?: boolean;
 	prompt: string;
 	taskInstructions: string;
 	customTools: readonly ToolDefinition[];
@@ -220,6 +222,7 @@ export async function runShuiMaintenanceTurn(options: ShuiMaintenanceTurnOptions
 		tools: toolList.map((tool) => ({ name: tool.name, description: tool.description })),
 		compact: true,
 		query: options.prompt,
+		includeRecentChat: options.includeRecentChat === true,
 	});
 	const profileRole = options.profileRole ?? maintenanceTaskProfileRole(options.task);
 	const profile = sessionProfileOptions(options.agentDir, profileRole);

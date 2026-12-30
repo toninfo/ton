@@ -14,9 +14,6 @@ async function renderEvolution(ctx) {
 		.join(" · ");
 	const history = evolutionData?.history ?? {};
 	const changeTime = (at) => String(at ?? "").slice(0, 16).replace("T", " ");
-	const introHistory = Array.isArray(history.intro) ? history.intro : [];
-	const latestTraits = Array.isArray(history.traits) ? history.traits.at(-1) : undefined;
-	const latestValues = Array.isArray(history.values) ? history.values.at(-1) : undefined;
 	const restoreButton = (field, at) =>
 		el("button.link", {
 			type: "button",
@@ -31,6 +28,44 @@ async function renderEvolution(ctx) {
 				}
 			},
 		});
+	const historyFields = [
+		["intro", "自我介绍", "text"],
+		["traits", "性格", "list"],
+		["values", "价值观", "list"],
+		["boundaries", "边界", "list"],
+		["voice", "说话方式", "list"],
+		["hobbies", "爱好", "list"],
+		["limits", "限制", "list"],
+		["goals", "目标", "list"],
+	];
+	const historySections = historyFields.flatMap(([field, label, kind]) => {
+		const entries = Array.isArray(history[field]) ? history[field] : [];
+		if (entries.length === 0) return [];
+		const rows = [...entries].reverse().map((entry) => {
+			const value = kind === "text" ? String(entry.text ?? "") : (entry.items ?? []).join("；");
+			return el(
+				"article.ov-run",
+				{},
+				el(
+					"div.ov-run-head",
+					{},
+					el("span.ov-run-title", { text: label }),
+					el("span.spacer"),
+					el("span.ov-run-meta", { text: changeTime(entry.at) }),
+					restoreButton(field, entry.at),
+				),
+				el("div.ov-run-note.ov-memory-text", { text: value }),
+			);
+		});
+		return [
+			el(
+				`details.ov-fold.ov-history${field === "intro" ? "" : ""}`,
+				{ open: field === "intro" },
+				el("summary.ov-summary", {}, el("h3", { text: `${label}历史（${entries.length}）` })),
+				el("div.ov-runs", {}, ...rows),
+			),
+		];
+	});
 	const nodes = [
 		summary ? el("article.ov-run", {}, el("div.ov-run-note.ov-memory-text", { text: summary })) : null,
 		goals.length
@@ -54,51 +89,7 @@ async function renderEvolution(ctx) {
 				el("div.ov-run-note", { text: String(entry?.text ?? "") }),
 			),
 		),
-		...introHistory.slice(-3).reverse().map((entry) =>
-			el(
-				"article.ov-run",
-				{},
-				el(
-					"div.ov-run-head",
-					{},
-					el("span.ov-run-title", { text: "自我介绍" }),
-					el("span.spacer"),
-					el("span.ov-run-meta", { text: changeTime(entry.at) }),
-					restoreButton("intro", entry.at),
-				),
-				el("div.ov-run-note.ov-memory-text", { text: String(entry.text ?? "") }),
-			),
-		),
-		latestTraits
-			? el(
-					"article.ov-run",
-					{},
-					el(
-						"div.ov-run-head",
-						{},
-						el("span.ov-run-title", { text: "性格变化" }),
-						el("span.spacer"),
-						el("span.ov-run-meta", { text: changeTime(latestTraits.at) }),
-						restoreButton("traits", latestTraits.at),
-					),
-					el("div.ov-run-note.ov-memory-text", { text: (latestTraits.items ?? []).join("；") }),
-				)
-			: null,
-		latestValues
-			? el(
-					"article.ov-run",
-					{},
-					el(
-						"div.ov-run-head",
-						{},
-						el("span.ov-run-title", { text: "价值观变化" }),
-						el("span.spacer"),
-						el("span.ov-run-meta", { text: changeTime(latestValues.at) }),
-						restoreButton("values", latestValues.at),
-					),
-					el("div.ov-run-note.ov-memory-text", { text: (latestValues.items ?? []).join("；") }),
-				)
-			: null,
+		...historySections,
 		snapshotText ? el("div.ov-run-meta", { text: `快照：${snapshotText}` }) : null,
 	].filter(Boolean);
 	if (nodes.length === 0) return [emptyState("sparkles", "还没有进化记录")];

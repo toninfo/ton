@@ -113,17 +113,26 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	}
 	if (action === "restore-field") {
 		const field = (parsed.positionals[1] ?? text(parsed, "field") ?? "").trim();
-		if (field !== "intro" && field !== "traits" && field !== "values") {
-			throw new AssistantError("Usage: ton assistant self restore-field intro|traits|values [--at <iso>]");
+		const fields = ["intro", "traits", "values", "boundaries", "voice", "hobbies", "limits", "goals"];
+		if (!fields.includes(field)) {
+			throw new AssistantError(`Usage: ton assistant self restore-field ${fields.join("|")} [--at <iso>]`);
 		}
 		const at = text(parsed, "at")?.trim() || undefined;
 		const result = await restoreSelfField(service.agentDir, field as SelfRestorableField, at);
 		if (!result.ok) throw new AssistantError(result.error ?? "恢复失败");
-		out(
-			{ schema: 1, ok: true, field, restored_from: result.restored_from, self: result.model },
-			() =>
-				`已恢复${field === "intro" ? "自我介绍" : field === "traits" ? "性格" : "价值观"}（${result.restored_from ?? ""}）`,
-		);
+		out({ schema: 1, ok: true, field, restored_from: result.restored_from, self: result.model }, () => {
+			const labels: Record<string, string> = {
+				intro: "自我介绍",
+				traits: "性格",
+				values: "价值观",
+				boundaries: "边界",
+				voice: "说话方式",
+				hobbies: "爱好",
+				limits: "限制",
+				goals: "目标",
+			};
+			return `已恢复${labels[field] ?? field}（${result.restored_from ?? ""}）`;
+		});
 		return 0;
 	}
 	if (action === "evolution") {

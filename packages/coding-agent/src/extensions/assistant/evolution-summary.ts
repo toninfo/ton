@@ -60,6 +60,11 @@ export interface EvolutionOverview {
 		intro: SelfTextHistoryEntry[];
 		traits: SelfListHistoryEntry[];
 		values: SelfListHistoryEntry[];
+		boundaries: SelfListHistoryEntry[];
+		voice: SelfListHistoryEntry[];
+		hobbies: SelfListHistoryEntry[];
+		limits: SelfListHistoryEntry[];
+		goals: SelfListHistoryEntry[];
 	};
 	weekly_summary: string;
 }
@@ -151,9 +156,14 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 		},
 		naturalness: naturalnessReport(agentDir, now),
 		history: {
-			intro: (self?.intro_history ?? []).slice(-10),
-			traits: (self?.traits_history ?? []).slice(-10),
-			values: (self?.values_history ?? []).slice(-10),
+			intro: self?.intro_history ?? [],
+			traits: self?.traits_history ?? [],
+			values: self?.values_history ?? [],
+			boundaries: self?.boundaries_history ?? [],
+			voice: self?.voice_history ?? [],
+			hobbies: self?.hobbies_history ?? [],
+			limits: self?.limits_history ?? [],
+			goals: self?.goals_history ?? [],
 		},
 		weekly_summary: weeklyEvolutionSummary(agentDir, now),
 	};

@@ -57,17 +57,23 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 				-50,
 			);
 		}
-		if (JSON.stringify(draft.traits) !== JSON.stringify(current.traits)) {
-			draft.traits_history = [
-				...(current.traits_history ?? []),
-				{ at: draft.updated_at, items: [...draft.traits] },
-			].slice(-50);
-		}
-		if (JSON.stringify(draft.values) !== JSON.stringify(current.values)) {
-			draft.values_history = [
-				...(current.values_history ?? []),
-				{ at: draft.updated_at, items: [...draft.values] },
-			].slice(-50);
+		const listHistoryFields = [
+			["traits", "traits_history"],
+			["values", "values_history"],
+			["boundaries", "boundaries_history"],
+			["voice", "voice_history"],
+			["hobbies", "hobbies_history"],
+			["limits", "limits_history"],
+			["goals", "goals_history"],
+		] as const;
+		for (const [field, historyKey] of listHistoryFields) {
+			const before = current[field] ?? [];
+			const after = draft[field] ?? [];
+			if (JSON.stringify(after) !== JSON.stringify(before)) {
+				draft[historyKey] = [...(current[historyKey] ?? []), { at: draft.updated_at, items: [...after] }].slice(
+					-50,
+				);
+			}
 		}
 		const previousGoals = current.goals ?? [];
 		const nextGoals = draft.goals ?? [];
@@ -113,9 +119,17 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 	}
 }
 
-export type SelfRestorableField = "intro" | "traits" | "values";
+export type SelfRestorableField =
+	| "intro"
+	| "traits"
+	| "values"
+	| "boundaries"
+	| "voice"
+	| "hobbies"
+	| "limits"
+	| "goals";
 
-/** Restore intro/traits/values from the change history (latest prior value by default). */
+/** Restore a field from the change history (latest prior value by default). */
 export async function restoreSelfField(
 	agentDir: string,
 	field: SelfRestorableField,
@@ -123,14 +137,9 @@ export async function restoreSelfField(
 ): Promise<SelfUpdateResult & { restored_from?: string }> {
 	const current = loadSelf(agentDir);
 	if (!current) return { ok: false, error: "self.json 不存在" };
-	const textEntry = () => {
-		const history = current.intro_history ?? [];
-		return at ? [...history].reverse().find((entry) => entry.at === at) : history.at(-1);
-	};
-	const listEntry = (history: readonly { at: string; items: string[] }[] | undefined) =>
-		at ? [...(history ?? [])].reverse().find((entry) => entry.at === at) : history?.at(-1);
 	if (field === "intro") {
-		const entry = textEntry();
+		const history = current.intro_history ?? [];
+		const entry = at ? [...history].reverse().find((item) => item.at === at) : history.at(-1);
 		if (!entry) return { ok: false, error: "没有可恢复的自我介绍历史" };
 		const result = await updateSelf(agentDir, {
 			owner: "manual",
@@ -141,25 +150,32 @@ export async function restoreSelfField(
 		});
 		return { ...result, restored_from: entry.at };
 	}
-	if (field === "traits") {
-		const entry = listEntry(current.traits_history);
-		if (!entry) return { ok: false, error: "没有可恢复的性格历史" };
-		const result = await updateSelf(agentDir, {
-			owner: "manual",
-			waitMs: 5000,
-			mutate: (draft) => {
-				draft.traits = [...entry.items];
-			},
-		});
-		return { ...result, restored_from: entry.at };
-	}
-	const entry = listEntry(current.values_history);
-	if (!entry) return { ok: false, error: "没有可恢复的价值观历史" };
+	const listHistory: Record<Exclude<SelfRestorableField, "intro">, { items: string[]; at: string }[] | undefined> = {
+		traits: current.traits_history,
+		values: current.values_history,
+		boundaries: current.boundaries_history,
+		voice: current.voice_history,
+		hobbies: current.hobbies_history,
+		limits: current.limits_history,
+		goals: current.goals_history,
+	};
+	const labels: Record<Exclude<SelfRestorableField, "intro">, string> = {
+		traits: "性格",
+		values: "价值观",
+		boundaries: "边界",
+		voice: "说话方式",
+		hobbies: "爱好",
+		limits: "限制",
+		goals: "目标",
+	};
+	const history = listHistory[field] ?? [];
+	const entry = at ? [...history].reverse().find((item) => item.at === at) : history.at(-1);
+	if (!entry) return { ok: false, error: `没有可恢复的${labels[field]}历史` };
 	const result = await updateSelf(agentDir, {
 		owner: "manual",
 		waitMs: 5000,
 		mutate: (draft) => {
-			draft.values = [...entry.items];
+			draft[field] = [...entry.items];
 		},
 	});
 	return { ...result, restored_from: entry.at };

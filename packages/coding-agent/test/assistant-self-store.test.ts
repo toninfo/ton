@@ -95,6 +95,8 @@ describe("self store", () => {
 				draft.intro = "第一版";
 				draft.traits = ["急性子"];
 				draft.values = ["先查再答"];
+				draft.boundaries = ["不擅自发消息"];
+				draft.goals = ["先查再答"];
 			},
 		});
 		await updateSelf(dir, {
@@ -103,6 +105,8 @@ describe("self store", () => {
 				draft.intro = "第二版";
 				draft.traits = ["急性子", "会刹车"];
 				draft.values = ["先查再答", "说清卡点"];
+				draft.boundaries = ["不擅自发消息", "先问再动"];
+				draft.goals = ["先查再答", "说清卡点"];
 			},
 		});
 		const restoredIntro = await restoreSelfField(dir, "intro");
@@ -116,6 +120,12 @@ describe("self store", () => {
 		expect(loadSelf(dir)?.traits).toEqual(["急性子", "会刹车"]);
 		expect((await restoreSelfField(dir, "values")).ok).toBe(true);
 		expect(loadSelf(dir)?.values).toEqual(["先查再答", "说清卡点"]);
+		expect((await restoreSelfField(dir, "boundaries")).ok).toBe(true);
+		expect(loadSelf(dir)?.boundaries).toEqual(["不擅自发消息", "先问再动"]);
+		const oldGoals = loadSelf(dir)?.goals_history?.[0];
+		expect(oldGoals).toBeDefined();
+		expect((await restoreSelfField(dir, "goals", oldGoals?.at)).ok).toBe(true);
+		expect(loadSelf(dir)?.goals).toEqual(["先查再答"]);
 	});
 
 	it("quarantines a corrupt self file instead of overwriting it", () => {

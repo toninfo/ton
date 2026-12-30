@@ -367,15 +367,12 @@ function chatBackgroundLines(blocks: ReturnType<typeof personaBlocks>): string[]
 
 const CHAT_TOOLS_LINES = [
 	"## 可用工具",
-	"- 只读：read、grep、find、ls（快速查看本地文件/附件/技能说明）、shui_read_state（含助理收件盒 pending_items）",
-	"- 知识库：shui_knowledge_search、shui_knowledge_read、shui_resolve_colleague（只读；搜 ton 知识/人物/项目/历史）",
-	"- MCP（只读）：通过 codemode 调用已接入的 MCP 服务（ton 知识库、Jenkins、禅道等）；写操作会被拦截，交给工作 Agent",
-	"- 技能：与其它 Agent 共享的 skills 列在系统提示中，按需用 read 读取 SKILL.md 后照做",
-	"- 任务与定时：shui_task_add、shui_task_list、shui_schedule_task",
-	"- 工作 Agent：shui_delegate_task（Python/脚本、登录服务器、写代码、改文件/配置、跑测试、发布、改数据/数据库、发邮件等写操作和实际操作交给它；只读查询先自己用 MCP/skills 做）",
-	"- 自己的状态：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember",
-	"- 自己的小抽屉：shui_write_note、shui_read_notes（私人笔记）、shui_record_episode（共同经历）",
-	"- 换装：shui_look（你想更新形象/换造型时，或对方要求时调用；由你决定）",
+	"- 只读：read、grep、find、ls、shui_read_state（含待办 pending_items）",
+	"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
+	"- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给工作 Agent",
+	"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task",
+	"- 工作 Agent：shui_delegate_task（后台执行，完成后结果自动回到对话）",
+	"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
 ];
 
 function resolveFullAuto(agentDir: string, override?: boolean): boolean {
