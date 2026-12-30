@@ -216,8 +216,15 @@ export function restoreEpisodeFromArchive(agentDir: string, id: string): Episode
 	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
 	const entries = listEpisodes(agentDir);
 	if (!entries.some((item) => item.id === entry.id)) entries.push(entry);
-	saveEpisodes(agentDir, entries, "restore-archive");
-	writeEpisodesArchive(agentDir, archive);
+	const overflow = entries.length > MAX_EPISODES ? entries.slice(0, entries.length - MAX_EPISODES) : [];
+	saveEpisodes(agentDir, entries.slice(-MAX_EPISODES), "restore-archive");
+	const nextArchive = [...archive];
+	for (const moved of overflow) {
+		if (!nextArchive.some((item) => item.id === moved.id)) {
+			nextArchive.push({ ...moved, archived_at: new Date().toISOString(), archive_reason: "overflow" });
+		}
+	}
+	writeEpisodesArchive(agentDir, nextArchive);
 	return entry;
 }
 
@@ -231,8 +238,12 @@ export function restoreAllEpisodesFromArchive(agentDir: string): number {
 		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
 		entries.push(entry);
 	}
-	saveEpisodes(agentDir, entries, "restore-archive");
-	writeEpisodesArchive(agentDir, []);
+	const overflow = entries.length > MAX_EPISODES ? entries.slice(0, entries.length - MAX_EPISODES) : [];
+	saveEpisodes(agentDir, entries.slice(-MAX_EPISODES), "restore-archive");
+	writeEpisodesArchive(
+		agentDir,
+		overflow.map((entry) => ({ ...entry, archived_at: new Date().toISOString(), archive_reason: "overflow" })),
+	);
 	return archive.length;
 }
 

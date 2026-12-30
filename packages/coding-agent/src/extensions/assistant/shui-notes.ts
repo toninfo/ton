@@ -176,9 +176,15 @@ export function restoreShuiNoteFromArchive(agentDir: string, id: string): ShuiNo
 	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...note } = raw;
 	const notes = loadShuiNotes(agentDir);
 	if (!notes.some((item) => item.id === note.id)) notes.push(note);
-	if (notes.length > MAX_NOTES) notes.splice(0, notes.length - MAX_NOTES);
-	saveShuiNotes(agentDir, notes, "restore-archive");
-	writeShuiNotesArchive(agentDir, archive);
+	const overflow = notes.length > MAX_NOTES ? notes.slice(0, notes.length - MAX_NOTES) : [];
+	saveShuiNotes(agentDir, notes.slice(-MAX_NOTES), "restore-archive");
+	const nextArchive = [...archive];
+	for (const moved of overflow) {
+		if (!nextArchive.some((item) => item.id === moved.id)) {
+			nextArchive.push({ ...moved, archived_at: new Date().toISOString(), archive_reason: "overflow" });
+		}
+	}
+	writeShuiNotesArchive(agentDir, nextArchive);
 	return note;
 }
 
@@ -192,9 +198,12 @@ export function restoreAllShuiNotesFromArchive(agentDir: string): number {
 		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...note } = raw;
 		notes.push(note);
 	}
-	if (notes.length > MAX_NOTES) notes.splice(0, notes.length - MAX_NOTES);
-	saveShuiNotes(agentDir, notes, "restore-archive");
-	writeShuiNotesArchive(agentDir, []);
+	const overflow = notes.length > MAX_NOTES ? notes.slice(0, notes.length - MAX_NOTES) : [];
+	saveShuiNotes(agentDir, notes.slice(-MAX_NOTES), "restore-archive");
+	writeShuiNotesArchive(
+		agentDir,
+		overflow.map((note) => ({ ...note, archived_at: new Date().toISOString(), archive_reason: "overflow" })),
+	);
 	return archive.length;
 }
 

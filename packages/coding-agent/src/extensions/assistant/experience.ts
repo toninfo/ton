@@ -326,9 +326,16 @@ export function restoreExperienceFromArchive(agentDir: string, id: string): Expe
 	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
 	const file = read(agentDir);
 	if (!file.entries.some((item) => item.id === entry.id)) file.entries.push(entry);
-	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
+	const overflow = file.entries.length > MAX_ENTRIES ? file.entries.slice(0, file.entries.length - MAX_ENTRIES) : [];
+	file.entries = file.entries.slice(-MAX_ENTRIES);
 	write(agentDir, file, "restore-archive");
-	writeExperienceArchive(agentDir, archive);
+	const nextArchive = [...archive];
+	for (const moved of overflow) {
+		if (!nextArchive.some((item) => item.id === moved.id)) {
+			nextArchive.push({ ...moved, archived_at: new Date().toISOString(), archive_reason: "overflow" });
+		}
+	}
+	writeExperienceArchive(agentDir, nextArchive);
 	return entry;
 }
 
@@ -342,9 +349,13 @@ export function restoreAllExperienceFromArchive(agentDir: string): number {
 		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
 		file.entries.push(entry);
 	}
-	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
+	const overflow = file.entries.length > MAX_ENTRIES ? file.entries.slice(0, file.entries.length - MAX_ENTRIES) : [];
+	file.entries = file.entries.slice(-MAX_ENTRIES);
 	write(agentDir, file, "restore-archive");
-	writeExperienceArchive(agentDir, []);
+	writeExperienceArchive(
+		agentDir,
+		overflow.map((entry) => ({ ...entry, archived_at: new Date().toISOString(), archive_reason: "overflow" })),
+	);
 	return archive.length;
 }
 

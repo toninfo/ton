@@ -290,8 +290,15 @@ export function restoreShuiMemoryFromArchive(agentDir: string, id: string): Shui
 	if (!entry) return null;
 	const active = loadShuiMemory(agentDir);
 	if (!active.some((item) => item.id === entry.id)) active.push(entry);
-	saveShuiMemory(agentDir, active, "restore-archive");
-	writeShuiMemoryArchive(agentDir, archive);
+	const overflow = active.length > MAX_ENTRIES ? active.slice(0, active.length - MAX_ENTRIES) : [];
+	saveShuiMemory(agentDir, active.slice(-MAX_ENTRIES), "restore-archive");
+	const nextArchive = [...archive];
+	for (const moved of overflow) {
+		if (!nextArchive.some((item) => item.id === moved.id)) {
+			nextArchive.push({ ...moved, archived_at: new Date().toISOString(), archive_reason: "overflow" });
+		}
+	}
+	writeShuiMemoryArchive(agentDir, nextArchive);
 	return entry;
 }
 
@@ -303,8 +310,12 @@ export function restoreAllShuiMemoryFromArchive(agentDir: string): number {
 	for (const entry of archive) {
 		if (!active.some((item) => item.id === entry.id)) active.push(entry);
 	}
-	saveShuiMemory(agentDir, active, "restore-archive");
-	writeShuiMemoryArchive(agentDir, []);
+	const overflow = active.length > MAX_ENTRIES ? active.slice(0, active.length - MAX_ENTRIES) : [];
+	saveShuiMemory(agentDir, active.slice(-MAX_ENTRIES), "restore-archive");
+	writeShuiMemoryArchive(
+		agentDir,
+		overflow.map((entry) => ({ ...entry, archived_at: new Date().toISOString(), archive_reason: "overflow" })),
+	);
 	return archive.length;
 }
 
