@@ -4,10 +4,9 @@ import { archiveOverview, restoreAllArchiveEntries, restoreArchiveEntry } from "
 import {
 	autoBackupFileName,
 	createShuiBackup,
-	ensureBackupPasswordFile,
-	readBackupPasswordFile,
+	loadShuiBackupConfig,
+	readPasswordFile,
 	restoreShuiBackup,
-	shuiBackupDir,
 	withBackupLock,
 } from "../backup.ts";
 import { assistantDaemonAlive, stopAssistantDaemon } from "../daemon.ts";
@@ -98,20 +97,23 @@ function formatAgentCall(entry: ReturnType<typeof readAgentCallLog>[number]): st
 	return `${stamp} · ${kind}/${entry.task} · ${ms}${usage}${entry.model ? ` · ${entry.model}` : ""} · ${result}${tools}`;
 }
 
-function backupPassword(parsed: ReturnType<typeof parse>, agentDir: string, create: boolean): string {
+function backupPassword(parsed: ReturnType<typeof parse>, agentDir: string): string {
 	const direct = text(parsed, "password");
 	if (direct) return direct;
 	const file = text(parsed, "password-file")?.trim();
 	if (file) {
-		const password = readFileSync(file, "utf8").replace(/\r?\n$/, "");
+		const password = readPasswordFile(file);
 		if (password) return password;
+		throw new AssistantError(`无法读取密码文件：${file}`);
 	}
 	const env = process.env.TON_BACKUP_PASSWORD;
 	if (env) return env;
-	const stored = readBackupPasswordFile(agentDir);
-	if (stored) return stored;
-	if (create) return ensureBackupPasswordFile(agentDir);
-	throw new AssistantError("需要 --password、--password-file、TON_BACKUP_PASSWORD 或默认密码文件");
+	const configured = loadShuiBackupConfig(agentDir).config?.password_file;
+	if (configured) {
+		const password = readPasswordFile(configured);
+		if (password) return password;
+	}
+	throw new AssistantError("需要 --password、--password-file、TON_BACKUP_PASSWORD，或在备份配置里设置 password_file");
 }
 
 async function withDaemonPaused<T>(service: AssistantService, run: () => Promise<T>): Promise<T> {
@@ -221,8 +223,10 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	}
 	if (action === "backup") {
 		const outPath = (parsed.positionals[1] ?? text(parsed, "out") ?? "").trim();
-		const target = outPath || join(shuiBackupDir(service.agentDir), autoBackupFileName(new Date()));
-		const password = backupPassword(parsed, service.agentDir, true);
+		const configuredDir = loadShuiBackupConfig(service.agentDir).config?.dir;
+		const target = outPath || (configuredDir ? join(configuredDir, autoBackupFileName(new Date())) : "");
+		if (!target) throw new AssistantError("需要 --out，或在备份配置里设置 dir");
+		const password = backupPassword(parsed, service.agentDir);
 		const result = await withDaemonPaused(service, () =>
 			withBackupLock(service.agentDir, () => createShuiBackup(service.agentDir, target, password)),
 		);
@@ -232,7 +236,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	if (action === "restore-backup") {
 		const file = (parsed.positionals[1] ?? text(parsed, "file") ?? "").trim();
 		if (!file) throw new AssistantError("Usage: ton assistant self restore-backup <zip> [--apply]");
-		const password = backupPassword(parsed, service.agentDir, false);
+		const password = backupPassword(parsed, service.agentDir);
 		const apply = parsed.flag("apply");
 		const run = () =>
 			withBackupLock(service.agentDir, () => restoreShuiBackup(service.agentDir, file, password, { apply }));

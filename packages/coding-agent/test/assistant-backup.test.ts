@@ -4,9 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	createShuiBackup,
-	defaultBackupPasswordPath,
 	findSevenZip,
-	readBackupPasswordFile,
 	restoreShuiBackup,
 	runScheduledBackup,
 	SHUI_AUTO_BACKUP_KEY,
@@ -62,35 +60,57 @@ describe("Shui backup and restore", () => {
 		expect(() => restoreShuiBackup(target, zipPath, "wrong-pass")).toThrow(/密码错误|损坏|无法打开/);
 	});
 
-	it("schedules weekly rotating backups with a generated local password", async () => {
+	it("reads backup policy and password from local config and rotates", async () => {
 		if (!findSevenZip()) return;
 		const root = setup();
 		const agentDir = join(root, "agent");
 		mkdirSync(join(agentDir, "assistant"), { recursive: true });
 		writeFileSync(join(agentDir, "assistant", "self.json"), JSON.stringify({ schema: 1, revision: 1 }));
 		const backupDir = join(root, "backups");
+		const passwordFile = join(root, "password.txt");
+		writeFileSync(passwordFile, "test-password\n");
+		writeFileSync(
+			join(root, "backup.json"),
+			JSON.stringify({
+				enabled: true,
+				dir: backupDir,
+				interval_days: 7,
+				keep: 2,
+				retry_delays_minutes: [30, 120],
+				password_file: passwordFile,
+			}),
+		);
 		const store = AssistantStore.open(agentDir);
 		const now = new Date("2026-12-30T00:00:00Z");
 		try {
-			const first = await runScheduledBackup(agentDir, store, now, { dir: backupDir });
+			const first = await runScheduledBackup(agentDir, store, now);
 			expect(first.ran).toBe(false);
 			expect(existsSync(backupDir)).toBe(false);
-			expect(readBackupPasswordFile(agentDir)).toBeUndefined();
 			store.setCursor(SHUI_AUTO_BACKUP_KEY, new Date(now.getTime() - 8 * 86400_000).toISOString(), now);
-			const second = await runScheduledBackup(agentDir, store, now, { dir: backupDir, keep: 2 });
+			const second = await runScheduledBackup(agentDir, store, now);
 			expect(second.ran).toBe(true);
 			expect(second.result?.path).toBeTruthy();
-			const password = readBackupPasswordFile(agentDir);
-			expect(password?.length).toBeGreaterThan(24);
-			expect(existsSync(defaultBackupPasswordPath(agentDir))).toBe(true);
-			expect(restoreShuiBackup(setup(), second.result?.path ?? "", password ?? "").dry_run).toBe(true);
+			expect(restoreShuiBackup(setup(), second.result?.path ?? "", "test-password").dry_run).toBe(true);
 			for (let index = 1; index <= 3; index += 1) {
 				const at = new Date(now.getTime() + index * 8 * 86400_000);
 				store.setCursor(SHUI_AUTO_BACKUP_KEY, new Date(at.getTime() - 8 * 86400_000).toISOString(), at);
-				const run = await runScheduledBackup(agentDir, store, at, { dir: backupDir, keep: 2, password });
+				const run = await runScheduledBackup(agentDir, store, at);
 				expect(run.ran).toBe(true);
 			}
 			expect(readdirSync(backupDir).filter((name) => name.endsWith(".zip"))).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("does not schedule backups without local config", async () => {
+		const root = setup();
+		const agentDir = join(root, "agent");
+		const store = AssistantStore.open(agentDir);
+		try {
+			const result = await runScheduledBackup(agentDir, store, new Date("2026-12-30T00:00:00Z"));
+			expect(result.ran).toBe(false);
+			expect(result.reason).toBe("not configured");
 		} finally {
 			store.close();
 		}

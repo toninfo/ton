@@ -1,9 +1,7 @@
 /** Encrypted backup and restore of Shui's evolving state (persona, memories, moments, portraits). */
 
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
-	chmodSync,
 	copyFileSync,
 	existsSync,
 	lstatSync,
@@ -16,7 +14,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { acquireNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -80,44 +78,95 @@ export interface ShuiRestoreResult {
 
 export const SHUI_AUTO_BACKUP_KEY = "shui_auto_backup_at";
 export const SHUI_AUTO_BACKUP_FAILURE_KEY = "shui_auto_backup_failures";
-const AUTO_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60_000;
-const AUTO_BACKUP_RETRY_DELAYS_MS = [30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000];
-const AUTO_BACKUP_KEEP = 4;
+const DAY_MS = 24 * 60 * 60_000;
 const BACKUP_LOCK = "shui-backup";
 const BACKUP_LOCK_WAIT_MS = 10_000;
 
-export function defaultBackupPasswordPath(agentDir: string): string {
-	return join(dirname(agentDir), "backup-password");
+export interface ShuiBackupConfig {
+	enabled: boolean;
+	dir: string;
+	interval_days: number;
+	keep: number;
+	retry_delays_minutes: number[];
+	password_file?: string;
 }
 
-export function readBackupPasswordFile(agentDir: string): string | undefined {
-	const path = defaultBackupPasswordPath(agentDir);
+export interface LoadedShuiBackupConfig {
+	path: string;
+	config?: ShuiBackupConfig;
+	error?: string;
+}
+
+export function backupConfigPath(agentDir: string): string {
+	const override = process.env.TON_BACKUP_CONFIG?.trim();
+	return override ? resolve(override) : join(dirname(agentDir), "backup.json");
+}
+
+function expandHome(input: string): string {
+	if (input === "~") return homedir();
+	if (input.startsWith("~/") || input.startsWith("~\\")) return join(homedir(), input.slice(2));
+	return input;
+}
+
+/** Backup policy comes from an untracked local config file, never from the repository. */
+export function loadShuiBackupConfig(agentDir: string): LoadedShuiBackupConfig {
+	const path = backupConfigPath(agentDir);
+	if (!existsSync(path)) return { path };
+	let raw: unknown;
+	try {
+		raw = JSON.parse(readFileSync(path, "utf8"));
+	} catch (error) {
+		return { path, error: error instanceof Error ? error.message : String(error) };
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { path, error: "配置必须是 JSON 对象" };
+	const obj = raw as Record<string, unknown>;
+	const base = dirname(path);
+	if (typeof obj.dir !== "string" || !obj.dir.trim()) return { path, error: "缺少 dir" };
+	const intervalDays = obj.interval_days;
+	if (typeof intervalDays !== "number" || !Number.isFinite(intervalDays) || intervalDays <= 0) {
+		return { path, error: "interval_days 必须是正数" };
+	}
+	const keep = obj.keep;
+	if (typeof keep !== "number" || !Number.isInteger(keep) || keep < 1) {
+		return { path, error: "keep 必须是正整数" };
+	}
+	const retryDelays: number[] = [];
+	if (obj.retry_delays_minutes !== undefined) {
+		if (!Array.isArray(obj.retry_delays_minutes)) return { path, error: "retry_delays_minutes 必须是数组" };
+		for (const value of obj.retry_delays_minutes) {
+			if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+				return { path, error: "retry_delays_minutes 必须是非负数" };
+			}
+			retryDelays.push(value);
+		}
+	}
+	let passwordFile: string | undefined;
+	if (obj.password_file !== undefined) {
+		if (typeof obj.password_file !== "string" || !obj.password_file.trim()) {
+			return { path, error: "password_file 必须是非空路径" };
+		}
+		passwordFile = resolve(base, expandHome(obj.password_file.trim()));
+	}
+	return {
+		path,
+		config: {
+			enabled: obj.enabled === true,
+			dir: resolve(base, expandHome(obj.dir.trim())),
+			interval_days: intervalDays,
+			keep,
+			retry_delays_minutes: retryDelays,
+			...(passwordFile ? { password_file: passwordFile } : {}),
+		},
+	};
+}
+
+export function readPasswordFile(path: string): string | undefined {
 	try {
 		const password = readFileSync(path, "utf8").replace(/\r?\n$/, "");
 		return password || undefined;
 	} catch {
 		return undefined;
 	}
-}
-
-/** Load the local backup password file, creating a long random password on first use. */
-export function ensureBackupPasswordFile(agentDir: string): string {
-	const existing = readBackupPasswordFile(agentDir);
-	if (existing) return existing;
-	const path = defaultBackupPasswordPath(agentDir);
-	const password = randomBytes(24).toString("base64url");
-	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	writeFileSync(path, `${password}\n`, { mode: 0o600 });
-	try {
-		chmodSync(path, 0o600);
-	} catch {
-		// Best effort on platforms without POSIX modes.
-	}
-	return password;
-}
-
-export function shuiBackupDir(agentDir: string): string {
-	return join(dirname(agentDir), "backups", "shui");
 }
 
 function safeHostname(): string {
@@ -143,7 +192,7 @@ export async function withBackupLock<T>(agentDir: string, run: () => T | Promise
 	}
 }
 
-export function rotateShuiBackups(dir: string, keep = AUTO_BACKUP_KEEP): string[] {
+export function rotateShuiBackups(dir: string, keep: number): string[] {
 	let files: string[];
 	try {
 		files = readdirSync(dir).filter((name) => /^shui-backup-.*\.zip$/i.test(name));
@@ -199,6 +248,7 @@ export function autoBackupDue(
 		setCursor?: (key: string, value: string, now: Date) => void;
 	},
 	now: Date,
+	intervalDays: number,
 ): { due: boolean; reason: string } {
 	const failure = autoBackupFailure(store);
 	if (failure.next_at && failure.next_at > now.getTime()) return { due: false, reason: "backoff" };
@@ -209,7 +259,7 @@ export function autoBackupDue(
 	}
 	const at = Date.parse(last);
 	if (!Number.isFinite(at)) return { due: true, reason: "invalid timestamp" };
-	if (now.getTime() - at >= AUTO_BACKUP_INTERVAL_MS) return { due: true, reason: "weekly" };
+	if (now.getTime() - at >= intervalDays * DAY_MS) return { due: true, reason: "interval" };
 	return { due: false, reason: "not due" };
 }
 
@@ -220,7 +270,7 @@ export interface ScheduledBackupResult {
 	error?: string;
 }
 
-/** Weekly encrypted backup into the local rotating backup directory. */
+/** Encrypted scheduled backup driven entirely by local config (disabled when no config exists). */
 export async function runScheduledBackup(
 	agentDir: string,
 	store: {
@@ -229,16 +279,23 @@ export async function runScheduledBackup(
 		deleteCursor?: (key: string) => void;
 	},
 	now = new Date(),
-	options: { dir?: string; keep?: number; password?: string } = {},
+	options: { config?: ShuiBackupConfig; password?: string } = {},
 ): Promise<ScheduledBackupResult> {
-	const due = autoBackupDue(store, now);
+	const loaded = options.config
+		? { path: backupConfigPath(agentDir), config: options.config }
+		: loadShuiBackupConfig(agentDir);
+	if (loaded.error) return { ran: false, error: `备份配置无效：${loaded.error}` };
+	const config = loaded.config;
+	if (!config) return { ran: false, reason: "not configured" };
+	if (!config.enabled) return { ran: false, reason: "disabled" };
+	const due = autoBackupDue(store, now, config.interval_days);
 	if (!due.due) return { ran: false, reason: due.reason };
-	const dir = options.dir ?? shuiBackupDir(agentDir);
 	try {
-		const password = options.password ?? ensureBackupPasswordFile(agentDir);
-		const path = join(dir, `shui-backup-${safeHostname()}-${now.toISOString().replace(/[:.]/g, "-")}.zip`);
+		const password = options.password ?? (config.password_file ? readPasswordFile(config.password_file) : undefined);
+		if (!password) throw new Error("备份配置缺少可用的 password_file 或口令为空");
+		const path = join(config.dir, autoBackupFileName(now));
 		const result = await withBackupLock(agentDir, () => createShuiBackup(agentDir, path, password, { now }));
-		rotateShuiBackups(dir, options.keep ?? AUTO_BACKUP_KEEP);
+		rotateShuiBackups(config.dir, config.keep);
 		store.setCursor?.(SHUI_AUTO_BACKUP_KEY, now.toISOString(), now);
 		store.deleteCursor?.(SHUI_AUTO_BACKUP_FAILURE_KEY);
 		return { ran: true, result };
@@ -246,14 +303,14 @@ export async function runScheduledBackup(
 		const message = error instanceof Error ? error.message : String(error);
 		const failure = autoBackupFailure(store);
 		const count = failure.count + 1;
-		const delay = AUTO_BACKUP_RETRY_DELAYS_MS[count - 1];
-		if (delay === undefined) {
+		const delayMinutes = config.retry_delays_minutes[count - 1];
+		if (delayMinutes === undefined) {
 			store.setCursor?.(SHUI_AUTO_BACKUP_KEY, now.toISOString(), now);
 			store.deleteCursor?.(SHUI_AUTO_BACKUP_FAILURE_KEY);
 		} else {
 			store.setCursor?.(
 				SHUI_AUTO_BACKUP_FAILURE_KEY,
-				JSON.stringify({ count, next_at: now.getTime() + delay, error: message.slice(0, 300) }),
+				JSON.stringify({ count, next_at: now.getTime() + delayMinutes * 60_000, error: message.slice(0, 300) }),
 				now,
 			);
 		}
