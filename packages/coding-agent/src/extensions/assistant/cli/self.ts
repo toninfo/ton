@@ -312,7 +312,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		});
 		out({ schema: 1, ...result }, () =>
 			result.ok
-				? `记忆整理完成（lessons ${result.lessons?.before ?? 0}→${result.lessons?.after ?? 0}，记忆 ${result.memory?.total ?? "未改"}${result.memory?.merged ? `/${result.memory.merged} 合并` : ""}${result.memory?.archived ? `/${result.memory.archived} 归档` : ""}，经验 ${result.experience?.removed ?? 0} 删/${result.experience?.added ?? 0} 增${result.experience?.merged ? `/${result.experience.merged} 合并` : ""}${result.experience?.archived ? `/${result.experience.archived} 归档` : ""}）`
+				? `记忆整理完成（lessons ${result.lessons?.before ?? 0}→${result.lessons?.after ?? 0}，记忆 ${result.memory?.total ?? "未改"}${result.memory?.merged ? `/${result.memory.merged} 合并` : ""}${result.memory?.archived ? `/${result.memory.archived} 归档` : ""}，经验 ${result.experience?.removed ?? 0} 删/${result.experience?.added ?? 0} 增${result.experience?.merged ? `/${result.experience.merged} 合并` : ""}${result.experience?.archived ? `/${result.experience.archived} 归档` : ""}${result.notes?.merged || result.notes?.archived || result.episodes?.merged ? `，笔记 ${result.notes?.merged ?? 0} 合并/${result.notes?.archived ?? 0} 归档，经历 ${result.episodes?.merged ?? 0} 合并` : ""}）`
 				: `记忆整理失败：${result.error}`,
 		);
 		return result.ok ? 0 : 1;

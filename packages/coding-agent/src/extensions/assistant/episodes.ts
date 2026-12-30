@@ -10,6 +10,7 @@ import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { semanticScoreText } from "./shui-semantic.ts";
+import { textSimilarity } from "./text-similarity.ts";
 import { isRecord, str } from "./util.ts";
 
 const MAX_EPISODES = 200;
@@ -108,6 +109,48 @@ export function recordEpisode(
 	entries.push(entry);
 	saveEpisodes(agentDir, entries, "record");
 	return { entry, added: true };
+}
+
+export interface EpisodesCleanupResult {
+	merged: number;
+	remaining: number;
+}
+
+/** Merge near-duplicate episodes about the same people, keeping the newer entry and evidence. */
+export function consolidateEpisodes(agentDir: string, options: { similarity?: number } = {}): EpisodesCleanupResult {
+	const similarity = options.similarity ?? 0.65;
+	const entries = listEpisodes(agentDir);
+	if (entries.length === 0) return { merged: 0, remaining: 0 };
+	const peopleKey = (entry: EpisodeEntry): string =>
+		JSON.stringify(
+			[...(entry.people ?? [])]
+				.map((person) => person.trim())
+				.filter(Boolean)
+				.sort(),
+		);
+	const groups: EpisodeEntry[][] = [];
+	for (const entry of entries) {
+		const key = peopleKey(entry);
+		const group = groups.find(
+			(candidate) =>
+				peopleKey(candidate[0] as EpisodeEntry) === key &&
+				candidate.some((member) => textSimilarity(member.text, entry.text) >= similarity),
+		);
+		if (group) group.push(entry);
+		else groups.push([entry]);
+	}
+	const mergedEntries = groups.map((members) => {
+		if (members.length === 1) return members[0] as EpisodeEntry;
+		const sorted = [...members].sort((a, b) => b.at.localeCompare(a.at) || b.text.length - a.text.length);
+		const base = sorted[0] as EpisodeEntry;
+		return {
+			...base,
+			evidence: [...new Set(members.flatMap((entry) => entry.evidence ?? []))].slice(-20),
+		};
+	});
+	const merged = entries.length - mergedEntries.length;
+	if (merged > 0) saveEpisodes(agentDir, mergedEntries, "consolidate");
+	return { merged, remaining: mergedEntries.length };
 }
 
 export function removeEpisode(agentDir: string, id: string): boolean {

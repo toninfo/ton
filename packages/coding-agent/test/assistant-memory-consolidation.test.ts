@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compactLessons, lessonsPath } from "../src/extensions/assistant/auto-context.ts";
+import { listEpisodes, recordEpisode } from "../src/extensions/assistant/episodes.ts";
 import { listExperience, loadExperienceArchive, recordExperience } from "../src/extensions/assistant/experience.ts";
 import { memoryConsolidationDue, runMemoryConsolidation } from "../src/extensions/assistant/memory-consolidation.ts";
 import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
@@ -12,6 +13,7 @@ import {
 	loadShuiMemory,
 	loadShuiMemoryArchive,
 } from "../src/extensions/assistant/shui-memory.ts";
+import { appendShuiNote, loadShuiNotes, loadShuiNotesArchive } from "../src/extensions/assistant/shui-notes.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 const dirs: string[] = [];
@@ -173,6 +175,48 @@ describe("memory and experience consolidation", () => {
 		expect(loadShuiMemoryArchive(dir).some((entry) => entry.id === stale.entry.id)).toBe(true);
 		expect(seenPrompt).toContain("用户喜欢简洁回复，不要废话");
 		expect(seenPrompt).not.toContain("一次性记录：磁盘清理");
+	});
+
+	it("merges near-duplicate notes/episodes and archives stale one-off notes", async () => {
+		const dir = setup();
+		const old = new Date("2026-10-01T00:00:00Z");
+		const now = new Date("2026-12-28T10:00:00Z");
+		const recent = new Date("2026-12-25T00:00:00Z");
+		appendShuiNote(dir, { text: "今天注意到磁盘告警", kind: "observation", now: recent });
+		appendShuiNote(dir, {
+			text: "今天注意到磁盘告警，自己恢复了",
+			kind: "observation",
+			now: new Date(recent.getTime() + 1000),
+		});
+		appendShuiNote(dir, { text: "一次性想法：周末去散步", kind: "thought", now: old });
+		appendShuiNote(dir, { text: "长期的问题：怎么让检索更准", kind: "question", now: old });
+		recordEpisode(dir, {
+			title: "排查 117",
+			text: "一起确认 117 从机房侧失联，最后决定等平台处理",
+			people: ["对方"],
+			source: "chat",
+			now: old,
+		});
+		recordEpisode(dir, {
+			title: "排查 117",
+			text: "一起确认 117 从机房侧失联，最后决定等平台处理。",
+			people: ["对方"],
+			source: "chat",
+			now: new Date(old.getTime() + 1000),
+		});
+		const result = await runMemoryConsolidation({
+			agentDir: dir,
+			now,
+			agentTurn: async () => ({ reply: "" }),
+		});
+		expect(result.notes).toMatchObject({ merged: 1, archived: 1 });
+		expect(result.episodes).toMatchObject({ merged: 1 });
+		expect(loadShuiNotes(dir).map((note) => note.text)).toEqual([
+			"今天注意到磁盘告警，自己恢复了",
+			"长期的问题：怎么让检索更准",
+		]);
+		expect(loadShuiNotesArchive(dir).some((note) => note.text === "一次性想法：周末去散步")).toBe(true);
+		expect(listEpisodes(dir)).toHaveLength(1);
 	});
 
 	it("schedules consolidation daily after initializing the cursor", () => {

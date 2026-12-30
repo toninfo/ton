@@ -132,6 +132,10 @@ export function isTrackedSelfField(field: string): field is TrackedSelfField {
 	return FIELD_LABELS.has(field);
 }
 
+export function selfFieldLabel(field: string): string {
+	return FIELD_LABELS.get(field) ?? field;
+}
+
 export function changedSelfFields(before: SelfModel, after: SelfModel): TrackedSelfField[] {
 	const changed: TrackedSelfField[] = [];
 	for (const [field] of SELF_MODEL_FIELDS) {

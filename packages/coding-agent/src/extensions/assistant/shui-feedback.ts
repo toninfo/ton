@@ -29,6 +29,8 @@ export interface FeedbackQueueEntry {
 	at: string;
 	feedback: string;
 	reply?: string;
+	/** Nearby conversation context captured when the feedback was submitted. */
+	context?: string;
 	message_id?: string;
 	kind?: "feedback" | "conversation";
 	attempts?: number;
@@ -72,6 +74,9 @@ export function loadFeedbackQueue(agentDir: string): FeedbackQueueEntry[] {
 				};
 				if (typeof entry.message_id === "string" && entry.message_id.trim()) {
 					parsed.message_id = entry.message_id.trim();
+				}
+				if (typeof entry.context === "string" && entry.context.trim()) {
+					parsed.context = entry.context.trim().slice(0, 1800);
 				}
 				if (typeof entry.attempts === "number" && Number.isFinite(entry.attempts)) {
 					parsed.attempts = Math.max(0, Math.floor(entry.attempts));
@@ -147,6 +152,7 @@ async function enqueueReview(
 	now: Date,
 	replyId?: string,
 	retry = false,
+	context?: string,
 ): Promise<FeedbackQueueEntry | undefined> {
 	const text = feedback.trim().slice(0, 1000);
 	if (!text) return undefined;
@@ -158,6 +164,7 @@ async function enqueueReview(
 		at: now.toISOString(),
 		feedback: text,
 		...(reply.trim() ? { reply: reply.trim().slice(0, 1000) } : {}),
+		...(context?.trim() ? { context: context.trim().slice(0, 1800) } : {}),
 		...(messageId ? { message_id: messageId } : {}),
 		...(kind === "conversation" ? { kind: "conversation" as const } : {}),
 	};
@@ -198,9 +205,9 @@ export async function enqueueFeedbackReview(
 	reply = "",
 	now = new Date(),
 	replyId?: string,
-	options: { retry?: boolean } = {},
+	options: { retry?: boolean; context?: string } = {},
 ): Promise<FeedbackQueueEntry | undefined> {
-	return enqueueReview(agentDir, feedback, reply, "feedback", now, replyId, options.retry === true);
+	return enqueueReview(agentDir, feedback, reply, "feedback", now, replyId, options.retry === true, options.context);
 }
 
 /** Requeue the latest failed feedback for a chat message without re-penalizing experience. */
@@ -218,7 +225,10 @@ export async function retryFailedFeedback(
 	const match = failed.find((entry) => entry.id === record.id) ?? failed.find((entry) => entry.message_id === id);
 	const feedback = (match?.feedback ?? record.reason).trim();
 	if (!feedback) return { ok: false, error: "找不到原反馈内容" };
-	const entry = await enqueueFeedbackReview(agentDir, feedback, match?.reply ?? "", now, id, { retry: true });
+	const entry = await enqueueFeedbackReview(agentDir, feedback, match?.reply ?? "", now, id, {
+		retry: true,
+		...(match?.context ? { context: match.context } : {}),
+	});
 	if (!entry) return { ok: false, error: "未能写入反馈队列" };
 	if (match) removeFailedFeedback(agentDir, match.id);
 	return { ok: true, entry };
@@ -283,7 +293,8 @@ function defaultSleep(ms: number): Promise<void> {
 export function summarizeFeedbackChanges(changes?: MicroReviewChanges): string {
 	if (!changes) return "没有需要调整";
 	const parts: string[] = [];
-	if (changes.self) parts.push("调整了自我");
+	if (changes.self_fields?.length) parts.push(`调整了${changes.self_fields.join("、")}`);
+	else if (changes.self) parts.push("调整了自我");
 	if (changes.memory > 0) parts.push(`记下 ${changes.memory} 条记忆`);
 	if (changes.experience > 0) parts.push("更新了经验");
 	if (changes.episodes > 0) parts.push(`记下 ${changes.episodes} 条共同经历`);
@@ -292,10 +303,14 @@ export function summarizeFeedbackChanges(changes?: MicroReviewChanges): string {
 	return parts.join("、") || "没有需要调整";
 }
 
-function combinedFeedback(entries: readonly FeedbackQueueEntry[]): { feedback: string; reply: string } {
+function combinedFeedback(entries: readonly FeedbackQueueEntry[]): {
+	feedback: string;
+	reply: string;
+	context: string;
+} {
 	if (entries.length === 1) {
 		const only = entries[0];
-		return { feedback: only?.feedback ?? "", reply: only?.reply ?? "" };
+		return { feedback: only?.feedback ?? "", reply: only?.reply ?? "", context: only?.context ?? "" };
 	}
 	const feedback = entries
 		.map((entry, index) => `${index + 1}. ${entry.feedback}`)
@@ -306,7 +321,12 @@ function combinedFeedback(entries: readonly FeedbackQueueEntry[]): { feedback: s
 		.map((entry, index) => `${index + 1}. ${entry.reply}`)
 		.join("\n")
 		.slice(0, 1800);
-	return { feedback, reply };
+	const context = entries
+		.filter((entry) => entry.context)
+		.map((entry, index) => `${index + 1}. ${entry.context}`)
+		.join("\n")
+		.slice(0, 1800);
+	return { feedback, reply, context };
 }
 
 function entryDue(entry: FeedbackQueueEntry, nowMs: number): boolean {
@@ -406,6 +426,7 @@ export async function drainFeedbackQueue(options: FeedbackDrainOptions): Promise
 				now: startedAt,
 				feedback: combined.feedback,
 				reply: combined.reply,
+				...(combined.context ? { context: combined.context } : {}),
 				mode,
 				...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
 				...(options.agentTurn ? { agentTurn: options.agentTurn } : {}),

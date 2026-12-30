@@ -9,12 +9,15 @@ import { snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
+import { textSimilarity } from "./text-similarity.ts";
 import { isRecord, str } from "./util.ts";
 
 export type ShuiNoteKind = "thought" | "observation" | "question" | "interest" | "note";
 const KINDS: readonly ShuiNoteKind[] = ["thought", "observation", "question", "interest", "note"];
 const MAX_NOTES = 240;
+const MAX_NOTE_ARCHIVE = 500;
 const MAX_TEXT = 1500;
+const DAY_MS = 24 * 60 * 60_000;
 
 export interface ShuiNote {
 	id: string;
@@ -23,8 +26,36 @@ export interface ShuiNote {
 	text: string;
 }
 
+export interface ArchivedShuiNote extends ShuiNote {
+	archived_at: string;
+	archive_reason: string;
+}
+
 export function shuiNotesPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "shui-notes.json");
+}
+
+export function shuiNotesArchivePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "shui-notes-archive.json");
+}
+
+export function loadShuiNotesArchive(agentDir: string): ArchivedShuiNote[] {
+	const path = shuiNotesArchivePath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw) || !Array.isArray(raw.notes)) return [];
+		return raw.notes as ArchivedShuiNote[];
+	} catch {
+		return [];
+	}
+}
+
+function writeShuiNotesArchive(agentDir: string, notes: ArchivedShuiNote[]): void {
+	atomicWriteFile(
+		shuiNotesArchivePath(agentDir),
+		`${JSON.stringify({ schema: 1, notes: notes.slice(-MAX_NOTE_ARCHIVE) }, null, 2)}\n`,
+	);
 }
 
 function normalizeKind(value: unknown): ShuiNoteKind {
@@ -77,6 +108,60 @@ export function appendShuiNote(
 	notes.push(note);
 	saveShuiNotes(agentDir, notes, "append");
 	return { note, added: true };
+}
+
+export interface NotesCleanupResult {
+	merged: number;
+	archived: number;
+	remaining: number;
+}
+
+/** Merge near-duplicate notes of the same kind and archive old one-off notes. */
+export function consolidateShuiNotes(
+	agentDir: string,
+	now = new Date(),
+	options: { similarity?: number; staleDays?: number } = {},
+): NotesCleanupResult {
+	const similarity = options.similarity ?? 0.65;
+	const staleDays = options.staleDays ?? 30;
+	const notes = loadShuiNotes(agentDir);
+	if (notes.length === 0) return { merged: 0, archived: 0, remaining: 0 };
+	const groups: Array<{ kind: ShuiNoteKind; notes: ShuiNote[] }> = [];
+	for (const note of notes) {
+		const group = groups.find(
+			(candidate) =>
+				candidate.kind === note.kind &&
+				candidate.notes.some((member) => textSimilarity(member.text, note.text) >= similarity),
+		);
+		if (group) group.notes.push(note);
+		else groups.push({ kind: note.kind, notes: [note] });
+	}
+	const merged = groups.map(({ notes: members }) => {
+		if (members.length === 1) return members[0] as ShuiNote;
+		return [...members].sort((a, b) => b.at.localeCompare(a.at) || b.text.length - a.text.length)[0] as ShuiNote;
+	});
+	const removed = notes.length - merged.length;
+	const nowMs = now.getTime();
+	const active: ShuiNote[] = [];
+	const archivedNow: ArchivedShuiNote[] = [];
+	for (const note of merged) {
+		const atMs = Date.parse(note.at);
+		const staleOneOff =
+			(note.kind === "note" || note.kind === "observation" || note.kind === "thought") &&
+			Number.isFinite(atMs) &&
+			atMs <= nowMs - staleDays * DAY_MS;
+		if (staleOneOff) {
+			archivedNow.push({ ...note, archived_at: now.toISOString(), archive_reason: "stale" });
+		} else {
+			active.push(note);
+		}
+	}
+	if (removed === 0 && archivedNow.length === 0) return { merged: 0, archived: 0, remaining: notes.length };
+	const path = shuiNotesPath(agentDir);
+	snapshotAssistantFile(agentDir, "notes", path, "consolidate");
+	atomicWriteFile(path, `${JSON.stringify({ schema: 1, notes: active.slice(-MAX_NOTES) }, null, 2)}\n`);
+	if (archivedNow.length > 0) writeShuiNotesArchive(agentDir, [...loadShuiNotesArchive(agentDir), ...archivedNow]);
+	return { merged: removed, archived: archivedNow.length, remaining: Math.min(active.length, MAX_NOTES) };
 }
 
 export function recentNotesText(agentDir: string, limit = 6, maxBytes = 1200): string {

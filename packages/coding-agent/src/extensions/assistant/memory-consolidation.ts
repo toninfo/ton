@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
 import { compactLessons, lessonsPath } from "./auto-context.ts";
+import { consolidateEpisodes } from "./episodes.ts";
 import { consolidateExperience, listExperience, recordExperience, removeExperience } from "./experience.ts";
 import {
 	runShuiMaintenanceTurn,
@@ -21,6 +22,7 @@ import {
 	loadShuiMemory,
 	type MemoryConsolidationResult as MemoryApplyResult,
 } from "./shui-memory.ts";
+import { consolidateShuiNotes } from "./shui-notes.ts";
 import type { AssistantStore } from "./store.ts";
 
 export const MEMORY_CONSOLIDATION_KEY = "memory_consolidation_at";
@@ -153,6 +155,8 @@ export interface MemoryMaintenanceResult {
 	lessons?: { before: number; after: number; removed: number };
 	memory?: MemoryApplyResult;
 	experience?: { removed: number; added: number; merged?: number; archived?: number };
+	notes?: { merged: number; archived: number; remaining: number };
+	episodes?: { merged: number; remaining: number };
 }
 
 export async function runMemoryConsolidation(options: {
@@ -165,6 +169,8 @@ export async function runMemoryConsolidation(options: {
 	const lessons = compactLessons(options.agentDir);
 	const memoryCleanup = consolidateShuiMemory(options.agentDir, options.now);
 	const experienceCleanup = consolidateExperience(options.agentDir, options.now);
+	const notesCleanup = consolidateShuiNotes(options.agentDir, options.now);
+	const episodesCleanup = consolidateEpisodes(options.agentDir);
 	const capture: {
 		memory?: MemoryApplyResult;
 		experience?: { removed: number; added: number; merged?: number; archived?: number };
@@ -234,6 +240,8 @@ export async function runMemoryConsolidation(options: {
 		lessons,
 		...(memory ? { memory } : {}),
 		...(experience ? { experience } : {}),
+		...(notesCleanup.merged > 0 || notesCleanup.archived > 0 ? { notes: notesCleanup } : {}),
+		...(episodesCleanup.merged > 0 ? { episodes: episodesCleanup } : {}),
 	};
 }
 

@@ -17,7 +17,7 @@ import { naturalnessReport } from "./naturalness.ts";
 import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt } from "./self.ts";
-import { evaluateSelfChangeEffects } from "./self-change-checks.ts";
+import { changedSelfFields, evaluateSelfChangeEffects, selfFieldLabel } from "./self-change-checks.ts";
 import { checkSelfConsistency } from "./self-consistency.ts";
 import { buildSelfMirror, renderRecentSelfChanges, renderSelfMirror } from "./self-mirror.ts";
 import { recentEventDigest } from "./shui-events.ts";
@@ -70,6 +70,7 @@ const CONVERSATION_REVIEW_TASK = `刚才那轮对话可能值得留下一点东�
 
 export interface MicroReviewChanges {
 	self: boolean;
+	self_fields: string[];
 	memory: number;
 	experience: number;
 	episodes: number;
@@ -99,8 +100,11 @@ function lessonLineCount(agentDir: string): number {
 }
 
 function microReviewSnapshot(agentDir: string) {
+	const selfModel = loadSelf(agentDir);
 	return {
-		revision: loadSelf(agentDir)?.revision ?? 0,
+		revision: selfModel?.revision ?? 0,
+		selfModel,
+		identity: readIdentity(agentDir).text,
 		memory: loadShuiMemory(agentDir).length,
 		experience: listExperience(agentDir).length,
 		episodes: listEpisodes(agentDir).length,
@@ -113,8 +117,16 @@ function diffMicroReviewSnapshot(
 	before: ReturnType<typeof microReviewSnapshot>,
 	after: ReturnType<typeof microReviewSnapshot>,
 ): MicroReviewChanges {
+	const selfFields =
+		before.selfModel && after.selfModel
+			? changedSelfFields(before.selfModel, after.selfModel).map((field) => selfFieldLabel(field))
+			: [];
+	if (before.identity.trimEnd() !== after.identity.trimEnd() && !selfFields.includes("身份设定")) {
+		selfFields.push("身份设定");
+	}
 	return {
-		self: after.revision > before.revision,
+		self: after.revision > before.revision || selfFields.length > 0,
+		self_fields: selfFields,
 		memory: Math.max(0, after.memory - before.memory),
 		experience: Math.abs(after.experience - before.experience),
 		episodes: Math.max(0, after.episodes - before.episodes),
@@ -332,6 +344,7 @@ export async function runMicroReview(options: {
 	now: Date;
 	feedback: string;
 	reply?: string;
+	context?: string;
 	mode?: "feedback" | "conversation";
 	timeoutMs?: number;
 	agentTurn?: ShuiMaintenanceRunner;
@@ -345,6 +358,7 @@ export async function runMicroReview(options: {
 		options.mode === "conversation" ? "最近的对话内容：" : "用户反馈：",
 		options.feedback.trim().slice(0, 1200),
 		options.reply?.trim() ? `\n你刚才的回复：\n${options.reply.trim().slice(0, 1200)}` : "",
+		options.context?.trim() ? `\n之前的对话：\n${options.context.trim().slice(0, 1500)}` : "",
 		"",
 		"固定身份事实（不可更改）：",
 		renderShuiCore(options.agentDir),

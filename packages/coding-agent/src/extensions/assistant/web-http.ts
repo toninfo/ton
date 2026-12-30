@@ -18,6 +18,7 @@ import {
 	chatHistory,
 	chatUnread,
 	deleteChatMessage,
+	feedbackContextForMessage,
 	loadChatMessages,
 	markChatRead,
 	reconcileStaleChatTasks,
@@ -1001,7 +1002,9 @@ export async function startWebServer(
 				sendJson(response, 400, { ok: false, error: "缺少反馈原因" });
 				return;
 			}
-			const entry = await enqueueFeedbackReview(agentDir, feedback, message.text, now(), message.id);
+			const entry = await enqueueFeedbackReview(agentDir, feedback, message.text, now(), message.id, {
+				context: feedbackContextForMessage(agentDir, message.id),
+			});
 			sendJson(response, 200, { ok: Boolean(entry), entry: entry ?? null });
 			return;
 		}

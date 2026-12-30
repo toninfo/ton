@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lessonsPath, recentLessons } from "../src/extensions/assistant/auto-context.ts";
 import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "../src/extensions/assistant/auto-writeback.ts";
-import { chatHistory } from "../src/extensions/assistant/chat.ts";
+import { chatHistory, feedbackContextForMessage } from "../src/extensions/assistant/chat.ts";
 import { runModelsCommand } from "../src/extensions/assistant/cli/config.ts";
 import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
 import {
@@ -170,20 +170,27 @@ describe("debounced feedback queue and per-task profiles", () => {
 		const store = AssistantStore.open(dir);
 		try {
 			const t0 = Date.parse("2026-12-28T10:00:00Z");
-			const entry = await enqueueFeedbackReview(dir, "回答不对", "回复内容", new Date(t0), "msg-1");
-			expect(latestFeedbackStatuses(dir).get("msg-1")).toMatchObject({
-				id: entry?.id,
-				status: "pending",
-				attempts: 0,
-			});
 			mkdirSync(join(dir, "assistant"), { recursive: true });
 			writeFileSync(
 				join(dir, "assistant", "chat.json"),
 				JSON.stringify({
 					schema: 1,
-					messages: [{ id: "msg-1", at: new Date(t0).toISOString(), author: "shui", text: "回复内容" }],
+					messages: [
+						{ id: "q-1", at: new Date(t0 - 1000).toISOString(), author: "user", text: "原来的问题是什么" },
+						{ id: "msg-1", at: new Date(t0).toISOString(), author: "shui", text: "回复内容" },
+					],
 				}),
 			);
+			const context = feedbackContextForMessage(dir, "msg-1");
+			expect(context).toContain("原来的问题是什么");
+			const entry = await enqueueFeedbackReview(dir, "回答不对", "回复内容", new Date(t0), "msg-1", {
+				context,
+			});
+			expect(latestFeedbackStatuses(dir).get("msg-1")).toMatchObject({
+				id: entry?.id,
+				status: "pending",
+				attempts: 0,
+			});
 			let clock = t0 + 20_000;
 			let calls = 0;
 			const result = await drainFeedbackQueue({
@@ -198,6 +205,7 @@ describe("debounced feedback queue and per-task profiles", () => {
 				},
 				agentTurn: async (options) => {
 					calls += 1;
+					expect(options.prompt).toContain("原来的问题是什么");
 					if (calls === 1) throw new Error("模型超时");
 					const tool = options.customTools.find((item) => item.name === "shui_update_self");
 					await tool?.execute("t", { intro: "调整后的介绍" } as never, undefined, undefined, {} as never);
@@ -209,11 +217,11 @@ describe("debounced feedback queue and per-task profiles", () => {
 			expect(latestFeedbackStatuses(dir).get("msg-1")).toMatchObject({
 				status: "done",
 				attempts: 1,
-				summary: "调整了自我",
+				summary: "调整了自我介绍",
 			});
-			expect(chatHistory(dir).messages[0]?.feedback).toMatchObject({
+			expect(chatHistory(dir).messages.find((message) => message.id === "msg-1")?.feedback).toMatchObject({
 				status: "done",
-				summary: "调整了自我",
+				summary: "调整了自我介绍",
 			});
 		} finally {
 			store.close();

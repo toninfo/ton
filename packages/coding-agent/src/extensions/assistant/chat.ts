@@ -1098,6 +1098,21 @@ export async function cancelChatTask(
 	return { cancelled: true, message: result.message };
 }
 
+/** Nearby conversation lines before a reply, used as context for feedback review. */
+export function feedbackContextForMessage(agentDir: string, messageId: string, maxChars = 1200): string {
+	const messages = loadChatMessages(agentDir);
+	const index = messages.findIndex((message) => message.id === messageId);
+	if (index <= 0) return "";
+	const prior = messages
+		.slice(Math.max(0, index - 4), index)
+		.filter((message) => message.author === "user" || message.author === "shui")
+		.map(
+			(message) =>
+				`${message.author === "user" ? "用户" : "你"}：${message.text.replace(/\s+/g, " ").trim().slice(0, 300)}`,
+		);
+	return prior.join("\n").slice(-maxChars);
+}
+
 export function chatHistory(
 	agentDir: string,
 	options: { limit?: number; before?: string; now?: Date } = {},
@@ -1634,7 +1649,9 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
 		if (!result.failed) {
 			if (detectUserFeedback(result.user.text)) {
-				await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now, result.reply.id);
+				await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now, result.reply.id, {
+					context: feedbackContextForMessage(options.agentDir, result.reply.id),
+				});
 			} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
 				await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
 			}
