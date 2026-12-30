@@ -1,14 +1,14 @@
 /** Deterministic memory writeback for auto-handled items (independent of how the agent ends). */
 
-import { appendShuiMemory, loadShuiMemory, type ShuiMemoryKind } from "./shui-memory.ts";
+import { appendShuiMemory, loadShuiMemory, removeShuiMemory, type ShuiMemoryKind } from "./shui-memory.ts";
 
-const MAX_TEXT = 550;
+const MAX_TEXT = 200;
 
 function clean(value: string | undefined, max = MAX_TEXT): string {
-	return String(value ?? "")
+	const text = String(value ?? "")
 		.replace(/\s+/g, " ")
-		.trim()
-		.slice(0, max);
+		.trim();
+	return text.length > max ? `${text.slice(0, Math.max(1, max - 1))}…` : text;
 }
 
 function rememberOnce(agentDir: string, text: string, kind: ShuiMemoryKind, now: Date): { added: boolean } {
@@ -24,6 +24,13 @@ function rememberOnce(agentDir: string, text: string, kind: ShuiMemoryKind, now:
 	}
 }
 
+function clearPendingFollowup(agentDir: string, title: string): void {
+	const prefix = `待处理「${clean(title, 80)}」：`;
+	for (const entry of loadShuiMemory(agentDir)) {
+		if (entry.kind === "followup" && entry.text.startsWith(prefix)) removeShuiMemory(agentDir, entry.id);
+	}
+}
+
 /** Persist user answers to auto-item questions as durable preference/fact context. */
 export function writeAutoAnswerMemories(
 	agentDir: string,
@@ -33,9 +40,10 @@ export function writeAutoAnswerMemories(
 ): number {
 	let added = 0;
 	for (const answer of answers) {
-		const body = clean(answer, 400);
+		const body = clean(answer, 120);
 		if (!body) continue;
-		const result = rememberOnce(agentDir, `用户对「${clean(title, 80)}」的答复：${body}`, "preference", now);
+		clearPendingFollowup(agentDir, title);
+		const result = rememberOnce(agentDir, clean(`用户对「${clean(title, 80)}」的答复：${body}`), "preference", now);
 		if (result.added) added += 1;
 	}
 	return added;
@@ -53,19 +61,18 @@ export function writeAutoOutcomeMemory(
 	now = new Date(),
 ): { added: boolean } {
 	const title = clean(input.title, 80);
-	const message = clean(input.message, 360);
+	const message = clean(input.message, 110);
 	if (!title || !message) return { added: false };
 	if (input.status === "done") {
-		const evidence = clean(input.evidence, 120);
+		clearPendingFollowup(agentDir, title);
+		const evidence = clean(input.evidence, 30);
 		return rememberOnce(
 			agentDir,
-			`自动完成「${title}」：${message}${evidence ? `（证据：${evidence}）` : ""}`,
+			clean(`自动完成「${title}」：${message}${evidence ? `（证据：${evidence}）` : ""}`),
 			"fact",
 			now,
 		);
 	}
-	if (input.status === "waiting_user" || input.status === "blocked") {
-		return rememberOnce(agentDir, `待处理「${title}」：${message}`, "followup", now);
-	}
+	// Waiting/blocked/verifying are transient states owned by the inbox, not long-term memory.
 	return { added: false };
 }

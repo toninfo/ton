@@ -319,34 +319,37 @@ describe("debounced feedback queue and per-task profiles", () => {
 });
 
 describe("deterministic auto writeback", () => {
-	it("records outcomes, pending items and user answers once", () => {
+	it("records short outcomes, skips transient pending states and clears old followups", () => {
 		const dir = setup();
 		const now = new Date("2026-12-28T10:00:00Z");
+		appendShuiMemory(dir, { text: "待处理「发布检查」：旧回执", kind: "followup", now });
+		const done = writeAutoOutcomeMemory(
+			dir,
+			{ title: "发布检查", status: "done", message: "已完成".repeat(100), evidence: "CI 绿" },
+			now,
+		);
+		expect(done.added).toBe(true);
 		expect(
 			writeAutoOutcomeMemory(
 				dir,
-				{ title: "发布检查", status: "done", message: "已确认版本 1.2", evidence: "CI 绿" },
-				now,
-			).added,
-		).toBe(true);
-		expect(
-			writeAutoOutcomeMemory(
-				dir,
-				{ title: "发布检查", status: "done", message: "已确认版本 1.2", evidence: "CI 绿" },
+				{ title: "发布检查", status: "done", message: "已完成".repeat(100), evidence: "CI 绿" },
 				now,
 			).added,
 		).toBe(false);
 		expect(
 			writeAutoOutcomeMemory(dir, { title: "合同确认", status: "waiting_user", message: "需要确认付款条款" }, now)
 				.added,
-		).toBe(true);
+		).toBe(false);
+		expect(
+			writeAutoOutcomeMemory(dir, { title: "合同确认", status: "blocked", message: "等待外部结果" }, now).added,
+		).toBe(false);
 		expect(writeAutoAnswerMemories(dir, "合同确认", ["先问法务再签", "先问法务再签"], now)).toBe(1);
 		const entries = loadShuiMemory(dir);
-		expect(entries.some((entry) => entry.kind === "fact" && entry.text.includes("自动完成「发布检查」"))).toBe(true);
-		expect(entries.some((entry) => entry.kind === "followup" && entry.text.includes("待处理「合同确认」"))).toBe(
-			true,
-		);
-		expect(entries.some((entry) => entry.kind === "preference" && entry.text.includes("先问法务再签"))).toBe(true);
+		const fact = entries.find((entry) => entry.kind === "fact" && entry.text.includes("自动完成「发布检查」"));
+		expect(fact?.text.length).toBeLessThanOrEqual(200);
+		expect(entries.some((entry) => entry.kind === "followup")).toBe(false);
+		const answer = entries.find((entry) => entry.kind === "preference" && entry.text.includes("先问法务再签"));
+		expect(answer?.text.length).toBeLessThanOrEqual(200);
 		expect(listEvolutionSnapshotsDetailed(dir, "memory").length).toBeGreaterThan(0);
 	});
 });
