@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { enqueueBubble, getBubbleDir } from "../src/extensions/assistant/bubble-queue.ts";
 import { chatHistory, chatUnread, postChatQuestion } from "../src/extensions/assistant/chat.ts";
+import { routePendingChatReply } from "../src/extensions/assistant/chat-submit.ts";
 import { runAssistantCommand } from "../src/extensions/assistant/cli.ts";
 import { acquireWorkspaceLock, inspectWorkspaceLock } from "../src/extensions/assistant/locks.ts";
 import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
@@ -467,7 +468,7 @@ describe("auto dispatch", () => {
 		});
 	});
 
-	it("routes a quoted reply to its open question without needing the reply judge", async () => {
+	it("routes a quoted reply through the reply judge and leaves thanks unanswered", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);
 		stores.push(store);
@@ -491,7 +492,26 @@ describe("auto dispatch", () => {
 			(message) => message.kind === "question" && message.ref_item_id === item.id,
 		);
 		expect(question?.id).toBeTruthy();
-		const replied = await run(["chat", "send", "--text", "好,谢谢你", "--quote", question?.id ?? "", "--json"]);
+		const quote = { id: question?.id, author: "shui" as const, text: question?.text ?? "" };
+		let judged = false;
+		const thanks = await routePendingChatReply(service, {
+			text: "好,谢谢你",
+			quote,
+			now: NOW,
+			judge: async () => {
+				judged = true;
+				return { route: "chat", reason: "只是致谢" };
+			},
+		});
+		expect(judged).toBe(true);
+		expect(thanks).toBeUndefined();
+		expect(store.getItem(item.id)!.needs_answer).toBe(1);
+		expect(
+			chatHistory(agentDir).messages.find((message) => message.id === question?.id)?.answered_at,
+		).toBeUndefined();
+
+		enableReplyJudge(agentDir, "answer");
+		const replied = await run(["chat", "send", "--text", "要，排除掉", "--quote", question?.id ?? "", "--json"]);
 		expect(replied.code).toBe(0);
 		expect(JSON.parse(replied.lines.at(-1) ?? "{}")).toMatchObject({ ok: true, routed: "item_answer" });
 		expect(launched).toEqual([item.id]);
@@ -499,7 +519,7 @@ describe("auto dispatch", () => {
 		expect(store.getItem(item.id)!.state).toBe("working");
 		const history = chatHistory(agentDir);
 		expect(history.messages.find((message) => message.id === question?.id)?.answered_at).toBeTruthy();
-		expect(history.messages.at(-2)).toMatchObject({ author: "user", text: "好,谢谢你" });
+		expect(history.messages.at(-2)).toMatchObject({ author: "user", text: "要，排除掉" });
 	});
 
 	it("blocks auto runs from sending user-authored chat messages or answers", async () => {

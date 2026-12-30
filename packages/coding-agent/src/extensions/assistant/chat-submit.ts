@@ -116,7 +116,7 @@ export async function routePendingChatReply(
 			ackText: answered.ack.text,
 		};
 	}
-	if (!input.questionId && !quotedQuestion) {
+	if (!input.questionId) {
 		const judged = input.judge
 			? await input.judge({ question: question.text, itemTitle: item.title, text: input.text })
 			: await judgePendingReply(service.agentDir, {
