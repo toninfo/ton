@@ -1,5 +1,6 @@
 /** Compact maintenance failure summary for the overview and status CLI. */
 
+import { SHUI_AUTO_BACKUP_FAILURE_KEY } from "./backup.ts";
 import { EXPLORATION_FAILURE_KEY, EXPLORATION_KEY } from "./exploration.ts";
 import { MEMORY_CONSOLIDATION_FAILURE_KEY, MEMORY_CONSOLIDATION_KEY } from "./memory-consolidation.ts";
 import { portraitFailureInfo } from "./portrait-flags.ts";
@@ -107,6 +108,24 @@ export function maintenanceHealth(agentDir: string, store: AssistantStore, now =
 			failures: Math.max(1, portrait.failures),
 			...(portrait.last_error ? { error: portrait.last_error } : {}),
 		});
+	}
+	const backupFailure = store.getCursor(SHUI_AUTO_BACKUP_FAILURE_KEY);
+	if (backupFailure) {
+		try {
+			const parsed = JSON.parse(backupFailure) as { count?: unknown; error?: unknown };
+			const failures =
+				typeof parsed.count === "number" && Number.isFinite(parsed.count) && parsed.count > 0
+					? Math.floor(parsed.count)
+					: 1;
+			issues.push({
+				key: "auto_backup",
+				label: "自动备份",
+				failures,
+				...(typeof parsed.error === "string" && parsed.error ? { error: parsed.error.slice(0, 300) } : {}),
+			});
+		} catch {
+			// Ignore corrupt backup retry state.
+		}
 	}
 	const failedFeedback = loadFailedFeedback(agentDir);
 	if (failedFeedback.length > 0) {

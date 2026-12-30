@@ -9,8 +9,9 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { runScheduledBackup } from "./backup.ts";
 import { rotateFileIfLarge } from "./fs-atomic.ts";
-import { acquireNamedLock } from "./locks.ts";
+import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { momentDue, refreshMoment } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
@@ -306,6 +307,12 @@ export async function runAssistantDaemon(
 
 	async function tickOnce(): Promise<void> {
 		const now = clock();
+		if (inspectNamedLock(agentDir, "shui-backup", 10 * 60_000)) {
+			status.note = "backup";
+			status.updatedAt = now.toISOString();
+			writeStatus(agentDir, status);
+			return;
+		}
 		status.note = "ticking";
 		status.updatedAt = now.toISOString();
 		writeStatus(agentDir, status);
@@ -359,6 +366,13 @@ export async function runAssistantDaemon(
 			}
 		}
 		if (enabled && loadFeedbackQueue(agentDir).length > 0) spawnFeedbackWorker(agentDir);
+		try {
+			const backup = await runScheduledBackup(agentDir, service.store, now);
+			if (backup.ran) appendLog(agentDir, `auto backup: ${backup.result?.path ?? ""}`);
+			else if (backup.error) appendLog(agentDir, `auto backup error: ${backup.error}`);
+		} catch (error) {
+			appendLog(agentDir, `auto backup error: ${error instanceof Error ? error.message : String(error)}`);
+		}
 		await syncSupportMcp();
 		await syncWeb();
 		status.updatedAt = clock().toISOString();

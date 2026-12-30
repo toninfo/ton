@@ -1,7 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { archiveOverview, restoreAllArchiveEntries, restoreArchiveEntry } from "../archives.ts";
-import { createShuiBackup, restoreShuiBackup } from "../backup.ts";
+import {
+	autoBackupFileName,
+	createShuiBackup,
+	ensureBackupPasswordFile,
+	readBackupPasswordFile,
+	restoreShuiBackup,
+	shuiBackupDir,
+	withBackupLock,
+} from "../backup.ts";
+import { assistantDaemonAlive, stopAssistantDaemon } from "../daemon.ts";
 import {
 	EVOLUTION_SNAPSHOT_CATEGORIES,
 	isEvolutionSnapshotCategory,
@@ -28,6 +37,7 @@ import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue, enqueueFeedbackReview } from "../shui-feedback.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
 import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
+import { runDaemonCommand } from "./daemon.ts";
 import { parse, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
@@ -88,7 +98,7 @@ function formatAgentCall(entry: ReturnType<typeof readAgentCallLog>[number]): st
 	return `${stamp} · ${kind}/${entry.task} · ${ms}${usage}${entry.model ? ` · ${entry.model}` : ""} · ${result}${tools}`;
 }
 
-function backupPassword(parsed: ReturnType<typeof parse>): string {
+function backupPassword(parsed: ReturnType<typeof parse>, agentDir: string, create: boolean): string {
 	const direct = text(parsed, "password");
 	if (direct) return direct;
 	const file = text(parsed, "password-file")?.trim();
@@ -98,7 +108,26 @@ function backupPassword(parsed: ReturnType<typeof parse>): string {
 	}
 	const env = process.env.TON_BACKUP_PASSWORD;
 	if (env) return env;
-	throw new AssistantError("需要 --password、--password-file 或 TON_BACKUP_PASSWORD");
+	const stored = readBackupPasswordFile(agentDir);
+	if (stored) return stored;
+	if (create) return ensureBackupPasswordFile(agentDir);
+	throw new AssistantError("需要 --password、--password-file、TON_BACKUP_PASSWORD 或默认密码文件");
+}
+
+async function withDaemonPaused<T>(service: AssistantService, run: () => Promise<T>): Promise<T> {
+	const wasRunning = assistantDaemonAlive(service.agentDir);
+	if (wasRunning) await stopAssistantDaemon(service.agentDir);
+	try {
+		return await run();
+	} finally {
+		if (wasRunning) {
+			try {
+				await runDaemonCommand(["start"], service, () => {});
+			} catch {
+				// Restart is best effort; the desktop also starts the daemon when needed.
+			}
+		}
+	}
 }
 
 export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
@@ -192,26 +221,28 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	}
 	if (action === "backup") {
 		const outPath = (parsed.positionals[1] ?? text(parsed, "out") ?? "").trim();
-		const target =
-			outPath ||
-			join(service.agentDir, "backups", `shui-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`);
-		const password = backupPassword(parsed);
-		const result = createShuiBackup(service.agentDir, target, password);
+		const target = outPath || join(shuiBackupDir(service.agentDir), autoBackupFileName(new Date()));
+		const password = backupPassword(parsed, service.agentDir, true);
+		const result = await withDaemonPaused(service, () =>
+			withBackupLock(service.agentDir, () => createShuiBackup(service.agentDir, target, password)),
+		);
 		out(result, () => `已备份：${result.path}（${result.files} 个文件，${Math.round(result.bytes / 1024)} KB）`);
 		return 0;
 	}
 	if (action === "restore-backup") {
 		const file = (parsed.positionals[1] ?? text(parsed, "file") ?? "").trim();
 		if (!file) throw new AssistantError("Usage: ton assistant self restore-backup <zip> [--apply]");
-		const password = backupPassword(parsed);
+		const password = backupPassword(parsed, service.agentDir, false);
 		const apply = parsed.flag("apply");
-		const result = restoreShuiBackup(service.agentDir, file, password, { apply });
+		const run = () =>
+			withBackupLock(service.agentDir, () => restoreShuiBackup(service.agentDir, file, password, { apply }));
+		const result = apply ? await withDaemonPaused(service, run) : await run();
 		out(result, () =>
 			result.dry_run
 				? `可恢复 ${result.files.length} 个文件（加 --apply 执行）`
-				: `已恢复 ${result.restored} 个文件${result.safety_snapshot ? `；原状态备份在 ${result.safety_snapshot}` : ""}`,
+				: `已恢复 ${result.restored} 个文件${result.safety_snapshot ? `；原状态备份在 ${result.safety_snapshot}` : ""}${result.check && !result.check.ok ? `；自检问题：${result.check.issues.join("；")}` : ""}`,
 		);
-		return 0;
+		return result.ok ? 0 : 1;
 	}
 	if (action === "archive") {
 		const kind = (parsed.positionals[1] ?? text(parsed, "kind") ?? "").trim();

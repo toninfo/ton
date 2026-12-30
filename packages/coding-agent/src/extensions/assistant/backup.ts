@@ -1,7 +1,9 @@
 /** Encrypted backup and restore of Shui's evolving state (persona, memories, moments, portraits). */
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	copyFileSync,
 	existsSync,
 	lstatSync,
@@ -11,10 +13,12 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { acquireNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
 
 export const SHUI_BACKUP_MARKER = "SHUI_BACKUP_V1";
@@ -65,12 +69,230 @@ export interface ShuiBackupResult {
 
 export interface ShuiRestoreResult {
 	schema: 1;
-	ok: true;
+	ok: boolean;
 	path: string;
 	dry_run: boolean;
 	files: string[];
 	restored: number;
 	safety_snapshot?: string;
+	check?: { ok: boolean; issues: string[] };
+}
+
+export const SHUI_AUTO_BACKUP_KEY = "shui_auto_backup_at";
+export const SHUI_AUTO_BACKUP_FAILURE_KEY = "shui_auto_backup_failures";
+const AUTO_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60_000;
+const AUTO_BACKUP_RETRY_DELAYS_MS = [30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000];
+const AUTO_BACKUP_KEEP = 4;
+const BACKUP_LOCK = "shui-backup";
+const BACKUP_LOCK_WAIT_MS = 10_000;
+
+export function defaultBackupPasswordPath(agentDir: string): string {
+	return join(dirname(agentDir), "backup-password");
+}
+
+export function readBackupPasswordFile(agentDir: string): string | undefined {
+	const path = defaultBackupPasswordPath(agentDir);
+	try {
+		const password = readFileSync(path, "utf8").replace(/\r?\n$/, "");
+		return password || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Load the local backup password file, creating a long random password on first use. */
+export function ensureBackupPasswordFile(agentDir: string): string {
+	const existing = readBackupPasswordFile(agentDir);
+	if (existing) return existing;
+	const path = defaultBackupPasswordPath(agentDir);
+	const password = randomBytes(24).toString("base64url");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	writeFileSync(path, `${password}\n`, { mode: 0o600 });
+	try {
+		chmodSync(path, 0o600);
+	} catch {
+		// Best effort on platforms without POSIX modes.
+	}
+	return password;
+}
+
+export function shuiBackupDir(agentDir: string): string {
+	return join(dirname(agentDir), "backups", "shui");
+}
+
+function safeHostname(): string {
+	return (
+		hostname()
+			.replace(/[^A-Za-z0-9._-]+/g, "_")
+			.slice(0, 40) || "host"
+	);
+}
+
+export function autoBackupFileName(now = new Date()): string {
+	const stamp = now.toISOString().replace(/[:.]/g, "-");
+	return `shui-backup-${safeHostname()}-${stamp}.zip`;
+}
+
+export async function withBackupLock<T>(agentDir: string, run: () => T | Promise<T>): Promise<T> {
+	const lock = await acquireNamedLock(agentDir, BACKUP_LOCK, { kind: "assistant" }, BACKUP_LOCK_WAIT_MS, 10 * 60_000);
+	if (!lock) throw new Error("已有备份或恢复任务正在运行");
+	try {
+		return await run();
+	} finally {
+		lock.release();
+	}
+}
+
+export function rotateShuiBackups(dir: string, keep = AUTO_BACKUP_KEEP): string[] {
+	let files: string[];
+	try {
+		files = readdirSync(dir).filter((name) => /^shui-backup-.*\.zip$/i.test(name));
+	} catch {
+		return [];
+	}
+	const sorted = files
+		.map((name) => {
+			const path = join(dir, name);
+			try {
+				return { name, path, mtime: statSync(path).mtimeMs };
+			} catch {
+				return undefined;
+			}
+		})
+		.filter((entry): entry is { name: string; path: string; mtime: number } => entry !== undefined)
+		.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+	const removed: string[] = [];
+	for (const entry of sorted.slice(Math.max(1, keep))) {
+		try {
+			unlinkSync(entry.path);
+			removed.push(entry.name);
+		} catch {
+			// Best effort.
+		}
+	}
+	return removed;
+}
+
+function autoBackupFailure(store: { getCursor?: (key: string) => string | undefined }): {
+	count: number;
+	next_at?: number;
+} {
+	const raw = store.getCursor?.(SHUI_AUTO_BACKUP_FAILURE_KEY);
+	if (!raw) return { count: 0 };
+	try {
+		const parsed = JSON.parse(raw) as { count?: unknown; next_at?: unknown };
+		return {
+			count:
+				typeof parsed.count === "number" && Number.isFinite(parsed.count)
+					? Math.max(0, Math.floor(parsed.count))
+					: 0,
+			...(typeof parsed.next_at === "number" && Number.isFinite(parsed.next_at) ? { next_at: parsed.next_at } : {}),
+		};
+	} catch {
+		return { count: 0 };
+	}
+}
+
+export function autoBackupDue(
+	store: {
+		getCursor?: (key: string) => string | undefined;
+		setCursor?: (key: string, value: string, now: Date) => void;
+	},
+	now: Date,
+): { due: boolean; reason: string } {
+	const failure = autoBackupFailure(store);
+	if (failure.next_at && failure.next_at > now.getTime()) return { due: false, reason: "backoff" };
+	const last = store.getCursor?.(SHUI_AUTO_BACKUP_KEY);
+	if (!last) {
+		store.setCursor?.(SHUI_AUTO_BACKUP_KEY, now.toISOString(), now);
+		return { due: false, reason: "initialized" };
+	}
+	const at = Date.parse(last);
+	if (!Number.isFinite(at)) return { due: true, reason: "invalid timestamp" };
+	if (now.getTime() - at >= AUTO_BACKUP_INTERVAL_MS) return { due: true, reason: "weekly" };
+	return { due: false, reason: "not due" };
+}
+
+export interface ScheduledBackupResult {
+	ran: boolean;
+	reason?: string;
+	result?: ShuiBackupResult;
+	error?: string;
+}
+
+/** Weekly encrypted backup into the local rotating backup directory. */
+export async function runScheduledBackup(
+	agentDir: string,
+	store: {
+		getCursor?: (key: string) => string | undefined;
+		setCursor?: (key: string, value: string, now: Date) => void;
+		deleteCursor?: (key: string) => void;
+	},
+	now = new Date(),
+	options: { dir?: string; keep?: number; password?: string } = {},
+): Promise<ScheduledBackupResult> {
+	const due = autoBackupDue(store, now);
+	if (!due.due) return { ran: false, reason: due.reason };
+	const dir = options.dir ?? shuiBackupDir(agentDir);
+	try {
+		const password = options.password ?? ensureBackupPasswordFile(agentDir);
+		const path = join(dir, `shui-backup-${safeHostname()}-${now.toISOString().replace(/[:.]/g, "-")}.zip`);
+		const result = await withBackupLock(agentDir, () => createShuiBackup(agentDir, path, password, { now }));
+		rotateShuiBackups(dir, options.keep ?? AUTO_BACKUP_KEEP);
+		store.setCursor?.(SHUI_AUTO_BACKUP_KEY, now.toISOString(), now);
+		store.deleteCursor?.(SHUI_AUTO_BACKUP_FAILURE_KEY);
+		return { ran: true, result };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		const failure = autoBackupFailure(store);
+		const count = failure.count + 1;
+		const delay = AUTO_BACKUP_RETRY_DELAYS_MS[count - 1];
+		if (delay === undefined) {
+			store.setCursor?.(SHUI_AUTO_BACKUP_KEY, now.toISOString(), now);
+			store.deleteCursor?.(SHUI_AUTO_BACKUP_FAILURE_KEY);
+		} else {
+			store.setCursor?.(
+				SHUI_AUTO_BACKUP_FAILURE_KEY,
+				JSON.stringify({ count, next_at: now.getTime() + delay, error: message.slice(0, 300) }),
+				now,
+			);
+		}
+		return { ran: false, error: message };
+	}
+}
+
+/** Basic sanity check after restoring files. */
+export function verifyRestoredState(agentDir: string, files: readonly string[]): { ok: boolean; issues: string[] } {
+	const issues: string[] = [];
+	for (const rel of files) {
+		if (!rel.endsWith(".json")) continue;
+		try {
+			JSON.parse(readFileSync(join(agentDir, rel), "utf8"));
+		} catch {
+			issues.push(`${rel} 不是有效 JSON`);
+		}
+	}
+	if (files.includes("assistant/self.json")) {
+		try {
+			const self = JSON.parse(readFileSync(join(agentDir, "assistant/self.json"), "utf8")) as Record<
+				string,
+				unknown
+			>;
+			if (typeof self.revision !== "number") issues.push("self.json 缺少 revision");
+		} catch {
+			// Already reported above.
+		}
+	}
+	if (files.includes("assistant/identity.md")) {
+		try {
+			if (!readFileSync(join(agentDir, "assistant/identity.md"), "utf8").trim()) {
+				issues.push("identity.md 为空");
+			}
+		} catch {
+			issues.push("identity.md 无法读取");
+		}
+	}
+	return { ok: issues.length === 0, issues };
 }
 
 export function findSevenZip(): string | undefined {
@@ -301,14 +523,16 @@ export function restoreShuiBackup(
 			mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
 			copyFileSync(join(staging, rel), dest);
 		}
+		const check = verifyRestoredState(agentDir, files);
 		return {
 			schema: 1,
-			ok: true,
+			ok: check.ok,
 			path: source,
 			dry_run: false,
 			files,
 			restored: files.length,
 			...(snapshotCount > 0 ? { safety_snapshot: safetyRoot } : {}),
+			check,
 		};
 	} finally {
 		rmSync(staging, { recursive: true, force: true });

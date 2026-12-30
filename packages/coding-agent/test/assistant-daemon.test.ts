@@ -29,7 +29,7 @@ function fakeService(dir: string, tick: (trigger: string, now: Date) => Promise<
 	return {
 		cwd: dir,
 		settings: { tickMinutes: 1, enabled: false },
-		store: { getCursor: () => undefined },
+		store: { getCursor: () => undefined, setCursor: () => {}, deleteCursor: () => {} },
 		tick,
 		close: async () => {},
 	} as unknown as AssistantService;
