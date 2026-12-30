@@ -18,7 +18,13 @@ import { loadModels } from "../../models.ts";
 import { portraitDue, refreshPortrait } from "../../portrait.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
 import { maybeRequestReview } from "../../review.ts";
-import { markSelfReviewDone, markSelfReviewFailed, runSelfReview, selfReviewDue } from "../../self-review.ts";
+import {
+	markSelfReviewDone,
+	markSelfReviewFailed,
+	runSelfReview,
+	selfReviewDue,
+	selfReviewHotDue,
+} from "../../self-review.ts";
 import type { TickContext } from "../context.ts";
 
 export async function runPreflight(ctx: TickContext): Promise<void> {
@@ -48,7 +54,11 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 	}
 
 	// 0c. Daily self-review: Shui revises her own self-model, no approval step.
-	if (!options.snapshots && !options.mockTriage && selfReviewDue(store, now)) {
+	const dailySelfReviewDue = !options.snapshots && !options.mockTriage && selfReviewDue(store, now);
+	if (
+		dailySelfReviewDue ||
+		(!options.snapshots && !options.mockTriage && selfReviewHotDue(store, options.agentDir, now))
+	) {
 		try {
 			snapshotEvolutionCurrent(options.agentDir, "goals", "daily");
 			const review = await runSelfReview({

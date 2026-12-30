@@ -6,6 +6,8 @@ import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from ".
 import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSelf, type SelfListHistoryEntry, type SelfTextHistoryEntry } from "./self.ts";
+import { checkSelfConsistency, type SelfConsistencyReport } from "./self-consistency.ts";
+import { buildSelfMirror, renderSelfMirror, type SelfMirror } from "./self-mirror.ts";
 import { readShuiMaintenanceLog } from "./shui-maintenance.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -56,6 +58,9 @@ export interface EvolutionOverview {
 		by_task: Record<string, number>;
 	};
 	naturalness: NaturalnessMetrics;
+	mirror: SelfMirror;
+	mirror_lines: string[];
+	consistency: SelfConsistencyReport;
 	history: {
 		intro: SelfTextHistoryEntry[];
 		traits: SelfListHistoryEntry[];
@@ -133,6 +138,9 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 	const byTask: Record<string, number> = {};
 	for (const entry of week) byTask[entry.task] = (byTask[entry.task] ?? 0) + 1;
 	const goalDoc = readGoals(agentDir);
+	const mirror = buildSelfMirror(agentDir, now);
+	const mirrorLines = renderSelfMirror(mirror).split("\n");
+	const consistency = checkSelfConsistency(self);
 	return {
 		schema: 1,
 		goals: self?.goals ?? [],
@@ -155,6 +163,9 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 			by_task: byTask,
 		},
 		naturalness: naturalnessReport(agentDir, now),
+		mirror,
+		mirror_lines: mirrorLines,
+		consistency,
 		history: {
 			intro: self?.intro_history ?? [],
 			traits: self?.traits_history ?? [],

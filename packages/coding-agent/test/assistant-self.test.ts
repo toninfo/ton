@@ -6,6 +6,8 @@ import { lessonsPath } from "../src/extensions/assistant/auto-context.ts";
 import { readShuiCore, renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
 import { readIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt, saveSelf } from "../src/extensions/assistant/self.ts";
+import { checkSelfConsistency } from "../src/extensions/assistant/self-consistency.ts";
+import { buildSelfMirror, renderSelfMirror } from "../src/extensions/assistant/self-mirror.ts";
 import {
 	markSelfReviewDone,
 	markSelfReviewFailed,
@@ -13,6 +15,7 @@ import {
 	runSelfReview,
 	SELF_REVIEW_KEY,
 	selfReviewDue,
+	selfReviewHotDue,
 } from "../src/extensions/assistant/self-review.ts";
 import { updateSelf } from "../src/extensions/assistant/self-store.ts";
 import type {
@@ -311,6 +314,74 @@ describe("Shui self-model", () => {
 		const self = loadSelf(dir);
 		expect(self?.intro).toBe("重写后的介绍");
 		expect(self?.mood).toBe("刚更新的心情");
+	});
+
+	it("builds a behavior mirror and detects near-duplicate self entries", () => {
+		const dir = tempAgentDir();
+		seed(dir);
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-30T10:00:00Z");
+			store.event({
+				now,
+				actor: "model",
+				action: "agent_verified",
+				detail: { verdict: "blocked", reason: "缺证据" },
+			});
+			store.event({ now, actor: "agent", action: "agent_note", detail: { status: "failed", message: "超时" } });
+			const mirror = buildSelfMirror(dir, now);
+			expect(mirror.verifications.blocked).toBe(1);
+			expect(mirror.agent_notes.failed).toBe(1);
+			const rendered = renderSelfMirror(mirror);
+			expect(rendered).toContain("镜子，不是评分");
+			expect(rendered).toContain("失败 1");
+		} finally {
+			store.close();
+		}
+		saveSelf(dir, {
+			schema: 1,
+			revision: 2,
+			updated_at: new Date("2026-12-30T10:00:00Z").toISOString(),
+			narrative: "我是 Shui。",
+			intro: "",
+			mood: "平静",
+			embodiment: "",
+			hobbies: [],
+			traits: ["先查再答", "先查再答再说"],
+			values: [],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		const report = checkSelfConsistency(loadSelf(dir));
+		expect(report.warnings.some((warning) => warning.field === "traits")).toBe(true);
+	});
+
+	it("triggers an extra review after clustered failures but throttles it", () => {
+		const dir = tempAgentDir();
+		seed(dir);
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-30T10:00:00Z");
+			store.setCursor(SELF_REVIEW_KEY, new Date(now.getTime() - 5 * 60 * 60_000).toISOString(), now);
+			store.event({
+				now: new Date(now.getTime() - 2 * 60 * 60_000),
+				actor: "model",
+				action: "agent_verified",
+				detail: { verdict: "blocked" },
+			});
+			store.event({
+				now: new Date(now.getTime() - 60 * 60_000),
+				actor: "model",
+				action: "agent_verified",
+				detail: { verdict: "needs_user" },
+			});
+			expect(selfReviewHotDue(store, dir, now)).toBe(true);
+			expect(selfReviewHotDue(store, dir, now)).toBe(false);
+		} finally {
+			store.close();
+		}
 	});
 
 	it("seeds an empty self-model instead of copying the identity card", () => {

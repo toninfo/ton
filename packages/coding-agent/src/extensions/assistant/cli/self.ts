@@ -21,7 +21,7 @@ import { markSelfReviewDone, runMicroReview, runSelfReview } from "../self-revie
 import { restoreSelfField, type SelfRestorableField } from "../self-store.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
-import { drainFeedbackQueue } from "../shui-feedback.ts";
+import { drainFeedbackQueue, enqueueFeedbackReview } from "../shui-feedback.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
 import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
 import { parse, parsePositiveInt, text } from "./parse.ts";
@@ -150,6 +150,8 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 							.map((entry) => `- ${entry.at.slice(0, 10)} ${entry.text}`)
 							.join("\n")}`
 					: "最近反思：暂无",
+				...overview.mirror_lines,
+				overview.consistency.lines.length ? `自我模型提醒：\n${overview.consistency.lines.join("\n")}` : "",
 				overview.history.intro.length
 					? `最近自我介绍变化：\n${overview.history.intro
 							.slice(-3)
@@ -266,6 +268,15 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 				: `记忆整理失败：${result.error}`,
 		);
 		return result.ok ? 0 : 1;
+	}
+	if (action === "feedback") {
+		const feedback = text(parsed, "text")?.trim() ?? "";
+		if (!feedback) throw new AssistantError("feedback text is required (--text <text>)");
+		const entry = await enqueueFeedbackReview(service.agentDir, feedback, text(parsed, "reply") ?? "", new Date());
+		out({ schema: 1, ok: Boolean(entry), entry }, () =>
+			entry ? "已记入反馈队列，Shui 会在后台复盘" : "未能写入反馈队列",
+		);
+		return entry ? 0 : 1;
 	}
 	if (action === "micro-review") {
 		if (parsed.flag("drain")) {

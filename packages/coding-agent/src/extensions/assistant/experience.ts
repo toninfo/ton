@@ -93,6 +93,7 @@ export function recordExperience(
 	const existing = file.entries.find((entry) => sameEntry(entry, text, scope));
 	if (existing) {
 		existing.hits += 1;
+		existing.confidence = Math.max(0, Math.min(1, existing.confidence + 0.05));
 		existing.updated_at = timestamp;
 		existing.evidence = [...new Set([...existing.evidence, ...(input.evidence ?? [])])].slice(-10);
 		write(agentDir, file, "record");
@@ -113,6 +114,48 @@ export function recordExperience(
 	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
 	write(agentDir, file, "record");
 	return entry;
+}
+
+/** Nudge an experience rule's confidence after a real outcome; returns the updated entry. */
+export function adjustExperienceConfidence(
+	agentDir: string,
+	id: string,
+	delta: number,
+	evidence?: string,
+	now = new Date(),
+): ExperienceEntry | undefined {
+	const file = read(agentDir);
+	const entry = file.entries.find((item) => item.id === id);
+	if (!entry) return undefined;
+	entry.confidence = Math.max(0, Math.min(1, entry.confidence + delta));
+	entry.updated_at = now.toISOString();
+	if (evidence?.trim()) entry.evidence = [...new Set([...entry.evidence, evidence.trim().slice(0, 200)])].slice(-10);
+	write(agentDir, file, "confidence");
+	return entry;
+}
+
+/** Lower confidence of experience rules that overlap a user correction (best effort, max 2 rules). */
+export function penalizeExperienceForFeedback(agentDir: string, feedbackText: string, now = new Date()): number {
+	const terms = retrievalTerms(feedbackText);
+	if (terms.length < 2) return 0;
+	const file = read(agentDir);
+	const matched = file.entries
+		.map((entry) => ({
+			entry,
+			score: scoreRetrieval(`${entry.text}${scopeLabel(entry.scope)}`, terms),
+		}))
+		.filter((item) => item.score > 0)
+		.sort((a, b) => b.score - a.score)
+		.slice(0, 2);
+	if (matched.length === 0) return 0;
+	const evidence = `feedback:${now.toISOString().slice(0, 10)}`;
+	for (const { entry } of matched) {
+		entry.confidence = Math.max(0, entry.confidence - 0.15);
+		entry.updated_at = now.toISOString();
+		entry.evidence = [...new Set([...entry.evidence, evidence])].slice(-10);
+	}
+	write(agentDir, file, "feedback-penalty");
+	return matched.length;
 }
 
 export function removeExperience(agentDir: string, id: string): boolean {

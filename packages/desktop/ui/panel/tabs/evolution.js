@@ -66,7 +66,35 @@ async function renderEvolution(ctx) {
 			),
 		];
 	});
+	const mirrorLines = Array.isArray(evolutionData?.mirror_lines) ? evolutionData.mirror_lines : [];
+	const consistencyLines = Array.isArray(evolutionData?.consistency?.lines) ? evolutionData.consistency.lines : [];
+	const mirrorGroup = mirrorLines.length
+		? el(
+				"section.ov-group",
+				{},
+				el("h3", { text: "近况" }),
+				el(
+					"div.ov-runs",
+					{},
+					mirrorLines.map((line) => el("div.ov-run-note.ov-memory-text", { text: line })),
+				),
+			)
+		: null;
+	const consistencyGroup = consistencyLines.length
+		? el(
+				"section.ov-group",
+				{},
+				el("h3", { text: "自我模型提醒" }),
+				el(
+					"div.ov-runs",
+					{},
+					consistencyLines.map((line) => el("div.ov-run-note.ov-memory-text", { text: line })),
+				),
+			)
+		: null;
 	const nodes = [
+		mirrorGroup,
+		consistencyGroup,
 		summary ? el("article.ov-run", {}, el("div.ov-run-note.ov-memory-text", { text: summary })) : null,
 		goals.length
 			? el(

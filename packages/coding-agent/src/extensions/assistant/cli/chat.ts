@@ -11,6 +11,7 @@ import {
 	chatUnread,
 	clearChat,
 	deleteChatMessage,
+	loadChatMessages,
 	markChatRead,
 	postChatQuestion,
 	postChatTaskResult,
@@ -44,6 +45,7 @@ import { routePendingChatReply } from "../chat-submit.ts";
 import { removeChatTask } from "../chat-tasks.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
+import { enqueueFeedbackReview } from "../shui-feedback.ts";
 import { runDelegatedWorker } from "../shui-work-agent.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -414,6 +416,16 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			}
 			throw error;
 		}
+	}
+	if (action === "feedback") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat feedback <message-id>");
+		const message = loadChatMessages(service.agentDir).find((entry) => entry.id === id);
+		if (!message) throw new AssistantError("消息不存在");
+		const feedback = text(parsed, "text")?.trim() || "用户认为这条回复需要改进";
+		const entry = await enqueueFeedbackReview(service.agentDir, feedback, message.text, new Date());
+		out({ schema: 1, ok: Boolean(entry), entry }, () => (entry ? "已记入反馈队列" : "未能写入反馈队列"));
+		return entry ? 0 : 1;
 	}
 	if (action === "task-cancel") {
 		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();

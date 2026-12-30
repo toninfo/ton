@@ -79,6 +79,7 @@ describe("assistant prompt invariants", () => {
 			expect(seenPrompt).toContain("当前身份设定");
 			expect(seenPrompt).toContain("我学到了先查再答");
 			expect(seenPrompt).toContain("最近形象日记与留言");
+			expect(seenPrompt).toContain("最近行为数据（镜子，不是评分）");
 			expect(seenTask).toContain("固定身份事实不可改写");
 			expect(seenTask).toContain("goals");
 			expect(loadSelf(dir)?.goals).toEqual(["成为更可靠的特助"]);

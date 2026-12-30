@@ -1176,6 +1176,16 @@ function messageRow(view, message, tasksById, name) {
 		isUser && message.interrupted
 			? iconButton("reply", "重新发送", () => retryInterruptedMessage(view, message))
 			: null,
+		!isUser
+			? iconButton("warn", "反馈这条回复", async () => {
+					try {
+						await ton("chat", "feedback", "--id", message.id, "--json");
+						view.ctx.toast("已记下，Shui 会复盘这条回复");
+					} catch (error) {
+						view.ctx.toast(`反馈失败：${errorText(error)}`);
+					}
+				})
+			: null,
 		iconButton("copy", "复制消息", async () => {
 			const ok = await copyText(quoteMessageText(message));
 			view.ctx.toast(ok ? "已复制" : "复制失败");

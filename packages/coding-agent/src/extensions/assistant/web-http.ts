@@ -56,6 +56,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantError } from "./service.ts";
+import { enqueueFeedbackReview } from "./shui-feedback.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import { isRecord } from "./util.ts";
 import {
@@ -973,6 +974,31 @@ export async function startWebServer(
 			const result = await cancelChatTask(agentDir, id, now());
 			await pollChat();
 			sendJson(response, 200, { ok: true, ...result });
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/messages/feedback") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const id = str(body.id).trim();
+			const message = id ? loadChatMessages(agentDir).find((entry) => entry.id === id) : undefined;
+			if (!message) {
+				sendJson(response, 404, { ok: false, error: "消息不存在" });
+				return;
+			}
+			const feedback = str(body.text).trim() || "用户认为这条回复需要改进";
+			const entry = await enqueueFeedbackReview(agentDir, feedback, message.text, now());
+			sendJson(response, 200, { ok: Boolean(entry), entry: entry ?? null });
 			return;
 		}
 		if (request.method === "POST" && pathname === "/api/messages/delete") {

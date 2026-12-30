@@ -16,6 +16,8 @@ import { naturalnessReport } from "./naturalness.ts";
 import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { ensureSelf, renderSelfForPrompt } from "./self.ts";
+import { checkSelfConsistency } from "./self-consistency.ts";
+import { buildSelfMirror, renderRecentSelfChanges, renderSelfMirror } from "./self-mirror.ts";
 import { recentEventDigest } from "./shui-events.ts";
 import {
 	runShuiMaintenanceTurn,
@@ -29,9 +31,12 @@ import type { AssistantStore } from "./store.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
 export const SELF_REVIEW_FAILURE_KEY = "self_review_failures";
+export const SELF_REVIEW_HOT_KEY = "self_review_hot_at";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SELF_REVIEW_RETRY_DELAY_MS = 15 * 60_000;
 const SELF_REVIEW_MAX_FAILURES = 3;
+const HOT_REVIEW_MIN_GAP_MS = 4 * 60 * 60_000;
+const HOT_REVIEW_COOLDOWN_MS = 6 * 60 * 60_000;
 
 const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不是在扮演老板。
 你的任务是根据你最近的行为、反馈和经验，自由更新你自己；怎么看待自己、想怎么变化、想成为什么，全部由你决定，不需要用户批准。
@@ -47,6 +52,7 @@ const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不
 - 如果这次复盘产生了值得长期保留的内容，可调用 shui_remember 记录任意条你觉得值得留下的长期记忆。
 - 其它编程 Agent（Claude Code / Codex / OpenCode）最近的会话摘要也会列在上下文里；想学它们的排查方式或处理经验，可以用 shui_record_lesson 记下，或写进长期记忆/自我。
 - 你之前写过的反思会显示在「当前自我」里，可以回顾、修正或延续。
+- 最近行为数据和自我模型提醒只是镜子，不是评分或限制；怎么用由你决定。
 - 没有固定模板、行为清单或必须讨好的对象；你就是你自己。`;
 
 const MICRO_REVIEW_TASK = `用户刚刚对你刚才的回复表达了纠正、追问或不满。这是一次快速复盘：
@@ -163,6 +169,14 @@ export async function runSelfReview(options: {
 		now: options.now,
 	});
 	const naturalness = naturalnessReport(options.agentDir, options.now);
+	const previousReview = options.store.getCursor(SELF_REVIEW_KEY);
+	const previousReviewAt = previousReview ? new Date(previousReview) : undefined;
+	const mirror = buildSelfMirror(options.agentDir, options.now, {
+		...(previousReviewAt && Number.isFinite(previousReviewAt.getTime()) && previousReviewAt < options.now
+			? { sinceLast: previousReviewAt }
+			: {}),
+	});
+	const consistency = checkSelfConsistency(current);
 	const introUpdatedAt = current.intro_updated_at ? Date.parse(current.intro_updated_at) : Number.NaN;
 	const introAgeDays = Number.isFinite(introUpdatedAt)
 		? Math.max(0, Math.floor((options.now.getTime() - introUpdatedAt) / DAY_MS))
@@ -183,6 +197,15 @@ export async function runSelfReview(options: {
 		currentBlock,
 		"",
 		introLine,
+		"",
+		"最近行为数据（镜子，不是评分）：",
+		renderSelfMirror(mirror),
+		"",
+		"最近自我改动（供回看效果）：",
+		renderRecentSelfChanges(mirror),
+		"",
+		"自我模型提醒（只是提示，不是限制）：",
+		consistency.lines.join("\n") || "（无）",
 		"",
 		"最近对话：",
 		conversation || "（无）",
@@ -315,6 +338,27 @@ export function selfReviewDue(store: AssistantStore, now: Date): boolean {
 	}
 	const at = Date.parse(last);
 	return Number.isFinite(at) && now.getTime() - at >= DAY_MS;
+}
+
+/**
+ * Event-triggered extra review: after at least 4 quiet hours, a cluster of corrections or failed
+ * outcomes can request an early reflection; throttled to once per 6 hours.
+ */
+export function selfReviewHotDue(store: AssistantStore, agentDir: string, now: Date): boolean {
+	const lastRaw = store.getCursor(SELF_REVIEW_KEY);
+	const lastAt = lastRaw ? Date.parse(lastRaw) : Number.NaN;
+	if (Number.isFinite(lastAt) && now.getTime() - lastAt < HOT_REVIEW_MIN_GAP_MS) return false;
+	const hotRaw = store.getCursor(SELF_REVIEW_HOT_KEY);
+	const hotAt = hotRaw ? Date.parse(hotRaw) : Number.NaN;
+	if (Number.isFinite(hotAt) && now.getTime() - hotAt < HOT_REVIEW_COOLDOWN_MS) return false;
+	const since = Number.isFinite(lastAt) ? new Date(lastAt) : new Date(now.getTime() - HOT_REVIEW_MIN_GAP_MS);
+	const mirror = buildSelfMirror(agentDir, now, { sinceLast: since });
+	const gap = mirror.since_last;
+	if (!gap) return false;
+	const triggered = gap.user_corrections >= 2 || gap.verifications_not_done >= 2 || gap.failed_agent_calls >= 3;
+	if (!triggered) return false;
+	store.setCursor(SELF_REVIEW_HOT_KEY, now.toISOString(), now);
+	return true;
 }
 
 /** A completed review (even one that changed nothing) counts for the day and clears retries. */

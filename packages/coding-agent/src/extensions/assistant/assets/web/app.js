@@ -240,6 +240,8 @@ function showMessageMenu(message, anchor = null) {
   state.menuOpenedAt = Date.now();
   const copyButton = $("menu-copy");
   if (copyButton) copyButton.hidden = !text;
+  const feedbackButton = $("menu-feedback");
+  if (feedbackButton) feedbackButton.hidden = message?.author !== "shui" || !text;
   const deleteLabel = $("menu-delete-label");
   if (deleteLabel) deleteLabel.textContent = "删除";
   const menu = $("message-menu");
@@ -2642,6 +2644,21 @@ function wireEvents() {
     const message = state.menuMessage;
     hideMessageMenu();
     if (message) setQuote(message);
+  });
+  $("menu-feedback")?.addEventListener("click", async () => {
+    const message = state.menuMessage;
+    hideMessageMenu();
+    if (!message) return;
+    try {
+      const result = await api("/api/messages/feedback", { method: "POST", body: { id: message.id } });
+      toast(result?.ok ? "已记下，Shui 会复盘这条回复" : "反馈写入失败");
+    } catch (error) {
+      if (error.unauthorized) {
+        showPair();
+        return;
+      }
+      toast(error.message || "反馈失败");
+    }
   });
   $("menu-delete")?.addEventListener("click", () => {
     const message = state.menuMessage;

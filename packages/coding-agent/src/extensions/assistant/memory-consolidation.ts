@@ -168,7 +168,10 @@ export async function runMemoryConsolidation(options: {
 	);
 	const experienceLines = listExperience(options.agentDir)
 		.slice(-80)
-		.map((entry) => `- ${entry.id} ${entry.text.slice(0, 240)}`);
+		.map(
+			(entry) =>
+				`- ${entry.id} ${entry.text.slice(0, 240)}（把握 ${entry.confidence.toFixed(2)}，命中 ${entry.hits}）`,
+		);
 	const prompt = [
 		`现在是 ${formatLocalIso(options.now)}。`,
 		"",

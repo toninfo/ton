@@ -255,6 +255,7 @@ function dynamicContextLines(options: {
 	agentActivity: string;
 	openApprovals?: readonly { id: string; summary: string }[];
 	recentChat?: boolean;
+	includeContacts?: boolean;
 }): string[] {
 	const { agentDir, now, query } = options;
 	const compact = options.compact === true;
@@ -297,10 +298,12 @@ function dynamicContextLines(options: {
 	} catch {
 		// Optional private notes.
 	}
-	try {
-		contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
-	} catch {
-		// Optional colleague aliases.
+	if (options.includeContacts !== false) {
+		try {
+			contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
+		} catch {
+			// Optional colleague aliases.
+		}
 	}
 	const recentChat = options.recentChat ? recentChatBlock(agentDir, compact ? 6 : 12, compact ? 900 : 2400) : "";
 	const lines = [
@@ -471,6 +474,7 @@ export function buildShuiMaintenanceSystemPrompt(options: {
 		momentLine: blocks.momentLine,
 		agentActivity: blocks.agentActivity,
 		recentChat: options.includeRecentChat !== false,
+		includeContacts: false,
 	});
 	return [...stable, "", ...dynamic].join("\n");
 }
