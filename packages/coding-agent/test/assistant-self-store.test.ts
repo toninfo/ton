@@ -63,6 +63,30 @@ describe("self store", () => {
 		expect(loadSelf(dir)?.mood).toBe("first");
 	});
 
+	it("keeps change history for intro, traits and values", async () => {
+		const dir = setup();
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "第一版介绍";
+				draft.traits = ["急性子"];
+				draft.values = ["先查再答"];
+			},
+		});
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "第二版介绍";
+				draft.traits = ["急性子", "会刹车"];
+				draft.values = ["先查再答", "说清卡点"];
+			},
+		});
+		const self = loadSelf(dir);
+		expect(self?.intro_history?.map((entry) => entry.text)).toEqual(["第一版介绍", "第二版介绍"]);
+		expect(self?.traits_history?.map((entry) => entry.items)).toEqual([["急性子"], ["急性子", "会刹车"]]);
+		expect(self?.values_history?.map((entry) => entry.items)).toEqual([["先查再答"], ["先查再答", "说清卡点"]]);
+	});
+
 	it("quarantines a corrupt self file instead of overwriting it", () => {
 		const dir = setup();
 		writeFileSync(getSelfPath(dir), "{not json", "utf8");

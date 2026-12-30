@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from "./evolution-snapshots.ts";
 import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
-import { loadSelf } from "./self.ts";
+import { loadSelf, type SelfListHistoryEntry, type SelfTextHistoryEntry } from "./self.ts";
 import { readShuiMaintenanceLog } from "./shui-maintenance.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -56,6 +56,11 @@ export interface EvolutionOverview {
 		by_task: Record<string, number>;
 	};
 	naturalness: NaturalnessMetrics;
+	history: {
+		intro: SelfTextHistoryEntry[];
+		traits: SelfListHistoryEntry[];
+		values: SelfListHistoryEntry[];
+	};
 	weekly_summary: string;
 }
 
@@ -145,6 +150,11 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 			by_task: byTask,
 		},
 		naturalness: naturalnessReport(agentDir, now),
+		history: {
+			intro: (self?.intro_history ?? []).slice(-10),
+			traits: (self?.traits_history ?? []).slice(-10),
+			values: (self?.values_history ?? []).slice(-10),
+		},
 		weekly_summary: weeklyEvolutionSummary(agentDir, now),
 	};
 }

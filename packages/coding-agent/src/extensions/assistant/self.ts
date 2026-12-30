@@ -19,6 +19,16 @@ export interface SelfNarrativeEntry {
 	text: string;
 }
 
+export interface SelfTextHistoryEntry {
+	at: string;
+	text: string;
+}
+
+export interface SelfListHistoryEntry {
+	at: string;
+	items: string[];
+}
+
 export interface SelfGoalChange {
 	at: string;
 	text: string;
@@ -52,6 +62,10 @@ export interface SelfModel {
 	reflections: SelfReflection[];
 	/** 最近自述历史（用于防复读；旧文件缺省为空）。 */
 	narrative_history?: SelfNarrativeEntry[];
+	/** 自我介绍、性格、价值观的变更历史，便于回看与回滚。 */
+	intro_history?: SelfTextHistoryEntry[];
+	traits_history?: SelfListHistoryEntry[];
+	values_history?: SelfListHistoryEntry[];
 }
 
 export const SELF_MAX_BYTES = 16000;
@@ -82,6 +96,9 @@ function emptySelf(now = new Date()): SelfModel {
 		goal_history: [],
 		reflections: [],
 		narrative_history: [],
+		intro_history: [],
+		traits_history: [],
+		values_history: [],
 	};
 }
 
@@ -102,6 +119,34 @@ export function seedSelf(agentDir: string, _identity: string): SelfModel {
 
 export function getSelfPath(agentDir: string): string {
 	return filePath(agentDir);
+}
+
+function parseTextHistory(raw: unknown): SelfTextHistoryEntry[] {
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.filter(
+			(item): item is Record<string, unknown> =>
+				typeof item === "object" && item !== null && typeof (item as { text?: unknown }).text === "string",
+		)
+		.map((item) => ({
+			at: typeof item.at === "string" ? item.at : "",
+			text: String(item.text).slice(0, 2000),
+		}))
+		.slice(-50);
+}
+
+function parseListHistory(raw: unknown): SelfListHistoryEntry[] {
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.filter(
+			(item): item is Record<string, unknown> =>
+				typeof item === "object" && item !== null && Array.isArray((item as { items?: unknown }).items),
+		)
+		.map((item) => ({
+			at: typeof item.at === "string" ? item.at : "",
+			items: normalizeList(item.items, 64, 400),
+		}))
+		.slice(-50);
 }
 
 export function loadSelf(agentDir: string): SelfModel | undefined {
@@ -168,6 +213,9 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 						.map((item) => ({ at: item.at, text: item.text.slice(0, 2000) }))
 						.slice(-12)
 				: [],
+			intro_history: parseTextHistory(raw.intro_history),
+			traits_history: parseListHistory(raw.traits_history),
+			values_history: parseListHistory(raw.values_history),
 		};
 	} catch {
 		return undefined;

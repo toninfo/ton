@@ -51,6 +51,21 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		draft.updated_at = new Date().toISOString();
 		if (draft.intro !== current.intro && draft.intro.trim()) {
 			draft.intro_updated_at = draft.updated_at;
+			draft.intro_history = [...(current.intro_history ?? []), { at: draft.updated_at, text: draft.intro }].slice(
+				-50,
+			);
+		}
+		if (JSON.stringify(draft.traits) !== JSON.stringify(current.traits)) {
+			draft.traits_history = [
+				...(current.traits_history ?? []),
+				{ at: draft.updated_at, items: [...draft.traits] },
+			].slice(-50);
+		}
+		if (JSON.stringify(draft.values) !== JSON.stringify(current.values)) {
+			draft.values_history = [
+				...(current.values_history ?? []),
+				{ at: draft.updated_at, items: [...draft.values] },
+			].slice(-50);
 		}
 		const previousGoals = current.goals ?? [];
 		const nextGoals = draft.goals ?? [];

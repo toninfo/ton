@@ -123,6 +123,12 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 							.map((entry) => `- ${entry.at.slice(0, 10)} ${entry.text}`)
 							.join("\n")}`
 					: "最近反思：暂无",
+				overview.history.intro.length
+					? `最近自我介绍变化：\n${overview.history.intro
+							.slice(-3)
+							.map((entry) => `- ${entry.at.slice(0, 16)} ${entry.text}`)
+							.join("\n")}`
+					: "最近自我介绍变化：暂无",
 				`快照：${Object.entries(overview.snapshots.counts)
 					.map(([category, count]) => `${category} ${count}`)
 					.join(" · ")}`,

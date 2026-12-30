@@ -12,6 +12,11 @@ async function renderEvolution() {
 	const snapshotText = Object.entries(counts)
 		.map(([category, count]) => `${category} ${count}`)
 		.join(" · ");
+	const history = evolutionData?.history ?? {};
+	const changeTime = (at) => String(at ?? "").slice(0, 16).replace("T", " ");
+	const introHistory = Array.isArray(history.intro) ? history.intro : [];
+	const latestTraits = Array.isArray(history.traits) ? history.traits.at(-1) : undefined;
+	const latestValues = Array.isArray(history.values) ? history.values.at(-1) : undefined;
 	const nodes = [
 		summary ? el("article.ov-run", {}, el("div.ov-run-note.ov-memory-text", { text: summary })) : null,
 		goals.length
@@ -35,6 +40,45 @@ async function renderEvolution() {
 				el("div.ov-run-note", { text: String(entry?.text ?? "") }),
 			),
 		),
+		...introHistory.slice(-3).reverse().map((entry) =>
+			el(
+				"article.ov-run",
+				{},
+				el(
+					"div.ov-run-head",
+					{},
+					el("span.ov-run-title", { text: "自我介绍" }),
+					el("span.ov-run-meta", { text: changeTime(entry.at) }),
+				),
+				el("div.ov-run-note.ov-memory-text", { text: String(entry.text ?? "") }),
+			),
+		),
+		latestTraits
+			? el(
+					"article.ov-run",
+					{},
+					el(
+						"div.ov-run-head",
+						{},
+						el("span.ov-run-title", { text: "性格变化" }),
+						el("span.ov-run-meta", { text: changeTime(latestTraits.at) }),
+					),
+					el("div.ov-run-note.ov-memory-text", { text: (latestTraits.items ?? []).join("；") }),
+				)
+			: null,
+		latestValues
+			? el(
+					"article.ov-run",
+					{},
+					el(
+						"div.ov-run-head",
+						{},
+						el("span.ov-run-title", { text: "价值观变化" }),
+						el("span.ov-run-meta", { text: changeTime(latestValues.at) }),
+					),
+					el("div.ov-run-note.ov-memory-text", { text: (latestValues.items ?? []).join("；") }),
+				)
+			: null,
 		snapshotText ? el("div.ov-run-meta", { text: `快照：${snapshotText}` }) : null,
 	].filter(Boolean);
 	if (nodes.length === 0) return [emptyState("sparkles", "还没有进化记录")];
