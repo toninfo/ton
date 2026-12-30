@@ -14,7 +14,7 @@ import { createEpisodeTool, listEpisodes, renderEpisodesForPrompt } from "./epis
 import { listExperience, renderExperienceForPrompt } from "./experience.ts";
 import { loadAllMomentLikes, loadAllMomentReplies, loadMomentState } from "./moment.ts";
 import { naturalnessReport } from "./naturalness.ts";
-import { renderShuiCore } from "./profile/core.ts";
+import { renderShuiCore, workAgentName } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { ensureSelf, loadSelf, renderSelfForPrompt } from "./self.ts";
 import { changedSelfFields, evaluateSelfChangeEffects, selfFieldLabel } from "./self-change-checks.ts";
@@ -271,7 +271,7 @@ export async function runSelfReview(options: {
 		introLine,
 		"",
 		"最近行为数据（镜子，不是评分）：",
-		renderSelfMirror(mirror),
+		renderSelfMirror(mirror, workAgentName(options.agentDir)),
 		"",
 		"最近自我改动（供回看效果）：",
 		renderRecentSelfChanges(mirror),

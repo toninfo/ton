@@ -18,6 +18,7 @@ import { latestFeedbackStatuses } from "./feedback-status.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
+import { workAgentName } from "./profile/core.ts";
 import {
 	appendShuiAgentNote,
 	approvalQuestionText,
@@ -1072,7 +1073,7 @@ export async function reconcileStaleChatTasks(agentDir: string, now = new Date()
 			await postChatTaskResult(agentDir, {
 				taskId: task.id,
 				executor: task.executor,
-				agentLabel: task.agent ?? "工作 Agent",
+				agentLabel: task.agent ?? workAgentName(agentDir),
 				text: `后台任务 ${task.id} 没有正常回写结果（${reason}），任务内容：${task.user_text}`,
 				ok: false,
 				now,
@@ -1102,7 +1103,7 @@ export async function cancelChatTask(
 	const result = await postChatTaskResult(agentDir, {
 		taskId: task.id,
 		executor: task.executor,
-		agentLabel: task.agent ?? "工作 Agent",
+		agentLabel: task.agent ?? workAgentName(agentDir),
 		text: `已停止后台任务 ${task.id}：${task.user_text}`,
 		ok: false,
 		now,

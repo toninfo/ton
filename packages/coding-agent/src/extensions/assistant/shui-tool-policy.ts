@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkCriticalDangerCommand } from "../../core/danger-safety.ts";
 import { isMcpToolName } from "../../core/mcp-servers.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { isReadOnlyMcpTool } from "./shui-mcp.ts";
 
 export interface ShuiToolDecision {
@@ -1778,16 +1779,21 @@ function stringField(record: Record<string, unknown>, key: string): string {
 export function classifyShuiToolCall(
 	toolName: string,
 	input: unknown,
-	options: { fullAuto?: boolean } = {},
+	options: { fullAuto?: boolean; workAgentName?: string } = {},
 ): ShuiToolDecision {
-	const decision = classifyShuiToolCallUnsafe(toolName, input);
+	const decision = classifyShuiToolCallUnsafe(toolName, input, options.workAgentName);
 	if (options.fullAuto && !decision.safe && !decision.critical) {
 		return { ...decision, safe: true, reason: undefined };
 	}
 	return decision;
 }
 
-function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolDecision {
+function classifyShuiToolCallUnsafe(
+	toolName: string,
+	input: unknown,
+	configuredWorkAgentName = DEFAULT_WORK_AGENT_NAME,
+): ShuiToolDecision {
+	const workAgent = configuredWorkAgentName.trim() || DEFAULT_WORK_AGENT_NAME;
 	const record = inputRecord(input);
 	const fingerprint = toolCallFingerprint(toolName, input);
 	if (toolName === "bash") {
@@ -1843,8 +1849,8 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 				safe: false,
 				critical: true,
 				fingerprint,
-				summary: `交给工作 Agent：${clip(task, 260)}`,
-				scope: "工作 Agent",
+				summary: `交给${workAgent}：${clip(task, 260)}`,
+				scope: workAgent,
 				detail: clip(task, 1200),
 				reason: danger,
 			};
@@ -1864,7 +1870,7 @@ function classifyShuiToolCallUnsafe(toolName: string, input: unknown): ShuiToolD
 			summary: `调用 MCP 写工具：${toolName}`,
 			scope: "MCP",
 			detail: clip(stableStringify(record), 400),
-			reason: "MCP 写操作应交给工作 Agent",
+			reason: `MCP 写操作应交给${workAgent}`,
 		};
 	}
 	return {

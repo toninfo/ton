@@ -1407,6 +1407,15 @@ pre {
 .assistant-name-edit:focus-visible {
 	opacity: 1;
 }
+.work-agent-name-wrap {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.work-agent-name-wrap:hover .assistant-name-edit,
+.work-agent-name-wrap:focus-within .assistant-name-edit {
+	opacity: 1;
+}
 .assistant-name-input {
 	width: 120px;
 	height: 26px;

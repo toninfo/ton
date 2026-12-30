@@ -3,7 +3,7 @@ import { isValidHhmm } from "../time.ts";
 import { CODING_AGENT_ORDER } from "./agents.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { ensureAssistantDir, getPrefsPath, getSettingsPath } from "./paths.ts";
-import { DEFAULT_ASSISTANT_NAME } from "./profile/names.ts";
+import { DEFAULT_ASSISTANT_NAME, DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import type { AssistantSettings } from "./types.ts";
 
 /** prefs.md goes into the triage system prompt; longer text is cut. */
@@ -23,6 +23,7 @@ export function defaultSettings(): AssistantSettings {
 		expireDays: 7,
 		triageModel: "deepseek-flash",
 		assistantName: DEFAULT_ASSISTANT_NAME,
+		workAgentName: DEFAULT_WORK_AGENT_NAME,
 		maxCandidates: 30,
 		maxProbeMs: 20_000,
 		maxTriageMs: 45_000,
@@ -242,6 +243,10 @@ export function loadSettings(agentDir: string): LoadedSettings {
 		String(settings.assistantName ?? "")
 			.trim()
 			.slice(0, 40) || DEFAULT_ASSISTANT_NAME;
+	settings.workAgentName =
+		String(settings.workAgentName ?? "")
+			.trim()
+			.slice(0, 40) || DEFAULT_WORK_AGENT_NAME;
 	if (!["ci", "all", "off"].includes(settings.autoPush)) {
 		errors.push("autoPush: expected ci, all or off");
 		settings.autoPush = "ci";

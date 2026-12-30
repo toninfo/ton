@@ -18,10 +18,11 @@ import { createMomentScheduleTool, refreshMoment as defaultRefreshMoment, loadMo
 import { createMoodUpdateTool } from "./mood.ts";
 import { getAssistantDir } from "./paths.ts";
 import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSettings } from "./settings.ts";
 import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
-import { isReadOnlyMcpTool, SHUI_MCP_WRITE_REASON, shuiSkillRoots } from "./shui-mcp.ts";
+import { isReadOnlyMcpTool, shuiMcpWriteReason, shuiSkillRoots } from "./shui-mcp.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
 import { createShuiNotesTools } from "./shui-notes.ts";
 import { buildShuiAgentSystemPrompt } from "./shui-prompt.ts";
@@ -569,8 +570,11 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 	const cwd = options.cwd?.trim() || homedir();
 	const now = options.now ?? new Date();
 	let fullAuto = false;
+	let workName = DEFAULT_WORK_AGENT_NAME;
 	try {
-		fullAuto = loadSettings(agentDir).settings.fullAuto === true;
+		const configured = loadSettings(agentDir).settings;
+		fullAuto = configured.fullAuto === true;
+		workName = configured.workAgentName?.trim() || workName;
 	} catch {
 		fullAuto = false;
 	}
@@ -590,9 +594,9 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 	const gateExtension = (pi: ExtensionAPI) => {
 		pi.on("tool_call", async (event) => {
 			if (isMcpToolName(event.toolName) && !isReadOnlyMcpTool(event.toolName)) {
-				return { block: true, terminate: false, reason: SHUI_MCP_WRITE_REASON };
+				return { block: true, terminate: false, reason: shuiMcpWriteReason(workName) };
 			}
-			const decision = classifyShuiToolCall(event.toolName, event.input, { fullAuto });
+			const decision = classifyShuiToolCall(event.toolName, event.input, { fullAuto, workAgentName: workName });
 			if (decision.safe) return undefined;
 			if (
 				turnState.resumed &&

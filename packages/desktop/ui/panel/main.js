@@ -8,6 +8,7 @@ import {
 	refreshGeneratedPortrait,
 	refreshSelfAvatar,
 	setAssistantName,
+	setWorkAgentName,
 	ton,
 } from "../common.js";
 import { bindLanguageButton, initI18n } from "../i18n.js";
@@ -460,6 +461,7 @@ await listen("assistant-state", (event) => {
 try {
 	const loaded = await ton("settings");
 	if (loaded?.settings?.assistantName) setAssistantName(loaded.settings.assistantName);
+	if (loaded?.settings?.workAgentName) setWorkAgentName(loaded.settings.workAgentName);
 } catch {
 	// Older CLI builds may not return settings; keep the cached/default display name.
 }

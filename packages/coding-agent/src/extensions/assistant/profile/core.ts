@@ -4,12 +4,21 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAssistantDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
-import { DEFAULT_ASSISTANT_NAME } from "./names.ts";
+import { DEFAULT_ASSISTANT_NAME, DEFAULT_WORK_AGENT_NAME } from "./names.ts";
 
-export { DEFAULT_ASSISTANT_NAME };
+export { DEFAULT_ASSISTANT_NAME, DEFAULT_WORK_AGENT_NAME };
 
 export function assistantName(agentDir: string): string {
 	return loadSettings(agentDir).settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+}
+
+/** Display/prompt name the user uses for the configured work Agent (default 翠花). */
+export function workAgentName(agentDir: string): string {
+	try {
+		return loadSettings(agentDir).settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
+	} catch {
+		return DEFAULT_WORK_AGENT_NAME;
+	}
 }
 
 export interface ShuiCoreFacts {

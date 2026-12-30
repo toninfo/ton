@@ -3,6 +3,7 @@ import { renderMarkdown } from "/markdown.js";
 const $ = (id) => document.getElementById(id);
 const state = {
   name: "Shui",
+  workAgentName: "",
   device: null,
   messages: [],
   tasks: [],
@@ -452,7 +453,7 @@ function renderTaskDialog() {
           const meta = document.createElement("div");
           meta.className = "task-dialog-meta";
           meta.textContent = [
-            task.agent || (task.executor === "ton" ? "Ton Agent" : "工作 Agent"),
+            task.agent || (task.executor === "ton" ? "Ton Agent" : state.workAgentName || "工作 Agent"),
             task.started_at ? String(task.started_at).slice(11, 16) : "",
             task.log_path ? `日志：${task.log_path}` : "",
           ]
@@ -1151,6 +1152,7 @@ async function loadProfile(options = {}) {
       state.profile = data;
       state.profileError = "";
       if (data?.name) state.name = data.name;
+      if (data?.work_agent_name) state.workAgentName = data.work_agent_name;
       const title = data?.name || state.name || "Shui";
       if ($("profile-title")) $("profile-title").textContent = title;
       document.title = title;
@@ -1546,7 +1548,8 @@ function buildMessageRow(message, previousAt) {
   if (message.kind === "task_result") {
     const tag = document.createElement("span");
     tag.className = "msg-meta";
-    tag.textContent = message.task_agent || (message.task_executor === "ton" ? "Ton Agent" : "工作 Agent");
+    tag.textContent =
+      message.task_agent || (message.task_executor === "ton" ? "Ton Agent" : state.workAgentName || "工作 Agent");
     head.append(tag);
   }
   if (message.feedback && feedbackLabel) {
@@ -1946,6 +1949,7 @@ async function loadHistoryNow(options = {}) {
     const previousLastId = state.messages.at(-1)?.id;
     const data = await api(`/api/history${query}`);
     state.name = data.name || state.name;
+    state.workAgentName = data.work_agent_name || state.workAgentName;
     state.device = data.device || state.device;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -2491,6 +2495,7 @@ async function boot() {
   try {
     const me = await api("/api/me");
     state.name = me.name || state.name;
+    state.workAgentName = me.work_agent_name || state.workAgentName;
     state.device = me.device || null;
     showChat();
     restoreDraft();

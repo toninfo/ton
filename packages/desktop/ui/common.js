@@ -208,6 +208,27 @@ export function resetAssistantName() {
 	localStorage.removeItem(ASSISTANT_NAME_KEY);
 }
 
+const WORK_AGENT_NAME_KEY = "ton-work-agent-name";
+export const DEFAULT_WORK_AGENT_NAME = "翠花";
+
+export function workAgentName() {
+	try {
+		return localStorage.getItem(WORK_AGENT_NAME_KEY)?.trim() || DEFAULT_WORK_AGENT_NAME;
+	} catch {
+		return DEFAULT_WORK_AGENT_NAME;
+	}
+}
+
+export function setWorkAgentName(name) {
+	const clean = String(name ?? "").trim().slice(0, 40) || DEFAULT_WORK_AGENT_NAME;
+	localStorage.setItem(WORK_AGENT_NAME_KEY, clean);
+	return clean;
+}
+
+export function resetWorkAgentName() {
+	localStorage.removeItem(WORK_AGENT_NAME_KEY);
+}
+
 
 export const STATE_LABEL = {
 	new: "待判断",

@@ -13,6 +13,8 @@ import { ulid } from "../time.ts";
 import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
 import { registerChatTask, removeChatTask, updateChatTaskPid } from "./chat-tasks.ts";
 import { getAssistantDir } from "./paths.ts";
+import { workAgentName } from "./profile/core.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSettings } from "./settings.ts";
 import type { AssistantSettings } from "./types.ts";
 
@@ -125,16 +127,17 @@ export function formatDelegateResult(
 	result: ShuiDelegateRunResult,
 	agentLabel: string,
 	timeoutSeconds: number,
+	workName = DEFAULT_WORK_AGENT_NAME,
 ): string {
 	const output = stripAgentNoise(result.output ?? "");
 	const tail = output.length > 2000 ? output.slice(-2000) : output;
 	return result.ok
 		? output
-			? `工作 Agent（${agentLabel}）已完成：\n${output}`
-			: `工作 Agent（${agentLabel}）已完成，但没有返回文本输出。`
+			? `${workName}（${agentLabel}）已完成：\n${output}`
+			: `${workName}（${agentLabel}）已完成，但没有返回文本输出。`
 		: result.status === "timeout"
-			? `工作 Agent（${agentLabel}）超时：等待 ${timeoutSeconds} 秒后已停止。${tail ? `\n中断前输出：\n${tail}` : "没有返回文本输出。"}`
-			: `工作 Agent（${agentLabel}）执行失败（${result.status}）：${(result.error ?? "未知错误").slice(-2000)}${tail ? `\n\n执行日志：\n${tail}` : ""}`;
+			? `${workName}（${agentLabel}）超时：等待 ${timeoutSeconds} 秒后已停止。${tail ? `\n中断前输出：\n${tail}` : "没有返回文本输出。"}`
+			: `${workName}（${agentLabel}）执行失败（${result.status}）：${(result.error ?? "未知错误").slice(-2000)}${tail ? `\n\n执行日志：\n${tail}` : ""}`;
 }
 
 export async function runDelegatedWorker(options: {
@@ -156,10 +159,11 @@ export async function runDelegatedWorker(options: {
 			ok: false,
 			status: "settings failed",
 			agentId: "work",
-			agentLabel: "工作 Agent",
-			text: `工作 Agent 执行失败：读取设置失败：${message}`,
+			agentLabel: DEFAULT_WORK_AGENT_NAME,
+			text: `${DEFAULT_WORK_AGENT_NAME}执行失败：读取设置失败：${message}`,
 		};
 	}
+	const workName = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
 	let agent: ResolvedAgent;
 	try {
 		const choice = (options.agentId || settings.codingAgent) as CodingAgentChoice;
@@ -170,8 +174,8 @@ export async function runDelegatedWorker(options: {
 			ok: false,
 			status: "agent unavailable",
 			agentId: "work",
-			agentLabel: "工作 Agent",
-			text: `工作 Agent 执行失败：没有可用的工作 Agent：${message}`,
+			agentLabel: workName,
+			text: `${workName}执行失败：没有可用的工作 Agent：${message}`,
 		};
 	}
 	if (!agent.info.available) {
@@ -180,7 +184,7 @@ export async function runDelegatedWorker(options: {
 			status: "unavailable",
 			agentId: agent.id,
 			agentLabel: agent.label,
-			text: `工作 Agent（${agent.label}）执行失败：没有找到可执行文件，请在设置里重新选择。`,
+			text: `${workName}（${agent.label}）执行失败：没有找到可执行文件，请在设置里重新选择。`,
 		};
 	}
 	let result: ShuiDelegateRunResult;
@@ -207,7 +211,7 @@ export async function runDelegatedWorker(options: {
 		status: result.status,
 		agentId: agent.id,
 		agentLabel: agent.label,
-		text: formatDelegateResult(result, agent.label, options.timeoutSeconds),
+		text: formatDelegateResult(result, agent.label, options.timeoutSeconds, workName),
 	};
 }
 
@@ -265,16 +269,17 @@ function defaultSpawnWorker(input: ShuiDelegateWorkerInput): { pid?: number; err
 export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateToolOptions = {}): ToolDefinition {
 	const now = options.now ?? new Date();
 	const defaultCwd = options.cwd ?? homedir();
+	const configuredName = workAgentName(agentDir);
 	return defineTool({
 		name: "shui_delegate_task",
-		label: "交给工作 Agent",
+		label: `交给${configuredName}`,
 		description:
-			"把写操作或需要实际动手的任务交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）在后台执行，完成后结果会自动发回对话。" +
+			`把写操作或需要实际动手的任务交给${configuredName}（用户配置的工作 Agent，Claude Code/Codex/Ton 等）在后台执行，完成后结果会自动发回对话。` +
 			"运行 Python/其它脚本、登录服务器、写代码、改文件或配置、跑测试、发布、改数据库、发邮件等通过它完成；" +
 			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚。",
 		parameters: Type.Object({
 			task: Type.String({
-				description: "要工作 Agent 完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果",
+				description: `要${configuredName}完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果`,
 			}),
 			cwd: Type.Optional(Type.String({ description: "可选的工作目录绝对路径；不传使用默认目录" })),
 			timeout_minutes: Type.Optional(Type.Number({ description: "可选：后台最多等待多少分钟（默认 5，最大 30）" })),
@@ -299,6 +304,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				};
 			}
 			const fullAuto = options.fullAuto ?? settings.fullAuto === true;
+			const workName = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
 			let agent: ResolvedAgent;
 			try {
 				agent = options.agentOverride ?? resolveCodingAgent(settings.codingAgent);
@@ -307,7 +313,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 					content: [
 						{
 							type: "text" as const,
-							text: `没有可用的工作 Agent：${error instanceof Error ? error.message : String(error)}`,
+							text: `没有可用的${workName}：${error instanceof Error ? error.message : String(error)}`,
 						},
 					],
 					details: {} as Record<string, unknown>,
@@ -318,7 +324,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 					content: [
 						{
 							type: "text" as const,
-							text: `配置的工作 Agent「${agent.label}」不可用，请在设置里重新选择。`,
+							text: `配置的${workName}「${agent.label}」不可用，请在设置里重新选择。`,
 						},
 					],
 					details: {} as Record<string, unknown>,
@@ -343,7 +349,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			const promptPath = join(getAssistantDir(agentDir), "chat-work", `${taskId}.prompt.txt`);
 			const contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
 			const prompt = [
-				`你是用户的工作 Agent（${agent.label}）。请直接完成下面交给你的任务，不要只给建议：`,
+				`你是${workName}（用户的工作 Agent，${agent.label}）。请直接完成下面交给你的任务，不要只给建议：`,
 				"- 需要查资料、命令、文件或远程主机时直接执行并核实；不要凭猜测下结论。",
 				"- 优先选择可回滚、影响可控的做法，保留关键证据（命令输出摘要、文件路径、链接或失败原因）。",
 				...(contacts
@@ -395,12 +401,12 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			if (spawned.error) {
 				await removeChatTask(agentDir, taskId);
 				return {
-					content: [{ type: "text" as const, text: `启动工作 Agent 失败：${spawned.error}` }],
+					content: [{ type: "text" as const, text: `启动${workName}失败：${spawned.error}` }],
 					details: { agent: agent.id, ok: false, error: spawned.error } as Record<string, unknown>,
 				};
 			}
 			if (spawned.pid) await updateChatTaskPid(agentDir, taskId, spawned.pid);
-			const text = `已交给工作 Agent（${agent.label}）在后台处理（最多等待 ${timeoutSeconds} 秒），完成后结果会自动发到对话里（任务 ${taskId}）。先回复对方已交给工作 Agent 在办即可，不用等它。`;
+			const text = `已交给${workName}（${agent.label}）在后台处理（最多等待 ${timeoutSeconds} 秒），完成后结果会自动发到对话里（任务 ${taskId}）。先回复对方已交给${workName}在办即可，不用等它。`;
 			return {
 				content: [{ type: "text" as const, text }],
 				details: { agent: agent.id, ok: true, status: "queued", task_id: taskId, log_path: logPath } as Record<

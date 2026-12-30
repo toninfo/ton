@@ -835,8 +835,27 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,手机,工作 Agent,待办复查,汇报频率,Full Auto",
+				"上班,MCP,手机,翠花,待办复查,汇报频率,Full Auto",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
+		);
+		const workAgentFieldLabel = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].find(
+			(node) => node.textContent === "翠花",
+		);
+		const workAgentEditButton = workAgentFieldLabel?.querySelector(".assistant-name-edit");
+		assert(workAgentEditButton, "settings: work agent name edit button missing");
+		workAgentEditButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		const workAgentInput = workAgentFieldLabel?.querySelector(".assistant-name-input");
+		assert(workAgentInput, "settings: clicking work agent edit button should open name input");
+		workAgentInput.value = "小翠";
+		workAgentInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		await sleep(20);
+		assert(
+			fixtureState.settingsSet.includes("workAgentName=小翠"),
+			"settings: renaming work agent should save workAgentName",
+		);
+		assert(
+			workAgentFieldLabel?.querySelector(".assistant-name")?.textContent === "小翠",
+			"settings: work agent label should update after rename",
 		);
 		const fullAutoField = [...window.document.querySelectorAll(".assistant-settings-grid .field")].find(
 			(node) => node.querySelector(".field-label")?.textContent === "Full Auto",

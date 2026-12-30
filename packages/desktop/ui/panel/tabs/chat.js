@@ -17,6 +17,7 @@ import {
 	shortTime,
 	ton,
 	tonStdin,
+	workAgentName,
 } from "../../common.js";
 import { icon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
@@ -69,7 +70,7 @@ function clearChatDraft() {
 }
 
 function executorLabel(executor) {
-	return executor === "work" ? "Work Agent" : "Ton Agent";
+	return executor === "work" ? workAgentName() : "Ton Agent";
 }
 
 function messageSignature(messages, tasks, queue = []) {

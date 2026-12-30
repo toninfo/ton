@@ -1,6 +1,6 @@
 // Schedule tab: cron jobs backed by the desktop schedule command.
 
-import { el, errorText, schedule, shortTime } from "../../common.js";
+import { el, errorText, schedule, shortTime, workAgentName } from "../../common.js";
 import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../../ui-kit.js";
 
@@ -18,7 +18,7 @@ function scheduleStatusText(info) {
 }
 
 function executorLabel(executor) {
-	return { auto: "自动", ton: "Ton Agent", work: "Work Agent" }[executor] ?? "自动";
+	return { auto: "自动", ton: "Ton Agent", work: workAgentName() }[executor] ?? "自动";
 }
 
 function scheduleModeOf(cron) {
@@ -46,7 +46,7 @@ async function renderSchedule(ctx) {
 	const executor = el("select", {},
 		el("option", { value: "auto", text: "自动" }),
 		el("option", { value: "ton", text: "Ton Agent" }),
-		el("option", { value: "work", text: "Work Agent" }),
+		el("option", { value: "work", text: workAgentName() }),
 	);
 	const mode = el("select", {},
 		el("option", { value: "daily", text: "每天" }),

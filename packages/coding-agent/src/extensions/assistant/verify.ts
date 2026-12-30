@@ -13,6 +13,7 @@ import { runAutoTask } from "../auto-task.ts";
 import { reinforceExperienceForOutcome } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
 import { AssistantStore, type EventRow } from "./store.ts";
@@ -75,9 +76,13 @@ function gitSnapshot(cwd: string): string {
 	return [commit ? `HEAD ${commit}` : "", status ? `未提交改动:\n${status}` : "工作区干净"].filter(Boolean).join("\n");
 }
 
-function deterministic(payload: Record<string, unknown>, evidence: string): VerifyResult | undefined {
+function deterministic(
+	payload: Record<string, unknown>,
+	evidence: string,
+	workAgent = DEFAULT_WORK_AGENT_NAME,
+): VerifyResult | undefined {
 	if (!evidence.trim()) {
-		return { checked: true, verdict: "blocked", reason: "工作 Agent 标记完成但没有提供证据" };
+		return { checked: true, verdict: "blocked", reason: `${workAgent}标记完成但没有提供证据` };
 	}
 	if (payload.origin === "github-actions") {
 		const repo = typeof payload.repo === "string" ? payload.repo : "";
@@ -171,22 +176,23 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 
 		const payload = parsePayload(item);
 		const evidence = typeof note.evidence === "string" ? note.evidence : "";
-		const quick = deterministic(payload, evidence);
+		const settings = loadSettings(agentDir).settings;
+		const workAgent = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
+		const quick = deterministic(payload, evidence, workAgent);
 		if (quick?.verdict) {
 			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "", agentDir);
 			return quick;
 		}
 
-		const settings = loadSettings(agentDir).settings;
 		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 		const prompt = [
 			"你是 ton 的验收员。只读核验，不要修改文件、不要改外部系统、不要发送消息。",
-			"工作 Agent 声称任务已完成，但它的“done”只是证据，不是结论。",
+			`${workAgent}声称任务已完成，但它的“done”只是证据，不是结论。`,
 			"",
 			`事项：${item.title}`,
 			`说明：${item.why}`,
 			item.context ? `上下文：${item.context}` : "",
-			`工作 Agent 回报：${String(note.message ?? "")}`,
+			`${workAgent}回报：${String(note.message ?? "")}`,
 			`证据：${evidence || "（无）"}`,
 			workspace ? `工作区：${workspace.path}` : "工作区：未定位",
 			workspace ? gitSnapshot(workspace.path) : "",

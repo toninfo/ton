@@ -18,6 +18,7 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `expireDays` | `7` |
 | `triageModel` | `"deepseek-flash"` |
 | `assistantName` | `"Shui"` |
+| `workAgentName` | `"翠花"` |
 | `maxCandidates` | `30` |
 | `maxProbeMs` | `20000` |
 | `maxTriageMs` | `45000` |

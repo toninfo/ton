@@ -4,6 +4,8 @@ import { spawnProcess, waitForChildProcess } from "../../utils/child-process.ts"
 import { killProcessTree } from "../../utils/shell.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { agentInvocation, resolveCodingAgent } from "../assistant/agents.ts";
+import { workAgentName } from "../assistant/profile/core.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "../assistant/profile/names.ts";
 import { loadSettings as loadAssistantSettings } from "../assistant/settings.ts";
 import { notifyAutoTask, runAutoTask } from "../auto-task.ts";
 import { toStored } from "../time.ts";
@@ -76,9 +78,11 @@ function tonInvocation(job: Job, prompt: string): JobInvocation {
 }
 
 function workAgentInvocation(job: Job, agentDir: string, prompt: string): JobInvocation {
-	const agent = resolveCodingAgent(loadAssistantSettings(agentDir).settings.codingAgent);
+	const settings = loadAssistantSettings(agentDir).settings;
+	const agent = resolveCodingAgent(settings.codingAgent);
 	if (!agent.info.available) {
-		throw new Error(`配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）`);
+		const workName = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
+		throw new Error(`配置的${workName}「${agent.label}」不可用（没有找到可执行文件）`);
 	}
 	if (agent.id === "ton") return tonInvocation(job, prompt);
 	const invocation = agentInvocation(agent.id, prompt, { agentDir, autoMcp: true });
@@ -87,11 +91,11 @@ function workAgentInvocation(job: Job, agentDir: string, prompt: string): JobInv
 
 const AUTO_ROUTE_TIMEOUT_MS = 30_000;
 
-function autoRoutePrompt(job: Job, prompt: string): string {
+function autoRoutePrompt(job: Job, prompt: string, workName = DEFAULT_WORK_AGENT_NAME): string {
 	return [
-		"你是 ton 的任务调度判断器。下面是一个定时任务，请判断它应该由你自己（Ton Agent）完成，还是交给工作 Agent（Work Agent，通常是 Claude Code 等完整编码 Agent）完成。",
+		`你是 ton 的任务调度判断器。下面是一个定时任务，请判断它应该由你自己（Ton Agent）完成，还是交给${workName}（工作 Agent，通常是 Claude Code 等完整编码 Agent）完成。`,
 		"",
-		"优先交给 Work Agent：需要读写或修改代码/仓库文件、运行测试或构建、调试、跨文件工程改动、Git/部署/系统配置操作、复杂多步骤实现、需要完整编码工具链的工作。",
+		`优先交给${workName}：需要读写或修改代码/仓库文件、运行测试或构建、调试、跨文件工程改动、Git/部署/系统配置操作、复杂多步骤实现、需要完整编码工具链的工作。`,
 		"优先由 Ton Agent 自己完成：简单提醒/查询/总结、少量命令或只读检查、短文案、问答、通知等轻量任务。",
 		"",
 		"只输出一个 JSON 对象，不要解释、不要代码块：",
@@ -142,7 +146,7 @@ async function decideAutoExecutor(
 		stderr = appendTail(stderr, chunk.toString("utf8"));
 	});
 	child.stdin?.on("error", () => {});
-	child.stdin?.end(autoRoutePrompt(job, prompt));
+	child.stdin?.end(autoRoutePrompt(job, prompt, workAgentName(agentDir)));
 	const timer = setTimeout(() => {
 		timedOut = true;
 		if (child.pid) killProcessTree(child.pid);

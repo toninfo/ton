@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from "./evolution-snapshots.ts";
 import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
+import { workAgentName } from "./profile/core.ts";
 import { loadSelf, type SelfListHistoryEntry, type SelfTextHistoryEntry } from "./self.ts";
 import { evaluateSelfChangeEffects, type SelfChangeEffect } from "./self-change-checks.ts";
 import { checkSelfConsistency, type SelfConsistencyReport } from "./self-consistency.ts";
@@ -147,7 +148,7 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 	for (const entry of week) byTask[entry.task] = (byTask[entry.task] ?? 0) + 1;
 	const goalDoc = readGoals(agentDir);
 	const mirror = buildSelfMirror(agentDir, now);
-	const mirrorLines = renderSelfMirror(mirror).split("\n");
+	const mirrorLines = renderSelfMirror(mirror, workAgentName(agentDir)).split("\n");
 	const consistency = checkSelfConsistency(self);
 	const changeEffects = evaluateSelfChangeEffects(agentDir, now, { limit: 8 });
 	return {

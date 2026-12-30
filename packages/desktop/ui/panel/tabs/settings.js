@@ -11,8 +11,10 @@ import {
 	setAssistantAvatar,
 	setAssistantName,
 	setGeneratedPortrait,
+	setWorkAgentName,
 	shortTime,
 	ton,
+	workAgentName,
 } from "../../common.js";
 import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, copyIconButton, field, iconButton } from "../../ui-kit.js";
@@ -766,6 +768,7 @@ async function renderSettings(ctx) {
 		]);
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
+	if (settings.workAgentName) setWorkAgentName(settings.workAgentName);
 
 	const reviewOn = el("input", { type: "checkbox" });
 	reviewOn.checked = settings.review?.enabled === true;
@@ -943,8 +946,45 @@ async function renderSettings(ctx) {
 		? `当前实际使用：${agentInfo.resolved.label}${agentInfo.resolved.available ? "" : "（不可用）"}`
 		: "自主工作使用哪个 Agent";
 	agentSelect.addEventListener("change", () =>
-		void ctx.save(null, "工作 Agent 已更新", "settings", "set", `codingAgent=${agentSelect.value}`),
+		void ctx.save(null, `${workAgentName()} 已更新`, "settings", "set", `codingAgent=${agentSelect.value}`),
 	);
+	const workAgentNameEl = el("span.assistant-name", { text: workAgentName(), title: "点击修改名字" });
+	const workAgentNameEdit = iconButton("pencil", "修改名字", () => {
+		const input = el("input.assistant-name-input", { value: workAgentNameEl.textContent ?? "", maxlength: "40" });
+		workAgentNameEl.replaceWith(input);
+		input.focus();
+		input.select();
+		const previous = workAgentName();
+		const finish = (save) => {
+			if (!input.isConnected) return;
+			if (save) {
+				const next = setWorkAgentName(input.value);
+				workAgentNameEl.textContent = next;
+				if (next !== previous) {
+					ton("settings", "set", `workAgentName=${next}`).catch(() => {});
+				}
+			}
+			input.replaceWith(workAgentNameEl);
+		};
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				finish(true);
+			} else if (event.key === "Escape") {
+				event.preventDefault();
+				finish(false);
+			}
+		});
+		input.addEventListener("blur", () => finish(true));
+	});
+	workAgentNameEdit.classList.add("assistant-name-edit");
+	const workAgentNameLabel = el(
+		"span.field-label.work-agent-name-wrap",
+		{},
+		workAgentNameEl,
+		workAgentNameEdit,
+	);
+	const workAgentField = el("div.field.work-agent-field", {}, workAgentNameLabel, agentSelect);
 	const defaultBadge = "assistant-portrait.png";
 	const badgeImg = el("img.assistant-badge", {
 		src: assistantAvatarSrc(defaultBadge),
@@ -1041,7 +1081,7 @@ async function renderSettings(ctx) {
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("MCP", null, mcpControl),
 		field("手机", null, webControl),
-		field("工作 Agent", null, agentSelect),
+		workAgentField,
 		field(
 			"待办复查",
 			null,

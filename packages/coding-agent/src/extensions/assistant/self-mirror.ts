@@ -7,6 +7,7 @@ import { loadChatMessages } from "./chat.ts";
 import { listEpisodes } from "./episodes.ts";
 import { listExperience } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSelf, type SelfListHistoryEntry } from "./self.ts";
 import { readAgentCallLog } from "./shui-agent-log.ts";
 import { detectUserFeedback } from "./shui-feedback-detect.ts";
@@ -316,12 +317,12 @@ export function buildSelfMirror(
 	};
 }
 
-export function renderSelfMirror(mirror: SelfMirror): string {
+export function renderSelfMirror(mirror: SelfMirror, workAgent = DEFAULT_WORK_AGENT_NAME): string {
 	const lines = [
 		`最近 ${mirror.window_days} 天（镜子，不是评分或规则）：`,
 		`- 自动任务回报：完成 ${mirror.agent_notes.done}，失败 ${mirror.agent_notes.failed}，阻塞 ${mirror.agent_notes.blocked}，等用户 ${mirror.agent_notes.waiting_user}`,
 		`- 验收结果：通过 ${mirror.verifications.done}，阻塞 ${mirror.verifications.blocked}，需用户 ${mirror.verifications.needs_user}，无结论 ${mirror.verifications.unknown}`,
-		`- 工作 Agent 调用：${mirror.agent_calls.total} 次，失败/超时 ${mirror.agent_calls.failed}/${mirror.agent_calls.timeouts}，平均 ${(mirror.agent_calls.avg_ms / 1000).toFixed(1)}s；派发 ${mirror.auto_dispatches.launched} 启动 / ${mirror.auto_dispatches.failed} 失败`,
+		`- ${workAgent}调用：${mirror.agent_calls.total} 次，失败/超时 ${mirror.agent_calls.failed}/${mirror.agent_calls.timeouts}，平均 ${(mirror.agent_calls.avg_ms / 1000).toFixed(1)}s；派发 ${mirror.auto_dispatches.launched} 启动 / ${mirror.auto_dispatches.failed} 失败`,
 		`- 用户纠正 ${mirror.user_corrections} 次；维护回合 ${mirror.maintenance.total} 次（成功 ${mirror.maintenance.ok}，失败 ${mirror.maintenance.failed}）`,
 		`- 积累：记忆 ${mirror.accumulation.memory} 条，经验 ${mirror.accumulation.experience} 条，共同经历 ${mirror.accumulation.episodes} 条，lessons ${mirror.accumulation.lessons_lines} 行`,
 		mirror.self_changes.length > 0

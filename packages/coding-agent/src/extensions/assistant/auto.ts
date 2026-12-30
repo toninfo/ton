@@ -19,6 +19,7 @@ import { type GhRun, ghRunList } from "./github-runs.ts";
 import { acquireWorkspaceLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
 import { DEFAULT_ASSISTANT_NAME } from "./profile/core.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
@@ -524,7 +525,8 @@ export async function executeAutoItem(
 			}, 60_000);
 			const agent = resolveCodingAgent(settings.codingAgent);
 			if (!agent.info.available) {
-				const unavailable = `配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件），请在设置里重新选择或改回自动。`;
+				const workName = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
+				const unavailable = `配置的${workName}「${agent.label}」不可用（没有找到可执行文件），请在设置里重新选择或改回自动。`;
 				const unavailableAt = new Date();
 				wrapperNote(store, item, "blocked", unavailable, unavailableAt);
 				await syncChatResult(agentDir, item, "blocked", unavailable, undefined, unavailableAt);

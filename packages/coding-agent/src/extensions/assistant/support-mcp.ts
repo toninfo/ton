@@ -14,7 +14,7 @@ import { postChatQuestion } from "./chat.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { lanAddresses } from "./lan.ts";
 import { getAssistantDir } from "./paths.ts";
-import { assistantName, shuiCoreFacts } from "./profile/core.ts";
+import { assistantName, shuiCoreFacts, workAgentName } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantService } from "./service.ts";
 import { loadSettings } from "./settings.ts";
@@ -753,7 +753,7 @@ function supportRequestStatusForItem(service: AssistantService, record: SupportR
 			request_id: requestId,
 			status: "failed",
 			title: record.title,
-			message: "事项已关闭，但没有收到执行结果说明；请重新提交请求或让工作 Agent 回写结果",
+			message: `事项已关闭，但没有收到执行结果说明；请重新提交请求或让${workAgentName(service.agentDir)}回写结果`,
 		};
 	if (item.state === "working")
 		return { request_id: requestId, status: "running", title: record.title, message: resultMessage || "正在执行" };

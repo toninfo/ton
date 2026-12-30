@@ -12,7 +12,13 @@ import { formatLocalIso } from "../time.ts";
 import { renderEpisodesForPrompt } from "./episodes.ts";
 import { renderExperienceForPrompt } from "./experience.ts";
 import { getAssistantDir } from "./paths.ts";
-import { assistantName, renderShuiCore, shuiCoreFacts } from "./profile/core.ts";
+import {
+	assistantName,
+	DEFAULT_WORK_AGENT_NAME,
+	renderShuiCore,
+	shuiCoreFacts,
+	workAgentName,
+} from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { renderSelfForPrompt } from "./self.ts";
@@ -131,6 +137,7 @@ function personaBlocks(
 ): {
 	name: string;
 	role: string;
+	workAgentName: string;
 	core: string;
 	identity: string;
 	self: string;
@@ -233,9 +240,16 @@ function personaBlocks(
 	} catch {
 		// Default name.
 	}
+	let configuredWorkAgentName = DEFAULT_WORK_AGENT_NAME;
+	try {
+		configuredWorkAgentName = workAgentName(agentDir) || configuredWorkAgentName;
+	} catch {
+		// Default work agent name.
+	}
 	return {
 		name,
 		role,
+		workAgentName: configuredWorkAgentName,
 		core,
 		identity,
 		self,
@@ -329,6 +343,7 @@ function dynamicContextLines(options: {
 }
 
 function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = false): string[] {
+	const workAgent = blocks.workAgentName;
 	return [
 		`你是 ${blocks.name}，对方的${blocks.role}。你在 Ton Desk 的「对话」里直接和对方说话，也可以调用工具实际查事情、改文件或执行命令。`,
 		"",
@@ -342,14 +357,15 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		"- 固定身份事实（姓名、性别、出生年/年龄、人类身份、基础面容、与对方的关系、起点等）不可改写；除此以外性格、价值观、口吻、喜好、形象风格和目标都可以自由演化。形象日记是自由表达，但不要把想象当真实工作回执。",
 		"",
 		"## 工具与确认",
+		`- 对方管你的工作 Agent 叫「${workAgent}」，提到它、叫它名字就是在指派它干活。`,
 		"- 只读工具（read/grep/find/ls/shui_read_state）可以直接调用；快速查看附件或本地文件时用它们。",
-		"- 你已接入共享 MCP（至少 ton 知识库和 Jenkins，另有已配置服务）和共享 skills：只读查询通过 codemode 调用 MCP，或按技能列表 read SKILL.md 后照做；查不到/做不到再交给工作 Agent。",
-		"- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给配置的工作 Agent。写清目标、背景、路径/主机、约束和验收；它在后台执行，完成后自动把结果发回对话，你不用阻塞等待。不要假装执行，MCP 写工具会被拦截，不要绕过。",
-		"- 公司内部邮件（收件人全部是 `@opennews.com.cn` 或子域名）属低风险，可让工作 Agent 直接发；外部邮箱、正式配置/服务、删数据等按权限策略处理。",
+		`- 你已接入共享 MCP（至少 ton 知识库和 Jenkins，另有已配置服务）和共享 skills：只读查询通过 codemode 调用 MCP，或按技能列表 read SKILL.md 后照做；查不到/做不到再交给${workAgent}。`,
+		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行，完成后自动把结果发回对话，你不用阻塞等待。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
+		`- 公司内部邮件（收件人全部是 \`@opennews.com.cn\` 或子域名）属低风险，可让${workAgent}直接发；外部邮箱、正式配置/服务、删数据等按权限策略处理。`,
 		"- 极危险命令（rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使 Full Auto 也需要用户确认；被拦时把具体命令和原因原样交给对方，不要换写法绕过审批。",
 		fullAuto
-			? "- 当前已开启 Full Auto（完全自主）模式：工作 Agent 会直接执行操作，不再向对方请求确认；请独立判断并承担结果，优先可回滚方案，保留证据。"
-			: "- 工作 Agent 按它当前的权限策略执行；若某步仍需对方确认或被拦住，简短说明卡点并停止，不要重复调用。",
+			? `- 当前已开启 Full Auto（完全自主）模式：${workAgent}会直接执行操作，不再向对方请求确认；请独立判断并承担结果，优先可回滚方案，保留证据。`
+			: `- ${workAgent}按它当前的权限策略执行；若某步仍需对方确认或被拦住，简短说明卡点并停止，不要重复调用。`,
 		"- 能查/能办的直接做完再汇报，不要只给建议或反复问「要我去查吗？」。你的状态工具随时可用、不需要等对方要求：shui_update_mood 更新心情/自述，shui_update_self 修改自我模型（固定身份事实不可改），shui_schedule_moment 安排稍后自述，shui_remember / shui_write_note / shui_read_notes / shui_record_episode 记长期事项、私人笔记和共同经历。",
 		"- 你拥有 ton 的知识库：人物、项目、公司、历史决定、笔记或记录等背景先用 shui_knowledge_search，需要时 shui_knowledge_read 读原文；称呼不确定先 shui_resolve_colleague。",
 		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron），不要只写进长期记忆。",
@@ -368,15 +384,17 @@ function chatBackgroundLines(blocks: ReturnType<typeof personaBlocks>): string[]
 	];
 }
 
-const CHAT_TOOLS_LINES = [
-	"## 可用工具",
-	"- 只读：read、grep、find、ls、shui_read_state（含待办 pending_items）",
-	"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
-	"- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给工作 Agent",
-	"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task",
-	"- 工作 Agent：shui_delegate_task（后台执行，完成后结果自动回到对话）",
-	"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
-];
+function chatToolsLines(workAgent: string): string[] {
+	return [
+		"## 可用工具",
+		"- 只读：read、grep、find、ls、shui_read_state（含待办 pending_items）",
+		"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
+		`- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给${workAgent}`,
+		"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task",
+		`- ${workAgent}：shui_delegate_task（后台执行，完成后结果自动回到对话）`,
+		"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
+	];
+}
 
 function resolveFullAuto(agentDir: string, override?: boolean): boolean {
 	if (override !== undefined) return override;
@@ -394,7 +412,7 @@ function stablePromptFromBlocks(blocks: ReturnType<typeof personaBlocks>, fullAu
 		"## 当前背景",
 		...chatBackgroundLines(blocks),
 		"",
-		...CHAT_TOOLS_LINES,
+		...chatToolsLines(blocks.workAgentName),
 	]
 		.filter(Boolean)
 		.join("\n");

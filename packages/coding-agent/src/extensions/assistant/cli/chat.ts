@@ -44,7 +44,7 @@ import {
 import { runChatQueue } from "../chat-queue-runner.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
 import { removeChatTask } from "../chat-tasks.ts";
-import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
+import { DEFAULT_ASSISTANT_NAME, workAgentName } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { enqueueFeedbackReview, retryFailedFeedback } from "../shui-feedback.ts";
 import { runDelegatedWorker } from "../shui-work-agent.ts";
@@ -196,12 +196,13 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 				approved: parsed.has("approved"),
 			});
 		} catch (error) {
+			const workName = workAgentName(service.agentDir);
 			worker = {
 				ok: false,
 				status: "worker error",
 				agentId: "work",
-				agentLabel: "工作 Agent",
-				text: `工作 Agent 执行失败：${error instanceof Error ? error.message : String(error)}`,
+				agentLabel: workName,
+				text: `${workName}执行失败：${error instanceof Error ? error.message : String(error)}`,
 			};
 		}
 		try {

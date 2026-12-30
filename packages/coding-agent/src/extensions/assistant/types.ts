@@ -256,6 +256,8 @@ export interface AssistantSettings {
 	triageModel: string;
 	/** Display/prompt name for the assistant; identity.md can still carry a fuller persona. */
 	assistantName: string;
+	/** Display/prompt name the user uses for the work Agent (default 翠花). */
+	workAgentName: string;
 	maxCandidates: number;
 	maxProbeMs: number;
 	maxTriageMs: number;

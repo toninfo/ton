@@ -53,7 +53,7 @@ import {
 	momentThumbDataUrl,
 } from "./moment.ts";
 import { portraitImagePath, portraitOverviewImagePath } from "./portrait.ts";
-import { assistantName, shuiCoreFacts } from "./profile/core.ts";
+import { assistantName, shuiCoreFacts, workAgentName } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantError } from "./service.ts";
@@ -406,6 +406,7 @@ export async function startWebServer(
 	const PRESENCE_TTL_MS = 75_000;
 
 	const currentAssistantName = () => assistantName(agentDir);
+	const currentWorkAgentName = () => workAgentName(agentDir);
 
 	function broadcastUpdate(): void {
 		const payload = `event: update\ndata: ${JSON.stringify({ at: now().toISOString() })}\n\n`;
@@ -499,7 +500,7 @@ export async function startWebServer(
 			sendJson(
 				response,
 				200,
-				{ ok: true, device: result.device, name: currentAssistantName() },
+				{ ok: true, device: result.device, name: currentAssistantName(), work_agent_name: currentWorkAgentName() },
 				{ "Set-Cookie": sessionCookie(result.token) },
 			);
 			return;
@@ -510,6 +511,7 @@ export async function startWebServer(
 			sendJson(response, 200, {
 				ok: true,
 				name: currentAssistantName(),
+				work_agent_name: currentWorkAgentName(),
 				device: publicWebDevice(device),
 				working: assistantIsWorking(agentDir),
 				api: WEB_API_VERSION,
@@ -527,6 +529,7 @@ export async function startWebServer(
 			sendJson(response, 200, {
 				ok: true,
 				...card,
+				work_agent_name: currentWorkAgentName(),
 				image_url: imageFile ? `/api/profile/image?v=${encodeURIComponent(fileVersion(imageFile))}` : null,
 				moments: page.moments,
 				moment: page.moments[0] ?? null,
@@ -771,6 +774,7 @@ export async function startWebServer(
 			sendJson(response, 200, {
 				ok: true,
 				name: currentAssistantName(),
+				work_agent_name: currentWorkAgentName(),
 				working: assistantIsWorking(agentDir),
 				device: publicWebDevice(device),
 				...history,

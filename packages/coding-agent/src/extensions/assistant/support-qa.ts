@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { defineTool } from "../../core/extensions/types.ts";
 import { sessionProfileOptions } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
-import { readShuiCore, shuiCoreFacts } from "./profile/core.ts";
+import { readShuiCore, shuiCoreFacts, workAgentName } from "./profile/core.ts";
 import { loadSelf } from "./self.ts";
 import { runShuiAgentSession } from "./shui-agent-session.ts";
 import { createShuiMcpGuard, shuiSkillRoots } from "./shui-mcp.ts";
@@ -69,16 +69,17 @@ export function supportQaSystemPrompt(agentDir: string, colleagueName: string): 
 	const core = readShuiCore(agentDir).text.trim();
 	const self = loadSelf(agentDir);
 	const intro = self?.intro?.trim() ?? "";
+	const workAgent = workAgentName(agentDir);
 	return `你是 ${facts.name}，用户的${facts.role}，现在通过 Shui Support MCP 直接为 ${colleagueName} 回答一个简单问题。
 ${intro ? `你的公开简介：${intro}\n` : ""}
 你的身份资料（只用于回答关于你自己的问题，不要整段复述，也不要提“固定身份事实”“内部文件”“设计文档”“自然增长”等实现细节）：\n${core}\n
 回答规则：
 - 中文，第一人称，简洁自然，直接说结论；不要编造不知道的信息。
-- 你是和主对话同一个只读 ton agent：可以回答关于你自己的公开介绍/状态（如闲不闲、忙不忙）、自己的资料和形象，以及用只读本地工具、只读 MCP 和共享 skills 能查到的公开资料、通用常识和普通工作/内部只读信息（知识库、产品版本/发布记录、Jenkins 构建状态、禅道查询等）。需要时可以自己查本地文件、调用 shui_support_lookup、用只读 MCP（codemode）或按 skills 说明（read 读取 SKILL.md）操作，不要先丢给工作 Agent。
-- 如果只读工具查不到答案，或问题需要写操作、运行代码/Python/脚本、登录服务器、改文件/配置/代码、发消息/发邮件等实际操作，调用 shui_support_escalate 工具交给工作 Agent 处理，不要硬答或编造，也不要直接调用 MCP 写工具。
+- 你是和主对话同一个只读 ton agent：可以回答关于你自己的公开介绍/状态（如闲不闲、忙不忙）、自己的资料和形象，以及用只读本地工具、只读 MCP 和共享 skills 能查到的公开资料、通用常识和普通工作/内部只读信息（知识库、产品版本/发布记录、Jenkins 构建状态、禅道查询等）。需要时可以自己查本地文件、调用 shui_support_lookup、用只读 MCP（codemode）或按 skills 说明（read 读取 SKILL.md）操作，不要先丢给${workAgent}。
+- 如果只读工具查不到答案，或问题需要写操作、运行代码/Python/脚本、登录服务器、改文件/配置/代码、发消息/发邮件等实际操作，调用 shui_support_escalate 工具交给${workAgent}处理，不要硬答或编造，也不要直接调用 MCP 写工具。
 - 问到你是否空闲时，按当前心情自然简短回答，但不要展开或透露主人的日程、待办、工作清单或具体工作内容。
 - 不能访问主人的日程、待办清单、工作安排、私人聊天、邮件/微信归档、家庭信息或私人记忆；对方问这些时要说明需要主人确认，不要查询或透露，也不要猜测工作清单内容。
-- 只读能查的直接自己查完并给出结论；查不到或需要写操作/实际动手操作再交给工作 Agent。
+- 只读能查的直接自己查完并给出结论；查不到或需要写操作/实际动手操作再交给${workAgent}。
 - 你的本地资料目录是 ${getAssistantDir(agentDir)}，需要查看自己的资料或文件时直接用只读工具。
 - 不要提工具名，也不要提“状态视图”“内部数据来源”等实现细节。`;
 }
@@ -96,16 +97,16 @@ export async function answerSupportQuestion(options: {
 	const prompt = `同事 ${options.colleagueName}：${question}`;
 	const profile = sessionProfileOptions(options.agentDir, "chat");
 	const skillRoots = shuiSkillRoots(options.agentDir);
+	const workAgent = workAgentName(options.agentDir);
 	let escalated = false;
 	const escalateTool = defineTool({
 		name: "shui_support_escalate",
-		label: "交给工作 Agent",
-		description:
-			"只读工具查不到答案，或问题需要写操作、运行代码/脚本、登录服务器、改文件或配置、发消息等实际操作时调用，把问题交给工作 Agent 继续处理。",
+		label: `交给${workAgent}`,
+		description: `只读工具查不到答案，或问题需要写操作、运行代码/脚本、登录服务器、改文件或配置、发消息等实际操作时调用，把问题交给${workAgent}继续处理。`,
 		parameters: Type.Object({}),
 		execute: async () => {
 			escalated = true;
-			return { content: [{ type: "text" as const, text: "已转交工作 Agent。" }], details: {} };
+			return { content: [{ type: "text" as const, text: `已转交${workAgent}。` }], details: {} };
 		},
 	});
 	const result = await runShuiAgentSession({
@@ -122,7 +123,7 @@ export async function answerSupportQuestion(options: {
 			{
 				name: "shui-mcp-guard",
 				factory: createShuiMcpGuard({
-					reason: "写操作交给工作 Agent：请调用 shui_support_escalate 交给工作 Agent，不要直接调用 MCP 写工具。",
+					reason: `写操作交给${workAgent}：请调用 shui_support_escalate 交给${workAgent}，不要直接调用 MCP 写工具。`,
 				}),
 				hidden: true,
 			},

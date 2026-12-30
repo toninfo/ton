@@ -21,6 +21,7 @@ import {
 	isDraftCandidate,
 	resolveDraftContext,
 } from "./draft.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
 import { MEMORY_SERVER } from "./sources/memory.ts";
@@ -485,11 +486,12 @@ export async function runAction(
 				...(context.agents ? { agents: context.agents } : {}),
 			});
 			if (!agent.info.available) {
+				const workName = context.settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
 				return record({
 					ok: false,
 					action,
 					result: "manual",
-					message: `配置的工作 Agent「${agent.label}」不可用（没有找到可执行文件）。请在设置里重新选择，或改回自动。`,
+					message: `配置的${workName}「${agent.label}」不可用（没有找到可执行文件）。请在设置里重新选择，或改回自动。`,
 				});
 			}
 			// This loop is unattended: pre-approve only the Zentao reads and write-backs the prompt

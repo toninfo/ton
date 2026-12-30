@@ -16,10 +16,14 @@ import { tonCommand } from "../../utils/ton-command.ts";
 import { createCodemodeExtension } from "../codemode/index.ts";
 import type { LoadedMcpConfig, McpServerEntry } from "../mcp/config.ts";
 import { createMcpExtension } from "../mcp/index.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSettings } from "./settings.ts";
 
-export const SHUI_MCP_WRITE_REASON =
-	"MCP 写操作由工作 Agent 处理：请调用 shui_delegate_task 完成任务，不要直接调用 MCP 写工具。";
+export function shuiMcpWriteReason(workAgent = DEFAULT_WORK_AGENT_NAME): string {
+	return `MCP 写操作由${workAgent}处理：请调用 shui_delegate_task 完成任务，不要直接调用 MCP 写工具。`;
+}
+
+export const SHUI_MCP_WRITE_REASON = shuiMcpWriteReason();
 
 /** Servers Claude Code has configured but Shui's own sessions must not load. */
 const SHUI_EXCLUDED_MCP_SERVERS = new Set(["nextcloud", "penpot", "silentis", "context7", "prometheus"]);

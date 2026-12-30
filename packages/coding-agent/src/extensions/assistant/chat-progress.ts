@@ -4,6 +4,8 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
+import { workAgentName } from "./profile/core.ts";
+import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { isRecord, str } from "./util.ts";
 
 export type ChatProgressPhase = "thinking" | "tool" | "streaming" | "done" | "error";
@@ -37,14 +39,16 @@ const TOOL_LABELS: Record<string, string> = {
 	edit: "正在修改文件…",
 	shui_task_add: "正在登记任务…",
 	shui_task_list: "正在查询任务…",
-	shui_delegate_task: "正在交给工作 Agent 处理…",
 };
 
 export function chatProgressPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "chat-progress.json");
 }
 
-export function toolActivityLabel(toolName: string): string {
+export function toolActivityLabel(toolName: string, agentDir?: string): string {
+	if (toolName === "shui_delegate_task") {
+		return `正在交给${agentDir ? workAgentName(agentDir) : DEFAULT_WORK_AGENT_NAME}处理…`;
+	}
 	return TOOL_LABELS[toolName] ?? `正在调用工具：${toolName}…`;
 }
 
@@ -212,14 +216,14 @@ export function createChatProgressReporter(agentDir: string): ChatProgressReport
 		},
 		toolStart(toolName) {
 			state.phase = "tool";
-			state.activity = toolActivityLabel(toolName);
+			state.activity = toolActivityLabel(toolName, agentDir);
 			if (!state.tools.includes(toolName)) state.tools.push(toolName);
 			state.partialText = "";
 			flush(true);
 		},
 		toolEnd(toolName, ok = true) {
 			if (ok) state.activity = "正在整理结果…";
-			else state.activity = `${toolActivityLabel(toolName).replace(/…$/, "")}失败`;
+			else state.activity = `${toolActivityLabel(toolName, agentDir).replace(/…$/, "")}失败`;
 			flush(true);
 		},
 		text(partial) {

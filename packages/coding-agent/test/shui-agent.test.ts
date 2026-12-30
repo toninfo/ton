@@ -8,6 +8,7 @@ import type { ResolvedAgent } from "../src/extensions/assistant/agents.ts";
 import { chatHistory, sendChatMessage } from "../src/extensions/assistant/chat.ts";
 import { routePendingChatReply } from "../src/extensions/assistant/chat-submit.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
+import { updateSettings } from "../src/extensions/assistant/settings.ts";
 import type { ShuiAgentTurnOptions, ShuiAgentTurnResult } from "../src/extensions/assistant/shui-agent.ts";
 import {
 	approvalQuestionText,
@@ -278,7 +279,7 @@ describe("Shui tool approvals", () => {
 		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ fullAuto: true }));
 		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now });
 		expect(prompt).toContain("Full Auto（完全自主）模式");
-		expect(prompt).toContain("工作 Agent 会直接执行操作");
+		expect(prompt).toContain("翠花会直接执行操作");
 		expect(buildShuiAgentStableSystemPrompt({ agentDir: dir })).toContain("Full Auto（完全自主）模式");
 	});
 
@@ -320,8 +321,23 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("只读工具");
 		expect(prompt).toContain("shui_delegate_task");
 		expect(prompt).toContain("工作 Agent");
+		expect(prompt).toContain("叫「翠花」，提到它");
 		expect(prompt).toContain("opennews.com.cn");
 		expect(prompt).toContain(approval.summary);
+	});
+
+	it("follows the configured work agent name in prompts and delegation results", () => {
+		const dir = setup();
+		const now = new Date("2026-12-27T10:00:00Z");
+		expect(buildShuiAgentSystemPrompt({ agentDir: dir, now })).toContain("叫「翠花」");
+		updateSettings(dir, { workAgentName: "小翠" });
+		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now });
+		expect(prompt).toContain("叫「小翠」");
+		expect(prompt).not.toContain("叫「翠花」");
+		expect(prompt).toContain("交给小翠");
+		expect(formatDelegateResult({ ok: true, status: "ok", output: "完成" }, "Claude Code", 60, "小翠")).toContain(
+			"小翠（Claude Code）已完成",
+		);
 	});
 
 	it("wires maintenance turns onto the same persona with only state tools", async () => {
@@ -521,7 +537,7 @@ describe("Shui work-agent delegation", () => {
 			{} as never,
 		);
 		const text = JSON.stringify(result);
-		expect(text).toContain("已交给工作 Agent（Claude Code）在后台处理");
+		expect(text).toContain("已交给翠花（Claude Code）在后台处理");
 		expect(text).toContain("180 秒");
 		expect(seen.cwd).toBe(dir);
 		expect(seen.fullAuto).toBe(true);
@@ -588,7 +604,7 @@ describe("Shui work-agent delegation", () => {
 			spawnWorker: async () => ({ error: "boom" }),
 		});
 		const failed = await failingTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
-		expect(JSON.stringify(failed)).toContain("启动工作 Agent 失败：boom");
+		expect(JSON.stringify(failed)).toContain("启动翠花失败：boom");
 		expect(chatHistory(failingDir).tasks).toEqual([]);
 	});
 });
