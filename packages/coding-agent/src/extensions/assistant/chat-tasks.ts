@@ -23,7 +23,8 @@ export interface ChatTaskRecord {
 
 const TASK_LOCK = "chat-tasks";
 const TASK_LOCK_WAIT_MS = 5_000;
-const TASK_MAX_AGE_MS = 45 * 60_000;
+/** Fallback staleness for records without timeout_seconds: 60-minute delegate budget + 5-minute margin. */
+const TASK_MAX_AGE_MS = 65 * 60_000;
 
 function tasksPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "chat-tasks.json");

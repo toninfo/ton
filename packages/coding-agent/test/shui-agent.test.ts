@@ -321,6 +321,8 @@ describe("Shui tool approvals", () => {
 		expect(prompt).toContain("只读工具");
 		expect(prompt).toContain("shui_delegate_task");
 		expect(prompt).toContain("工作 Agent");
+		expect(prompt).toContain("默认最多等待 60 分钟");
+		expect(prompt).toContain("不要把 timeout_minutes 设得很短");
 		expect(prompt).toContain("叫「翠花」，提到它");
 		expect(prompt).toContain("opennews.com.cn");
 		expect(prompt).toContain(approval.summary);
@@ -551,7 +553,7 @@ describe("Shui work-agent delegation", () => {
 		expect(JSON.stringify(empty)).toContain("task 不能为空");
 	});
 
-	it("allows long timeouts, formats worker results, and cleans up spawn failures", async () => {
+	it("defaults and caps delegated waits at 60 minutes (3600 seconds), formats worker results, and cleans up spawn failures", async () => {
 		const dir = setup();
 		const agent: ResolvedAgent = {
 			choice: "claude",
@@ -560,26 +562,40 @@ describe("Shui work-agent delegation", () => {
 			auto: false,
 			info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
 		};
-		let seenTimeout = 0;
+		const seenTimeouts: number[] = [];
 		const tool = createShuiDelegateTool(dir, {
 			now: new Date(),
 			cwd: dir,
 			fullAuto: true,
 			agentOverride: agent,
 			spawnWorker: async (input) => {
-				seenTimeout = input.timeoutSeconds;
+				seenTimeouts.push(input.timeoutSeconds);
 				return { pid: process.pid };
 			},
 		});
+		const defaulted = await tool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(defaulted)).toContain("3600 秒");
+		expect(seenTimeouts.at(-1)).toBe(3600);
+
 		const ok = await tool.execute(
 			"t",
-			{ task: "检查 117", timeout_minutes: 30 } as never,
+			{ task: "检查 117", timeout_minutes: 60 } as never,
 			undefined,
 			undefined,
 			{} as never,
 		);
-		expect(JSON.stringify(ok)).toContain("1800 秒");
-		expect(seenTimeout).toBe(1800);
+		expect(JSON.stringify(ok)).toContain("3600 秒");
+		expect(seenTimeouts.at(-1)).toBe(3600);
+
+		const capped = await tool.execute(
+			"t",
+			{ task: "检查 117", timeout_minutes: 90 } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(capped)).toContain("3600 秒");
+		expect(seenTimeouts.at(-1)).toBe(3600);
 
 		const timeoutText = formatDelegateResult(
 			{

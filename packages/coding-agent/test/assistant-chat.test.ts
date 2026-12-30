@@ -42,7 +42,7 @@ import {
 } from "../src/extensions/assistant/chat-queue.ts";
 import { runChatQueue } from "../src/extensions/assistant/chat-queue-runner.ts";
 import { submitUserChatMessage } from "../src/extensions/assistant/chat-submit.ts";
-import { registerChatTask } from "../src/extensions/assistant/chat-tasks.ts";
+import { chatTaskState, registerChatTask } from "../src/extensions/assistant/chat-tasks.ts";
 import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
 import { ShuiAgentCancelledError } from "../src/extensions/assistant/shui-agent-session.ts";
@@ -216,6 +216,24 @@ describe("assistant chat", () => {
 		});
 		expect(failed).toMatchObject({ processed: 0, stopped: "模型挂了" });
 		expect(loadChatQueue(agentDir).map((item) => item.text)).toEqual(["会失败", "留着"]);
+	});
+
+	it("keeps 60-minute delegated tasks alive past the old 45-minute mark and expires them after timeout + margin", () => {
+		const started = new Date(2026, 11, 18, 10, 0);
+		const task = {
+			id: "ct-long",
+			at: started.toISOString(),
+			kind: "task" as const,
+			status: "running" as const,
+			executor: "work" as const,
+			started_at: started.toISOString(),
+			user_text: "长任务",
+			timeout_seconds: 3600,
+			pid: process.pid,
+		};
+		expect(chatTaskState(task, started.getTime() + 46 * 60_000)).toBe("alive");
+		expect(chatTaskState(task, started.getTime() + 60 * 60_000)).toBe("alive");
+		expect(chatTaskState(task, started.getTime() + 62 * 60_000 + 1_000)).toBe("expired");
 	});
 
 	it("reconciles dead background tasks and cancels running ones", async () => {

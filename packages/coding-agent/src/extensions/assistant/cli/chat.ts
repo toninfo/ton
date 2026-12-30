@@ -47,7 +47,7 @@ import { removeChatTask } from "../chat-tasks.ts";
 import { DEFAULT_ASSISTANT_NAME, workAgentName } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { enqueueFeedbackReview, retryFailedFeedback } from "../shui-feedback.ts";
-import { runDelegatedWorker } from "../shui-work-agent.ts";
+import { DEFAULT_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES, runDelegatedWorker } from "../shui-work-agent.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
@@ -179,7 +179,10 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 				// Prompt cleanup is best effort.
 			}
 		}
-		const timeoutSeconds = parsePositiveInt(parsed, "timeout-seconds", 300);
+		const timeoutSeconds = Math.min(
+			MAX_TIMEOUT_MINUTES * 60,
+			parsePositiveInt(parsed, "timeout-seconds", DEFAULT_TIMEOUT_MINUTES * 60),
+		);
 		const cwd = text(parsed, "cwd")?.trim() || homedir();
 		const logPath =
 			text(parsed, "log-path")?.trim() || join(service.agentDir, "assistant", "chat-work", `${taskId}.log`);

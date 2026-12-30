@@ -360,7 +360,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		`- 对方管你的工作 Agent 叫「${workAgent}」，提到它、叫它名字就是在指派它干活。`,
 		"- 只读工具（read/grep/find/ls/shui_read_state）可以直接调用；快速查看附件或本地文件时用它们。",
 		`- 你已接入共享 MCP（至少 ton 知识库和 Jenkins，另有已配置服务）和共享 skills：只读查询通过 codemode 调用 MCP，或按技能列表 read SKILL.md 后照做；查不到/做不到再交给${workAgent}。`,
-		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行，完成后自动把结果发回对话，你不用阻塞等待。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
+		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行（默认最多等待 60 分钟），完成后自动把结果发回对话，你不用阻塞等待，除非对方明确要求短超时，不要把 timeout_minutes 设得很短。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
 		`- 公司内部邮件（收件人全部是 \`@opennews.com.cn\` 或子域名）属低风险，可让${workAgent}直接发；外部邮箱、正式配置/服务、删数据等按权限策略处理。`,
 		"- 极危险命令（rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使 Full Auto 也需要用户确认；被拦时把具体命令和原因原样交给对方，不要换写法绕过审批。",
 		fullAuto
@@ -391,7 +391,7 @@ function chatToolsLines(workAgent: string): string[] {
 		"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
 		`- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给${workAgent}`,
 		"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task",
-		`- ${workAgent}：shui_delegate_task（后台执行，完成后结果自动回到对话）`,
+		`- ${workAgent}：shui_delegate_task（后台执行，默认等待 60 分钟，完成后结果自动回到对话）`,
 		"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
 	];
 }

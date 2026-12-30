@@ -18,8 +18,9 @@ import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSettings } from "./settings.ts";
 import type { AssistantSettings } from "./types.ts";
 
-const DEFAULT_TIMEOUT_MINUTES = 5;
-const MAX_TIMEOUT_MINUTES = 30;
+/** Default/maximum wait for a delegated background worker: 60 minutes (3600 seconds). */
+export const DEFAULT_TIMEOUT_MINUTES = 60;
+export const MAX_TIMEOUT_MINUTES = 60;
 const OUTPUT_TAIL_CHARS = 7000;
 
 function stripAgentNoise(output: string): string {
@@ -276,13 +277,20 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 		description:
 			`把写操作或需要实际动手的任务交给${configuredName}（用户配置的工作 Agent，Claude Code/Codex/Ton 等）在后台执行，完成后结果会自动发回对话。` +
 			"运行 Python/其它脚本、登录服务器、写代码、改文件或配置、跑测试、发布、改数据库、发邮件等通过它完成；" +
-			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚。",
+			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚；" +
+			"后台默认最多等待 60 分钟（3600 秒）。",
 		parameters: Type.Object({
 			task: Type.String({
 				description: `要${configuredName}完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果`,
 			}),
 			cwd: Type.Optional(Type.String({ description: "可选的工作目录绝对路径；不传使用默认目录" })),
-			timeout_minutes: Type.Optional(Type.Number({ description: "可选：后台最多等待多少分钟（默认 5，最大 30）" })),
+			timeout_minutes: Type.Optional(
+				Type.Number({
+					minimum: 1,
+					maximum: MAX_TIMEOUT_MINUTES,
+					description: "可选：后台最多等待多少分钟（默认 60，最大 60；不传即 60 分钟 / 3600 秒）",
+				}),
+			),
 		}),
 		execute: async (_toolCallId, params) => {
 			const task = typeof params.task === "string" ? params.task.trim() : "";
@@ -340,6 +348,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			}
 			const rawTimeout =
 				typeof params.timeout_minutes === "number" ? params.timeout_minutes : Number(params.timeout_minutes);
+			// The worker runs detached in the background, so this cap is independent of the chat turn clock.
 			const timeoutMinutes = Number.isFinite(rawTimeout)
 				? Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(rawTimeout)))
 				: DEFAULT_TIMEOUT_MINUTES;
