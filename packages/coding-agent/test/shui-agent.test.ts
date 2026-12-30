@@ -30,7 +30,7 @@ import {
 } from "../src/extensions/assistant/shui-maintenance.ts";
 import { buildShuiAgentStableSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
 import { checkBashCommand, classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
-import { createShuiDelegateTool } from "../src/extensions/assistant/shui-work-agent.ts";
+import { createShuiDelegateTool, formatDelegateResult } from "../src/extensions/assistant/shui-work-agent.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -480,7 +480,7 @@ describe("Shui tool approvals", () => {
 });
 
 describe("Shui work-agent delegation", () => {
-	it("hands operations to the configured work Agent with Full Auto passed through", async () => {
+	it("starts the configured work Agent in the background with Full Auto passed through", async () => {
 		const dir = setup();
 		const agent: ResolvedAgent = {
 			choice: "claude",
@@ -489,20 +489,27 @@ describe("Shui work-agent delegation", () => {
 			auto: false,
 			info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
 		};
-		let seen: { cwd?: string; prompt?: string; fullAuto?: boolean; timeoutSeconds?: number } = {};
+		let seen: {
+			cwd?: string;
+			prompt?: string;
+			fullAuto?: boolean;
+			timeoutSeconds?: number;
+			taskId?: string;
+		} = {};
 		const tool = createShuiDelegateTool(dir, {
-			now: new Date("2026-12-28T10:00:00Z"),
+			now: new Date(),
 			cwd: dir,
 			fullAuto: true,
 			agentOverride: agent,
-			run: async (input) => {
+			spawnWorker: async (input) => {
 				seen = {
 					cwd: input.cwd,
 					prompt: input.prompt,
 					fullAuto: input.fullAuto,
 					timeoutSeconds: input.timeoutSeconds,
+					taskId: input.taskId,
 				};
-				return { ok: true, status: "ok", output: "117 当前网络不可达，已确认。" };
+				return { pid: process.pid };
 			},
 		});
 		expect(classifyShuiToolCall("shui_delegate_task", { task: "检查 117" }).safe).toBe(true);
@@ -513,18 +520,22 @@ describe("Shui work-agent delegation", () => {
 			undefined,
 			{} as never,
 		);
-		expect(JSON.stringify(result)).toContain("工作 Agent（Claude Code）已完成");
-		expect(JSON.stringify(result)).toContain("117 当前网络不可达");
+		const text = JSON.stringify(result);
+		expect(text).toContain("已交给工作 Agent（Claude Code）在后台处理");
+		expect(text).toContain("180 秒");
 		expect(seen.cwd).toBe(dir);
 		expect(seen.fullAuto).toBe(true);
 		expect(seen.timeoutSeconds).toBe(180);
 		expect(seen.prompt).toContain("Full Auto 已开启");
 		expect(seen.prompt).toContain("检查 117 状态");
+		const tasks = chatHistory(dir).tasks;
+		expect(tasks).toHaveLength(1);
+		expect(tasks[0]).toMatchObject({ id: seen.taskId, executor: "work", user_text: "检查 117 状态" });
 		const empty = await tool.execute("t", { task: "  " } as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(empty)).toContain("task 不能为空");
 	});
 
-	it("caps delegated work below the remaining chat turn and reports timeout output", async () => {
+	it("allows long timeouts, formats worker results, and cleans up spawn failures", async () => {
 		const dir = setup();
 		const agent: ResolvedAgent = {
 			choice: "claude",
@@ -534,60 +545,51 @@ describe("Shui work-agent delegation", () => {
 			info: { id: "claude", label: "Claude Code", binary: "claude", available: true },
 		};
 		let seenTimeout = 0;
-		let calls = 0;
 		const tool = createShuiDelegateTool(dir, {
-			now: new Date("2026-12-28T10:00:00Z"),
+			now: new Date(),
 			cwd: dir,
 			fullAuto: true,
 			agentOverride: agent,
-			remainingMs: () => 100_000,
-			run: async (input) => {
-				calls += 1;
+			spawnWorker: async (input) => {
 				seenTimeout = input.timeoutSeconds;
-				return { ok: true, status: "ok", output: "117 当前网络不可达，已确认。" };
+				return { pid: process.pid };
 			},
 		});
-		const ok = await tool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
-		expect(JSON.stringify(ok)).toContain("工作 Agent（Claude Code）已完成");
-		expect(seenTimeout).toBe(70);
+		const ok = await tool.execute(
+			"t",
+			{ task: "检查 117", timeout_minutes: 30 } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(ok)).toContain("1800 秒");
+		expect(seenTimeout).toBe(1800);
 
-		const timeoutTool = createShuiDelegateTool(dir, {
-			now: new Date("2026-12-28T10:00:00Z"),
-			cwd: dir,
-			fullAuto: true,
-			agentOverride: agent,
-			remainingMs: () => 100_000,
-			run: async (input) => {
-				seenTimeout = input.timeoutSeconds;
-				return {
-					ok: false,
-					status: "timeout",
-					error: "timed out after 70s",
-					output: '[claude-code:unrecognized_model] {"model":"deepseek-v4-flash"}\n117 重建已进行到 80%',
-				};
+		const timeoutText = formatDelegateResult(
+			{
+				ok: false,
+				status: "timeout",
+				error: "timed out after 70s",
+				output: '[claude-code:unrecognized_model] {"model":"deepseek-v4-flash"}\n117 重建已进行到 80%',
 			},
-		});
-		const timedOut = await timeoutTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
-		const timeoutText = JSON.stringify(timedOut);
+			"Claude Code",
+			70,
+		);
 		expect(timeoutText).toContain("超时：等待 70 秒后已停止");
 		expect(timeoutText).toContain("117 重建已进行到 80%");
 		expect(timeoutText).not.toContain("unrecognized_model");
-		expect(seenTimeout).toBe(70);
 
-		const noTimeTool = createShuiDelegateTool(dir, {
-			now: new Date("2026-12-28T10:00:00Z"),
-			cwd: dir,
+		const failingDir = setup();
+		const failingTool = createShuiDelegateTool(failingDir, {
+			now: new Date(),
+			cwd: failingDir,
 			fullAuto: true,
 			agentOverride: agent,
-			remainingMs: () => 20_000,
-			run: async () => {
-				calls += 1;
-				return { ok: true, status: "ok", output: "should not run" };
-			},
+			spawnWorker: async () => ({ error: "boom" }),
 		});
-		const skipped = await noTimeTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
-		expect(JSON.stringify(skipped)).toContain("本轮对话剩余时间不足");
-		expect(calls).toBe(1);
+		const failed = await failingTool.execute("t", { task: "检查 117" } as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(failed)).toContain("启动工作 Agent 失败：boom");
+		expect(chatHistory(failingDir).tasks).toEqual([]);
 	});
 });
 

@@ -11,8 +11,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
 import { clearChatCancel, consumeChatCancel, createChatProgressReporter, registerChatAbort } from "./chat-progress.ts";
+import { listChatTasks } from "./chat-tasks.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
-import { acquireNamedLock } from "./locks.ts";
+import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
 import {
 	appendShuiAgentNote,
@@ -101,6 +102,10 @@ export interface ChatMessage {
 	attachments?: ChatAttachment[];
 	/** A previously quoted message. */
 	quote?: ChatQuote;
+	/** User message saved before the agent turn finished; cleared once the reply is stored. */
+	pending?: boolean;
+	/** The turn was interrupted (process killed/timed out) before a reply was stored. */
+	interrupted?: boolean;
 }
 
 export interface ChatTaskSummary {
@@ -232,6 +237,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		typeof raw.support_request_id === "string" ? raw.support_request_id.slice(0, 80) : undefined;
 	const approval = raw.approval === true ? true : undefined;
 	const toolApprovalId = typeof raw.tool_approval_id === "string" ? raw.tool_approval_id.slice(0, 120) : undefined;
+	const pending = raw.pending === true ? true : undefined;
+	const interrupted = raw.interrupted === true ? true : undefined;
 	return {
 		id,
 		at,
@@ -251,6 +258,8 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(toolApprovalId ? { tool_approval_id: toolApprovalId } : {}),
 		...(attachments ? { attachments } : {}),
 		...(quote ? { quote } : {}),
+		...(pending ? { pending: true } : {}),
+		...(interrupted ? { interrupted: true } : {}),
 	};
 }
 
@@ -970,6 +979,51 @@ export async function postItemResult(
 	}
 }
 
+/** Append a background work-Agent result to the conversation (idempotent per task id). */
+export async function postChatTaskResult(
+	agentDir: string,
+	options: {
+		taskId: string;
+		executor: ChatTaskExecutor;
+		agentLabel: string;
+		text: string;
+		ok: boolean;
+		now: Date;
+	},
+): Promise<{ posted: boolean; message?: ChatMessage }> {
+	const text = clipText(options.text.trim() || (options.ok ? "后台任务已完成。" : "后台任务失败。"), 6000);
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(agentDir);
+		const existing = messages.find((message) => message.kind === "task_result" && message.task_id === options.taskId);
+		if (existing) return { posted: false, message: existing };
+		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		const message: ChatMessage = {
+			id: newChatId("cm", options.now),
+			at: options.now.toISOString(),
+			author: "shui",
+			text,
+			kind: "task_result",
+			task_id: options.taskId,
+			task_executor: options.executor,
+			task_agent: options.agentLabel.slice(0, 80),
+		};
+		messages.push(message);
+		saveChatMessages(agentDir, messages);
+		syncChatUnread(agentDir, loadChatMessages(agentDir));
+		return { posted: true, message };
+	} finally {
+		lock.release();
+	}
+}
+
 export function chatHistory(
 	agentDir: string,
 	options: { limit?: number; before?: string; now?: Date } = {},
@@ -988,7 +1042,15 @@ export function chatHistory(
 	return {
 		schema: 1,
 		messages,
-		tasks: [],
+		tasks: listChatTasks(agentDir).map((task) => ({
+			id: task.id,
+			at: task.at,
+			kind: task.kind,
+			status: task.status,
+			executor: task.executor,
+			...(task.started_at ? { started_at: task.started_at } : {}),
+			user_text: task.user_text,
+		})),
 		pending: false,
 		unread_count: unreadCount,
 		total: all.length,
@@ -1076,11 +1138,33 @@ async function appendAgentTurnReply(options: {
 	reply: ChatMessage;
 	failed?: boolean;
 }): Promise<ChatSendResult> {
-	await appendMessages(options.agentDir, [options.userMessage, options.reply]);
-	markShuiChatSeen(options.agentDir, [options.userMessage.id, options.reply.id]);
+	const cleanUser: ChatMessage = { ...options.userMessage };
+	delete cleanUser.pending;
+	delete cleanUser.interrupted;
+	const lock = await acquireNamedLock(
+		options.agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) throw new Error("对话正在保存，请稍后再试");
+	try {
+		const messages = loadChatMessages(options.agentDir);
+		if (!loadChatRead(options.agentDir)) saveChatRead(options.agentDir, messages.at(-1)?.id ?? "");
+		const index = messages.findIndex((message) => message.id === cleanUser.id);
+		if (index >= 0) messages[index] = cleanUser;
+		else messages.push(cleanUser);
+		messages.push(options.reply);
+		saveChatMessages(options.agentDir, messages);
+		syncChatUnread(options.agentDir, loadChatMessages(options.agentDir));
+	} finally {
+		lock.release();
+	}
+	markShuiChatSeen(options.agentDir, [cleanUser.id, options.reply.id]);
 	return {
 		ok: true,
-		user: options.userMessage,
+		user: cleanUser,
 		reply: options.reply,
 		...(options.failed ? { failed: true } : {}),
 	};
@@ -1092,6 +1176,45 @@ function chatFailureReplyText(error: unknown): string {
 		return `这次没处理完：${message}。你的消息已经保留，可以稍后重试，或把事情拆小一点再发我。`;
 	}
 	return `这次没处理完：${message}。你的消息已经保留，可以稍后重试。`;
+}
+
+/**
+ * Mark user messages whose turn died before writing a reply as interrupted. A live turn lock means
+ * another process is still working, so recovery is skipped unless the caller owns that lock.
+ */
+export async function recoverInterruptedChatTurns(
+	agentDir: string,
+	options: { force?: boolean } = {},
+): Promise<{ recovered: number }> {
+	if (!loadChatMessages(agentDir).some((message) => message.pending)) return { recovered: 0 };
+	if (!options.force && inspectNamedLock(agentDir, SHUI_TURN_LOCK, SHUI_TURN_LOCK_MAX_AGE_MS)) {
+		return { recovered: 0 };
+	}
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_LOCK,
+		{ kind: "assistant" },
+		CHAT_LOCK_WAIT_MS,
+		CHAT_LOCK_MAX_AGE_MS,
+	);
+	if (!lock) return { recovered: 0 };
+	try {
+		const messages = loadChatMessages(agentDir);
+		let recovered = 0;
+		for (const message of messages) {
+			if (!message.pending) continue;
+			delete message.pending;
+			message.interrupted = true;
+			recovered += 1;
+		}
+		if (recovered > 0) {
+			saveChatMessages(agentDir, messages);
+			syncChatUnread(agentDir, loadChatMessages(agentDir));
+		}
+		return { recovered };
+	} finally {
+		lock.release();
+	}
 }
 
 async function sendShuiAgentChatMessage(
@@ -1124,6 +1247,7 @@ async function sendShuiAgentChatMessage(
 	const isCancelled = (error: unknown): boolean =>
 		error instanceof ShuiAgentCancelledError || abortController.signal.aborted;
 	try {
+		await recoverInterruptedChatTurns(agentDir, { force: true });
 		const allMessages = allChatMessages(agentDir);
 		const stamp = now.toISOString();
 		const attachmentLines = attachments
@@ -1137,14 +1261,16 @@ async function sendShuiAgentChatMessage(
 			...(quote ? [`对方引用的消息：\n「${quote.text}」`] : []),
 			...(attachmentLines.length > 0 ? [`对方发来的附件：\n${attachmentLines.join("\n")}`] : []),
 		].join("\n\n");
-		const makeUserMessage = (): ChatMessage => ({
+		const userMessage: ChatMessage = {
 			id: newChatId("cm", now),
 			at: stamp,
 			author: "user",
 			text,
 			...(attachments.length > 0 ? { attachments } : {}),
 			...(quote ? { quote } : {}),
-		});
+			pending: true,
+		};
+		await appendMessages(agentDir, [userMessage]);
 		const makeSimpleReply = (replyText: string): ChatMessage => ({
 			id: newChatId("cm", now),
 			at: stamp,
@@ -1176,7 +1302,7 @@ async function sendShuiAgentChatMessage(
 				if (!target && question.answered_at) {
 					return appendAgentTurnReply({
 						agentDir,
-						userMessage: makeUserMessage(),
+						userMessage,
 						reply: makeSimpleReply("这条待确认操作已经处理过了。"),
 					});
 				}
@@ -1184,7 +1310,7 @@ async function sendShuiAgentChatMessage(
 					await resolveToolApprovalQuestion(agentDir, question.id, "closed", now);
 					return appendAgentTurnReply({
 						agentDir,
-						userMessage: makeUserMessage(),
+						userMessage,
 						reply: makeSimpleReply("这条待确认操作已经失效了。"),
 					});
 				}
@@ -1218,7 +1344,7 @@ async function sendShuiAgentChatMessage(
 						.join("\n");
 					return appendAgentTurnReply({
 						agentDir,
-						userMessage: makeUserMessage(),
+						userMessage,
 						reply: makeSimpleReply(
 							`现在有 ${approvals.length} 个待确认操作，你要确认的是哪一个？\n${listing}\n请回复「同意 编号」或引用对应消息，我不会默认绑定。`,
 						),
@@ -1231,7 +1357,7 @@ async function sendShuiAgentChatMessage(
 		if (targeted && !target) {
 			return appendAgentTurnReply({
 				agentDir,
-				userMessage: makeUserMessage(),
+				userMessage,
 				reply: makeSimpleReply("这条待确认操作已经失效或处理过了。"),
 			});
 		}
@@ -1275,7 +1401,7 @@ async function sendShuiAgentChatMessage(
 				}
 				return appendAgentTurnReply({
 					agentDir,
-					userMessage: makeUserMessage(),
+					userMessage,
 					reply: makeSimpleReply("已拒绝。"),
 				});
 			}
@@ -1293,15 +1419,14 @@ async function sendShuiAgentChatMessage(
 				});
 			} catch (error) {
 				expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
-				if (isCancelled(error)) return cancelledReply(makeUserMessage());
+				if (isCancelled(error)) return cancelledReply(userMessage);
 				return appendAgentTurnReply({
 					agentDir,
-					userMessage: makeUserMessage(),
+					userMessage,
 					reply: makeSimpleReply(`执行失败：${error instanceof Error ? error.message : String(error)}`),
 				});
 			}
 			expireApprovedApprovalIfUnused(agentDir, target.id, new Date());
-			const userMessage = makeUserMessage();
 			if (turn.pendingApproval) {
 				const approval = turn.pendingApproval;
 				const existingQuestion = approval.questionMessageId
@@ -1340,15 +1465,14 @@ async function sendShuiAgentChatMessage(
 				seedMessages: seedMessagesForAgent(allMessages),
 			});
 		} catch (error) {
-			if (isCancelled(error)) return cancelledReply(makeUserMessage());
+			if (isCancelled(error)) return cancelledReply(userMessage);
 			return appendAgentTurnReply({
 				agentDir,
-				userMessage: makeUserMessage(),
+				userMessage,
 				reply: makeSimpleReply(chatFailureReplyText(error)),
 				failed: true,
 			});
 		}
-		const userMessage = makeUserMessage();
 		if (turn.pendingApproval) {
 			const approval = turn.pendingApproval;
 			const existingQuestion = approval.questionMessageId

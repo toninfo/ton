@@ -41,6 +41,7 @@ let identityLoadedAt = 0;
 let identityLoading = false;
 
 const CHAT_DRAFT_KEY = "ton-chat-draft";
+const CHAT_QUEUE_KEY = "ton-chat-queue";
 
 function loadChatDraft() {
 	try {
@@ -67,6 +68,53 @@ function clearChatDraft() {
 	}
 }
 
+function loadChatQueue() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(CHAT_QUEUE_KEY) || "[]");
+		if (!Array.isArray(raw)) return [];
+		return raw
+			.map((entry) => {
+				if (!entry || typeof entry !== "object") return null;
+				const text = typeof entry.text === "string" ? entry.text : "";
+				const attachments = Array.isArray(entry.attachments)
+					? entry.attachments.filter((item) => item && typeof item.id === "string")
+					: [];
+				const quote =
+					entry.quote && typeof entry.quote.text === "string"
+						? {
+								...(typeof entry.quote.id === "string" && entry.quote.id ? { id: entry.quote.id } : {}),
+								author: entry.quote.author === "shui" ? "shui" : "user",
+								text: entry.quote.text,
+							}
+						: null;
+				const questionId = typeof entry.questionId === "string" ? entry.questionId : "";
+				if (!text.trim() && attachments.length === 0) return null;
+				return { text, attachments, quote, questionId, failed: entry.failed === true };
+			})
+			.filter(Boolean);
+	} catch {
+		return [];
+	}
+}
+
+function saveChatQueue(view) {
+	try {
+		const items = (view.queue || [])
+			.filter((item) => !item.override)
+			.map((item) => ({
+				text: item.text || "",
+				attachments: item.attachments || [],
+				quote: item.quote || null,
+				questionId: item.questionId || "",
+				failed: item.failed === true,
+			}));
+		if (items.length > 0) localStorage.setItem(CHAT_QUEUE_KEY, JSON.stringify(items));
+		else localStorage.removeItem(CHAT_QUEUE_KEY);
+	} catch {
+		// Queue persistence is optional.
+	}
+}
+
 function executorLabel(executor) {
 	return executor === "work" ? "Work Agent" : "Ton Agent";
 }
@@ -75,7 +123,7 @@ function messageSignature(messages, tasks) {
 	const messagePart = messages
 		.map(
 			(message) =>
-				`${message.id}:${message.author}:${message.kind || ""}:${message.answered_at || ""}:${message.resolved_at || ""}:${message.resolution || ""}`,
+				`${message.id}:${message.author}:${message.kind || ""}:${message.answered_at || ""}:${message.resolved_at || ""}:${message.resolution || ""}:${message.pending ? "p" : ""}${message.interrupted ? "i" : ""}`,
 		)
 		.join(",");
 	const taskPart = tasks.map((task) => `${task.id}:${task.status}`).join(",");
@@ -263,6 +311,7 @@ function renderChatQueue(view) {
 				onclick: () => {
 					const index = view.queue.indexOf(item);
 					if (index >= 0) view.queue.splice(index, 1);
+					saveChatQueue(view);
 					renderChatQueue(view);
 					updateComposer(view);
 				},
@@ -919,6 +968,22 @@ function updateContextBar(view) {
 	view.tasksLabel.textContent = `${taskCount} 个任务正在执行`;
 }
 
+function retryInterruptedMessage(view, message) {
+	const text = typeof message.text === "string" ? message.text.trim() : "";
+	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+	if (!text && attachments.length === 0) return;
+	view.queue.push({
+		text,
+		attachments,
+		quote: message.quote && typeof message.quote.text === "string" ? { ...message.quote } : null,
+		questionId: "",
+	});
+	saveChatQueue(view);
+	renderChatQueue(view);
+	updateComposer(view);
+	if (!view.sending) void drainChatQueue(view, view.ctx);
+}
+
 function messageRow(view, message, tasksById, name) {
 	const isUser = message.author === "user";
 	const activeTask = message.task_id ? tasksById.get(message.task_id) : null;
@@ -979,6 +1044,12 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	}
+	if (message.pending) {
+		meta.push(el("span.chat-task-tag.chat-pending-tag", {}, icon("clock", 11), "处理中"));
+	}
+	if (message.interrupted) {
+		meta.push(el("span.chat-task-tag.chat-interrupted-tag", {}, icon("warn", 11), "处理中断"));
+	}
 	const rawText = typeof message.text === "string" ? message.text : "";
 	const ackMarkerOnly =
 		message.kind === "question_ack" && (!rawText.trim() || rawText.includes("已经把回答转给"));
@@ -1017,6 +1088,9 @@ function messageRow(view, message, tasksById, name) {
 	const actions = el(
 		"span.chat-message-actions",
 		{},
+		isUser && message.interrupted
+			? iconButton("reply", "重新发送", () => retryInterruptedMessage(view, message))
+			: null,
 		iconButton("copy", "复制消息", async () => {
 			const ok = await copyText(quoteMessageText(message));
 			view.ctx.toast(ok ? "已复制" : "复制失败");
@@ -1359,12 +1433,14 @@ async function drainChatQueue(view, ctx) {
 	try {
 		while (view.queue.length > 0 && chatView === view) {
 			const item = view.queue.shift();
+			saveChatQueue(view);
 			renderChatQueue(view);
 			updateComposer(view);
 			const ok = await sendQueuedChatMessage(view, ctx, item);
 			if (!ok) {
 				item.failed = true;
 				view.queue.unshift(item);
+				saveChatQueue(view);
 				failed = true;
 				break;
 			}
@@ -1399,6 +1475,7 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 		autosize(view.input);
 	}
 	view.queue.push({ text, attachments, quote, questionId: questionId ?? "", override });
+	saveChatQueue(view);
 	renderChatQueue(view);
 	updateComposer(view);
 	if (!view.sending) await drainChatQueue(view, ctx);
@@ -1514,7 +1591,7 @@ async function renderChat(ctx) {
 		quotePreview,
 		quote: null,
 		queueBar,
-		queue: [],
+		queue: loadChatQueue(),
 		pendingQuestionButton,
 		pendingQuestionLabel,
 		tasksButton,
@@ -1664,6 +1741,11 @@ async function renderChat(ctx) {
 			view.input.focus();
 		}
 		void markChatReadIfOpen(ctx);
+		if (view.queue.length > 0 && !view.queue.some((item) => item.failed)) {
+			setTimeout(() => {
+				if (chatView === view && !view.sending && view.queue.length > 0) void drainChatQueue(view, ctx);
+			}, 0);
+		}
 	});
 	if (!focusBound) {
 		focusBound = true;

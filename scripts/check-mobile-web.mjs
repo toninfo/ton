@@ -687,6 +687,33 @@ try {
     eq(await cdp.eval("localStorage.getItem('ton-web-chat-draft')"), "第二条草稿", "new draft stored");
   });
 
+  await test("处理中继续发送会排队并按顺序发出", async () => {
+    await bootScenario({ delays: { message: 400 } });
+    await cdp.setInput("#input", "队列第一条");
+    await cdp.click("#send-btn");
+    await sleep(60);
+    await cdp.setInput("#input", "队列第二条");
+    await cdp.click("#send-btn");
+    await cdp.waitFor("!document.getElementById('queue-bar').hidden", "queue bar visible");
+    check(
+      (await cdp.eval("document.getElementById('queue-bar').textContent")).includes("队列第二条"),
+      "queued message shown",
+    );
+    eq(await cdp.eval("document.getElementById('input').value"), "", "queued input cleared");
+    eq(mock.state.messagePosts.length, 1, "second message waits for the first turn");
+    check(
+      (await cdp.eval("localStorage.getItem('ton-web-chat-queue') || ''")).includes("队列第二条"),
+      "queue persisted",
+    );
+    await cdp.waitFor(
+      "document.getElementById('queue-bar').hidden && document.querySelectorAll('.msg-row.local').length === 0",
+      "queue drained",
+      6000,
+    );
+    eq(mock.state.messagePosts.length, 2, "both messages posted");
+    eq(mock.state.messagePosts[1].text, "队列第二条", "messages sent in order");
+  });
+
   await test("审批快捷按钮绑定具体问题且不吞草稿/引用", async () => {
     await bootScenario({
       messages: [

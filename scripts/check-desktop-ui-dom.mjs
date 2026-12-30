@@ -1236,6 +1236,10 @@ async function runTab(tab) {
 		);
 		assert(!fixtureState.chatSent.includes("排队第二条"), "chat: queued message must wait for the current turn");
 		assert(chatInput.value === "", "chat: queued message should clear the composer");
+		assert(
+			(window.localStorage.getItem("ton-chat-queue") || "").includes("排队第二条"),
+			"chat: queue should persist in localStorage",
+		);
 		submitText("排队第三条");
 		assert(
 			window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队中 2 条"),

@@ -19,6 +19,7 @@ import {
 	deleteChatMessage,
 	loadChatMessages,
 	markChatRead,
+	recoverInterruptedChatTurns,
 	searchChatMessages,
 	sendChatMessage,
 } from "./chat.ts";
@@ -753,6 +754,7 @@ export async function startWebServer(
 			const limitRaw = Number(url.searchParams.get("limit") ?? "100");
 			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 100;
 			const before = url.searchParams.get("before")?.trim() || undefined;
+			await recoverInterruptedChatTurns(agentDir);
 			const history = chatHistory(agentDir, { limit, ...(before ? { before } : {}), now: now() });
 			sendJson(response, 200, {
 				ok: true,

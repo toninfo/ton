@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
 	approvalVerdict,
 	chatArchiveDir,
 	chatHistory,
+	chatStatePath,
 	chatUnread,
 	chatUnreadPath,
 	clearChat,
@@ -16,10 +17,12 @@ import {
 	markItemQuestionAnswered,
 	pendingChatQuestion,
 	postChatQuestion,
+	postChatTaskResult,
 	postItemResult,
 	postShuiNotice,
 	readArchivedChatMessages,
 	reconcileOpenQuestions,
+	recoverInterruptedChatTurns,
 	resolveItemQuestions,
 	searchChatMessages,
 	sendChatMessage,
@@ -87,6 +90,94 @@ describe("assistant chat", () => {
 			["user", "帮我查一下"],
 			["shui", "已停止。"],
 		]);
+	});
+
+	it("appends a background task result once and marks it unread", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		const posted = await postChatTaskResult(agentDir, {
+			taskId: "ct-1",
+			executor: "work",
+			agentLabel: "Claude Code",
+			text: "工作 Agent（Claude Code）已完成：\n查清了",
+			ok: true,
+			now,
+		});
+		expect(posted.posted).toBe(true);
+		const history = chatHistory(agentDir);
+		expect(history.messages).toHaveLength(1);
+		expect(history.messages[0]).toMatchObject({
+			kind: "task_result",
+			task_id: "ct-1",
+			task_executor: "work",
+			task_agent: "Claude Code",
+			text: expect.stringContaining("查清了"),
+		});
+		expect(history.unread_count).toBe(1);
+		const duplicate = await postChatTaskResult(agentDir, {
+			taskId: "ct-1",
+			executor: "work",
+			agentLabel: "Claude Code",
+			text: "重复",
+			ok: true,
+			now,
+		});
+		expect(duplicate.posted).toBe(false);
+		expect(chatHistory(agentDir).messages).toHaveLength(1);
+	});
+
+	it("saves the user message while the turn runs and recovers interrupted turns", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		let release: (() => void) | undefined;
+		const pending = sendChatMessage({
+			agentDir,
+			cwd: agentDir,
+			text: "慢慢查",
+			now,
+			agentTurn: async () => {
+				await new Promise<void>((resolve) => {
+					release = () => resolve();
+				});
+				return { reply: "查好了" };
+			},
+		});
+		for (let attempt = 0; attempt < 50 && !release; attempt += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		const live = chatHistory(agentDir).messages;
+		expect(live).toHaveLength(1);
+		expect(live[0]).toMatchObject({ author: "user", text: "慢慢查", pending: true });
+		release?.();
+		await pending;
+		const done = chatHistory(agentDir).messages;
+		expect(done.map((message) => [message.author, message.text, message.pending])).toEqual([
+			["user", "慢慢查", undefined],
+			["shui", "查好了", undefined],
+		]);
+
+		const crashDir = setup();
+		mkdirSync(join(crashDir, "assistant"), { recursive: true });
+		writeFileSync(
+			chatStatePath(crashDir),
+			JSON.stringify({
+				schema: 1,
+				messages: [
+					{
+						id: "cm-crash",
+						at: now.toISOString(),
+						author: "user",
+						text: "上次中断了",
+						pending: true,
+					},
+				],
+			}),
+		);
+		expect(await recoverInterruptedChatTurns(crashDir)).toEqual({ recovered: 1 });
+		const recovered = chatHistory(crashDir).messages;
+		expect(recovered).toHaveLength(1);
+		expect(recovered[0]).toMatchObject({ interrupted: true });
+		expect(recovered[0]?.pending).toBeUndefined();
 	});
 
 	it("keeps the user message and replies with the failure reason when the agent turn fails", async () => {

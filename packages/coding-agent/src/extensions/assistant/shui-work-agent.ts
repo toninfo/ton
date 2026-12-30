@@ -1,14 +1,17 @@
-/** Shui chat delegation tool: hand real operations to the configured work Agent. */
+/** Shui chat delegation tool: hand real operations to the configured work Agent in the background. */
 
-import { readFileSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
 import { ulid } from "../time.ts";
-import { agentInvocation, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
+import { agentInvocation, type CodingAgentChoice, type ResolvedAgent, resolveCodingAgent } from "./agents.ts";
+import { registerChatTask, removeChatTask, updateChatTaskPid } from "./chat-tasks.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSettings } from "./settings.ts";
 import type { AssistantSettings } from "./types.ts";
@@ -16,9 +19,6 @@ import type { AssistantSettings } from "./types.ts";
 const DEFAULT_TIMEOUT_MINUTES = 5;
 const MAX_TIMEOUT_MINUTES = 30;
 const OUTPUT_TAIL_CHARS = 7000;
-/** Keep enough time inside the chat turn for the model to report the delegated result. */
-const TURN_REPLY_RESERVE_SECONDS = 30;
-const MIN_DELEGATE_TIMEOUT_SECONDS = 15;
 
 function stripAgentNoise(output: string): string {
 	return output
@@ -47,6 +47,20 @@ export interface ShuiDelegateRunResult {
 	output?: string;
 }
 
+export interface ShuiDelegateWorkerInput {
+	taskId: string;
+	agentId: string;
+	agentLabel: string;
+	agentDir: string;
+	prompt: string;
+	promptPath: string;
+	cwd: string;
+	timeoutSeconds: number;
+	logPath: string;
+	fullAuto: boolean;
+	approved: boolean;
+}
+
 export interface ShuiDelegateToolOptions {
 	now?: Date;
 	cwd?: string;
@@ -55,9 +69,10 @@ export interface ShuiDelegateToolOptions {
 	approved?: boolean;
 	/** Tests inject a fake agent/resolved worker. */
 	agentOverride?: ResolvedAgent;
-	run?: (input: ShuiDelegateRunInput) => Promise<ShuiDelegateRunResult>;
-	/** Remaining milliseconds in the current chat turn; delegated work is capped below it. */
-	remainingMs?: () => number | undefined;
+	/** Tests inject the detached worker launcher. */
+	spawnWorker?: (
+		input: ShuiDelegateWorkerInput,
+	) => Promise<{ pid?: number; error?: string }> | { pid?: number; error?: string };
 }
 
 function expandDir(value: string): string {
@@ -74,7 +89,7 @@ function validDir(value: string): string | undefined {
 	}
 }
 
-async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<ShuiDelegateRunResult> {
+export async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<ShuiDelegateRunResult> {
 	const invocation =
 		input.agent.id === "ton"
 			? undefined
@@ -106,6 +121,136 @@ async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<ShuiDelega
 	return { ok: result.ok, status: result.status, error: result.error, output };
 }
 
+export function formatDelegateResult(
+	result: ShuiDelegateRunResult,
+	agentLabel: string,
+	timeoutSeconds: number,
+): string {
+	const output = stripAgentNoise(result.output ?? "");
+	const tail = output.length > 2000 ? output.slice(-2000) : output;
+	return result.ok
+		? output
+			? `工作 Agent（${agentLabel}）已完成：\n${output}`
+			: `工作 Agent（${agentLabel}）已完成，但没有返回文本输出。`
+		: result.status === "timeout"
+			? `工作 Agent（${agentLabel}）超时：等待 ${timeoutSeconds} 秒后已停止。${tail ? `\n中断前输出：\n${tail}` : "没有返回文本输出。"}`
+			: `工作 Agent（${agentLabel}）执行失败（${result.status}）：${(result.error ?? "未知错误").slice(-2000)}${tail ? `\n\n执行日志：\n${tail}` : ""}`;
+}
+
+export async function runDelegatedWorker(options: {
+	agentDir: string;
+	agentId?: string;
+	prompt: string;
+	cwd: string;
+	timeoutSeconds: number;
+	logPath: string;
+	fullAuto: boolean;
+	approved: boolean;
+}): Promise<{ ok: boolean; status: string; agentId: string; agentLabel: string; text: string }> {
+	let settings: AssistantSettings;
+	try {
+		settings = loadSettings(options.agentDir).settings;
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return {
+			ok: false,
+			status: "settings failed",
+			agentId: "work",
+			agentLabel: "工作 Agent",
+			text: `工作 Agent 执行失败：读取设置失败：${message}`,
+		};
+	}
+	let agent: ResolvedAgent;
+	try {
+		const choice = (options.agentId || settings.codingAgent) as CodingAgentChoice;
+		agent = resolveCodingAgent(choice);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return {
+			ok: false,
+			status: "agent unavailable",
+			agentId: "work",
+			agentLabel: "工作 Agent",
+			text: `工作 Agent 执行失败：没有可用的工作 Agent：${message}`,
+		};
+	}
+	if (!agent.info.available) {
+		return {
+			ok: false,
+			status: "unavailable",
+			agentId: agent.id,
+			agentLabel: agent.label,
+			text: `工作 Agent（${agent.label}）执行失败：没有找到可执行文件，请在设置里重新选择。`,
+		};
+	}
+	let result: ShuiDelegateRunResult;
+	try {
+		result = await runDelegatedWork({
+			agent,
+			agentDir: options.agentDir,
+			prompt: options.prompt,
+			cwd: options.cwd,
+			timeoutSeconds: options.timeoutSeconds,
+			logPath: options.logPath,
+			fullAuto: options.fullAuto,
+			approved: options.approved,
+		});
+	} catch (error) {
+		result = {
+			ok: false,
+			status: "spawn failed",
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
+	return {
+		ok: result.ok,
+		status: result.status,
+		agentId: agent.id,
+		agentLabel: agent.label,
+		text: formatDelegateResult(result, agent.label, options.timeoutSeconds),
+	};
+}
+
+function defaultSpawnWorker(input: ShuiDelegateWorkerInput): { pid?: number; error?: string } {
+	try {
+		mkdirSync(dirname(input.promptPath), { recursive: true, mode: 0o700 });
+		writeFileSync(input.promptPath, input.prompt, { mode: 0o600 });
+		const [command, ...prefix] = tonCommand();
+		const args = [
+			...prefix,
+			"assistant",
+			"chat",
+			"delegate-run",
+			"--task-id",
+			input.taskId,
+			"--agent-id",
+			input.agentId,
+			"--cwd",
+			input.cwd,
+			"--timeout-seconds",
+			String(input.timeoutSeconds),
+			"--log-path",
+			input.logPath,
+			"--prompt-path",
+			input.promptPath,
+			...(input.fullAuto ? ["--full-auto"] : []),
+			...(input.approved ? ["--approved"] : []),
+		];
+		const child = spawn(command, args, {
+			cwd: input.agentDir,
+			stdio: "ignore",
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			env: { ...process.env, TON_CODING_AGENT_DIR: input.agentDir },
+		});
+		child.on("error", () => {});
+		child.unref();
+		return { pid: child.pid };
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateToolOptions = {}): ToolDefinition {
 	const now = options.now ?? new Date();
 	const defaultCwd = options.cwd ?? homedir();
@@ -113,7 +258,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 		name: "shui_delegate_task",
 		label: "交给工作 Agent",
 		description:
-			"把写操作或需要实际动手的任务交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）执行并取回结果。" +
+			"把写操作或需要实际动手的任务交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）在后台执行，完成后结果会自动发回对话。" +
 			"运行 Python/其它脚本、登录服务器、写代码、改文件或配置、跑测试、发布、改数据库、发邮件等通过它完成；" +
 			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚。",
 		parameters: Type.Object({
@@ -121,9 +266,9 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				description: "要工作 Agent 完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果",
 			}),
 			cwd: Type.Optional(Type.String({ description: "可选的工作目录绝对路径；不传使用默认目录" })),
-			timeout_minutes: Type.Optional(Type.Number({ description: "可选：最多等待多少分钟（默认 5，最大 30）" })),
+			timeout_minutes: Type.Optional(Type.Number({ description: "可选：后台最多等待多少分钟（默认 5，最大 30）" })),
 		}),
-		execute: async (_toolCallId, params, signal) => {
+		execute: async (_toolCallId, params) => {
 			const task = typeof params.task === "string" ? params.task.trim() : "";
 			if (!task) {
 				return { content: [{ type: "text" as const, text: "task 不能为空。" }], details: {} };
@@ -181,28 +326,10 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			const timeoutMinutes = Number.isFinite(rawTimeout)
 				? Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(rawTimeout)))
 				: DEFAULT_TIMEOUT_MINUTES;
-			let timeoutSeconds = timeoutMinutes * 60;
-			let budgetNote = "";
-			const remaining = options.remainingMs?.();
-			if (typeof remaining === "number" && Number.isFinite(remaining)) {
-				const budget = Math.floor((remaining - TURN_REPLY_RESERVE_SECONDS * 1000) / 1000);
-				if (budget < MIN_DELEGATE_TIMEOUT_SECONDS) {
-					return {
-						content: [
-							{
-								type: "text" as const,
-								text: `本轮对话剩余时间不足（约 ${Math.max(0, Math.round(remaining / 1000))} 秒），这次没有启动工作 Agent。请直接告诉对方稍后重试，或把任务拆小一点。`,
-							},
-						],
-						details: {} as Record<string, unknown>,
-					};
-				}
-				if (budget < timeoutSeconds) {
-					timeoutSeconds = budget;
-					budgetNote = `（受本轮对话时限约束，最多等待 ${timeoutSeconds} 秒）`;
-				}
-			}
-			const logPath = join(getAssistantDir(agentDir), "chat-work", `${ulid(now)}.log`);
+			const timeoutSeconds = timeoutMinutes * 60;
+			const taskId = `ct-${ulid(now)}`;
+			const logPath = join(getAssistantDir(agentDir), "chat-work", `${taskId}.log`);
+			const promptPath = join(getAssistantDir(agentDir), "chat-work", `${taskId}.prompt.txt`);
 			const contacts = renderPeopleAliasesForPrompt(agentDir, agentDir);
 			const prompt = [
 				`你是用户的工作 Agent（${agent.label}）。请直接完成下面交给你的任务，不要只给建议：`,
@@ -222,40 +349,48 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				"任务：",
 				task,
 			].join("\n");
-			const run = options.run ?? runDelegatedWork;
 			const approved = process.env.TON_APPROVED_DELEGATE === "1" || options.approved === true;
-			let result: ShuiDelegateRunResult;
+			await registerChatTask(agentDir, {
+				id: taskId,
+				at: now.toISOString(),
+				kind: "task",
+				status: "running",
+				executor: agent.id === "ton" ? "ton" : "work",
+				started_at: now.toISOString(),
+				user_text: task.slice(0, 120),
+				agent: agent.label,
+			});
+			const spawnWorker = options.spawnWorker ?? defaultSpawnWorker;
+			let spawned: { pid?: number; error?: string };
 			try {
-				result = await run({
-					agent,
+				spawned = await spawnWorker({
+					taskId,
+					agentId: agent.id,
+					agentLabel: agent.label,
 					agentDir,
 					prompt,
+					promptPath,
 					cwd,
 					timeoutSeconds,
 					logPath,
 					fullAuto,
 					approved,
-					...(signal ? { signal } : {}),
 				});
 			} catch (error) {
-				result = {
-					ok: false,
-					status: "spawn failed",
-					error: error instanceof Error ? error.message : String(error),
+				spawned = { error: error instanceof Error ? error.message : String(error) };
+			}
+			if (spawned.error) {
+				await removeChatTask(agentDir, taskId);
+				return {
+					content: [{ type: "text" as const, text: `启动工作 Agent 失败：${spawned.error}` }],
+					details: { agent: agent.id, ok: false, error: spawned.error } as Record<string, unknown>,
 				};
 			}
-			const output = stripAgentNoise(result.output ?? "");
-			const tail = output.length > 2000 ? output.slice(-2000) : output;
-			const text = result.ok
-				? output
-					? `工作 Agent（${agent.label}）已完成：\n${output}`
-					: `工作 Agent（${agent.label}）已完成，但没有返回文本输出。`
-				: result.status === "timeout"
-					? `工作 Agent（${agent.label}）超时：等待 ${timeoutSeconds} 秒后已停止${budgetNote}。${tail ? `\n中断前输出：\n${tail}` : "没有返回文本输出。"}`
-					: `工作 Agent（${agent.label}）执行失败（${result.status}）：${(result.error ?? "未知错误").slice(-2000)}${tail ? `\n\n执行日志：\n${tail}` : ""}`;
+			if (spawned.pid) await updateChatTaskPid(agentDir, taskId, spawned.pid);
+			const text = `已交给工作 Agent（${agent.label}）在后台处理（最多等待 ${timeoutSeconds} 秒），完成后结果会自动发到对话里（任务 ${taskId}）。先回复对方已交给工作 Agent 在办即可，不用等它。`;
 			return {
-				content: [{ type: "text" as const, text: text.slice(0, 8000) }],
-				details: { agent: agent.id, ok: result.ok, status: result.status, log_path: logPath } as Record<
+				content: [{ type: "text" as const, text }],
+				details: { agent: agent.id, ok: true, status: "queued", task_id: taskId, log_path: logPath } as Record<
 					string,
 					unknown
 				>,

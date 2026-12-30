@@ -652,7 +652,6 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 	const profile = sessionProfileOptions(agentDir, "chat");
 	const approvedResume = options.approvedTool?.toolInput !== undefined ? options.approvedTool : undefined;
 	const turnTimeoutMs = profile.timeoutMs ?? options.timeoutMs ?? SHUI_AGENT_TIMEOUT_MS;
-	const turnDeadlineMs = Date.now() + turnTimeoutMs;
 	const result = await runShuiAgentSession({
 		agentDir,
 		cwd,
@@ -690,7 +689,6 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 				now,
 				cwd,
 				fullAuto,
-				remainingMs: () => turnDeadlineMs - Date.now(),
 			}),
 			createShuiScheduleTool(agentDir, { now, cwd }),
 			createMoodUpdateTool(agentDir),

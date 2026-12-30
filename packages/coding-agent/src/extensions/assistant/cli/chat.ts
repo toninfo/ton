@@ -1,6 +1,6 @@
 /** `ton assistant chat`: direct conversation with Shui and background task execution. */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,8 +11,10 @@ import {
 	deleteChatMessage,
 	markChatRead,
 	postChatQuestion,
+	postChatTaskResult,
 	postShuiNotice,
 	readArchivedChatMessages,
+	recoverInterruptedChatTurns,
 	searchChatMessages,
 	sendChatMessage,
 } from "../chat.ts";
@@ -27,8 +29,10 @@ import {
 } from "../chat-files.ts";
 import { readChatProgress, requestChatCancel } from "../chat-progress.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
+import { removeChatTask } from "../chat-tasks.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
+import { runDelegatedWorker } from "../shui-work-agent.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
 
@@ -48,9 +52,76 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		mime: "value",
 		file: "value",
 		attach: "multi",
+		"task-id": "value",
+		"agent-id": "value",
+		cwd: "value",
+		"timeout-seconds": "value",
+		"log-path": "value",
+		"prompt-path": "value",
+		"full-auto": "flag",
+		approved: "flag",
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+	if (action === "delegate-run") {
+		const taskId = text(parsed, "task-id")?.trim();
+		if (!taskId) throw new AssistantError("delegate-run requires --task-id");
+		const promptPath = text(parsed, "prompt-path")?.trim();
+		let prompt = "";
+		try {
+			prompt = promptPath ? readFileSync(promptPath, "utf8") : readFileSync(0, "utf8");
+		} catch (error) {
+			prompt = "";
+			if (!promptPath)
+				throw new AssistantError(`读取委派任务失败：${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (promptPath) {
+			try {
+				unlinkSync(promptPath);
+			} catch {
+				// Prompt cleanup is best effort.
+			}
+		}
+		const timeoutSeconds = parsePositiveInt(parsed, "timeout-seconds", 300);
+		const cwd = text(parsed, "cwd")?.trim() || homedir();
+		const logPath =
+			text(parsed, "log-path")?.trim() || join(service.agentDir, "assistant", "chat-work", `${taskId}.log`);
+		let worker: Awaited<ReturnType<typeof runDelegatedWorker>>;
+		try {
+			worker = await runDelegatedWorker({
+				agentDir: service.agentDir,
+				agentId: text(parsed, "agent-id")?.trim() || undefined,
+				prompt,
+				cwd,
+				timeoutSeconds,
+				logPath,
+				fullAuto: parsed.has("full-auto"),
+				approved: parsed.has("approved"),
+			});
+		} catch (error) {
+			worker = {
+				ok: false,
+				status: "worker error",
+				agentId: "work",
+				agentLabel: "工作 Agent",
+				text: `工作 Agent 执行失败：${error instanceof Error ? error.message : String(error)}`,
+			};
+		}
+		try {
+			await postChatTaskResult(service.agentDir, {
+				taskId,
+				executor: worker.agentId === "ton" ? "ton" : "work",
+				agentLabel: worker.agentLabel,
+				text: worker.text,
+				ok: worker.ok,
+				now: new Date(),
+			});
+		} finally {
+			await removeChatTask(service.agentDir, taskId);
+		}
+		out({ schema: 1, ok: worker.ok, status: worker.status, task_id: taskId }, () => worker.text.slice(0, 500));
+		return worker.ok ? 0 : 1;
+	}
 	if (action === "cancel") {
 		const cancelled = requestChatCancel(service.agentDir);
 		out({ schema: 1, ok: true, cancelled }, () => (cancelled ? "正在停止当前回复…" : "当前没有正在进行的回复"));
@@ -69,6 +140,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		const limit = parsePositiveInt(parsed, "limit", 100);
 		const before = text(parsed, "before")?.trim() || undefined;
 		const now = parseNow(parsed);
+		await recoverInterruptedChatTurns(service.agentDir);
 		await service.reconcileChatQuestions(now);
 		const history = chatHistory(service.agentDir, { limit, now, ...(before ? { before } : {}) });
 		out(history, () =>

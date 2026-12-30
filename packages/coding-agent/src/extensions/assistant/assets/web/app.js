@@ -41,6 +41,7 @@ const state = {
   chatPollTimer: null,
   historySignature: "",
   failedSend: null,
+  queue: [],
   viewer: null,
   menuText: "",
   menuMessage: null,
@@ -50,6 +51,101 @@ const state = {
 };
 
 const DRAFT_KEY = "ton-web-chat-draft";
+const QUEUE_KEY = "ton-web-chat-queue";
+
+function loadQueue() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((entry) => {
+        if (!entry || typeof entry !== "object") return null;
+        const text = typeof entry.text === "string" ? entry.text : "";
+        const attachments = Array.isArray(entry.attachments)
+          ? entry.attachments.filter((item) => item && typeof item.id === "string")
+          : [];
+        const quote =
+          entry.quote && typeof entry.quote.text === "string"
+            ? {
+                ...(typeof entry.quote.id === "string" && entry.quote.id ? { id: entry.quote.id } : {}),
+                author: entry.quote.author === "shui" ? "shui" : "user",
+                text: entry.quote.text,
+              }
+            : null;
+        const questionId = typeof entry.questionId === "string" ? entry.questionId : "";
+        if (!text.trim() && attachments.length === 0) return null;
+        return { text, attachments, quote, questionId, quick: Boolean(questionId) };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function saveQueue() {
+  try {
+    const items = (state.queue || [])
+      .filter((item) => !item.quick)
+      .map((item) => ({
+        text: item.text || "",
+        attachments: item.attachments || [],
+        quote: item.quote || null,
+        questionId: item.questionId || "",
+      }));
+    if (items.length > 0) localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
+    else localStorage.removeItem(QUEUE_KEY);
+  } catch {
+    // Queue persistence is optional.
+  }
+}
+
+function renderQueueBar() {
+  const bar = $("queue-bar");
+  if (!bar) return;
+  const queue = state.queue || [];
+  bar.hidden = queue.length === 0;
+  if (queue.length === 0) {
+    bar.replaceChildren();
+    return;
+  }
+  const head = document.createElement("div");
+  head.className = "queue-head";
+  const label = document.createElement("span");
+  label.textContent = `排队中 ${queue.length} 条`;
+  head.append(label);
+  if (!state.sending) {
+    const send = document.createElement("button");
+    send.type = "button";
+    send.className = "queue-retry";
+    send.textContent = "发送";
+    send.addEventListener("click", () => void drainQueue());
+    head.append(send);
+  }
+  bar.replaceChildren(
+    head,
+    ...queue.map((item) => {
+      const row = document.createElement("div");
+      row.className = "queue-item";
+      const text = document.createElement("span");
+      text.className = "queue-text";
+      text.textContent = item.text || `[附件：${(item.attachments || []).map((a) => a.name).join("、")}]`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "queue-remove";
+      remove.setAttribute("aria-label", "移出队列");
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        const index = state.queue.indexOf(item);
+        if (index >= 0) state.queue.splice(index, 1);
+        saveQueue();
+        renderQueueBar();
+        updateSendState();
+      });
+      row.append(text, remove);
+      return row;
+    }),
+  );
+}
 let draftTimer = null;
 let lastLongPressAt = 0;
 
@@ -1304,7 +1400,13 @@ function buildMessageRow(message, previousAt) {
     name.textContent = state.name || "Shui";
     head.append(name);
   }
-  const label = timeLabel(message.at, previousAt);
+  const label = [
+    timeLabel(message.at, previousAt),
+    message.pending ? "处理中" : "",
+    message.interrupted ? "处理中断" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   if (label) {
     const meta = document.createElement("span");
     meta.className = "msg-meta";
@@ -1755,7 +1857,7 @@ function setStopVisible(visible) {
   const stop = $("stop-btn");
   const send = $("send-btn");
   if (stop) stop.hidden = !visible;
-  if (send) send.hidden = visible;
+  if (send) send.hidden = false;
 }
 
 function updateSendState() {
@@ -1764,7 +1866,7 @@ function updateSendState() {
   if (!input || !button) return;
   const ready = state.uploads.filter((item) => item.status === "ready" && item.attachment).length;
   const busy = state.uploads.some((item) => item.status === "uploading" || item.status === "error");
-  button.disabled = state.sending || busy || (input.value.trim().length === 0 && ready === 0);
+  button.disabled = busy || (input.value.trim().length === 0 && ready === 0);
 }
 
 function resizeInput() {
@@ -1809,7 +1911,7 @@ function renderPendingFiles() {
         retry.className = "pending-retry";
         retry.textContent = "重试";
         retry.addEventListener("click", () => {
-          if (!item.file || state.sending) return;
+          if (!item.file) return;
           item.status = "uploading";
           item.error = "";
           renderPendingFiles();
@@ -1885,10 +1987,6 @@ async function uploadAttachment(item, file) {
 }
 
 function addFiles(fileList) {
-  if (state.sending) {
-    toast("正在发送");
-    return;
-  }
   const files = Array.from(fileList || []);
   for (const file of files) {
     if (state.uploads.length >= 8) {
@@ -1922,32 +2020,28 @@ function addFiles(fileList) {
   renderPendingFiles();
 }
 
-async function sendText(rawText, options = {}) {
-  const quickQuestionId = typeof options.questionId === "string" ? options.questionId : "";
-  const quick = Boolean(quickQuestionId);
-  const text = rawText.trim();
-  if (state.sending) return;
-  if (!quick) {
-    if (state.uploads.some((item) => item.status === "uploading")) {
-      toast("附件还在上传");
-      return;
-    }
-    if (state.uploads.some((item) => item.status === "error")) {
-      toast("有附件上传失败");
-      return;
-    }
-  }
-  const attachments = quick
-    ? []
-    : state.uploads.filter((item) => item.status === "ready" && item.attachment).map((item) => item.attachment);
-  if (!text && attachments.length === 0) return;
-  if (state.search.open) closeSearch();
-  const quote = quick ? null : state.quote ? { ...state.quote } : null;
+function restoreFailedAttachments(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0 || state.uploads.length > 0) return;
+  state.uploads = attachments.map((attachment) => ({
+    localId: `up-${Date.now()}-${(state.uploadCounter += 1)}`,
+    name: attachment.name || "file",
+    size: attachment.size || 0,
+    type: attachment.mime || "",
+    kind: attachment.kind || "file",
+    status: "ready",
+    attachment,
+    file: null,
+    previewUrl: "",
+    error: "",
+  }));
+  renderPendingFiles();
+}
+
+async function runQueuedSend(item) {
+  const { text, attachments, quote, questionId, quick } = item;
+  const input = $("input");
   state.failedSend = null;
   updateRetryBar();
-  const input = $("input");
-  state.sending = true;
-  setStopVisible(true);
   const localId = `local-${Date.now()}`;
   state.messages = [
     ...state.messages,
@@ -1962,11 +2056,6 @@ async function sendText(rawText, options = {}) {
     },
   ];
   renderMessages({ forceBottom: true });
-  if (!quick) {
-    input.value = "";
-    clearDraft();
-    resizeInput();
-  }
   $("typing").hidden = false;
   const typingStatus = $("typing-status");
   let progressStopped = false;
@@ -1998,7 +2087,7 @@ async function sendText(rawText, options = {}) {
         text,
         attachments: attachments.map((attachment) => ({ id: attachment.id })),
         ...(quote ? { quote } : {}),
-        ...(quickQuestionId ? { questionId: quickQuestionId } : {}),
+        ...(questionId ? { questionId } : {}),
       },
     });
     if (sent?.question?.id) {
@@ -2009,37 +2098,139 @@ async function sendText(rawText, options = {}) {
     delivered = true;
     state.failedSend = null;
     updateRetryBar();
-    if (!quick) {
-      if (quote && state.quote?.text === quote.text) clearQuote();
-      clearUploads();
-    }
     await loadHistory({ forceBottom: true });
+    return true;
   } catch (error) {
     if (error.unauthorized) {
       showPair();
-      return;
+      return false;
     }
     if (!delivered) {
-      state.failedSend = { text, ...(quickQuestionId ? { questionId: quickQuestionId } : {}) };
+      state.failedSend = {
+        text,
+        attachments,
+        quote,
+        ...(questionId ? { questionId } : {}),
+      };
       updateRetryBar();
       if (!quick && !input.value && text) {
         input.value = text;
         saveDraftNow();
+      }
+      if (!quick) {
+        restoreFailedAttachments(attachments);
+        if (quote && !state.quote) {
+          state.quote = quote;
+          renderQuoteBar();
+        }
       }
       toast(error.message || "发送失败");
     } else {
       toast(error.message || "加载失败");
     }
     await loadHistory({ forceBottom: true });
+    return false;
   } finally {
     progressStopped = true;
     clearInterval(progressTimer);
     if (typingStatus) typingStatus.hidden = true;
+    $("typing").hidden = true;
+  }
+}
+
+async function drainQueue() {
+  if (state.sending) return;
+  if (state.queue.length === 0) {
+    renderQueueBar();
+    updateSendState();
+    return;
+  }
+  state.sending = true;
+  setStopVisible(true);
+  updateSendState();
+  try {
+    while (state.queue.length > 0) {
+      const item = state.queue.shift();
+      saveQueue();
+      renderQueueBar();
+      const ok = await runQueuedSend(item);
+      if (!ok) break;
+    }
+  } finally {
     state.sending = false;
     setStopVisible(false);
     $("typing").hidden = true;
+    const typingStatus = $("typing-status");
+    if (typingStatus) typingStatus.hidden = true;
+    resizeInput();
+    renderQueueBar();
+    updateSendState();
+  }
+}
+
+async function sendText(rawText, options = {}) {
+  const quickQuestionId = typeof options.questionId === "string" ? options.questionId : "";
+  const quick = Boolean(quickQuestionId);
+  const text = rawText.trim();
+  if (!quick) {
+    if (state.uploads.some((item) => item.status === "uploading")) {
+      toast("附件还在上传");
+      return;
+    }
+    if (state.uploads.some((item) => item.status === "error")) {
+      toast("有附件上传失败");
+      return;
+    }
+  }
+  const attachments = quick
+    ? []
+    : state.uploads.filter((item) => item.status === "ready" && item.attachment).map((item) => item.attachment);
+  if (!text && attachments.length === 0) return;
+  if (state.search.open) closeSearch();
+  const quote = quick ? null : state.quote ? { ...state.quote } : null;
+  const input = $("input");
+  if (!quick) {
+    input.value = "";
+    clearDraft();
+    clearUploads();
+    if (state.quote) clearQuote();
     resizeInput();
   }
+  state.queue.push({ text, attachments, quote, questionId: quickQuestionId, quick });
+  if (!quick) saveQueue();
+  renderQueueBar();
+  updateSendState();
+  if (!state.sending) await drainQueue();
+}
+
+function retryFailedSend() {
+  const failed = state.failedSend;
+  if (!failed) return;
+  state.failedSend = null;
+  updateRetryBar();
+  const text = String(failed.text || "");
+  const item = {
+    text,
+    attachments: Array.isArray(failed.attachments) ? failed.attachments : [],
+    quote: failed.quote || null,
+    questionId: failed.questionId || "",
+    quick: Boolean(failed.questionId),
+  };
+  const input = $("input");
+  if (!item.quick) {
+    if (input.value.trim() === item.text.trim()) {
+      input.value = "";
+      clearDraft();
+      resizeInput();
+    }
+    if (state.uploads.length > 0) clearUploads();
+    if (state.quote && state.quote.text === item.quote?.text) clearQuote();
+  }
+  state.queue.unshift(item);
+  saveQueue();
+  renderQueueBar();
+  updateSendState();
+  void drainQueue();
 }
 
 async function boot() {
@@ -2050,6 +2241,8 @@ async function boot() {
     state.device = me.device || null;
     showChat();
     restoreDraft();
+    state.queue = loadQueue();
+    renderQueueBar();
     resizeInput();
     setConn("连接中…");
     await loadHistory();
@@ -2059,6 +2252,7 @@ async function boot() {
       void syncPushSubscription(false).then(() => updateBanner());
     }
     state.booted = true;
+    if (state.queue.length > 0) void drainQueue();
     if (state.presenceTimer) clearInterval(state.presenceTimer);
     state.presenceTimer = setInterval(() => {
       if (presenceActive()) void syncPresence(true);
@@ -2261,10 +2455,7 @@ function wireEvents() {
     event.target.value = "";
   });
   $("retry-send")?.addEventListener("click", () => {
-    if (!state.failedSend) return;
-    const text = state.failedSend.text || "";
-    const questionId = state.failedSend.questionId || "";
-    void sendText(text, questionId ? { questionId } : {});
+    retryFailedSend();
   });
   $("retry-close")?.addEventListener("click", () => {
     state.failedSend = null;
