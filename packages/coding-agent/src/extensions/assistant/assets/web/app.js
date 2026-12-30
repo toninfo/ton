@@ -18,6 +18,8 @@ const state = {
   markReadTimer: null,
   lastReadAt: 0,
   pendingNew: 0,
+  followBottom: true,
+  jumpTimer: null,
   booted: false,
   bannerDismissed: false,
   pushBusy: false,
@@ -406,6 +408,7 @@ function scrollToMessage(id) {
   if (!container) return false;
   const row = [...container.querySelectorAll(".msg-row")].find((node) => node.dataset.id === id);
   if (!row) return false;
+  state.followBottom = false;
   const cRect = container.getBoundingClientRect();
   const rRect = row.getBoundingClientRect();
   const top = container.scrollTop + (rRect.top - cRect.top) - container.clientHeight / 2 + rRect.height / 2;
@@ -1393,22 +1396,40 @@ function updateJumpButton() {
 function jumpToLatest(smooth = false) {
   const container = $("messages");
   state.pendingNew = 0;
+  state.followBottom = true;
   if (smooth && typeof container.scrollTo === "function") {
     container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    // 平滑滚动期间 scroll 事件会短暂处于非底部；结束后再补一次贴底，兜住期间加载的图片。
+    if (state.jumpTimer) clearTimeout(state.jumpTimer);
+    state.jumpTimer = setTimeout(() => {
+      state.jumpTimer = null;
+      pinToBottom();
+    }, 400);
   } else {
     container.scrollTop = container.scrollHeight;
   }
   requestAnimationFrame(updateJumpButton);
 }
 
+// 用户还停在底部（或刚发送/跳回最新）时，内容异步撑高或视口变化后重新贴底。
+function pinToBottom() {
+  if (!state.followBottom || state.view !== "chat" || state.search.open) return;
+  const container = $("messages");
+  if (!container) return;
+  container.scrollTop = container.scrollHeight;
+  updateJumpButton();
+}
+
 function scrollToBottom(force = false) {
-  if (force || isNearBottom()) {
-    requestAnimationFrame(() => {
-      const container = $("messages");
-      container.scrollTop = container.scrollHeight;
-      updateJumpButton();
-    });
-  }
+  if (!force && !isNearBottom()) return;
+  state.followBottom = true;
+  requestAnimationFrame(pinToBottom);
+}
+
+// 图片加载/失败前高度为 0；settle 后补一次贴底，避免视图停在图片上方。
+function settleImageLayout() {
+  pinToBottom();
+  requestAnimationFrame(pinToBottom);
 }
 
 function formatFileSize(bytes) {
@@ -1438,6 +1459,8 @@ function renderMessageAttachments(attachments) {
       const image = document.createElement("img");
       image.className = "msg-image";
       image.loading = "lazy";
+      image.addEventListener("load", settleImageLayout, { once: true });
+      image.addEventListener("error", settleImageLayout, { once: true });
       image.src = url;
       image.alt = attachment.name || "图片";
       button.append(image);
@@ -1768,14 +1791,17 @@ function renderMessages(options = {}) {
     chip.append(text);
     container.append(chip);
   }
+  updatePendingBar();
+  const stickToBottom = !options.preserveScroll && (options.forceBottom || wasNearBottom);
+  state.followBottom = stickToBottom;
   if (options.preserveScroll) {
     container.scrollTop = container.scrollHeight - previousScrollHeight + previousScrollTop;
-  } else if (options.forceBottom || wasNearBottom) {
+  } else if (stickToBottom) {
     container.scrollTop = container.scrollHeight;
+    requestAnimationFrame(pinToBottom);
   } else {
     container.scrollTop = previousScrollTop;
   }
-  updatePendingBar();
   requestAnimationFrame(updateJumpButton);
 }
 
@@ -1821,11 +1847,8 @@ function closeSearch() {
     input.blur();
   }
   renderMessages();
-  requestAnimationFrame(() => {
-    const container = $("messages");
-    if (container) container.scrollTop = container.scrollHeight;
-    updateJumpButton();
-  });
+  state.followBottom = true;
+  requestAnimationFrame(pinToBottom);
 }
 
 async function runSearch(rawQuery) {
@@ -2796,11 +2819,25 @@ function wireEvents() {
   $("messages").addEventListener(
     "scroll",
     () => {
-      if (isNearBottom()) state.pendingNew = 0;
+      if (isNearBottom()) {
+        state.pendingNew = 0;
+        state.followBottom = true;
+      } else if (!state.jumpTimer) {
+        state.followBottom = false;
+      }
       updateJumpButton();
     },
     { passive: true },
   );
+  // 输入框、banner、加载提示等改变消息区高度时，贴底状态下保持底部可见。
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (state.followBottom) pinToBottom();
+    }).observe($("messages"));
+  }
+  window.visualViewport?.addEventListener("resize", () => {
+    if (state.followBottom) requestAnimationFrame(pinToBottom);
+  });
   document.querySelector("#chat-view .topbar")?.addEventListener("click", (event) => {
     if (
       event.target.closest("#refresh-btn") ||
