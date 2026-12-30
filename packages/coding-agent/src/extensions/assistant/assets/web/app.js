@@ -423,6 +423,14 @@ function scrollToMessage(id) {
   return true;
 }
 
+function redactTaskText(raw) {
+  const text = typeof raw === "string" ? raw : "";
+  if (!text) return "";
+  return text
+    .replace(/((?:root\s*)?(?:密码|口令|password|passwd|pwd)\s*(?:是|为|is\b|[:：=])\s*)([^\s，。；;、,]+)/gi, "$1••••")
+    .replace(/((?:密码|口令|password|passwd|pwd)\s+)(?!is\b|是|为)([\x21-\x7e]+)/gi, "$1••••");
+}
+
 function renderTaskDialog() {
   const list = $("task-dialog-list");
   if (!list) return;
@@ -437,7 +445,7 @@ function renderTaskDialog() {
           info.className = "task-dialog-info";
           const title = document.createElement("div");
           title.className = "task-dialog-title";
-          title.textContent = task.user_text || "后台任务";
+          title.textContent = redactTaskText(task.user_text) || "后台任务";
           const meta = document.createElement("div");
           meta.className = "task-dialog-meta";
           meta.textContent = [
@@ -1752,7 +1760,12 @@ function renderMessages(options = {}) {
   for (const task of state.tasks) {
     const chip = document.createElement("div");
     chip.className = "task-chip";
-    chip.textContent = `${task.kind === "look" ? "正在更新形象" : "后台任务进行中"}：${task.user_text}`;
+    const label = task.kind === "look" ? "正在更新形象" : "后台任务进行中";
+    const summary = redactTaskText(task.user_text);
+    const text = document.createElement("span");
+    text.className = "task-chip-text";
+    text.textContent = summary ? `${label}：${summary}` : label;
+    chip.append(text);
     container.append(chip);
   }
   if (options.preserveScroll) {
