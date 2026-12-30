@@ -425,7 +425,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		if (!message) throw new AssistantError("消息不存在");
 		const feedback = text(parsed, "text")?.trim();
 		if (!feedback) throw new AssistantError("缺少反馈原因：请用 --text 写明哪里不对");
-		const entry = await enqueueFeedbackReview(service.agentDir, feedback, message.text, new Date());
+		const entry = await enqueueFeedbackReview(service.agentDir, feedback, message.text, new Date(), message.id);
 		out({ schema: 1, ok: Boolean(entry), entry }, () => (entry ? "已记入反馈队列" : "未能写入反馈队列"));
 		return entry ? 0 : 1;
 	}

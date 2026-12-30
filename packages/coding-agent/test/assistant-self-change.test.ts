@@ -8,6 +8,7 @@ import { evaluateSelfChangeEffects, loadSelfChangeChecks } from "../src/extensio
 import { runSelfReview } from "../src/extensions/assistant/self-review.ts";
 import { restoreSelfRevision, updateSelf } from "../src/extensions/assistant/self-store.ts";
 import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
+import { createShuiRollbackSelfTool } from "../src/extensions/assistant/shui-self-tools.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 function setup(): string {
@@ -66,6 +67,11 @@ describe("self change effect tracking", () => {
 		expect(effect?.suggest_revert).toBe(true);
 		expect(effect?.can_revert).toBe(true);
 		expect(effect?.summary).toContain("验收未通过");
+		expect(effect?.history).toHaveLength(1);
+		const repeated = evaluateSelfChangeEffects(dir, now, { limit: 5 });
+		expect(repeated.find((entry) => entry.check.id === check?.id)?.history).toHaveLength(1);
+		const later = evaluateSelfChangeEffects(dir, new Date(now.getTime() + 13 * 60 * 60_000), { limit: 5 });
+		expect(later.find((entry) => entry.check.id === check?.id)?.history).toHaveLength(2);
 		expect(evolutionOverview(dir, now).change_effects.some((entry) => entry.check.id === check?.id)).toBe(true);
 
 		const restored = await restoreSelfRevision(dir, check?.revision_before ?? 0, check?.fields ?? []);
@@ -100,15 +106,49 @@ describe("self change effect tracking", () => {
 				now: new Date(atMs + 24 * 60 * 60_000),
 				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
 					seenPrompt = options.prompt;
+					expect(options.customTools.some((tool) => tool.name === "shui_rollback_self")).toBe(true);
 					return { reply: "" };
 				},
 			});
 			expect(result.ok).toBe(true);
 			expect(seenPrompt).toContain("上次改动后的变化");
 			expect(seenPrompt).toContain("变差");
-			expect(seenPrompt).toContain("可一键回滚");
+			expect(seenPrompt).toContain("shui_rollback_self");
 		} finally {
 			store.close();
 		}
+	});
+
+	it("lets Shui roll back a worsened change through the self tool", async () => {
+		const dir = setup();
+		const before = loadSelf(dir);
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "变得更差";
+			},
+		});
+		const check = loadSelfChangeChecks(dir).at(-1);
+		const atMs = Date.parse(check?.at ?? "");
+		const now = new Date(atMs + 24 * 60 * 60_000);
+		const tool = createShuiRollbackSelfTool(dir, { now });
+		const empty = await tool.execute("t", {} as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(empty)).toContain("没有可回滚");
+		const store = AssistantStore.open(dir);
+		try {
+			for (const offset of [60 * 60_000, 2 * 60 * 60_000]) {
+				store.event({
+					now: new Date(atMs + offset),
+					actor: "system",
+					action: "agent_verified",
+					detail: { verdict: "blocked", reason: "缺证据" },
+				});
+			}
+		} finally {
+			store.close();
+		}
+		const result = await tool.execute("t", {} as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(result)).toContain("已回滚");
+		expect(loadSelf(dir)?.intro).toBe(before?.intro);
 	});
 });

@@ -208,6 +208,8 @@ function createMock() {
       if (req.method === "POST" && url.pathname === "/api/messages/feedback") {
         const body = JSON.parse((await readBody()).toString() || "{}");
         state.feedbackCalls.push(body);
+        const target = state.messages.find((message) => message.id === body.id);
+        if (target) target.feedback = { status: "done", summary: "调整了自我" };
         return json(200, { ok: true, entry: { id: `fb-${state.feedbackCalls.length}`, feedback: body.text || "" } });
       }
       if (req.method === "POST" && url.pathname === "/api/messages/delete") {
@@ -742,6 +744,10 @@ try {
     await cdp.waitFor("document.getElementById('feedback-dialog').hidden", "feedback dialog closes");
     eq(mock.state.feedbackCalls.at(-1)?.id, "fb2", "feedback targets the reply");
     eq(mock.state.feedbackCalls.at(-1)?.text, "事实不对", "feedback includes concrete reason");
+    await cdp.waitFor(
+      "document.querySelector(\".msg-row[data-id='fb2']\")?.textContent?.includes('调整了自我')",
+      "feedback status shown",
+    );
   });
 
   await test("触摸发送按钮保持输入框焦点并一次发送", async () => {

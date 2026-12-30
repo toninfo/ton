@@ -14,6 +14,7 @@ import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } fro
 import { clearChatCancel, consumeChatCancel, createChatProgressReporter, registerChatAbort } from "./chat-progress.ts";
 import { type ChatQueueItem, kickChatQueue, loadChatQueue } from "./chat-queue.ts";
 import { chatTaskState, listAllChatTasks, listChatTasks, removeChatTask } from "./chat-tasks.ts";
+import { latestFeedbackStatuses } from "./feedback-status.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -108,6 +109,13 @@ export interface ChatMessage {
 	pending?: boolean;
 	/** The turn was interrupted (process killed/timed out) before a reply was stored. */
 	interrupted?: boolean;
+	/** Feedback review state attached when reading history (not stored in chat.json). */
+	feedback?: {
+		status: "pending" | "done" | "failed";
+		summary?: string;
+		error?: string;
+		attempts?: number;
+	};
 }
 
 export interface ChatTaskSummary {
@@ -1103,7 +1111,20 @@ export function chatHistory(
 		end = index >= 0 ? index : 0;
 	}
 	const start = Math.max(0, end - limit);
-	const messages = all.slice(start, end);
+	const feedback = latestFeedbackStatuses(agentDir);
+	const messages = all.slice(start, end).map((message): ChatMessage => {
+		const record = feedback.get(message.id);
+		if (!record) return message;
+		return {
+			...message,
+			feedback: {
+				status: record.status,
+				...(record.summary ? { summary: record.summary } : {}),
+				...(record.error ? { error: record.error } : {}),
+				...(record.attempts > 0 ? { attempts: record.attempts } : {}),
+			},
+		};
+	});
 	const unreadCount = unreadMessages(loadChatMessages(agentDir), loadChatRead(agentDir)).length;
 	return {
 		schema: 1,
@@ -1613,7 +1634,7 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 		const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
 		if (!result.failed) {
 			if (detectUserFeedback(result.user.text)) {
-				await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
+				await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now, result.reply.id);
 			} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
 				await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
 			}

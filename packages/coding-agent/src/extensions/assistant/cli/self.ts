@@ -174,7 +174,23 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 										.map((field) => field.label)
 										.join(
 											"、",
-										)}：${effect.summary}${effect.worse ? "（变差）" : effect.better ? "（变好）" : ""}`,
+										)}：${effect.summary}${effect.worse ? "（变差）" : effect.better ? "（变好）" : ""}${
+										effect.history?.length > 1
+											? `\n  评估：${effect.history
+													.slice(-4)
+													.map(
+														(item) =>
+															`${item.at.slice(5, 16).replace("T", " ")} ${
+																item.verdict === "worse"
+																	? "变差"
+																	: item.verdict === "better"
+																		? "变好"
+																		: "持平"
+															}`,
+													)
+													.join(" · ")}`
+											: ""
+									}`,
 							)
 							.join("\n")}`
 					: "",
@@ -290,7 +306,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		});
 		out({ schema: 1, ...result }, () =>
 			result.ok
-				? `记忆整理完成（lessons ${result.lessons?.before ?? 0}→${result.lessons?.after ?? 0}，记忆 ${result.memory?.total ?? "未改"}，经验 ${result.experience?.removed ?? 0} 删/${result.experience?.added ?? 0} 增）`
+				? `记忆整理完成（lessons ${result.lessons?.before ?? 0}→${result.lessons?.after ?? 0}，记忆 ${result.memory?.total ?? "未改"}，经验 ${result.experience?.removed ?? 0} 删/${result.experience?.added ?? 0} 增${result.experience?.merged ? `/${result.experience.merged} 合并` : ""}${result.experience?.archived ? `/${result.experience.archived} 归档` : ""}）`
 				: `记忆整理失败：${result.error}`,
 		);
 		return result.ok ? 0 : 1;
@@ -320,7 +336,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 			out(
 				{ schema: 1, ok: result.errors.length === 0, ...result },
 				() =>
-					`反馈复盘队列：处理 ${result.processed} 条，执行 ${result.runs} 次${result.errors.length ? `，失败 ${result.errors.length} 次` : ""}`,
+					`反馈复盘队列：完成 ${result.processed} 条，执行 ${result.runs} 次${result.requeued ? `，待重试 ${result.requeued} 条` : ""}${result.abandoned ? `，失败 ${result.abandoned} 条` : ""}${result.errors.length && !result.abandoned ? `，失败 ${result.errors.length} 次` : ""}`,
 			);
 			return result.errors.length === 0 ? 0 : 1;
 		}

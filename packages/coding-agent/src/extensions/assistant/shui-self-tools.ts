@@ -5,7 +5,8 @@ import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts"
 import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity, writeIdentity } from "./profile/identity.ts";
 import { appendSelfReflection, ensureSelf, loadSelf, type SelfModel } from "./self.ts";
-import { updateSelf } from "./self-store.ts";
+import { evaluateSelfChangeEffects } from "./self-change-checks.ts";
+import { restoreSelfRevision, updateSelf } from "./self-store.ts";
 
 export interface ShuiSelfUpdateOutcome {
 	ok: boolean;
@@ -193,6 +194,64 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 					},
 				],
 				details: {},
+			};
+		},
+	});
+}
+
+/** Roll back the latest self change when its follow-up metrics got worse. */
+export function createShuiRollbackSelfTool(agentDir: string, options: { now?: Date } = {}): ToolDefinition {
+	const now = options.now ?? new Date();
+	return defineTool({
+		name: "shui_rollback_self",
+		label: "回滚自我改动",
+		description:
+			"回滚最近一次被评估为变差的自我改动（只回滚那次改动的字段，不动之后的其它变化）；没有变差或找不到快照时不会操作。",
+		parameters: Type.Object({
+			change_id: Type.Optional(Type.String({ description: "要回滚的改动 id；省略时回滚最近一次变差的改动" })),
+		}),
+		execute: async (_toolCallId, params) => {
+			const effects = evaluateSelfChangeEffects(agentDir, now, { limit: 5, persist: false });
+			const changeId = typeof params.change_id === "string" ? params.change_id.trim() : "";
+			const candidate = changeId
+				? effects.find((effect) => effect.check.id === changeId)
+				: effects.find((effect) => effect.can_revert);
+			if (!candidate) {
+				const message = changeId ? "没有找到这条改动。" : "现在没有可回滚的变差改动。";
+				return {
+					content: [{ type: "text" as const, text: message }],
+					details: { ok: false, id: "", restored_fields: [] },
+				};
+			}
+			if (!candidate.can_revert) {
+				const message = !candidate.compared
+					? "这次改动还没到观察期。"
+					: !candidate.worse
+						? "这次改动没有被评估为变差。"
+						: !candidate.suggest_revert
+							? "这次改动之后又有新的自我改动，不能单独回滚。"
+							: "找不到改动前的快照，无法回滚。";
+				return {
+					content: [{ type: "text" as const, text: message }],
+					details: { ok: false, id: "", restored_fields: [] },
+				};
+			}
+			const result = await restoreSelfRevision(agentDir, candidate.check.revision_before, candidate.check.fields);
+			if (!result.ok) {
+				return {
+					content: [{ type: "text" as const, text: `回滚失败：${result.error ?? "未知错误"}` }],
+					details: { ok: false, id: "", restored_fields: [] },
+				};
+			}
+			const labels = candidate.fields.map((field) => field.label).join("、");
+			return {
+				content: [
+					{
+						type: "text" as const,
+						text: `已回滚${labels ? `（${labels}）` : ""}。`,
+					},
+				],
+				details: { ok: true, id: candidate.check.id, restored_fields: result.restored_fields ?? [] },
 			};
 		},
 	});

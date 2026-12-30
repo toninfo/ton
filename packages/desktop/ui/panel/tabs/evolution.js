@@ -130,6 +130,16 @@ async function renderEvolution(ctx) {
 									},
 								})
 							: null;
+						const history = Array.isArray(effect?.history) ? effect.history : [];
+						const earlier = history.slice(0, -1).slice(-4).reverse();
+						const verdictLabels = { pending: "观察中", worse: "变差", better: "变好", same: "持平" };
+						const historyLine = earlier.length
+							? el("div.ov-run-meta", {
+									text: `此前：${earlier
+										.map((entry) => `${changeTime(entry.at)} ${verdictLabels[entry.verdict] ?? entry.verdict}`)
+										.join(" · ")}`,
+								})
+							: null;
 						return el(
 							"article.ov-run",
 							{},
@@ -142,6 +152,7 @@ async function renderEvolution(ctx) {
 								rollback,
 							),
 							el("div.ov-run-note.ov-memory-text", { text: String(effect?.summary ?? "") }),
+							historyLine,
 						);
 					}),
 				),

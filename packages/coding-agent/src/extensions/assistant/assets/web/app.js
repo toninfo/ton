@@ -1492,10 +1492,18 @@ function buildMessageRow(message, previousAt) {
     name.textContent = state.name || "Shui";
     head.append(name);
   }
+  const feedbackLabel = message.feedback
+    ? message.feedback.status === "done"
+      ? message.feedback.summary || "已复盘"
+      : message.feedback.status === "failed"
+        ? "反馈未处理"
+        : "反馈处理中"
+    : "";
   const label = [
     timeLabel(message.at, previousAt),
     message.pending ? "处理中" : "",
     message.interrupted ? "处理中断" : "",
+    feedbackLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1823,6 +1831,7 @@ function historySignature(messages, tasks, queue = []) {
       typeof message.text === "string" ? message.text : "",
       Array.isArray(message.attachments) ? message.attachments.map((attachment) => attachment.id) : [],
       message.quote?.text || "",
+      message.feedback ? `${message.feedback.status}:${message.feedback.summary || ""}` : "",
     ]),
     tasks: tasks.map((task) => [task.id, task.status]),
     queue: queue.map((item) => [item.id, item.text || ""]),
@@ -2701,8 +2710,9 @@ function wireEvents() {
     if (button) button.disabled = true;
     try {
       const result = await api("/api/messages/feedback", { method: "POST", body: { id: message.id, text: reason } });
-      toast(result?.ok ? "已记下，Shui 会复盘这条回复" : "反馈写入失败");
+      toast(result?.ok ? "已记下" : "反馈写入失败");
       closeFeedbackDialog();
+      if (result?.ok) void loadHistory({ forceRender: true });
     } catch (error) {
       if (error.unauthorized) {
         showPair();

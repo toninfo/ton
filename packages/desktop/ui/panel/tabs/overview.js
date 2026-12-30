@@ -638,6 +638,7 @@ async function renderOverview(ctx) {
 			"dl.ov-fields",
 			{},
 			ovField("状态", statusValue),
+			ovField("机器", status.machine || "本机"),
 			ovField(
 				"自动处理",
 				status.auto_handle === false ? "关" : `开 · ${status.coding_agent_label ?? status.coding_agent ?? "自动"}`,

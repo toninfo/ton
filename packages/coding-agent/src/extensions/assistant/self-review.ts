@@ -3,19 +3,20 @@
  * self-model/identity freely. Fixed identity facts are enforced by the shared self-update tool.
  */
 
+import { existsSync, readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { formatRecentAgentContext } from "../kb/agents/recent.ts";
 import { formatLocalIso } from "../time.ts";
-import { appendLesson } from "./auto-context.ts";
+import { appendLesson, lessonsPath } from "./auto-context.ts";
 import { loadChatMessages } from "./chat.ts";
-import { createEpisodeTool, renderEpisodesForPrompt } from "./episodes.ts";
-import { renderExperienceForPrompt } from "./experience.ts";
+import { createEpisodeTool, listEpisodes, renderEpisodesForPrompt } from "./episodes.ts";
+import { listExperience, renderExperienceForPrompt } from "./experience.ts";
 import { loadAllMomentLikes, loadAllMomentReplies, loadMomentState } from "./moment.ts";
 import { naturalnessReport } from "./naturalness.ts";
 import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
-import { ensureSelf, renderSelfForPrompt } from "./self.ts";
+import { ensureSelf, loadSelf, renderSelfForPrompt } from "./self.ts";
 import { evaluateSelfChangeEffects } from "./self-change-checks.ts";
 import { checkSelfConsistency } from "./self-consistency.ts";
 import { buildSelfMirror, renderRecentSelfChanges, renderSelfMirror } from "./self-mirror.ts";
@@ -25,9 +26,9 @@ import {
 	type ShuiMaintenanceRunner,
 	type ShuiMaintenanceTurnOptions,
 } from "./shui-maintenance.ts";
-import { shuiRememberTool } from "./shui-memory.ts";
-import { createShuiNotesTools } from "./shui-notes.ts";
-import { createShuiUpdateSelfTool, type ShuiSelfUpdateOutcome } from "./shui-self-tools.ts";
+import { loadShuiMemory, shuiRememberTool } from "./shui-memory.ts";
+import { createShuiNotesTools, loadShuiNotes } from "./shui-notes.ts";
+import { createShuiRollbackSelfTool, createShuiUpdateSelfTool, type ShuiSelfUpdateOutcome } from "./shui-self-tools.ts";
 import type { AssistantStore } from "./store.ts";
 
 export const SELF_REVIEW_KEY = "self_review_at";
@@ -49,6 +50,7 @@ const SELF_REVIEW_TASK = `你在复盘自己，不是分析用户画像，也不
 - 你可以留下最近在琢磨的 current_focus、还没想明白的 open_questions、暂时保留的 tensions；目标也可以修改或放下，修改 goals 时在 shui_update_self 里传 goal_reason 说明原因。
 - 最近自述自然度只是提醒，不是评分：若发现重复、开头单一或没有回应真实事件，可以调整表达；没必要为了指标改变自己。
 - intro 是你的个人介绍，想怎么写、什么时候更新都由你决定。
+- 如果上次改动被评估为变差，可以调用 shui_rollback_self 回滚那次改动；是否回滚由你决定。
 - 需要修改时，调用一次 shui_update_self 提交你想更新的字段（可只传要改的字段；identity 也可改写，但不能改固定身份事实）；不想改变时可以不调用。
 - 如果这次复盘产生了值得长期保留的内容，可调用 shui_remember 记录任意条你觉得值得留下的长期记忆。
 - 其它编程 Agent（Claude Code / Codex / OpenCode）最近的会话摘要也会列在上下文里；想学它们的排查方式或处理经验，可以用 shui_record_lesson 记下，或写进长期记忆/自我。
@@ -66,12 +68,59 @@ const CONVERSATION_REVIEW_TASK = `刚才那轮对话可能值得留下一点东�
 - 想记就用 shui_record_episode / shui_remember / shui_record_lesson / shui_write_note；想调整自己时可以用 shui_update_self。没有想留的也可以不调用工具。
 - 固定身份事实不可改；不要写密码、密钥、token。`;
 
+export interface MicroReviewChanges {
+	self: boolean;
+	memory: number;
+	experience: number;
+	episodes: number;
+	notes: number;
+	lessons: number;
+}
+
 export interface SelfReviewResult {
 	ok: boolean;
 	calls: number;
 	error?: string;
 	mood?: string;
 	previousMood?: string;
+	changes?: MicroReviewChanges;
+}
+
+function lessonLineCount(agentDir: string): number {
+	try {
+		const path = lessonsPath(agentDir);
+		if (!existsSync(path)) return 0;
+		return readFileSync(path, "utf8")
+			.split("\n")
+			.filter((line) => line.startsWith("- ")).length;
+	} catch {
+		return 0;
+	}
+}
+
+function microReviewSnapshot(agentDir: string) {
+	return {
+		revision: loadSelf(agentDir)?.revision ?? 0,
+		memory: loadShuiMemory(agentDir).length,
+		experience: listExperience(agentDir).length,
+		episodes: listEpisodes(agentDir).length,
+		notes: loadShuiNotes(agentDir).length,
+		lessons: lessonLineCount(agentDir),
+	};
+}
+
+function diffMicroReviewSnapshot(
+	before: ReturnType<typeof microReviewSnapshot>,
+	after: ReturnType<typeof microReviewSnapshot>,
+): MicroReviewChanges {
+	return {
+		self: after.revision > before.revision,
+		memory: Math.max(0, after.memory - before.memory),
+		experience: Math.abs(after.experience - before.experience),
+		episodes: Math.max(0, after.episodes - before.episodes),
+		notes: Math.max(0, after.notes - before.notes),
+		lessons: Math.max(0, after.lessons - before.lessons),
+	};
 }
 
 function recentBehavior(store: AssistantStore): string {
@@ -184,7 +233,7 @@ export async function runSelfReview(options: {
 		.map((effect) => {
 			const fields = effect.fields.map((field) => field.label).join("、");
 			const tone = effect.worse ? "；变差" : effect.better ? "；变好" : "";
-			const revert = effect.can_revert ? "（可一键回滚）" : "";
+			const revert = effect.can_revert ? "（可用 shui_rollback_self 回滚）" : "";
 			return `- ${effect.check.at.slice(0, 16).replace("T", " ")} ${fields}：${effect.summary}${tone}${revert}`;
 		});
 	const introUpdatedAt = current.intro_updated_at ? Date.parse(current.intro_updated_at) : Number.NaN;
@@ -260,6 +309,7 @@ export async function runSelfReview(options: {
 					capture.result = result;
 				},
 			}),
+			createShuiRollbackSelfTool(options.agentDir, { now: options.now }),
 			shuiRememberTool(options.agentDir, { now: options.now }),
 			createLessonTool(options.agentDir),
 			...createShuiNotesTools(options.agentDir, { now: options.now }),
@@ -311,6 +361,7 @@ export async function runMicroReview(options: {
 		.filter(Boolean)
 		.join("\n");
 	const capture: { result?: ShuiSelfUpdateOutcome } = {};
+	const before = microReviewSnapshot(options.agentDir);
 	const agentTurn = options.agentTurn ?? runShuiMaintenanceTurn;
 	const turnOptions: ShuiMaintenanceTurnOptions = {
 		agentDir: options.agentDir,
@@ -338,8 +389,9 @@ export async function runMicroReview(options: {
 	} catch (error) {
 		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error) };
 	}
-	if (capture.result) return capture.result;
-	return { ok: true, calls: 1 };
+	const changes = diffMicroReviewSnapshot(before, microReviewSnapshot(options.agentDir));
+	if (capture.result) return { ...capture.result, changes };
+	return { ok: true, calls: 1, changes };
 }
 
 /** Daily cadence; the first review is scheduled one day after the first tick. */

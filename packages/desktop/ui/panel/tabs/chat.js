@@ -75,7 +75,7 @@ function messageSignature(messages, tasks, queue = []) {
 	const messagePart = messages
 		.map(
 			(message) =>
-				`${message.id}:${message.author}:${message.kind || ""}:${message.answered_at || ""}:${message.resolved_at || ""}:${message.resolution || ""}:${message.pending ? "p" : ""}${message.interrupted ? "i" : ""}`,
+				`${message.id}:${message.author}:${message.kind || ""}:${message.answered_at || ""}:${message.resolved_at || ""}:${message.resolution || ""}:${message.pending ? "p" : ""}${message.interrupted ? "i" : ""}:${message.feedback ? `${message.feedback.status}:${message.feedback.summary || ""}` : ""}`,
 		)
 		.join(",");
 	const taskPart = tasks.map((task) => `${task.id}:${task.status}`).join(",");
@@ -1074,8 +1074,9 @@ function openChatFeedbackDialog(view, message) {
 			submit.textContent = "发送中…";
 			try {
 				await ton("chat", "feedback", "--id", message.id, "--text", reason, "--json");
-				view.ctx.toast("已记下，Shui 会复盘这条回复");
+				view.ctx.toast("已记下");
 				close();
+				void refreshChatData(view.ctx, { force: true });
 			} catch (error) {
 				submit.disabled = false;
 				submit.textContent = "发送反馈";
@@ -1207,6 +1208,24 @@ function messageRow(view, message, tasksById, name) {
 	}
 	if (message.interrupted) {
 		meta.push(el("span.chat-task-tag.chat-interrupted-tag", {}, icon("warn", 11), "处理中断"));
+	}
+	if (message.feedback) {
+		const feedback = message.feedback;
+		const label =
+			feedback.status === "done"
+				? feedback.summary || "已复盘"
+				: feedback.status === "failed"
+					? "反馈未处理"
+					: "反馈处理中";
+		const tone = feedback.status === "done" ? "" : feedback.status === "failed" ? ".bad" : ".warn";
+		meta.push(
+			el(
+				`span.chat-task-tag.chat-feedback-tag${tone}`,
+				{ title: feedback.error || undefined },
+				icon(feedback.status === "done" ? "check" : feedback.status === "failed" ? "warn" : "clock", 11),
+				label,
+			),
+		);
 	}
 	const rawText = typeof message.text === "string" ? message.text : "";
 	const ackMarkerOnly =

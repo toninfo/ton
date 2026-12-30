@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	adjustExperienceConfidence,
+	consolidateExperience,
 	listExperience,
+	loadExperienceArchive,
 	penalizeExperienceForFeedback,
 	recordExperience,
 	reinforceExperienceForOutcome,
@@ -104,6 +106,67 @@ describe("assistant experience memory", () => {
 			}),
 		).toBe(1);
 		expect(listExperience(agentDir).find((entry) => entry.id === second.id)?.confidence).toBeCloseTo(0.38);
+	});
+
+	it("merges near-duplicate scoped rules and archives stale low-confidence ones", () => {
+		const agentDir = tempAgentDir();
+		const now = new Date("2026-12-30T00:00:00Z");
+		const older = new Date("2026-11-01T00:00:00Z");
+		const first = recordExperience(agentDir, {
+			text: "部署前先查日志",
+			scope: { peer: "群_1" },
+			evidence: ["e1"],
+			source: "manual",
+			confidence: 0.6,
+			now: older,
+		});
+		const second = recordExperience(agentDir, {
+			text: "部署前先查日志再动手",
+			scope: { peer: "群_1" },
+			evidence: ["e2"],
+			source: "manual",
+			confidence: 0.8,
+			now: older,
+		});
+		const otherScope = recordExperience(agentDir, {
+			text: "部署前先查日志",
+			scope: { peer: "群_2" },
+			source: "manual",
+			confidence: 0.5,
+			now: older,
+		});
+		const stale = recordExperience(agentDir, {
+			text: "已经没用的低置信规则",
+			source: "manual",
+			confidence: 0.2,
+			now: older,
+		});
+		const fresh = recordExperience(agentDir, {
+			text: "新记下的低置信规则",
+			source: "manual",
+			confidence: 0.2,
+			now: new Date("2026-12-25T00:00:00Z"),
+		});
+		recordExperience(agentDir, {
+			text: "低到不该进 prompt 的规则",
+			source: "manual",
+			confidence: 0.05,
+			now,
+		});
+		const result = consolidateExperience(agentDir, now);
+		expect(result).toEqual({ merged: 1, archived: 1, remaining: 4 });
+		const active = listExperience(agentDir);
+		const merged = active.find((entry) => entry.id === second.id);
+		expect(first.id).not.toBe(second.id);
+		expect(merged?.hits).toBe(2);
+		expect(merged?.evidence).toEqual(["e1", "e2"]);
+		expect(merged?.confidence).toBeCloseTo(0.8);
+		expect(active.some((entry) => entry.id === otherScope.id)).toBe(true);
+		expect(active.some((entry) => entry.id === stale.id)).toBe(false);
+		expect(active.some((entry) => entry.id === fresh.id)).toBe(true);
+		const archived = loadExperienceArchive(agentDir);
+		expect(archived.some((entry) => entry.id === stale.id)).toBe(true);
+		expect(renderExperienceForPrompt(agentDir)).not.toContain("低到不该进 prompt 的规则");
 	});
 
 	it("renders the latest rules with their scope for prompts", () => {

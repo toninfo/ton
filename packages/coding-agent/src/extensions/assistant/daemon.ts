@@ -14,6 +14,7 @@ import { acquireNamedLock } from "./locks.ts";
 import { momentDue, refreshMoment } from "./moment.ts";
 import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
+import { loadFeedbackQueue, spawnFeedbackWorker } from "./shui-feedback.ts";
 import { reconcileSupportMcpProcess, type SupportMcpReconcileResult } from "./support-mcp-process.ts";
 import { reconcileWebProcess, type WebReconcileResult } from "./web-process.ts";
 
@@ -357,6 +358,7 @@ export async function runAssistantDaemon(
 				appendLog(agentDir, `moment error: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		if (enabled && loadFeedbackQueue(agentDir).length > 0) spawnFeedbackWorker(agentDir);
 		await syncSupportMcp();
 		await syncWeb();
 		status.updatedAt = clock().toISOString();

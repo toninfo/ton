@@ -14,6 +14,8 @@ const BASELINE_DAYS = 7;
 const AFTER_DAYS = 7;
 const DEFAULT_MIN_AGE_HOURS = 6;
 const MAX_CHECKS = 40;
+const MAX_EVALUATIONS_PER_CHECK = 20;
+const EVALUATION_MIN_INTERVAL_MS = 12 * 60 * 60_000;
 
 const TRACKED_FIELDS = [
 	["narrative", "自述"],
@@ -44,15 +46,26 @@ export interface SelfChangeCheck {
 	baseline: SelfOutcomeMetrics;
 }
 
+export type SelfChangeVerdict = "pending" | "worse" | "better" | "same";
+
+export interface SelfChangeEvaluation {
+	at: string;
+	elapsed_hours: number;
+	verdict: Exclude<SelfChangeVerdict, "pending">;
+	summary: string;
+	after: SelfOutcomeMetrics;
+}
+
 export interface SelfChangeEffect {
 	check: SelfChangeCheck;
 	fields: { field: string; label: string }[];
 	compared: boolean;
 	elapsed_hours: number;
-	verdict: "pending" | "worse" | "better" | "same";
+	verdict: SelfChangeVerdict;
 	before: SelfOutcomeMetrics;
 	after: SelfOutcomeMetrics;
 	summary: string;
+	history: SelfChangeEvaluation[];
 	worse: boolean;
 	better: boolean;
 	suggest_revert: boolean;
@@ -62,6 +75,54 @@ export interface SelfChangeEffect {
 
 function checksPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "self-change-checks.json");
+}
+
+function evaluationsPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "self-change-effects.json");
+}
+
+function loadEvaluationMap(agentDir: string): Record<string, SelfChangeEvaluation[]> {
+	const path = evaluationsPath(agentDir);
+	if (!existsSync(path)) return {};
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as { evaluations?: unknown };
+		if (!parsed?.evaluations || typeof parsed.evaluations !== "object" || Array.isArray(parsed.evaluations))
+			return {};
+		const map: Record<string, SelfChangeEvaluation[]> = {};
+		for (const [id, value] of Object.entries(parsed.evaluations as Record<string, unknown>)) {
+			if (!Array.isArray(value)) continue;
+			const list: SelfChangeEvaluation[] = [];
+			for (const raw of value) {
+				if (!raw || typeof raw !== "object") continue;
+				const entry = raw as Partial<SelfChangeEvaluation>;
+				if (
+					typeof entry.at !== "string" ||
+					!Number.isFinite(Date.parse(entry.at)) ||
+					(entry.verdict !== "worse" && entry.verdict !== "better" && entry.verdict !== "same") ||
+					typeof entry.summary !== "string" ||
+					!entry.after
+				) {
+					continue;
+				}
+				list.push({
+					at: entry.at,
+					elapsed_hours: typeof entry.elapsed_hours === "number" ? entry.elapsed_hours : 0,
+					verdict: entry.verdict,
+					summary: entry.summary,
+					after: entry.after,
+				});
+			}
+			if (list.length > 0) map[id] = list.slice(-MAX_EVALUATIONS_PER_CHECK);
+		}
+		return map;
+	} catch {
+		return {};
+	}
+}
+
+function saveEvaluationMap(agentDir: string, map: Record<string, SelfChangeEvaluation[]>): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	atomicWriteFile(evaluationsPath(agentDir), `${JSON.stringify({ schema: 1, evaluations: map }, null, 2)}\n`);
 }
 
 export function isTrackedSelfField(field: string): field is TrackedSelfField {
@@ -189,10 +250,11 @@ function round1(value: number): string {
 export function evaluateSelfChangeEffects(
 	agentDir: string,
 	now = new Date(),
-	options: { limit?: number; minAgeHours?: number } = {},
+	options: { limit?: number; minAgeHours?: number; persist?: boolean } = {},
 ): SelfChangeEffect[] {
 	const checks = loadSelfChangeChecks(agentDir);
 	const limit = Math.max(1, options.limit ?? 5);
+	const evaluationMap = loadEvaluationMap(agentDir);
 	const minAgeMs = Math.max(0, options.minAgeHours ?? DEFAULT_MIN_AGE_HOURS) * 60 * 60_000;
 	const latestCheckId = checks.at(-1)?.id;
 	let snapshots: ReturnType<typeof listEvolutionSnapshotsDetailed> | undefined;
@@ -201,6 +263,7 @@ export function evaluateSelfChangeEffects(
 		return snapshots.some((entry) => entry.name.endsWith(`-rev${revision}.json`));
 	};
 	const effects: SelfChangeEffect[] = [];
+	let evaluationChanged = false;
 	for (const check of checks.slice(-limit).reverse()) {
 		const atMs = Date.parse(check.at);
 		if (!Number.isFinite(atMs)) continue;
@@ -258,7 +321,7 @@ export function evaluateSelfChangeEffects(
 		if (after.notes_total > 0) parts.push(`自动任务失败率 ${pct(beforeNotes)}→${pct(afterNotes)}`);
 		if (after.maintenance_total > 0) parts.push(`维护失败率 ${pct(beforeMaint)}→${pct(afterMaint)}`);
 		const elapsedHours = Math.round(Math.max(0, elapsedMs) / 36_000) / 100;
-		const verdict = !compared ? "pending" : worse ? "worse" : better ? "better" : "same";
+		const verdict: SelfChangeVerdict = !compared ? "pending" : worse ? "worse" : better ? "better" : "same";
 		const summary = compared
 			? parts.join("；")
 			: elapsedMs <= 0
@@ -266,7 +329,7 @@ export function evaluateSelfChangeEffects(
 				: `改动后观察中（已过 ${round1(elapsedHours)} 小时，满 ${round1(minAgeMs / 3_600_000)} 小时后再评估）`;
 		const suggestRevert = compared && worse && check.id === latestCheckId;
 		const available = snapshotAvailable(check.revision_before);
-		effects.push({
+		const effect: SelfChangeEffect = {
 			check,
 			fields: check.fields.map((field) => ({ field, label: FIELD_LABELS.get(field) ?? field })),
 			compared,
@@ -275,12 +338,44 @@ export function evaluateSelfChangeEffects(
 			before,
 			after,
 			summary,
+			history: [...(evaluationMap[check.id] ?? [])],
 			worse,
 			better,
 			suggest_revert: suggestRevert,
 			snapshot_available: available,
 			can_revert: suggestRevert && available,
-		});
+		};
+		if (compared && verdict !== "pending" && options.persist !== false) {
+			const history = effect.history;
+			const last = history.at(-1);
+			const lastAt = last ? Date.parse(last.at) : Number.NaN;
+			const due =
+				!last ||
+				last.verdict !== verdict ||
+				!Number.isFinite(lastAt) ||
+				now.getTime() - lastAt >= EVALUATION_MIN_INTERVAL_MS;
+			if (due) {
+				const snapshot: SelfChangeEvaluation = {
+					at: now.toISOString(),
+					elapsed_hours: elapsedHours,
+					verdict,
+					summary,
+					after,
+				};
+				const next = [...history, snapshot].slice(-MAX_EVALUATIONS_PER_CHECK);
+				evaluationMap[check.id] = next;
+				effect.history = next;
+				evaluationChanged = true;
+			}
+		}
+		effects.push(effect);
+	}
+	if (evaluationChanged) {
+		const activeIds = new Set(checks.map((check) => check.id));
+		for (const id of Object.keys(evaluationMap)) {
+			if (!activeIds.has(id)) delete evaluationMap[id];
+		}
+		saveEvaluationMap(agentDir, evaluationMap);
 	}
 	return effects;
 }

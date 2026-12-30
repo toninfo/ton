@@ -9,7 +9,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
 import { compactLessons, lessonsPath } from "./auto-context.ts";
-import { listExperience, recordExperience, removeExperience } from "./experience.ts";
+import { consolidateExperience, listExperience, recordExperience, removeExperience } from "./experience.ts";
 import {
 	runShuiMaintenanceTurn,
 	type ShuiMaintenanceRunner,
@@ -151,7 +151,7 @@ export interface MemoryMaintenanceResult {
 	error?: string;
 	lessons?: { before: number; after: number; removed: number };
 	memory?: MemoryApplyResult;
-	experience?: { removed: number; added: number };
+	experience?: { removed: number; added: number; merged?: number; archived?: number };
 }
 
 export async function runMemoryConsolidation(options: {
@@ -162,7 +162,11 @@ export async function runMemoryConsolidation(options: {
 	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<MemoryMaintenanceResult> {
 	const lessons = compactLessons(options.agentDir);
-	const capture: { memory?: MemoryApplyResult; experience?: { removed: number; added: number } } = {};
+	const experienceCleanup = consolidateExperience(options.agentDir, options.now);
+	const capture: {
+		memory?: MemoryApplyResult;
+		experience?: { removed: number; added: number; merged?: number; archived?: number };
+	} = {};
 	const memoryLines = loadShuiMemory(options.agentDir).map(
 		(entry) => `- ${entry.id} [${entry.kind}] ${entry.at.slice(0, 10)} ${entry.text.slice(0, 300)}`,
 	);
@@ -202,12 +206,21 @@ export async function runMemoryConsolidation(options: {
 	} catch (error) {
 		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error), lessons };
 	}
+	const experience =
+		capture.experience || experienceCleanup.merged > 0 || experienceCleanup.archived > 0
+			? {
+					removed: capture.experience?.removed ?? 0,
+					added: capture.experience?.added ?? 0,
+					merged: experienceCleanup.merged,
+					archived: experienceCleanup.archived,
+				}
+			: undefined;
 	return {
 		ok: true,
 		calls: 1,
 		lessons,
 		...(capture.memory ? { memory: capture.memory } : {}),
-		...(capture.experience ? { experience: capture.experience } : {}),
+		...(experience ? { experience } : {}),
 	};
 }
 

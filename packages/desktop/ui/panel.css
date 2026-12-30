@@ -5663,6 +5663,16 @@ button.load-more:hover {
   color: var(--bad-text);
 }
 
+.chat-feedback-tag {
+  color: var(--accent-soft);
+}
+.chat-feedback-tag.warn {
+  color: var(--warn-text);
+}
+.chat-feedback-tag.bad {
+  color: var(--bad-text);
+}
+
 .chat-typing-bubble {
   position: relative;
   padding: 11px 40px 11px 14px;

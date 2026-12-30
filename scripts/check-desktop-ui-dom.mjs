@@ -54,6 +54,7 @@ function chatFixtureMessages() {
 			at: "2026-12-18T02:00:01.000Z",
 			author: "shui",
 			text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
+			feedback: { status: "done", summary: "调整了自我" },
 		},
 		{
 			id: "c2b",
@@ -108,6 +109,7 @@ function fixture(command, payload) {
 				return {
 					enabled: true,
 					paused_until: null,
+					machine: "DESKTOP-TEST",
 					counts: { pending: 1 },
 					health: {},
 					quiet_hours: { start: "22:00", end: "08:00" },
@@ -315,6 +317,10 @@ function fixture(command, payload) {
 								worse: true,
 								better: false,
 								summary: "用户纠正 0.0→1.0 次/天；验收未通过 0%→50%",
+								history: [
+									{ at: "2026-12-27T10:00:00.000Z", verdict: "same", summary: "持平" },
+									{ at: "2026-12-28T10:00:00.000Z", verdict: "worse", summary: "变差" },
+								],
 								can_revert: true,
 							},
 						],
@@ -875,6 +881,7 @@ async function runTab(tab) {
 			["历史", "日志", "进化", "长期记忆", "最近维护"].every((label) => summaryLinks.includes(label)),
 			`overview: missing overview entry links: ${summaryLinks.join(",")}`,
 		);
+		assert(state.text.includes("DESKTOP-TEST"), "overview: machine label missing");
 		assert(
 			![...window.document.querySelectorAll(".ov-group h3")].some((heading) =>
 				["进化", "长期记忆", "最近维护"].includes(heading.textContent ?? ""),
@@ -1072,6 +1079,7 @@ async function runTab(tab) {
 			settledQuestion?.textContent?.includes("重启服务") && settledQuestion?.textContent?.includes("已批准"),
 			"chat: settled question tag should show its resolution",
 		);
+		assert(state.text.includes("调整了自我"), "chat: feedback status tag missing");
 		const markdown = window.document.querySelector(".chat-row.shui .chat-bubble.md");
 		assert(markdown?.querySelector("h2"), "chat: markdown heading missing");
 		assert(markdown?.querySelector("strong"), "chat: markdown bold missing");
@@ -1436,6 +1444,7 @@ async function runTab(tab) {
 			"evolution: goals/reflections missing",
 		);
 		assert(window.document.body.textContent.includes("自我改动效果"), "evolution: change effects missing");
+		assert(window.document.body.textContent.includes("此前："), "evolution: evaluation history missing");
 		const rollbackButton = [...window.document.querySelectorAll("button.link")].find(
 			(node) => node.textContent === "回滚这次改动",
 		);

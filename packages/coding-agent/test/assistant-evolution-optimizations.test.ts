@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lessonsPath, recentLessons } from "../src/extensions/assistant/auto-context.ts";
 import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "../src/extensions/assistant/auto-writeback.ts";
+import { chatHistory } from "../src/extensions/assistant/chat.ts";
 import { runModelsCommand } from "../src/extensions/assistant/cli/config.ts";
 import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
 import {
@@ -19,12 +20,14 @@ import {
 	removeExperience,
 	renderExperienceForPrompt,
 } from "../src/extensions/assistant/experience.ts";
+import { latestFeedbackStatuses } from "../src/extensions/assistant/feedback-status.ts";
 import { loadModels, resolveAgentProfile, saveModels } from "../src/extensions/assistant/models.ts";
 import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
 import { saveSelf } from "../src/extensions/assistant/self.ts";
 import {
 	drainFeedbackQueue,
 	enqueueFeedbackReview,
+	loadFailedFeedback,
 	loadFeedbackQueue,
 } from "../src/extensions/assistant/shui-feedback.ts";
 import { maintenanceTaskProfileRole, shuiMaintenanceLogPath } from "../src/extensions/assistant/shui-maintenance.ts";
@@ -156,6 +159,93 @@ describe("debounced feedback queue and per-task profiles", () => {
 			expect(prompts[1]).toContain("第三条补充");
 			expect(loadFeedbackQueue(dir)).toEqual([]);
 			expect(clock).toBeGreaterThanOrEqual(t0 + 6000 + 14_000);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("retries a failed feedback review with backoff and keeps the message status", async () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const t0 = Date.parse("2026-12-28T10:00:00Z");
+			const entry = await enqueueFeedbackReview(dir, "回答不对", "回复内容", new Date(t0), "msg-1");
+			expect(latestFeedbackStatuses(dir).get("msg-1")).toMatchObject({
+				id: entry?.id,
+				status: "pending",
+				attempts: 0,
+			});
+			mkdirSync(join(dir, "assistant"), { recursive: true });
+			writeFileSync(
+				join(dir, "assistant", "chat.json"),
+				JSON.stringify({
+					schema: 1,
+					messages: [{ id: "msg-1", at: new Date(t0).toISOString(), author: "shui", text: "回复内容" }],
+				}),
+			);
+			let clock = t0 + 20_000;
+			let calls = 0;
+			const result = await drainFeedbackQueue({
+				agentDir: dir,
+				store,
+				debounceMs: 10_000,
+				maxRounds: 3,
+				retryDelaysMs: [1000],
+				now: () => new Date(clock),
+				sleep: async (ms) => {
+					clock += ms;
+				},
+				agentTurn: async (options) => {
+					calls += 1;
+					if (calls === 1) throw new Error("模型超时");
+					const tool = options.customTools.find((item) => item.name === "shui_update_self");
+					await tool?.execute("t", { intro: "调整后的介绍" } as never, undefined, undefined, {} as never);
+					return { reply: "" };
+				},
+			});
+			expect(result).toMatchObject({ processed: 1, runs: 2, failed: 1, requeued: 1, abandoned: 0 });
+			expect(loadFeedbackQueue(dir)).toEqual([]);
+			expect(latestFeedbackStatuses(dir).get("msg-1")).toMatchObject({
+				status: "done",
+				attempts: 1,
+				summary: "调整了自我",
+			});
+			expect(chatHistory(dir).messages[0]?.feedback).toMatchObject({
+				status: "done",
+				summary: "调整了自我",
+			});
+		} finally {
+			store.close();
+		}
+	});
+
+	it("archives feedback after the retry cap without losing the original text", async () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const t0 = Date.parse("2026-12-28T10:00:00Z");
+			await enqueueFeedbackReview(dir, "一直失败也要保留", "回复", new Date(t0), "msg-2");
+			let clock = t0 + 20_000;
+			const result = await drainFeedbackQueue({
+				agentDir: dir,
+				store,
+				debounceMs: 10_000,
+				maxRounds: 5,
+				retryDelaysMs: [0],
+				now: () => new Date(clock),
+				sleep: async (ms) => {
+					clock += ms;
+				},
+				agentTurn: async () => {
+					throw new Error("持续失败");
+				},
+			});
+			expect(result).toMatchObject({ processed: 0, runs: 3, failed: 3, requeued: 2, abandoned: 1 });
+			expect(loadFeedbackQueue(dir)).toEqual([]);
+			const failed = loadFailedFeedback(dir);
+			expect(failed).toHaveLength(1);
+			expect(failed[0]).toMatchObject({ feedback: "一直失败也要保留", attempts: 3 });
+			expect(latestFeedbackStatuses(dir).get("msg-2")?.status).toBe("failed");
 		} finally {
 			store.close();
 		}

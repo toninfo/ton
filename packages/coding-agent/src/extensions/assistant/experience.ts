@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "../time.ts";
 import { snapshotAssistantFile } from "./evolution-snapshots.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { semanticScoreText } from "./shui-semantic.ts";
@@ -42,9 +43,40 @@ interface ExperienceFile {
 const MAX_ENTRIES = 200;
 const MAX_PROMPT_ENTRIES = 20;
 const MAX_PROMPT_BYTES = 2000;
+const MIN_PROMPT_CONFIDENCE = 0.1;
+const DAY_MS = 24 * 60 * 60_000;
+const MAX_ARCHIVE_ENTRIES = 500;
 
 function filePath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "experience.json");
+}
+
+export function experienceArchivePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "experience-archive.json");
+}
+
+export interface ArchivedExperienceEntry extends ExperienceEntry {
+	archived_at: string;
+	archive_reason: string;
+}
+
+export function loadExperienceArchive(agentDir: string): ArchivedExperienceEntry[] {
+	const path = experienceArchivePath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as { entries?: unknown };
+		return Array.isArray(parsed.entries) ? (parsed.entries as ArchivedExperienceEntry[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeExperienceArchive(agentDir: string, entries: ArchivedExperienceEntry[]): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	atomicWriteFile(
+		experienceArchivePath(agentDir),
+		`${JSON.stringify({ version: 1, entries: entries.slice(-MAX_ARCHIVE_ENTRIES) }, null, 2)}\n`,
+	);
 }
 
 function read(agentDir: string): ExperienceFile {
@@ -195,7 +227,7 @@ export function renderExperienceForPromptDetailed(
 	maxBytes = MAX_PROMPT_BYTES,
 	query?: string,
 ): RenderedExperience {
-	const all = listExperience(agentDir);
+	const all = listExperience(agentDir).filter((entry) => entry.confidence > MIN_PROMPT_CONFIDENCE);
 	const queryText = query?.trim() ?? "";
 	const terms = queryText ? retrievalTerms(queryText) : [];
 	let entries = all.slice(-maxEntries).reverse();
@@ -279,4 +311,134 @@ export function reinforceExperienceForOutcome(
 	}
 	write(agentDir, file, "outcome");
 	return targets.length;
+}
+
+function ruleScopeKey(scope: ExperienceScope): string {
+	const keywords = [...(scope.keywords ?? [])]
+		.map((keyword) => keyword.trim())
+		.filter(Boolean)
+		.sort();
+	return JSON.stringify([scope.server ?? "", scope.stream ?? "", scope.peer ?? "", scope.sender ?? "", keywords]);
+}
+
+function normalizeRuleText(text: string): string {
+	return text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+function ruleGrams(normalized: string): Set<string> {
+	const grams = new Set<string>();
+	if (normalized.length <= 2) {
+		if (normalized) grams.add(normalized);
+		return grams;
+	}
+	for (let index = 0; index < normalized.length - 1; index += 1) {
+		grams.add(normalized.slice(index, index + 2));
+	}
+	return grams;
+}
+
+function ruleSimilarity(a: string, b: string): number {
+	const na = normalizeRuleText(a);
+	const nb = normalizeRuleText(b);
+	if (!na || !nb) return 0;
+	if (na === nb) return 1;
+	const [shorter, longer] = na.length <= nb.length ? [na, nb] : [nb, na];
+	if (shorter.length >= 4 && longer.includes(shorter)) return 1;
+	const ga = ruleGrams(na);
+	const gb = ruleGrams(nb);
+	let overlap = 0;
+	for (const gram of ga) if (gb.has(gram)) overlap += 1;
+	const union = ga.size + gb.size - overlap;
+	return union > 0 ? overlap / union : 0;
+}
+
+export interface ExperienceConsolidationResult {
+	merged: number;
+	archived: number;
+	remaining: number;
+}
+
+/**
+ * Deterministic experience cleanup: merge near-duplicate rules with the same scope (keeping the
+ * combined hits/evidence) and archive rules that stayed low-confidence for a long time.
+ */
+export function consolidateExperience(
+	agentDir: string,
+	now = new Date(),
+	options: { minConfidence?: number; staleDays?: number; similarity?: number } = {},
+): ExperienceConsolidationResult {
+	const minConfidence = options.minConfidence ?? 0.25;
+	const staleDays = options.staleDays ?? 30;
+	const similarity = options.similarity ?? 0.65;
+	const file = read(agentDir);
+	if (file.entries.length === 0) return { merged: 0, archived: 0, remaining: 0 };
+	const groups: Array<{ key: string; entries: ExperienceEntry[] }> = [];
+	for (const entry of file.entries) {
+		const key = ruleScopeKey(entry.scope ?? {});
+		const group = groups.find(
+			(candidate) =>
+				candidate.key === key &&
+				candidate.entries.some((member) => ruleSimilarity(member.text, entry.text) >= similarity),
+		);
+		if (group) group.entries.push(entry);
+		else groups.push({ key, entries: [entry] });
+	}
+	const mergedEntries = groups.map(({ entries }) => {
+		if (entries.length === 1) return entries[0] as ExperienceEntry;
+		const sorted = [...entries].sort(
+			(a, b) =>
+				(b.confidence ?? 0.7) - (a.confidence ?? 0.7) ||
+				b.updated_at.localeCompare(a.updated_at) ||
+				b.text.length - a.text.length,
+		);
+		const base = sorted[0] as ExperienceEntry;
+		return {
+			...base,
+			created_at:
+				[...entries]
+					.map((entry) => entry.created_at)
+					.filter(Boolean)
+					.sort()[0] ?? base.created_at,
+			updated_at:
+				[...entries]
+					.map((entry) => entry.updated_at)
+					.filter(Boolean)
+					.sort()
+					.at(-1) ?? base.updated_at,
+			hits: entries.reduce((sum, entry) => sum + (Number.isFinite(entry.hits) ? entry.hits : 1), 0),
+			confidence: Math.max(...entries.map((entry) => (Number.isFinite(entry.confidence) ? entry.confidence : 0.7))),
+			evidence: [
+				...new Set(entries.flatMap((entry) => (Array.isArray(entry.evidence) ? entry.evidence : []))),
+			].slice(-10),
+		};
+	});
+	const merged = file.entries.length - mergedEntries.length;
+	const nowMs = now.getTime();
+	const active: ExperienceEntry[] = [];
+	const archivedNow: ArchivedExperienceEntry[] = [];
+	for (const entry of mergedEntries) {
+		const updatedMs = Date.parse(entry.updated_at);
+		const ageMs = Number.isFinite(updatedMs) ? nowMs - updatedMs : 0;
+		const confidence = Number.isFinite(entry.confidence) ? entry.confidence : 0.7;
+		const stale =
+			Number.isFinite(updatedMs) &&
+			((confidence <= minConfidence && updatedMs <= nowMs - staleDays * DAY_MS) ||
+				(confidence <= 0.1 && ageMs >= 14 * DAY_MS));
+		if (stale) {
+			archivedNow.push({ ...entry, archived_at: now.toISOString(), archive_reason: "low_confidence" });
+		} else {
+			active.push(entry);
+		}
+	}
+	if (merged === 0 && archivedNow.length === 0) {
+		return { merged: 0, archived: 0, remaining: file.entries.length };
+	}
+	snapshotAssistantFile(agentDir, "experience", filePath(agentDir), "consolidate");
+	writeFileSync(filePath(agentDir), `${JSON.stringify({ version: 1, entries: active }, null, 2)}\n`, {
+		mode: 0o600,
+	});
+	if (archivedNow.length > 0) {
+		writeExperienceArchive(agentDir, [...loadExperienceArchive(agentDir), ...archivedNow]);
+	}
+	return { merged, archived: archivedNow.length, remaining: active.length };
 }

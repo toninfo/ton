@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compactLessons, lessonsPath } from "../src/extensions/assistant/auto-context.ts";
-import { listExperience, recordExperience } from "../src/extensions/assistant/experience.ts";
+import { listExperience, loadExperienceArchive, recordExperience } from "../src/extensions/assistant/experience.ts";
 import { memoryConsolidationDue, runMemoryConsolidation } from "../src/extensions/assistant/memory-consolidation.ts";
 import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
 import {
@@ -102,6 +102,45 @@ describe("memory and experience consolidation", () => {
 		expect(loadShuiMemory(dir).some((entry) => entry.text === "整理后的事实")).toBe(true);
 		expect(listExperience(dir).some((entry) => entry.text === "可复用规则")).toBe(true);
 		expect(listExperience(dir).some((entry) => entry.id === exp.id)).toBe(false);
+	});
+
+	it("merges near-duplicate experience and archives stale low-confidence rules before the model", async () => {
+		const dir = setup();
+		const old = new Date("2026-10-01T00:00:00Z");
+		const now = new Date("2026-12-28T10:00:00Z");
+		recordExperience(dir, {
+			text: "发布前先跑测试",
+			scope: { peer: "群_1" },
+			source: "manual",
+			confidence: 0.6,
+			now: old,
+		});
+		recordExperience(dir, {
+			text: "发布前先跑测试再提交",
+			scope: { peer: "群_1" },
+			source: "manual",
+			confidence: 0.8,
+			now: old,
+		});
+		const stale = recordExperience(dir, {
+			text: "已经没用的低置信经验",
+			source: "manual",
+			confidence: 0.2,
+			now: old,
+		});
+		let seenPrompt = "";
+		const result = await runMemoryConsolidation({
+			agentDir: dir,
+			now,
+			agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+				seenPrompt = options.prompt;
+				return { reply: "" };
+			},
+		});
+		expect(result.experience).toMatchObject({ merged: 1, archived: 1 });
+		expect(listExperience(dir).map((entry) => entry.text)).toEqual(["发布前先跑测试再提交"]);
+		expect(loadExperienceArchive(dir).some((entry) => entry.id === stale.id)).toBe(true);
+		expect(seenPrompt).toContain("发布前先跑测试再提交");
 	});
 
 	it("schedules consolidation daily after initializing the cursor", () => {
