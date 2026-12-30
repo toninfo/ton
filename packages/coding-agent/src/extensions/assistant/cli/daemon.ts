@@ -36,6 +36,12 @@ export async function runDaemonCommand(rest: string[], service: AssistantService
 			}
 		}
 		case "start": {
+			const previous = readAssistantDaemonStatus(service.agentDir);
+			const previousAlive = assistantDaemonAlive(service.agentDir);
+			if (previousAlive && previous) {
+				out({ schema: 1, ok: true, ...previous, alive: true }, () => formatDaemonStatus(previous, true));
+				return 0;
+			}
 			const entry = process.argv[1];
 			if (!entry) throw new AssistantError("cannot locate the CLI entry for daemon start");
 			const log = openSync(assistantDaemonLogPath(service.agentDir), "a");
@@ -50,20 +56,16 @@ export async function runDaemonCommand(rest: string[], service: AssistantService
 			});
 			child.unref();
 			closeSync(log);
-			// Give the child a moment to take its lock and write the first heartbeat.
-			const deadline = Date.now() + 3_000;
+			// Give the child a moment to take its lock and write the first heartbeat. A stale
+			// heartbeat from a dead pid must not be mistaken for the new child.
+			const deadline = Date.now() + 5_000;
 			while (Date.now() < deadline) {
 				const status = readAssistantDaemonStatus(service.agentDir);
-				if (status?.running) {
+				if (status?.running && status.pid !== previous?.pid) {
 					out({ schema: 1, ok: true, ...status, alive: true }, () => formatDaemonStatus(status, true));
 					return 0;
 				}
 				await new Promise((resolve) => setTimeout(resolve, 100));
-			}
-			const status = readAssistantDaemonStatus(service.agentDir);
-			if (status) {
-				out({ schema: 1, ok: true, ...status }, () => formatDaemonStatus(status));
-				return 0;
 			}
 			throw new AssistantError(`daemon did not start; see ${assistantDaemonLogPath(service.agentDir)}`);
 		}

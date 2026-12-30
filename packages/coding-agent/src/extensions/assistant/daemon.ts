@@ -73,10 +73,11 @@ export function readAssistantDaemonStatus(agentDir: string): AssistantDaemonStat
 	}
 }
 
-/** True when the daemon wrote a heartbeat recently enough to own the tick cadence. */
+/** True when the daemon process is alive and wrote a heartbeat recently enough to own the tick cadence. */
 export function assistantDaemonAlive(agentDir: string, now = new Date()): boolean {
 	const status = readAssistantDaemonStatus(agentDir);
 	if (!status?.running) return false;
+	if (!Number.isInteger(status.pid) || status.pid <= 0 || !parentAlive(status.pid)) return false;
 	const updated = Date.parse(status.updatedAt);
 	if (!Number.isFinite(updated)) return false;
 	const window = Math.max(status.tickMinutes * 2, 5) * 60_000 + HEARTBEAT_SLACK_MS;
@@ -387,6 +388,16 @@ export async function stopAssistantDaemon(
 ): Promise<{ stopped: boolean; pid?: number }> {
 	const status = readAssistantDaemonStatus(agentDir);
 	if (!status?.running) return { stopped: false };
+	if (!Number.isInteger(status.pid) || status.pid <= 0 || !parentAlive(status.pid)) {
+		// A forced kill (or crash) leaves the heartbeat file behind; clear it so the next start is clean.
+		writeStatus(agentDir, {
+			...status,
+			running: false,
+			note: "stopped",
+			updatedAt: new Date().toISOString(),
+		});
+		return { stopped: false, pid: status.pid };
+	}
 	try {
 		process.kill(status.pid, "SIGTERM");
 	} catch {
@@ -396,7 +407,16 @@ export async function stopAssistantDaemon(
 	while (Date.now() < deadline) {
 		const next = readAssistantDaemonStatus(agentDir);
 		if (!next || !next.running) return { stopped: true, pid: status.pid };
+		if (!parentAlive(status.pid)) {
+			writeStatus(agentDir, {
+				...next,
+				running: false,
+				note: "stopped",
+				updatedAt: new Date().toISOString(),
+			});
+			return { stopped: true, pid: status.pid };
+		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
-	return { stopped: true, pid: status.pid };
+	return { stopped: parentAlive(status.pid) === false, pid: status.pid };
 }

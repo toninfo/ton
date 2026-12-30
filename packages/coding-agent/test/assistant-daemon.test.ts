@@ -227,5 +227,9 @@ describe("daemon liveness", () => {
 		expect(assistantDaemonAlive(dir, new Date("2026-12-14T07:00:00.000Z"))).toBe(false);
 		writeStatus(dir, "2026-12-14T06:00:00.000Z", false);
 		expect(assistantDaemonAlive(dir, new Date("2026-12-14T06:01:00.000Z"))).toBe(false);
+		writeStatus(dir, "2026-12-14T06:00:00.000Z");
+		const path = assistantDaemonPath(dir);
+		writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), pid: 999999999 }));
+		expect(assistantDaemonAlive(dir, new Date("2026-12-14T06:01:00.000Z"))).toBe(false);
 	});
 });
