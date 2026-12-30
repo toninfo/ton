@@ -2,22 +2,30 @@
 
 import { homedir } from "node:os";
 import { chatTurnActive } from "./chat.ts";
-import { type ChatQueueItem, requeueChatQueueFront, takeNextChatQueueItem } from "./chat-queue.ts";
+import {
+	CHAT_QUEUE_RUNNER_LOCK,
+	CHAT_QUEUE_RUNNER_MAX_AGE_MS,
+	type ChatQueueItem,
+	loadChatQueue,
+	requeueChatQueueFront,
+	takeNextChatQueueItem,
+} from "./chat-queue.ts";
 import { submitUserChatMessage } from "./chat-submit.ts";
 import { acquireNamedLock } from "./locks.ts";
 
-const RUNNER_LOCK = "chat-queue-runner";
-const RUNNER_MAX_AGE_MS = 2 * 60 * 60_000;
 const TURN_WAIT_POLL_MS = 1_000;
 const TURN_WAIT_MAX_MS = 35 * 60_000;
+const FAILED_RETRY_DELAY_MS = 60_000;
+const MAX_FAILED_RETRIES = 2;
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface ChatQueueRunnerOptions {
-	/** Tests inject the per-item sender. */
+	/** Tests inject the per-item sender and retry delay. */
 	submit?: (item: ChatQueueItem) => Promise<unknown>;
+	sleep?: (ms: number) => Promise<void>;
 }
 
 export async function runChatQueue(
@@ -25,13 +33,22 @@ export async function runChatQueue(
 	cwd = homedir(),
 	options: ChatQueueRunnerOptions = {},
 ): Promise<{ processed: number; stopped?: string }> {
-	const lock = await acquireNamedLock(agentDir, RUNNER_LOCK, { kind: "assistant-chat" }, 0, RUNNER_MAX_AGE_MS);
+	const lock = await acquireNamedLock(
+		agentDir,
+		CHAT_QUEUE_RUNNER_LOCK,
+		{ kind: "assistant-chat" },
+		0,
+		CHAT_QUEUE_RUNNER_MAX_AGE_MS,
+	);
 	if (!lock) return { processed: 0, stopped: "another queue runner is active" };
+	const retrySleep = options.sleep ?? sleep;
 	let processed = 0;
+	let failedRetries = 0;
 	try {
 		for (;;) {
 			let waited = 0;
 			while (chatTurnActive(agentDir) && waited < TURN_WAIT_MAX_MS) {
+				if (loadChatQueue(agentDir).length === 0) return { processed };
 				await sleep(TURN_WAIT_POLL_MS);
 				waited += TURN_WAIT_POLL_MS;
 			}
@@ -48,11 +65,18 @@ export async function runChatQueue(
 							...(item.quote ? { quote: item.quote } : {}),
 							...(item.questionId ? { questionId: item.questionId } : {}),
 							now: new Date(),
+							queueWhenBusy: false,
 						});
 				processed += 1;
 				if ((response as { failed?: unknown }).failed === true) {
-					return { processed, stopped: "turn failed" };
+					if (loadChatQueue(agentDir).length === 0 || failedRetries >= MAX_FAILED_RETRIES) {
+						return { processed, stopped: "turn failed" };
+					}
+					failedRetries += 1;
+					await retrySleep(FAILED_RETRY_DELAY_MS);
+					continue;
 				}
+				failedRetries = 0;
 			} catch (error) {
 				await requeueChatQueueFront(agentDir, item);
 				return { processed, stopped: error instanceof Error ? error.message : String(error) };

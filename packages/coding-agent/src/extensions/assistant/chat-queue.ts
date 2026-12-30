@@ -8,7 +8,7 @@ import { tonCommand } from "../../utils/ton-command.ts";
 import type { ChatAttachment } from "./chat-files.ts";
 import { parseChatAttachments } from "./chat-files.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
-import { acquireNamedLock } from "./locks.ts";
+import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
 import { isRecord } from "./util.ts";
 
@@ -28,6 +28,8 @@ export interface ChatQueueItem {
 }
 
 export const CHAT_QUEUE_RUNNER_ENV = "TON_CHAT_QUEUE_RUNNER";
+export const CHAT_QUEUE_RUNNER_LOCK = "chat-queue-runner";
+export const CHAT_QUEUE_RUNNER_MAX_AGE_MS = 2 * 60 * 60_000;
 const QUEUE_LOCK = "chat-queue";
 const QUEUE_LOCK_WAIT_MS = 5_000;
 const QUEUE_LOCK_MAX_AGE_MS = 10 * 60_000;
@@ -199,6 +201,7 @@ export async function requeueChatQueueFront(agentDir: string, item: ChatQueueIte
 export function kickChatQueue(agentDir: string): void {
 	if (process.env[CHAT_QUEUE_RUNNER_ENV] === "1") return;
 	if (loadChatQueue(agentDir).length === 0) return;
+	if (inspectNamedLock(agentDir, CHAT_QUEUE_RUNNER_LOCK, CHAT_QUEUE_RUNNER_MAX_AGE_MS)) return;
 	try {
 		const [file, ...prefix] = tonCommand();
 		const child = spawn(file, [...prefix, "assistant", "chat", "queue-run"], {

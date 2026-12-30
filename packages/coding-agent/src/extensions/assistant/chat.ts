@@ -1168,22 +1168,34 @@ async function resolveToolApprovalQuestion(
 	}
 }
 
-function seedMessagesForAgent(history: readonly ChatMessage[]): ShuiSeedMessage[] {
+function compressTaskResultForSeed(text: string): string {
+	const clean = text
+		.split(/\r?\n/)
+		.filter((line) => !line.includes("unrecognized_model"))
+		.join("\n")
+		.trim();
+	if (clean.length <= 1200) return clean;
+	return `${clean.slice(0, 750)}\n…\n${clean.slice(-400)}`;
+}
+
+export function seedMessagesForAgent(history: readonly ChatMessage[]): ShuiSeedMessage[] {
 	return history
 		.filter((message) => message.author === "user" || message.author === "shui")
-		.filter(
-			(message) =>
-				message.kind !== "task_result" ||
-				(!message.text.includes("unrecognized_model") && message.text.length <= 1200),
-		)
 		.slice(-60)
-		.map((message) => ({
-			id: message.id,
-			author: message.author,
-			text: message.text.slice(0, 900),
-			...(message.at ? { at: message.at } : {}),
-			...(message.kind ? { kind: message.kind } : {}),
-		}));
+		.flatMap((message) => {
+			const text =
+				message.kind === "task_result" ? compressTaskResultForSeed(message.text) : message.text.slice(0, 900);
+			if (message.kind === "task_result" && !text) return [];
+			return [
+				{
+					id: message.id,
+					author: message.author,
+					text,
+					...(message.at ? { at: message.at } : {}),
+					...(message.kind ? { kind: message.kind } : {}),
+				},
+			];
+		});
 }
 
 function approvalQuestionMessage(approval: ToolApprovalRecord, now: Date): ChatMessage {

@@ -27,6 +27,7 @@ import {
 	recoverInterruptedChatTurns,
 	resolveItemQuestions,
 	searchChatMessages,
+	seedMessagesForAgent,
 	sendChatMessage,
 } from "../src/extensions/assistant/chat.ts";
 import { decodeChatAttachmentBase64, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
@@ -40,7 +41,9 @@ import {
 	takeNextChatQueueItem,
 } from "../src/extensions/assistant/chat-queue.ts";
 import { runChatQueue } from "../src/extensions/assistant/chat-queue-runner.ts";
+import { submitUserChatMessage } from "../src/extensions/assistant/chat-submit.ts";
 import { registerChatTask } from "../src/extensions/assistant/chat-tasks.ts";
+import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
 import { ShuiAgentCancelledError } from "../src/extensions/assistant/shui-agent-session.ts";
 import { loadFeedbackQueue } from "../src/extensions/assistant/shui-feedback.ts";
@@ -120,6 +123,72 @@ describe("assistant chat", () => {
 		expect(loadChatQueue(agentDir)).toEqual([]);
 		await enqueueChatQueue(agentDir, { text: "待清空", now });
 		expect(await clearChatQueue(agentDir)).toMatchObject({ cleared: 1, queue: [] });
+	});
+
+	it("auto-enqueues a message when another chat turn is active", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		const lock = await acquireNamedLock(agentDir, "shui-chat-turn", { kind: "test" }, 0, 60_000);
+		expect(lock).toBeDefined();
+		const previous = process.env.TON_CHAT_QUEUE_RUNNER;
+		process.env.TON_CHAT_QUEUE_RUNNER = "1";
+		try {
+			let sent = 0;
+			const response = await submitUserChatMessage({
+				agentDir,
+				text: "另一台设备发的",
+				now,
+				sendChat: async () => {
+					sent += 1;
+					throw new Error("should not send directly");
+				},
+			});
+			expect(response).toMatchObject({ ok: true, queued: true });
+			expect(sent).toBe(0);
+			expect(loadChatQueue(agentDir).map((item) => item.text)).toEqual(["另一台设备发的"]);
+		} finally {
+			if (previous === undefined) delete process.env.TON_CHAT_QUEUE_RUNNER;
+			else process.env.TON_CHAT_QUEUE_RUNNER = previous;
+			lock?.release();
+		}
+	});
+
+	it("retries remaining queued turns after a failure, capped", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		for (const text of ["第一条", "第二条"]) await enqueueChatQueue(agentDir, { text, now });
+		let calls = 0;
+		const sleeps: number[] = [];
+		const result = await runChatQueue(agentDir, agentDir, {
+			submit: async () => {
+				calls += 1;
+				return calls === 1 ? { failed: true } : { ok: true };
+			},
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+		});
+		expect(result.processed).toBe(2);
+		expect(sleeps).toEqual([60_000]);
+		expect(loadChatQueue(agentDir)).toEqual([]);
+	});
+
+	it("compresses long task_result messages into model seed context", () => {
+		const long = `开头${"中间内容".repeat(500)}结尾`;
+		const seed = seedMessagesForAgent([
+			{ id: "cm-1", at: "2026-12-18T10:00:00Z", author: "shui", text: long, kind: "task_result" },
+			{
+				id: "cm-2",
+				at: "2026-12-18T10:01:00Z",
+				author: "shui",
+				text: "[claude-code:unrecognized_model] x",
+				kind: "task_result",
+			},
+		]);
+		expect(seed).toHaveLength(1);
+		expect(seed[0]?.text).toContain("开头");
+		expect(seed[0]?.text).toContain("结尾");
+		expect(seed[0]?.text.length).toBeLessThan(long.length);
 	});
 
 	it("drains the server queue in order and requeues on failure", async () => {

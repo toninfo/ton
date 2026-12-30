@@ -7,6 +7,7 @@ import {
 	allChatMessages,
 	cancelChatTask,
 	chatHistory,
+	chatTurnActive,
 	chatUnread,
 	clearChat,
 	deleteChatMessage,
@@ -363,6 +364,18 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			if (quoteText) quote = { id: found.id, author: found.author, text: quoteText.slice(0, 800) };
 		}
 		const questionId = text(parsed, "question")?.trim() || undefined;
+		if (chatTurnActive(service.agentDir)) {
+			const queued = await enqueueChatQueue(service.agentDir, {
+				text: message,
+				...(attachments.length > 0 ? { attachments } : {}),
+				...(quote ? { quote } : {}),
+				...(questionId ? { questionId } : {}),
+				now,
+			});
+			kickChatQueue(service.agentDir);
+			out({ schema: 1, ok: true, queued: true, ...queued }, () => `${name}：已排队，前面的消息处理完后发送`);
+			return 0;
+		}
 		const routed = await routePendingChatReply(service, {
 			text: message,
 			...(questionId ? { questionId } : {}),
@@ -374,17 +387,33 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 			out(routed.response, () => (routed.ackText ? `${name}：${routed.ackText}` : "已回复"));
 			return 0;
 		}
-		const result = await sendChatMessage({
-			agentDir: service.agentDir,
-			cwd: homedir(),
-			text: message,
-			...(questionId ? { questionId } : {}),
-			...(attachments.length > 0 ? { attachments } : {}),
-			...(quote ? { quote } : {}),
-			now,
-		});
-		out({ schema: 1, ...result }, () => `${name}：${result.reply.text}`);
-		return 0;
+		try {
+			const result = await sendChatMessage({
+				agentDir: service.agentDir,
+				cwd: homedir(),
+				text: message,
+				...(questionId ? { questionId } : {}),
+				...(attachments.length > 0 ? { attachments } : {}),
+				...(quote ? { quote } : {}),
+				now,
+			});
+			out({ schema: 1, ...result }, () => `${name}：${result.reply.text}`);
+			return 0;
+		} catch (error) {
+			if (error instanceof Error && error.message.includes("上一条消息还在处理中")) {
+				const queued = await enqueueChatQueue(service.agentDir, {
+					text: message,
+					...(attachments.length > 0 ? { attachments } : {}),
+					...(quote ? { quote } : {}),
+					...(questionId ? { questionId } : {}),
+					now,
+				});
+				kickChatQueue(service.agentDir);
+				out({ schema: 1, ok: true, queued: true, ...queued }, () => `${name}：已排队，前面的消息处理完后发送`);
+				return 0;
+			}
+			throw error;
+		}
 	}
 	if (action === "task-cancel") {
 		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();

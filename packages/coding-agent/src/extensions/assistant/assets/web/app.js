@@ -2195,6 +2195,18 @@ async function runQueuedSend(item) {
         ...(questionId ? { questionId } : {}),
       },
     });
+    if (sent?.queued) {
+      if (Array.isArray(sent.queue)) {
+        state.queue = sent.queue;
+        renderQueueBar();
+        updateSendState();
+      }
+      delivered = true;
+      state.failedSend = null;
+      updateRetryBar();
+      await loadHistory({ forceBottom: true });
+      return true;
+    }
     if (sent?.question?.id) {
       state.messages = state.messages.map((message) =>
         message.id === sent.question.id ? { ...message, ...sent.question } : message,

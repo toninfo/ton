@@ -7,11 +7,13 @@ import {
 	approvalVerdict,
 	type ChatMessage,
 	type ChatQuote,
+	chatTurnActive,
 	loadChatMessages,
 	pendingChatQuestion,
 	sendChatMessage,
 } from "./chat.ts";
 import type { ChatAttachment } from "./chat-files.ts";
+import { enqueueChatQueue, kickChatQueue } from "./chat-queue.ts";
 import { judgePendingReply, type PendingReplyJudgeResult } from "./pending-reply-judge.ts";
 import { AssistantError, AssistantService } from "./service.ts";
 
@@ -135,6 +137,8 @@ export interface SubmitUserChatMessageOptions {
 	cwd?: string;
 	sendChat?: typeof sendChatMessage;
 	serviceOptions?: { spawnAuto?: (itemId: string) => void };
+	/** When false, a busy chat turn is reported as an error instead of being queued. */
+	queueWhenBusy?: boolean;
 	judge?: (input: {
 		question: string;
 		itemTitle?: string;
@@ -146,6 +150,18 @@ export interface SubmitUserChatMessageOptions {
 export async function submitUserChatMessage(options: SubmitUserChatMessageOptions): Promise<Record<string, unknown>> {
 	const sendChat = options.sendChat ?? sendChatMessage;
 	const cwd = options.cwd ?? homedir();
+	const enqueueIfBusy = async (): Promise<Record<string, unknown>> => {
+		const queued = await enqueueChatQueue(options.agentDir, {
+			text: options.text,
+			...(options.attachments?.length ? { attachments: options.attachments } : {}),
+			...(options.quote ? { quote: options.quote } : {}),
+			...(options.questionId ? { questionId: options.questionId } : {}),
+			now: options.now,
+		});
+		kickChatQueue(options.agentDir);
+		return { schema: 1, ok: true, queued: true, item: queued.item, queue: queued.queue };
+	};
+	if (options.queueWhenBusy !== false && chatTurnActive(options.agentDir)) return enqueueIfBusy();
 	const hasOpenQuestion =
 		Boolean(options.questionId) ||
 		(!options.quote &&
@@ -177,14 +193,21 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 			await service.close();
 		}
 	}
-	const result = await sendChat({
-		agentDir: options.agentDir,
-		cwd,
-		text: options.text,
-		...(options.questionId ? { questionId: options.questionId } : {}),
-		...(options.attachments?.length ? { attachments: options.attachments } : {}),
-		...(options.quote ? { quote: options.quote } : {}),
-		now: options.now,
-	});
-	return { ...result };
+	try {
+		const result = await sendChat({
+			agentDir: options.agentDir,
+			cwd,
+			text: options.text,
+			...(options.questionId ? { questionId: options.questionId } : {}),
+			...(options.attachments?.length ? { attachments: options.attachments } : {}),
+			...(options.quote ? { quote: options.quote } : {}),
+			now: options.now,
+		});
+		return { ...result };
+	} catch (error) {
+		if (options.queueWhenBusy !== false && error instanceof Error && error.message.includes("上一条消息还在处理中")) {
+			return enqueueIfBusy();
+		}
+		throw error;
+	}
 }
