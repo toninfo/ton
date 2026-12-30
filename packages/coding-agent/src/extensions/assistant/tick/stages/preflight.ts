@@ -80,11 +80,12 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 			});
 			const models = options.models?.() ?? loadModels(options.agentDir);
 			const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
+			const appearanceChanged = review.ok && review.appearance_changed === true;
 			// The daily fallback must still run when the self-review model fails.
-			if (models.portrait.auto && (moodChanged || portraitDue(options.agentDir, now))) {
+			if (models.portrait.auto && (moodChanged || appearanceChanged || portraitDue(options.agentDir, now))) {
 				const portrait = await refreshPortrait(options.agentDir, {
 					now,
-					reason: moodChanged ? "mood" : "daily",
+					reason: appearanceChanged ? "self-change" : moodChanged ? "mood" : "daily",
 					mood: review.ok ? review.mood : undefined,
 				});
 				store.event({

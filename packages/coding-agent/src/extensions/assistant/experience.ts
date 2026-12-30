@@ -314,6 +314,40 @@ export function reinforceExperienceForOutcome(
 	return targets.length;
 }
 
+/** Move one archived experience rule back into the active file. */
+export function restoreExperienceFromArchive(agentDir: string, id: string): ExperienceEntry | undefined {
+	const key = id.trim();
+	if (!key) return undefined;
+	const archive = loadExperienceArchive(agentDir);
+	const index = archive.findIndex((entry) => entry.id === key);
+	if (index < 0) return undefined;
+	const [raw] = archive.splice(index, 1);
+	if (!raw) return undefined;
+	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
+	const file = read(agentDir);
+	if (!file.entries.some((item) => item.id === entry.id)) file.entries.push(entry);
+	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
+	write(agentDir, file, "restore-archive");
+	writeExperienceArchive(agentDir, archive);
+	return entry;
+}
+
+/** Restore all archived experience rules back into the active file. */
+export function restoreAllExperienceFromArchive(agentDir: string): number {
+	const archive = loadExperienceArchive(agentDir);
+	if (archive.length === 0) return 0;
+	const file = read(agentDir);
+	for (const raw of archive) {
+		if (file.entries.some((item) => item.id === raw.id)) continue;
+		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
+		file.entries.push(entry);
+	}
+	if (file.entries.length > MAX_ENTRIES) file.entries.splice(0, file.entries.length - MAX_ENTRIES);
+	write(agentDir, file, "restore-archive");
+	writeExperienceArchive(agentDir, []);
+	return archive.length;
+}
+
 function ruleScopeKey(scope: ExperienceScope): string {
 	const keywords = [...(scope.keywords ?? [])]
 		.map((keyword) => keyword.trim())

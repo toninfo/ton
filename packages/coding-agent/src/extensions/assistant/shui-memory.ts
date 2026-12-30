@@ -279,6 +279,35 @@ export function consolidateShuiMemory(
 	return { merged, archived: archivedNow.length, remaining: Math.min(active.length, MAX_ENTRIES) };
 }
 
+/** Move one archived memory back into the active file. */
+export function restoreShuiMemoryFromArchive(agentDir: string, id: string): ShuiMemoryEntry | null {
+	const key = id.trim();
+	if (!key) return null;
+	const archive = loadShuiMemoryArchive(agentDir);
+	const index = archive.findIndex((entry) => entry.id === key);
+	if (index < 0) return null;
+	const [entry] = archive.splice(index, 1);
+	if (!entry) return null;
+	const active = loadShuiMemory(agentDir);
+	if (!active.some((item) => item.id === entry.id)) active.push(entry);
+	saveShuiMemory(agentDir, active, "restore-archive");
+	writeShuiMemoryArchive(agentDir, archive);
+	return entry;
+}
+
+/** Restore every archived memory entry back into the active file. */
+export function restoreAllShuiMemoryFromArchive(agentDir: string): number {
+	const archive = loadShuiMemoryArchive(agentDir);
+	if (archive.length === 0) return 0;
+	const active = loadShuiMemory(agentDir);
+	for (const entry of archive) {
+		if (!active.some((item) => item.id === entry.id)) active.push(entry);
+	}
+	saveShuiMemory(agentDir, active, "restore-archive");
+	writeShuiMemoryArchive(agentDir, []);
+	return archive.length;
+}
+
 export function renderShuiMemory(
 	agentDir: string,
 	options: { limit?: number; maxBytes?: number; query?: string } = {},

@@ -4,7 +4,10 @@ import { el, errorText, ton } from "../../common.js";
 import { emptyState } from "../../ui-kit.js";
 
 async function renderEvolution(ctx) {
-	const evolutionData = await ton("self", "evolution").catch(() => null);
+	const [evolutionData, archiveData] = await Promise.all([
+		ton("self", "evolution").catch(() => null),
+		ton("self", "archive", "--limit", "10").catch(() => null),
+	]);
 	const goals = Array.isArray(evolutionData?.goals) ? evolutionData.goals : [];
 	const reflections = Array.isArray(evolutionData?.reflections) ? evolutionData.reflections : [];
 	const summary = typeof evolutionData?.weekly_summary === "string" ? evolutionData.weekly_summary : "";
@@ -105,6 +108,77 @@ async function renderEvolution(ctx) {
 								}),
 							),
 							el("div.ov-run-note.ov-memory-text", { text: String(entry.text ?? "") }),
+						),
+					),
+				),
+			)
+		: null;
+	const archiveCategories = (Array.isArray(archiveData?.categories) ? archiveData.categories : []).filter(
+		(category) => Number(category?.total) > 0,
+	);
+	const restoreArchive = async (kind, id) => {
+		try {
+			if (id) await ton("self", "archive-restore", kind, id);
+			else await ton("self", "archive-restore", kind, "--all");
+			ctx.toast(id ? "已恢复" : "已全部恢复");
+			await ctx.navigate("evolution");
+		} catch (error) {
+			ctx.toast(`恢复失败：${errorText(error)}`);
+		}
+	};
+	const archiveSection = archiveCategories.length
+		? el(
+				"details.ov-fold.ov-history",
+				{},
+				el("summary.ov-summary", {}, el("h3", { text: "归档" })),
+				el(
+					"div.ov-runs",
+					{},
+					...archiveCategories.map((category) =>
+						el(
+							"div",
+							{},
+							el(
+								"div.ov-run-head",
+								{},
+								el("span.ov-run-title", { text: `${category.label}（${category.total}）` }),
+								el("span.spacer"),
+								category.restorable
+									? el("button.link", {
+											type: "button",
+											text: "全部恢复",
+											onclick: () => void restoreArchive(category.kind),
+										})
+									: null,
+							),
+							el(
+								"div.ov-runs",
+								{},
+								...(Array.isArray(category.items) ? category.items : []).map((item) =>
+									el(
+										"article.ov-run",
+										{},
+										el(
+											"div.ov-run-head",
+											{},
+											el("span.ov-run-title", { text: item.label || category.label }),
+											el("span.spacer"),
+											el("span.ov-run-meta", { text: changeTime(item.at) }),
+											item.restorable
+												? el("button.link", {
+														type: "button",
+														text: "恢复",
+														onclick: () => void restoreArchive(category.kind, item.id),
+													})
+												: null,
+										),
+										el("div.ov-run-note.ov-memory-text", { text: String(item.text ?? "") }),
+										category.kind === "feedback" && item.reason
+											? el("div.ov-run-meta", { text: String(item.reason) })
+											: null,
+									),
+								),
+							),
 						),
 					),
 				),
@@ -230,6 +304,7 @@ async function renderEvolution(ctx) {
 		),
 		...historySections,
 		identitySection,
+		archiveSection,
 		snapshotText ? el("div.ov-run-meta", { text: `快照：${snapshotText}` }) : null,
 	].filter(Boolean);
 	if (nodes.length === 0) return [emptyState("sparkles", "还没有进化记录")];

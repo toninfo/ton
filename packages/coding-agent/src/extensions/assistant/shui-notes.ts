@@ -164,6 +164,40 @@ export function consolidateShuiNotes(
 	return { merged: removed, archived: archivedNow.length, remaining: Math.min(active.length, MAX_NOTES) };
 }
 
+/** Move one archived private note back into the active file. */
+export function restoreShuiNoteFromArchive(agentDir: string, id: string): ShuiNote | undefined {
+	const key = id.trim();
+	if (!key) return undefined;
+	const archive = loadShuiNotesArchive(agentDir);
+	const index = archive.findIndex((note) => note.id === key);
+	if (index < 0) return undefined;
+	const [raw] = archive.splice(index, 1);
+	if (!raw) return undefined;
+	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...note } = raw;
+	const notes = loadShuiNotes(agentDir);
+	if (!notes.some((item) => item.id === note.id)) notes.push(note);
+	if (notes.length > MAX_NOTES) notes.splice(0, notes.length - MAX_NOTES);
+	saveShuiNotes(agentDir, notes, "restore-archive");
+	writeShuiNotesArchive(agentDir, archive);
+	return note;
+}
+
+/** Restore every archived private note back into the active file. */
+export function restoreAllShuiNotesFromArchive(agentDir: string): number {
+	const archive = loadShuiNotesArchive(agentDir);
+	if (archive.length === 0) return 0;
+	const notes = loadShuiNotes(agentDir);
+	for (const raw of archive) {
+		if (notes.some((item) => item.id === raw.id)) continue;
+		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...note } = raw;
+		notes.push(note);
+	}
+	if (notes.length > MAX_NOTES) notes.splice(0, notes.length - MAX_NOTES);
+	saveShuiNotes(agentDir, notes, "restore-archive");
+	writeShuiNotesArchive(agentDir, []);
+	return archive.length;
+}
+
 export function recentNotesText(agentDir: string, limit = 6, maxBytes = 1200): string {
 	const notes = loadShuiNotes(agentDir).slice(-Math.max(1, limit));
 	const lines: string[] = [];

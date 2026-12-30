@@ -155,6 +155,69 @@ describe("mood updates", () => {
 	});
 });
 
+describe("mood retries", () => {
+	it("keeps mood events on failure and retries up to 3 times", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-mood-retry-"));
+		dirs.push(dir);
+		saveSelf(dir, {
+			schema: 1,
+			revision: 1,
+			updated_at: "2026-12-01T00:00:00.000Z",
+			narrative: "我是 Shui。",
+			intro: "",
+			mood: "平静",
+			embodiment: "",
+			hobbies: [],
+			traits: [],
+			values: [],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "models.json"), JSON.stringify({ portrait: { auto: false } }));
+		let calls = 0;
+		const service = new AssistantService({
+			agentDir: dir,
+			cwd: dir,
+			mcp: {
+				async call() {
+					return {};
+				},
+				async listTools() {
+					return [];
+				},
+				enabledServers: () => [],
+				async close() {},
+			},
+			moodAgentTurn: async () => {
+				calls += 1;
+				throw new Error("模型挂了");
+			},
+		});
+		try {
+			const now = new Date("2026-12-14T05:00:00.000Z");
+			service.store.setCursor("mood_event_id", "0", now);
+			service.store.event({ now, actor: "user", action: "ack", detail: { note: "做完了" } });
+			await service.tick("test", now, { force: true });
+			expect(calls).toBe(1);
+			expect(service.store.getCursor("mood_event_id")).toBe("0");
+			await service.tick("test", new Date(now.getTime() + 5 * 60_000), { force: true });
+			expect(calls).toBe(1);
+			await service.tick("test", new Date(now.getTime() + 15 * 60_000), { force: true });
+			expect(calls).toBe(2);
+			await service.tick("test", new Date(now.getTime() + 30 * 60_000), { force: true });
+			expect(calls).toBe(3);
+			expect(Number(service.store.getCursor("mood_event_id"))).toBeGreaterThan(0);
+			await service.tick("test", new Date(now.getTime() + 45 * 60_000), { force: true });
+			expect(calls).toBe(3);
+		} finally {
+			await service.close();
+		}
+	});
+});
+
 describe("store transactions", () => {
 	it("rolls back item state and events together", () => {
 		const { store } = setup();

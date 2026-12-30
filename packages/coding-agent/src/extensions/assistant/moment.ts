@@ -550,8 +550,10 @@ function momentEntryById(agentDir: string, momentId: string) {
 			is_current: true,
 		};
 	}
-	const found = (state.history ?? []).find((entry) => entry.id === momentId);
-	return found ? { ...found, is_current: false } : undefined;
+	const active = (state.history ?? []).find((entry) => entry.id === momentId);
+	if (active) return { ...active, is_current: false };
+	const archived = loadArchivedMomentHistory(agentDir).find((entry) => entry.id === momentId);
+	return archived ? { ...archived, is_current: false } : undefined;
 }
 
 export async function appendMomentReply(

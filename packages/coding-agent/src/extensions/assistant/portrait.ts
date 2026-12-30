@@ -14,7 +14,9 @@ import { assistantFetch } from "./http.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
 import { shuiCoreFacts } from "./profile/core.ts";
-import { loadSelf } from "./self.ts";
+import { readIdentity } from "./profile/identity.ts";
+import { loadSelf, renderSelfForPrompt } from "./self.ts";
+import { recentEventDigest } from "./shui-events.ts";
 import {
 	runShuiMaintenanceTurn,
 	type ShuiMaintenanceRunner,
@@ -158,6 +160,31 @@ function createPortraitDirectionTool(capture: { direction?: string }): ToolDefin
 	});
 }
 
+export function buildPortraitDirectionPrompt(agentDir: string, now: Date, mood: string, previousLook?: string): string {
+	const facts = shuiCoreFacts(agentDir);
+	const self = renderSelfForPrompt(agentDir, 3000).trim();
+	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
+	const events = recentEventDigest(agentDir, { now, maxChars: 1200 });
+	return [
+		`现在是 ${formatLocalIso(now)}。`,
+		`你此刻的心情：${mood || "平静"}。`,
+		options_or_empty(previousLook),
+		self ? `你当前的自我（供参考，形象怎么呈现由你决定）：\n${self}` : "",
+		identity ? `你的身份设定：\n${identity}` : "",
+		events ? `最近真实发生的事（只作参考，要不要体现在形象里由你决定）：\n${events}` : "",
+		"",
+		`这是你自己的新形象照。以下是固定身份事实，不能改变：你是女性、${facts.ageText}（${facts.birthYear} 年出生）、人类；你的脸必须基于基础照片保持同一张脸，不能换脸、变物种、改变年龄/性别呈现或做大幅整容。除此以外，发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定，可以延续也可以彻底改变。请写出具体方向。`,
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+
+function options_or_empty(previousLook?: string): string {
+	return previousLook
+		? `你上一次的形象描述（可以延续一部分，也可以完全换掉非固定部分）：\n${previousLook.slice(0, 1500)}`
+		: "";
+}
+
 async function choosePortraitDirection(options: {
 	agentDir: string;
 	now: Date;
@@ -167,17 +194,7 @@ async function choosePortraitDirection(options: {
 	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<string> {
 	const facts = shuiCoreFacts(options.agentDir);
-	const prompt = [
-		`现在是 ${formatLocalIso(options.now)}。`,
-		`你此刻的心情：${options.mood || "平静"}。`,
-		options.previousLook
-			? `你上一次的形象描述（可以延续一部分，也可以完全换掉非固定部分）：\n${options.previousLook.slice(0, 1500)}`
-			: "",
-		"",
-		`这是你自己的新形象照。以下是固定身份事实，不能改变：你是女性、${facts.ageText}（${facts.birthYear} 年出生）、人类；你的脸必须基于基础照片保持同一张脸，不能换脸、变物种、改变年龄/性别呈现或做大幅整容。除此以外，发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定，可以延续也可以彻底改变。请写出具体方向。`,
-	]
-		.filter(Boolean)
-		.join("\n");
+	const prompt = buildPortraitDirectionPrompt(options.agentDir, options.now, options.mood, options.previousLook);
 	const taskInstructions = `这是你自己的一张新的形象照。固定身份事实（女性、${facts.ageText}、${facts.birthYear} 年出生、人类、基于基础照片的同一张脸）不可改变，不要换脸、改变年龄/性别呈现或做大幅整容；除此之外，发型、妆容、服装、配饰、表情、姿态、场景、背景、构图和风格完全由你决定，可以延续也可以彻底改变。
 请调用一次 shui_portrait_direction 提交完整 direction。`;
 	const capture: { direction?: string } = {};

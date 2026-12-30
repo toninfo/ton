@@ -93,6 +93,9 @@ describe("assistant moment", () => {
 		expect(firstPage.total).toBe(131);
 		expect(secondPage.items.some((item) => item.id === "m0")).toBe(true);
 		expect(firstPage.items.some((item) => item.id === "m129")).toBe(true);
+		const reply = await appendMomentReply(agentDir, "m0", "user", "旧自述还能留言", new Date("2026-03-02T00:00:00Z"));
+		expect(reply.text).toBe("旧自述还能留言");
+		expect(await likeMoment(agentDir, "m0")).toBe(1);
 	});
 
 	it("lets the model choose freely both on and off duty", async () => {

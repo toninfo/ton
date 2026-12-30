@@ -84,6 +84,7 @@ export interface SelfReviewResult {
 	error?: string;
 	mood?: string;
 	previousMood?: string;
+	appearance_changed?: boolean;
 	changes?: MicroReviewChanges;
 }
 
@@ -334,8 +335,13 @@ export async function runSelfReview(options: {
 	} catch (error) {
 		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error) };
 	}
-	if (capture.result) return capture.result;
-	return { ok: true, calls: 1 };
+	const appearanceChanged =
+		(loadSelf(options.agentDir)?.embodiment ?? "") !== (current.embodiment ?? "") ||
+		readIdentity(options.agentDir).text.trimEnd() !== identity.text.trimEnd();
+	const result: SelfReviewResult = capture.result
+		? { ...capture.result, ...(appearanceChanged ? { appearance_changed: true } : {}) }
+		: { ok: true, calls: 1, ...(appearanceChanged ? { appearance_changed: true } : {}) };
+	return result;
 }
 
 export async function runMicroReview(options: {

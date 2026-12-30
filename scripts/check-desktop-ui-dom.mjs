@@ -41,6 +41,7 @@ const fixtureState = {
 	chatFeedbackFailed: false,
 	chatFeedbackRetried: [],
 	evolutionRestored: [],
+	archivesRestored: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
 	memoryForgotten: [],
@@ -340,6 +341,34 @@ function fixture(command, payload) {
 					const id = String(args[args.indexOf("--id") + 1] ?? "");
 					fixtureState.evolutionRestored.push(id);
 					return { schema: 1, ok: true, id };
+				}
+				if (args[1] === "archive") {
+					return {
+						schema: 1,
+						categories: [
+							{
+								kind: "notes",
+								label: "私人笔记",
+								total: 1,
+								restorable: true,
+								items: [
+									{
+										id: "note-old",
+										at: "2026-12-27T10:00:00.000Z",
+										label: "thought",
+										text: "归档的旧笔记",
+										restorable: true,
+									},
+								],
+							},
+						],
+					};
+				}
+				if (args[1] === "archive-restore") {
+					const kind = String(args[2] ?? "");
+					const id = args.includes("--all") ? "all" : String(args.find((arg) => !arg.startsWith("-") && arg !== kind && arg !== "self" && arg !== "archive-restore") ?? "");
+					fixtureState.archivesRestored.push(`${kind}:${id}`);
+					return { schema: 1, ok: true, kind, restored: 1 };
 				}
 				if (args[1] === "memory") {
 					if (args[2] === "forget") {
@@ -1465,6 +1494,18 @@ async function runTab(tab) {
 		);
 		assert(window.document.body.textContent.includes("自我改动效果"), "evolution: change effects missing");
 		assert(window.document.body.textContent.includes("此前："), "evolution: evaluation history missing");
+		assert(window.document.body.textContent.includes("归档的旧笔记"), "evolution: archive section missing");
+		const restoreAllArchived = [...window.document.querySelectorAll("button.link")].find(
+			(node) => node.textContent === "全部恢复",
+		);
+		assert(restoreAllArchived, "evolution: archive restore-all button missing");
+		restoreAllArchived.click();
+		const archiveDeadline = Date.now() + 2000;
+		while (Date.now() < archiveDeadline && fixtureState.archivesRestored.length === 0) await sleep(10);
+		assert(
+			fixtureState.archivesRestored.some((entry) => entry.startsWith("notes:")),
+			"evolution: archive restore should call CLI",
+		);
 		const rollbackButton = [...window.document.querySelectorAll("button.link")].find(
 			(node) => node.textContent === "回滚这次改动",
 		);

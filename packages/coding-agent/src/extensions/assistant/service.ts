@@ -119,8 +119,45 @@ function isQueuedNote(event: EventRow): boolean {
 /** One tick never starts more automatic actions than this; the rest wait for the next tick. */
 const MOOD_CHECK_AT = "mood_check_at";
 const MOOD_EVENT_ID = "mood_event_id";
+const MOOD_FAILURE_KEY = "mood_failures";
 /** Do not ask the local mood model more often than this. */
 const MOOD_CHECK_GAP_MS = 10 * 60_000;
+const MOOD_RETRY_DELAY_MS = 15 * 60_000;
+const MOOD_MAX_FAILURES = 3;
+
+function moodRetryPending(store: AssistantStore, now: Date): boolean {
+	const raw = store.getCursor(MOOD_FAILURE_KEY);
+	if (!raw) return false;
+	try {
+		const parsed = JSON.parse(raw) as { next_at?: unknown };
+		return typeof parsed.next_at === "number" && parsed.next_at > now.getTime();
+	} catch {
+		return false;
+	}
+}
+
+function markMoodFailed(store: AssistantStore, now: Date): { failures: number; gaveUp: boolean } {
+	let failures = 0;
+	try {
+		const parsed = JSON.parse(store.getCursor(MOOD_FAILURE_KEY) ?? "{}") as { count?: unknown };
+		if (typeof parsed.count === "number" && Number.isSafeInteger(parsed.count) && parsed.count >= 0) {
+			failures = parsed.count;
+		}
+	} catch {
+		// Corrupt retry state starts a fresh retry budget.
+	}
+	failures += 1;
+	if (failures >= MOOD_MAX_FAILURES) {
+		store.deleteCursor(MOOD_FAILURE_KEY);
+		return { failures, gaveUp: true };
+	}
+	store.setCursor(
+		MOOD_FAILURE_KEY,
+		JSON.stringify({ count: failures, next_at: now.getTime() + MOOD_RETRY_DELAY_MS }),
+		now,
+	);
+	return { failures, gaveUp: false };
+}
 const AUTO_HANDLE_PER_TICK = 3;
 /** Wall-clock budget for the automatic pass, so a slow model cannot stall the tick. */
 const AUTO_HANDLE_BUDGET_MS = 25_000;
@@ -398,6 +435,7 @@ export class AssistantService {
 	 */
 	private async updateMood(output: TickOutput, now: Date): Promise<number> {
 		const models = this.runtime.models();
+		if (moodRetryPending(this.store, now)) return 0;
 		const lastAt = this.store.getCursor(MOOD_CHECK_AT);
 		if (lastAt && now.getTime() - Date.parse(lastAt) < MOOD_CHECK_GAP_MS) return 0;
 		const cursor = this.store.getCursor(MOOD_EVENT_ID);
@@ -406,12 +444,16 @@ export class AssistantService {
 			// Do not react to the historical backlog on first run.
 			this.store.setCursor(MOOD_EVENT_ID, String(maxRow?.id ?? 0), now);
 			this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
+			this.store.deleteCursor(MOOD_FAILURE_KEY);
 			return 0;
 		}
 		const events = moodEventsSince(this.store.db, Number(cursor));
-		this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
-		if (events.length === 0) return 0;
-		this.store.setCursor(MOOD_EVENT_ID, String(Math.max(...events.map((event) => event.id))), now);
+		if (events.length === 0) {
+			this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
+			this.store.deleteCursor(MOOD_FAILURE_KEY);
+			return 0;
+		}
+		const batchMaxId = Math.max(...events.map((event) => event.id));
 		const lines = events.slice(0, 12).map((event) => {
 			const detail = (event.detail ?? "").replace(/\s+/g, " ").slice(0, 180);
 			return `- ${event.actor}/${event.action}${detail ? `: ${detail}` : ""}`;
@@ -432,7 +474,17 @@ export class AssistantService {
 			timeoutMs: 45_000,
 			...(this.moodAgentTurn ? { agentTurn: this.moodAgentTurn } : {}),
 		});
-		if (!result.ok) return result.calls;
+		if (!result.ok) {
+			const retry = markMoodFailed(this.store, now);
+			if (retry.gaveUp) {
+				this.store.setCursor(MOOD_EVENT_ID, String(batchMaxId), now);
+				this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
+			}
+			return result.calls;
+		}
+		this.store.deleteCursor(MOOD_FAILURE_KEY);
+		this.store.setCursor(MOOD_EVENT_ID, String(batchMaxId), now);
+		this.store.setCursor(MOOD_CHECK_AT, now.toISOString(), now);
 		const moodChanged = Boolean(result.mood) && result.mood !== result.previousMood;
 		if (result.narrativeChanged) {
 			this.store.event({

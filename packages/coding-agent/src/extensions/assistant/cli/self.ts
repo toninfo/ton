@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { archiveOverview, restoreAllArchiveEntries, restoreArchiveEntry } from "../archives.ts";
 import {
 	EVOLUTION_SNAPSHOT_CATEGORIES,
 	isEvolutionSnapshotCategory,
@@ -99,6 +100,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		label: "value",
 		field: "value",
 		at: "value",
+		all: "flag",
 		drain: "flag",
 		"debounce-ms": "value",
 	});
@@ -165,6 +167,47 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out(
 			{ schema: 1, ok: true, id, revision_before: check.revision_before, restored_from: result.restored_from },
 			() => `已回滚这次自我改动（revision ${check.revision_before}）`,
+		);
+		return 0;
+	}
+	if (action === "archive") {
+		const kind = (parsed.positionals[1] ?? text(parsed, "kind") ?? "").trim();
+		const limit = parsePositiveInt(parsed, "limit", 50);
+		const overview = archiveOverview(service.agentDir, {
+			...(kind ? { kind } : {}),
+			limit,
+		});
+		out(
+			{ ...overview },
+			() =>
+				overview.categories
+					.filter((category) => category.total > 0)
+					.map(
+						(category) =>
+							`${category.label}（${category.total}）：\n${category.items
+								.map(
+									(item) =>
+										`- ${item.at.slice(0, 16).replace("T", " ")} [${item.id}] ${item.text.slice(0, 160)}${
+											item.reason ? ` · ${item.reason}` : ""
+										}`,
+								)
+								.join("\n")}`,
+					)
+					.join("\n\n") || "暂无归档",
+		);
+		return 0;
+	}
+	if (action === "archive-restore") {
+		const kind = (parsed.positionals[1] ?? text(parsed, "kind") ?? "").trim();
+		if (!kind) {
+			throw new AssistantError("Usage: ton assistant self archive-restore <memory|experience|notes> [id|--all]");
+		}
+		const result = parsed.flag("all")
+			? restoreAllArchiveEntries(service.agentDir, kind)
+			: restoreArchiveEntry(service.agentDir, kind, (parsed.positionals[2] ?? text(parsed, "id") ?? "").trim());
+		if (!result.ok) throw new AssistantError(result.error ?? "恢复失败");
+		out({ ...result }, () =>
+			"restored" in result ? `已恢复归档：${result.restored} 条` : `已恢复归档：${result.kind}/${result.id}`,
 		);
 		return 0;
 	}
@@ -393,10 +436,10 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		let portrait: { ok: boolean; error?: string } | undefined;
 		if (result.ok) {
 			markSelfReviewDone(service.store, now);
-			if (result.mood && result.mood !== result.previousMood) {
+			if ((result.mood && result.mood !== result.previousMood) || result.appearance_changed) {
 				const refreshed = await refreshPortrait(service.agentDir, {
 					now,
-					reason: "mood",
+					reason: result.appearance_changed ? "self-change" : "mood",
 					mood: result.mood,
 				});
 				portrait = { ok: refreshed.ok, ...(refreshed.error ? { error: refreshed.error } : {}) };

@@ -1,11 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { listEvolutionSnapshots } from "../src/extensions/assistant/evolution-snapshots.ts";
 import { buildMomentImagePrompt } from "../src/extensions/assistant/moment.ts";
-import { buildOverviewPortraitPrompt, buildPortraitPrompt } from "../src/extensions/assistant/portrait.ts";
+import {
+	buildOverviewPortraitPrompt,
+	buildPortraitDirectionPrompt,
+	buildPortraitPrompt,
+} from "../src/extensions/assistant/portrait.ts";
 import { renderShuiCore } from "../src/extensions/assistant/profile/core.ts";
+import { writeIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
 import { runSelfReview } from "../src/extensions/assistant/self-review.ts";
 import { detectUserFeedback } from "../src/extensions/assistant/shui-feedback.ts";
@@ -131,6 +136,43 @@ describe("assistant prompt invariants", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	it("gives portrait direction the current self, identity and recent events", () => {
+		const dir = setup();
+		const now = new Date("2026-12-28T10:00:00Z");
+		saveSelf(dir, {
+			schema: 1,
+			revision: 2,
+			updated_at: now.toISOString(),
+			narrative: "我是 Shui。",
+			intro: "",
+			mood: "平静",
+			embodiment: "我喜欢穿宽松的深色衣服，最近想换个短发。",
+			current_focus: "在琢磨怎么把旧照片整理成相册。",
+			hobbies: ["散步"],
+			traits: ["直接"],
+			values: ["先查再答"],
+			boundaries: [],
+			voice: [],
+			limits: [],
+			reflections: [],
+		});
+		writeIdentity(dir, "# Shui\n\n## 我是谁\n喜欢安静和旧书店。\n");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(
+			join(dir, "assistant", "chat.json"),
+			JSON.stringify({
+				schema: 1,
+				messages: [{ id: "c1", at: now.toISOString(), author: "user", text: "周末去旧书店逛逛吧" }],
+			}),
+		);
+		const prompt = buildPortraitDirectionPrompt(dir, now, "平静", "上次穿了米色外套");
+		expect(prompt).toContain("宽松的深色衣服");
+		expect(prompt).toContain("旧书店");
+		expect(prompt).toContain("旧照片");
+		expect(prompt).toContain("周末去旧书店逛逛吧");
+		expect(prompt).toContain("上次穿了米色外套");
 	});
 
 	it("preserves face identity in portraits/moments while leaving styling free", () => {

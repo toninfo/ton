@@ -178,6 +178,35 @@ describe("Shui self-model", () => {
 		}
 	});
 
+	it("reports appearance changes so the portrait can refresh promptly", async () => {
+		const agentDir = tempAgentDir();
+		seed(agentDir);
+		const store = AssistantStore.open(agentDir);
+		try {
+			const result = await runSelfReview({
+				agentDir,
+				store,
+				now: new Date("2026-12-10T00:00:00Z"),
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					const tool = options.customTools.find((entry) => entry.name === "shui_update_self");
+					await tool?.execute(
+						"t",
+						{ embodiment: "最近想换短发，也更常穿深色外套。" } as never,
+						undefined,
+						undefined,
+						{} as never,
+					);
+					return { reply: "" };
+				},
+			});
+			expect(result.ok).toBe(true);
+			expect(result.appearance_changed).toBe(true);
+			expect(loadSelf(agentDir)?.embodiment).toContain("短发");
+		} finally {
+			store.close();
+		}
+	});
+
 	it("keeps fixed identity facts immutable while allowing identity narrative updates", async () => {
 		const agentDir = tempAgentDir();
 		seed(agentDir);
