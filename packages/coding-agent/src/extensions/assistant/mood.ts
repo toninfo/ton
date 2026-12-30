@@ -147,7 +147,6 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 			}
 			const update = await updateSelf(agentDir, {
 				owner: "mood",
-				expectedRevision: current.revision,
 				mutate: (draft) => {
 					draft.mood = mood;
 					if (narrativeChanged) draft.narrative = rawNarrative;

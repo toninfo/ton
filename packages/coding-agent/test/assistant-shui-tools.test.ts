@@ -15,6 +15,7 @@ import { createMomentScheduleTool, loadMomentWish } from "../src/extensions/assi
 import { createMoodUpdateTool } from "../src/extensions/assistant/mood.ts";
 import { emptyProfile, saveProfile } from "../src/extensions/assistant/profile/store.ts";
 import { loadSelf, saveSelf } from "../src/extensions/assistant/self.ts";
+import { updateSelf } from "../src/extensions/assistant/self-store.ts";
 import type { AssistantService } from "../src/extensions/assistant/service.ts";
 import { createShuiKnowledgeTools } from "../src/extensions/assistant/shui-knowledge.ts";
 import { shuiMaintenanceSessionPath } from "../src/extensions/assistant/shui-maintenance.ts";
@@ -165,6 +166,33 @@ describe("Shui own state tools", () => {
 			after_minutes: 45,
 			not_before: new Date(now.getTime() + 45 * 60_000).toISOString(),
 		});
+	});
+
+	it("merges a mood update over a newer self revision", async () => {
+		const dir = setup();
+		seedSelf(dir);
+		const stale = loadSelf(dir);
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "并发写入的介绍";
+			},
+		});
+		const tool = createMoodUpdateTool(dir, {
+			now: new Date("2026-12-27T10:00:00Z"),
+			...(stale ? { current: { revision: stale.revision, mood: stale.mood, narrative: stale.narrative } } : {}),
+		});
+		const result = await tool.execute(
+			"t",
+			{ mood: "新的心情", reason: "并发测试" } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(result)).toContain("已更新心情");
+		const self = loadSelf(dir);
+		expect(self?.mood).toBe("新的心情");
+		expect(self?.intro).toBe("并发写入的介绍");
 	});
 
 	it("schedules a moment directly with no minimum interval and rejects non-positive delays", async () => {
