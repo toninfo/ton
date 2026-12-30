@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runMaintenance } from "../src/extensions/assistant/maintenance.ts";
+import { maintenanceHealth } from "../src/extensions/assistant/maintenance-health.ts";
 import { momentThumbDir, saveMomentState } from "../src/extensions/assistant/moment.ts";
+import { clearPortraitRefreshFailures, markPortraitRefreshFailed } from "../src/extensions/assistant/portrait-flags.ts";
+import { shuiMaintenanceLogPath } from "../src/extensions/assistant/shui-maintenance.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 
@@ -99,6 +102,43 @@ describe("maintenance", () => {
 			expect(existsSync(join(dirPath, files.activeLarge))).toBe(false);
 			expect(existsSync(join(dirPath, files.activeThumb))).toBe(true);
 			expect(existsSync(join(dirPath, files.recentLarge))).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("reports recent background maintenance failures and clears after success", () => {
+		const { dir, store } = setup();
+		const now = new Date("2026-12-30T00:00:00Z");
+		try {
+			mkdirSync(join(dir, "assistant"), { recursive: true });
+			writeFileSync(
+				shuiMaintenanceLogPath(dir),
+				`${JSON.stringify({ schema: 1, at: "2026-12-25T10:00:00Z", task: "self-review", ok: true, duration_ms: 100, tools: [] })}\n${JSON.stringify({ schema: 1, at: "2026-12-29T10:00:00Z", task: "self-review", ok: false, duration_ms: 100, tools: [], error: "模型超时" })}\n`,
+			);
+			store.setCursor("self_review_failures", JSON.stringify({ count: 2 }), now);
+			markPortraitRefreshFailed(dir, "生图失败", now);
+			const health = maintenanceHealth(dir, store, now);
+			expect(health.ok).toBe(false);
+			expect(health.issues).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						key: "self_review",
+						label: "自评",
+						failures: 2,
+						error: "模型超时",
+						last_success_at: "2026-12-25T10:00:00Z",
+					}),
+					expect.objectContaining({ key: "portrait", label: "形象更新", error: "生图失败" }),
+				]),
+			);
+			store.deleteCursor("self_review_failures");
+			writeFileSync(
+				shuiMaintenanceLogPath(dir),
+				`${JSON.stringify({ schema: 1, at: "2026-12-30T10:00:00Z", task: "self-review", ok: true, duration_ms: 100, tools: [] })}\n`,
+			);
+			clearPortraitRefreshFailures(dir);
+			expect(maintenanceHealth(dir, store, now).ok).toBe(true);
 		} finally {
 			store.close();
 		}

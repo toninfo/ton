@@ -115,6 +115,19 @@ function fixture(command, payload) {
 					enabled: true,
 					paused_until: null,
 					machine: "DESKTOP-TEST",
+					maintenance_health: {
+						schema: 1,
+						ok: false,
+						issues: [
+							{
+								key: "self_review",
+								label: "自评",
+								failures: 2,
+								last_success_at: "2026-12-25T10:00:00.000Z",
+								error: "模型超时",
+							},
+						],
+					},
 					counts: { pending: 1 },
 					health: {},
 					quiet_hours: { start: "22:00", end: "08:00" },
@@ -920,6 +933,7 @@ async function runTab(tab) {
 			`overview: missing overview entry links: ${summaryLinks.join(",")}`,
 		);
 		assert(state.text.includes("DESKTOP-TEST"), "overview: machine label missing");
+		assert(state.text.includes("自评失败 2"), "overview: maintenance failure line missing");
 		assert(
 			![...window.document.querySelectorAll(".ov-group h3")].some((heading) =>
 				["进化", "长期记忆", "最近维护"].includes(heading.textContent ?? ""),

@@ -610,6 +610,17 @@ async function renderOverview(ctx) {
 	const lastRunText = status.last_run
 		? `${shortTime(status.last_run.started_at)} · ${status.last_run.reason ?? ""}`
 		: "还没有运行";
+	const maintenanceIssues = Array.isArray(status.maintenance_health?.issues) ? status.maintenance_health.issues : [];
+	const maintenanceText = maintenanceIssues
+		.map(
+			(issue) =>
+				`${issue.label}失败 ${issue.failures}${issue.last_success_at ? ` · 上次成功 ${relativeTime(issue.last_success_at)}` : ""}`,
+		)
+		.join("；");
+	const maintenanceTitle = maintenanceIssues
+		.map((issue) => issue.error)
+		.filter(Boolean)
+		.join("\n");
 	const statusValue = el(
 		"span.ov-status-value",
 		{},
@@ -650,6 +661,9 @@ async function renderOverview(ctx) {
 			ovField("今日提醒", `${status.notified_today ?? 0}${status.daily_cap > 0 ? ` / ${status.daily_cap}` : ""}`),
 			status.paused_until ? ovField("暂停", `至 ${shortTime(status.paused_until)}`) : null,
 			status.triage_failing ? ovField("模型", `连续失败 ${status.triage_failing} 轮`) : null,
+			maintenanceIssues.length
+				? ovField("维护", maintenanceText, { wide: true, title: maintenanceTitle || undefined })
+				: null,
 			ovField("上一轮", lastRunText, { wide: true, title: lastRunText }),
 		),
 	);

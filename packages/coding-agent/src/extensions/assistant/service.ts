@@ -21,6 +21,7 @@ import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
 import { runMaintenance } from "./maintenance.ts";
+import { maintenanceHealth } from "./maintenance-health.ts";
 import type { McpCaller } from "./mcp.ts";
 import { requestMomentRefresh } from "./moment.ts";
 import { runMoodCheck } from "./mood.ts";
@@ -1646,6 +1647,7 @@ export class AssistantService {
 			last_probes: lastProbes,
 			health,
 			triage_failing: triage ? (JSON.parse(triage) as { count: number }).count : 0,
+			maintenance_health: maintenanceHealth(this.agentDir, this.store, now),
 			settings_errors: this.settingsErrors,
 			profile: profileStatus({
 				agentDir: this.agentDir,

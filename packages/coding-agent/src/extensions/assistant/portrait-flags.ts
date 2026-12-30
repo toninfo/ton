@@ -69,6 +69,19 @@ export function clearPortraitStale(agentDir: string): void {
 	savePortraitFlags(agentDir, flags);
 }
 
+export function portraitFailureInfo(agentDir: string): {
+	failures: number;
+	next_retry_at?: string;
+	last_error?: string;
+} {
+	const flags = loadPortraitFlags(agentDir);
+	return {
+		failures: flags.failures ?? 0,
+		...(flags.next_retry_at ? { next_retry_at: flags.next_retry_at } : {}),
+		...(flags.last_error ? { last_error: flags.last_error } : {}),
+	};
+}
+
 export function portraitRetryBlocked(agentDir: string, now = new Date()): boolean {
 	const nextAt = loadPortraitFlags(agentDir).next_retry_at;
 	if (!nextAt) return false;

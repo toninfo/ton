@@ -87,6 +87,24 @@ export async function runStatusCommand(rest: string[], service: AssistantService
 				)
 				.join("，")}`,
 			last ? `上一轮 #${String(last.id)} ${String(last.started_at)}：${String(last.reason ?? "")}` : "还没有运行过",
+			...((
+				status.maintenance_health as
+					| { issues?: { label: string; failures: number; last_success_at?: string }[] }
+					| undefined
+			)?.issues?.length
+				? [
+						`维护：${(
+							status.maintenance_health as {
+								issues: { label: string; failures: number; last_success_at?: string }[];
+							}
+						).issues
+							.map(
+								(issue) =>
+									`${issue.label}失败 ${issue.failures}${issue.last_success_at ? `（上次成功 ${issue.last_success_at.slice(0, 16).replace("T", " ")}）` : ""}`,
+							)
+							.join("，")}`,
+					]
+				: []),
 			chalk.dim(`settings: ${getSettingsPath(service.agentDir)}`),
 			chalk.dim(`identity: ${getIdentityPath(service.agentDir)}`),
 			chalk.dim(`profile:  ${getProfileJsonPath(service.agentDir)}`),

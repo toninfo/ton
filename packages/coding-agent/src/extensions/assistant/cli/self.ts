@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { archiveOverview, restoreAllArchiveEntries, restoreArchiveEntry } from "../archives.ts";
+import { createShuiBackup, restoreShuiBackup } from "../backup.ts";
 import {
 	EVOLUTION_SNAPSHOT_CATEGORIES,
 	isEvolutionSnapshotCategory,
@@ -86,6 +88,19 @@ function formatAgentCall(entry: ReturnType<typeof readAgentCallLog>[number]): st
 	return `${stamp} · ${kind}/${entry.task} · ${ms}${usage}${entry.model ? ` · ${entry.model}` : ""} · ${result}${tools}`;
 }
 
+function backupPassword(parsed: ReturnType<typeof parse>): string {
+	const direct = text(parsed, "password");
+	if (direct) return direct;
+	const file = text(parsed, "password-file")?.trim();
+	if (file) {
+		const password = readFileSync(file, "utf8").replace(/\r?\n$/, "");
+		if (password) return password;
+	}
+	const env = process.env.TON_BACKUP_PASSWORD;
+	if (env) return env;
+	throw new AssistantError("需要 --password、--password-file 或 TON_BACKUP_PASSWORD");
+}
+
 export async function runSelfCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
 	const parsed = parse(rest, {
 		json: "flag",
@@ -100,7 +115,12 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		label: "value",
 		field: "value",
 		at: "value",
+		out: "value",
+		file: "value",
+		password: "value",
+		"password-file": "value",
 		all: "flag",
+		apply: "flag",
 		drain: "flag",
 		"debounce-ms": "value",
 	});
@@ -167,6 +187,29 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out(
 			{ schema: 1, ok: true, id, revision_before: check.revision_before, restored_from: result.restored_from },
 			() => `已回滚这次自我改动（revision ${check.revision_before}）`,
+		);
+		return 0;
+	}
+	if (action === "backup") {
+		const outPath = (parsed.positionals[1] ?? text(parsed, "out") ?? "").trim();
+		const target =
+			outPath ||
+			join(service.agentDir, "backups", `shui-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`);
+		const password = backupPassword(parsed);
+		const result = createShuiBackup(service.agentDir, target, password);
+		out(result, () => `已备份：${result.path}（${result.files} 个文件，${Math.round(result.bytes / 1024)} KB）`);
+		return 0;
+	}
+	if (action === "restore-backup") {
+		const file = (parsed.positionals[1] ?? text(parsed, "file") ?? "").trim();
+		if (!file) throw new AssistantError("Usage: ton assistant self restore-backup <zip> [--apply]");
+		const password = backupPassword(parsed);
+		const apply = parsed.flag("apply");
+		const result = restoreShuiBackup(service.agentDir, file, password, { apply });
+		out(result, () =>
+			result.dry_run
+				? `可恢复 ${result.files.length} 个文件（加 --apply 执行）`
+				: `已恢复 ${result.restored} 个文件${result.safety_snapshot ? `；原状态备份在 ${result.safety_snapshot}` : ""}`,
 		);
 		return 0;
 	}
