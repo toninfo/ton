@@ -2,13 +2,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { listEvolutionSnapshotsDetailed } from "../src/extensions/assistant/evolution-snapshots.ts";
 import { evolutionOverview } from "../src/extensions/assistant/evolution-summary.ts";
+import { readIdentity, writeIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, loadSelf } from "../src/extensions/assistant/self.ts";
 import { evaluateSelfChangeEffects, loadSelfChangeChecks } from "../src/extensions/assistant/self-change-checks.ts";
 import { runSelfReview } from "../src/extensions/assistant/self-review.ts";
-import { restoreSelfRevision, updateSelf } from "../src/extensions/assistant/self-store.ts";
+import { restoreSelfChange, restoreSelfRevision, updateSelf } from "../src/extensions/assistant/self-store.ts";
 import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
-import { createShuiRollbackSelfTool } from "../src/extensions/assistant/shui-self-tools.ts";
+import { createShuiRollbackSelfTool, createShuiUpdateSelfTool } from "../src/extensions/assistant/shui-self-tools.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
 function setup(): string {
@@ -150,5 +152,51 @@ describe("self change effect tracking", () => {
 		const result = await tool.execute("t", {} as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(result)).toContain("已回滚");
 		expect(loadSelf(dir)?.intro).toBe(before?.intro);
+	});
+
+	it("tracks identity rewrites with snapshots, effects, and rollback", async () => {
+		const dir = setup();
+		writeIdentity(dir, "# Shui\n\n## 我是谁\n原始身份设定。\n");
+		const before = readIdentity(dir).text;
+		const now = new Date("2026-12-30T00:00:00Z");
+		const tool = createShuiUpdateSelfTool(dir, { now });
+		await tool.execute(
+			"t",
+			{ identity: "# Shui\n\n## 我是谁\n调整后的身份设定。\n" } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(readIdentity(dir).text).toContain("调整后的身份设定");
+		const check = loadSelfChangeChecks(dir).find((entry) => entry.fields.includes("identity"));
+		expect(check).toBeDefined();
+		expect(check?.identity_snapshot).toBeTruthy();
+		expect(check?.revision_before).toBe(check?.revision_after);
+		expect(
+			listEvolutionSnapshotsDetailed(dir, "identity").some((entry) => entry.name === check?.identity_snapshot),
+		).toBe(true);
+		const atMs = Date.parse(check?.at ?? "");
+		const store = AssistantStore.open(dir);
+		try {
+			for (const offset of [60 * 60_000, 2 * 60 * 60_000]) {
+				store.event({
+					now: new Date(atMs + offset),
+					actor: "system",
+					action: "agent_verified",
+					detail: { verdict: "blocked", reason: "缺证据" },
+				});
+			}
+		} finally {
+			store.close();
+		}
+		const reviewNow = new Date(atMs + 24 * 60 * 60_000);
+		const effect = evaluateSelfChangeEffects(dir, reviewNow).find((entry) => entry.check.id === check?.id);
+		expect(effect?.worse).toBe(true);
+		expect(effect?.snapshot_available).toBe(true);
+		expect(effect?.can_revert).toBe(true);
+		expect(evolutionOverview(dir, reviewNow).history.identity.length).toBeGreaterThan(0);
+		const restored = await restoreSelfChange(dir, check!);
+		expect(restored.ok).toBe(true);
+		expect(readIdentity(dir).text).toBe(before);
 	});
 });

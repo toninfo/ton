@@ -38,6 +38,8 @@ const fixtureState = {
 	chatUploads: [],
 	chatAttachSent: [],
 	chatFeedback: [],
+	chatFeedbackFailed: false,
+	chatFeedbackRetried: [],
 	evolutionRestored: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
@@ -54,7 +56,9 @@ function chatFixtureMessages() {
 			at: "2026-12-18T02:00:01.000Z",
 			author: "shui",
 			text: "在呢，怎么了？\n\n## 检查结果\n\n**正常**，看 `CPU`\n\n| 项 | 值 |\n|---|---|\n| 负载 | 0.24 |\n\n- 第一项\n- 第二项",
-			feedback: { status: "done", summary: "调整了自我" },
+			feedback: fixtureState.chatFeedbackFailed
+				? { status: "failed", error: "模型超时" }
+				: { status: "done", summary: "调整了自我" },
 		},
 		{
 			id: "c2b",
@@ -163,6 +167,11 @@ function fixture(command, payload) {
 					const id = String(args[args.indexOf("--id") + 1] ?? "");
 					const reason = String(args[args.indexOf("--text") + 1] ?? "");
 					fixtureState.chatFeedback.push({ id, reason });
+					return { schema: 1, ok: true };
+				}
+				if (args[1] === "feedback-retry") {
+					const id = String(args[args.indexOf("--id") + 1] ?? "");
+					fixtureState.chatFeedbackRetried.push(id);
 					return { schema: 1, ok: true };
 				}
 				if (args[1] === "upload") {
@@ -1114,6 +1123,17 @@ async function runTab(tab) {
 			"chat: feedback should send the concrete reason",
 		);
 		assert(!window.document.querySelector(".chat-feedback-dialog"), "chat: feedback dialog should close");
+		fixtureState.chatFeedbackFailed = true;
+		window.dispatchEvent(new window.CustomEvent("ton-chat-unread", { detail: { count: 1 } }));
+		const retryDeadline = Date.now() + 3000;
+		while (Date.now() < retryDeadline && !window.document.querySelector(".chat-feedback-tag.retry")) await sleep(10);
+		const feedbackRetry = window.document.querySelector(".chat-feedback-tag.retry");
+		assert(feedbackRetry, "chat: failed feedback should be retryable");
+		assert(feedbackRetry.textContent?.includes("反馈未处理"), "chat: failed feedback label missing");
+		feedbackRetry.click();
+		const retryAddDeadline = Date.now() + 3000;
+		while (Date.now() < retryAddDeadline && !fixtureState.chatFeedbackRetried.includes("c2")) await sleep(10);
+		assert(fixtureState.chatFeedbackRetried.includes("c2"), "chat: failed feedback retry should call CLI");
 		const jumpButton = window.document.querySelector(".chat-jump-latest");
 		assert(jumpButton?.hidden, "chat: jump button should be hidden at the latest message");
 		const chatScroll = window.document.querySelector(".chat-scroll");

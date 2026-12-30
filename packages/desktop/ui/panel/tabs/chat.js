@@ -1218,14 +1218,42 @@ function messageRow(view, message, tasksById, name) {
 					? "反馈未处理"
 					: "反馈处理中";
 		const tone = feedback.status === "done" ? "" : feedback.status === "failed" ? ".bad" : ".warn";
-		meta.push(
-			el(
-				`span.chat-task-tag.chat-feedback-tag${tone}`,
-				{ title: feedback.error || undefined },
-				icon(feedback.status === "done" ? "check" : feedback.status === "failed" ? "warn" : "clock", 11),
-				label,
-			),
-		);
+		const iconName = feedback.status === "done" ? "check" : feedback.status === "failed" ? "warn" : "clock";
+		if (feedback.status === "failed") {
+			meta.push(
+				el(
+					"button.chat-task-tag.chat-feedback-tag.bad.retry",
+					{
+						type: "button",
+						title: feedback.error || "点击重试",
+						onclick: async (event) => {
+							const button = event.currentTarget;
+							if (button.disabled) return;
+							button.disabled = true;
+							try {
+								await ton("chat", "feedback-retry", "--id", message.id, "--json");
+								view.ctx.toast("已重新提交");
+								await refreshChatData(view.ctx, { force: true });
+							} catch (error) {
+								button.disabled = false;
+								view.ctx.toast(`重试失败：${errorText(error)}`);
+							}
+						},
+					},
+					icon(iconName, 11),
+					label,
+				),
+			);
+		} else {
+			meta.push(
+				el(
+					`span.chat-task-tag.chat-feedback-tag${tone}`,
+					{ title: feedback.error || undefined },
+					icon(iconName, 11),
+					label,
+				),
+			);
+		}
 	}
 	const rawText = typeof message.text === "string" ? message.text : "";
 	const ackMarkerOnly =

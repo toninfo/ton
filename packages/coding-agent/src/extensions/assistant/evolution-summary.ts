@@ -72,6 +72,7 @@ export interface EvolutionOverview {
 		hobbies: SelfListHistoryEntry[];
 		limits: SelfListHistoryEntry[];
 		goals: SelfListHistoryEntry[];
+		identity: { at: string; snapshot: string; text: string }[];
 	};
 	weekly_summary: string;
 }
@@ -179,6 +180,16 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 			hobbies: self?.hobbies_history ?? [],
 			limits: self?.limits_history ?? [],
 			goals: self?.goals_history ?? [],
+			identity: listEvolutionSnapshotsDetailed(agentDir, "identity")
+				.slice(0, 12)
+				.flatMap((entry) => {
+					try {
+						const text = readFileSync(entry.path, "utf8").replace(/\s+/g, " ").trim().slice(0, 1200);
+						return [{ at: entry.modifiedAt, snapshot: entry.name, text }];
+					} catch {
+						return [];
+					}
+				}),
 		},
 		weekly_summary: weeklyEvolutionSummary(agentDir, now),
 	};

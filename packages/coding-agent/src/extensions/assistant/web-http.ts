@@ -56,7 +56,7 @@ import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantError } from "./service.ts";
-import { enqueueFeedbackReview } from "./shui-feedback.ts";
+import { enqueueFeedbackReview, retryFailedFeedback } from "./shui-feedback.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import { isRecord } from "./util.ts";
 import {
@@ -1003,6 +1003,33 @@ export async function startWebServer(
 			}
 			const entry = await enqueueFeedbackReview(agentDir, feedback, message.text, now(), message.id);
 			sendJson(response, 200, { ok: Boolean(entry), entry: entry ?? null });
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/messages/feedback/retry") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const id = str(body.id).trim();
+			if (!id) {
+				sendJson(response, 400, { ok: false, error: "缺少消息 id" });
+				return;
+			}
+			const result = await retryFailedFeedback(agentDir, id, now());
+			sendJson(response, result.ok ? 200 : 400, {
+				ok: result.ok,
+				entry: result.entry ?? null,
+				...(result.error ? { error: result.error } : {}),
+			});
 			return;
 		}
 		if (request.method === "POST" && pathname === "/api/messages/delete") {

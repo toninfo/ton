@@ -15,11 +15,15 @@ import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { semanticScoreText } from "./shui-semantic.ts";
+import { textSimilarity } from "./text-similarity.ts";
 import { isRecord, str } from "./util.ts";
 
 export const SHUI_MEMORY_FILENAME = "shui-memory.json";
+const SHUI_MEMORY_ARCHIVE_FILENAME = "shui-memory-archive.json";
 const MAX_ENTRIES = 80;
+const MAX_ARCHIVE_ENTRIES = 500;
 const MAX_TEXT = 600;
+const DAY_MS = 24 * 60 * 60_000;
 
 export type ShuiMemoryKind = "summary" | "preference" | "followup" | "fact" | "note";
 const KINDS: readonly ShuiMemoryKind[] = ["summary", "preference", "followup", "fact", "note"];
@@ -33,12 +37,39 @@ export interface ShuiMemoryEntry {
 	text: string;
 }
 
+export interface ArchivedShuiMemoryEntry extends ShuiMemoryEntry {
+	archived_at: string;
+	archive_reason: string;
+}
+
 export function memorySemanticText(entry: Pick<ShuiMemoryEntry, "kind" | "text">): string {
 	return `${entry.kind} ${entry.text}`;
 }
 
 export function shuiMemoryPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), SHUI_MEMORY_FILENAME);
+}
+
+export function shuiMemoryArchivePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), SHUI_MEMORY_ARCHIVE_FILENAME);
+}
+
+export function loadShuiMemoryArchive(agentDir: string): ArchivedShuiMemoryEntry[] {
+	const path = shuiMemoryArchivePath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as { entries?: unknown };
+		return Array.isArray(parsed.entries) ? (parsed.entries as ArchivedShuiMemoryEntry[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeShuiMemoryArchive(agentDir: string, entries: ArchivedShuiMemoryEntry[]): void {
+	atomicWriteFile(
+		shuiMemoryArchivePath(agentDir),
+		`${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_ARCHIVE_ENTRIES) }, null, 2)}\n`,
+	);
 }
 
 function normalizeKind(value: unknown): ShuiMemoryKind {
@@ -112,6 +143,8 @@ export interface MemoryConsolidationResult {
 	replaced: number;
 	added: number;
 	total: number;
+	merged?: number;
+	archived?: number;
 }
 
 /** Apply a batch of consolidation edits atomically, preserving ids/timestamps and deduping text. */
@@ -183,6 +216,67 @@ export function removeShuiMemory(agentDir: string, id: string): ShuiMemoryEntry 
 	const [removed] = entries.splice(index, 1);
 	saveShuiMemory(agentDir, entries, "remove");
 	return removed ?? null;
+}
+
+export interface ShuiMemoryCleanupResult {
+	merged: number;
+	archived: number;
+	remaining: number;
+}
+
+/**
+ * Deterministic long-term memory cleanup: merge near-duplicate entries of the same kind (keeping
+ * the newest) and archive old one-off summaries/notes. Reversible via the memory snapshot.
+ */
+export function consolidateShuiMemory(
+	agentDir: string,
+	now = new Date(),
+	options: { similarity?: number; staleDays?: number } = {},
+): ShuiMemoryCleanupResult {
+	const similarity = options.similarity ?? 0.65;
+	const staleDays = options.staleDays ?? 30;
+	const entries = loadShuiMemory(agentDir);
+	if (entries.length === 0) return { merged: 0, archived: 0, remaining: 0 };
+	const groups: Array<{ kind: ShuiMemoryKind; entries: ShuiMemoryEntry[] }> = [];
+	for (const entry of entries) {
+		const group = groups.find(
+			(candidate) =>
+				candidate.kind === entry.kind &&
+				candidate.entries.some((member) => textSimilarity(member.text, entry.text) >= similarity),
+		);
+		if (group) group.entries.push(entry);
+		else groups.push({ kind: entry.kind, entries: [entry] });
+	}
+	const mergedEntries = groups.map(({ entries: members }) => {
+		if (members.length === 1) return members[0] as ShuiMemoryEntry;
+		return [...members].sort(
+			(a, b) => b.at.localeCompare(a.at) || b.text.length - a.text.length,
+		)[0] as ShuiMemoryEntry;
+	});
+	const merged = entries.length - mergedEntries.length;
+	const nowMs = now.getTime();
+	const active: ShuiMemoryEntry[] = [];
+	const archivedNow: ArchivedShuiMemoryEntry[] = [];
+	for (const entry of mergedEntries) {
+		const atMs = Date.parse(entry.at);
+		const stale =
+			(entry.kind === "summary" || entry.kind === "note") &&
+			Number.isFinite(atMs) &&
+			atMs <= nowMs - staleDays * DAY_MS;
+		if (stale) {
+			archivedNow.push({ ...entry, archived_at: now.toISOString(), archive_reason: "stale" });
+		} else {
+			active.push(entry);
+		}
+	}
+	if (merged === 0 && archivedNow.length === 0) {
+		return { merged: 0, archived: 0, remaining: entries.length };
+	}
+	const path = shuiMemoryPath(agentDir);
+	snapshotAssistantFile(agentDir, "memory", path, "consolidate");
+	atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: active.slice(-MAX_ENTRIES) }, null, 2)}\n`);
+	if (archivedNow.length > 0) writeShuiMemoryArchive(agentDir, [...loadShuiMemoryArchive(agentDir), ...archivedNow]);
+	return { merged, archived: archivedNow.length, remaining: Math.min(active.length, MAX_ENTRIES) };
 }
 
 export function renderShuiMemory(

@@ -1503,7 +1503,6 @@ function buildMessageRow(message, previousAt) {
     timeLabel(message.at, previousAt),
     message.pending ? "处理中" : "",
     message.interrupted ? "处理中断" : "",
-    feedbackLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1518,6 +1517,37 @@ function buildMessageRow(message, previousAt) {
     tag.className = "msg-meta";
     tag.textContent = message.task_agent || (message.task_executor === "ton" ? "Ton Agent" : "工作 Agent");
     head.append(tag);
+  }
+  if (message.feedback && feedbackLabel) {
+    if (message.feedback.status === "failed") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "msg-meta msg-feedback-retry";
+      retry.textContent = feedbackLabel;
+      retry.title = message.feedback.error || "点击重试";
+      retry.addEventListener("click", async () => {
+        retry.disabled = true;
+        try {
+          const result = await api("/api/messages/feedback/retry", { method: "POST", body: { id: message.id } });
+          toast(result?.ok ? "已重新提交" : "重试失败");
+          if (result?.ok) await loadHistory({ forceRender: true });
+          else retry.disabled = false;
+        } catch (error) {
+          retry.disabled = false;
+          if (error.unauthorized) {
+            showPair();
+            return;
+          }
+          toast(error.message || "重试失败");
+        }
+      });
+      head.append(retry);
+    } else {
+      const tag = document.createElement("span");
+      tag.className = "msg-meta msg-feedback-tag";
+      tag.textContent = feedbackLabel;
+      head.append(tag);
+    }
   }
   if (head.childNodes.length > 0) col.append(head);
   const text = typeof message.text === "string" ? message.text : "";

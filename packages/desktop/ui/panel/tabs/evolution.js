@@ -66,6 +66,45 @@ async function renderEvolution(ctx) {
 			),
 		];
 	});
+	const identityEntries = Array.isArray(history.identity) ? history.identity : [];
+	const identitySection = identityEntries.length
+		? el(
+				"details.ov-fold.ov-history",
+				{},
+				el("summary.ov-summary", {}, el("h3", { text: `身份设定历史（${identityEntries.length}）` })),
+				el(
+					"div.ov-runs",
+					{},
+					...identityEntries.map((entry) =>
+						el(
+							"article.ov-run",
+							{},
+							el(
+								"div.ov-run-head",
+								{},
+								el("span.ov-run-title", { text: "身份设定" }),
+								el("span.spacer"),
+								el("span.ov-run-meta", { text: changeTime(entry.at) }),
+								el("button.link", {
+									type: "button",
+									text: "恢复",
+									onclick: async () => {
+										try {
+											await ton("self", "restore", "identity", entry.snapshot);
+											ctx.toast("已恢复历史版本");
+											await ctx.navigate("evolution");
+										} catch (error) {
+											ctx.toast(`恢复失败：${errorText(error)}`);
+										}
+									},
+								}),
+							),
+							el("div.ov-run-note.ov-memory-text", { text: String(entry.text ?? "") }),
+						),
+					),
+				),
+			)
+		: null;
 	const mirrorLines = Array.isArray(evolutionData?.mirror_lines) ? evolutionData.mirror_lines : [];
 	const consistencyLines = Array.isArray(evolutionData?.consistency?.lines) ? evolutionData.consistency.lines : [];
 	const mirrorGroup = mirrorLines.length
@@ -185,6 +224,7 @@ async function renderEvolution(ctx) {
 			),
 		),
 		...historySections,
+		identitySection,
 		snapshotText ? el("div.ov-run-meta", { text: `快照：${snapshotText}` }) : null,
 	].filter(Boolean);
 	if (nodes.length === 0) return [emptyState("sparkles", "还没有进化记录")];

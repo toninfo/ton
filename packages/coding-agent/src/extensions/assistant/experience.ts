@@ -14,6 +14,7 @@ import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
 import { retrievalTerms, scoreRetrieval } from "./shui-retrieval.ts";
 import { semanticScoreText } from "./shui-semantic.ts";
+import { textSimilarity } from "./text-similarity.ts";
 
 export interface ExperienceScope {
 	server?: string;
@@ -321,37 +322,6 @@ function ruleScopeKey(scope: ExperienceScope): string {
 	return JSON.stringify([scope.server ?? "", scope.stream ?? "", scope.peer ?? "", scope.sender ?? "", keywords]);
 }
 
-function normalizeRuleText(text: string): string {
-	return text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
-}
-
-function ruleGrams(normalized: string): Set<string> {
-	const grams = new Set<string>();
-	if (normalized.length <= 2) {
-		if (normalized) grams.add(normalized);
-		return grams;
-	}
-	for (let index = 0; index < normalized.length - 1; index += 1) {
-		grams.add(normalized.slice(index, index + 2));
-	}
-	return grams;
-}
-
-function ruleSimilarity(a: string, b: string): number {
-	const na = normalizeRuleText(a);
-	const nb = normalizeRuleText(b);
-	if (!na || !nb) return 0;
-	if (na === nb) return 1;
-	const [shorter, longer] = na.length <= nb.length ? [na, nb] : [nb, na];
-	if (shorter.length >= 4 && longer.includes(shorter)) return 1;
-	const ga = ruleGrams(na);
-	const gb = ruleGrams(nb);
-	let overlap = 0;
-	for (const gram of ga) if (gb.has(gram)) overlap += 1;
-	const union = ga.size + gb.size - overlap;
-	return union > 0 ? overlap / union : 0;
-}
-
 export interface ExperienceConsolidationResult {
 	merged: number;
 	archived: number;
@@ -378,7 +348,7 @@ export function consolidateExperience(
 		const group = groups.find(
 			(candidate) =>
 				candidate.key === key &&
-				candidate.entries.some((member) => ruleSimilarity(member.text, entry.text) >= similarity),
+				candidate.entries.some((member) => textSimilarity(member.text, entry.text) >= similarity),
 		);
 		if (group) group.entries.push(entry);
 		else groups.push({ key, entries: [entry] });

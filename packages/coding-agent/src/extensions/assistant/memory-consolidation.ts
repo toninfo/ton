@@ -17,6 +17,7 @@ import {
 } from "./shui-maintenance.ts";
 import {
 	applyShuiMemoryConsolidation,
+	consolidateShuiMemory,
 	loadShuiMemory,
 	type MemoryConsolidationResult as MemoryApplyResult,
 } from "./shui-memory.ts";
@@ -162,6 +163,7 @@ export async function runMemoryConsolidation(options: {
 	agentTurn?: ShuiMaintenanceRunner;
 }): Promise<MemoryMaintenanceResult> {
 	const lessons = compactLessons(options.agentDir);
+	const memoryCleanup = consolidateShuiMemory(options.agentDir, options.now);
 	const experienceCleanup = consolidateExperience(options.agentDir, options.now);
 	const capture: {
 		memory?: MemoryApplyResult;
@@ -206,6 +208,17 @@ export async function runMemoryConsolidation(options: {
 	} catch (error) {
 		return { ok: false, calls: 1, error: error instanceof Error ? error.message : String(error), lessons };
 	}
+	const memory =
+		capture.memory || memoryCleanup.merged > 0 || memoryCleanup.archived > 0
+			? {
+					removed: capture.memory?.removed ?? 0,
+					replaced: capture.memory?.replaced ?? 0,
+					added: capture.memory?.added ?? 0,
+					total: loadShuiMemory(options.agentDir).length,
+					...(memoryCleanup.merged > 0 ? { merged: memoryCleanup.merged } : {}),
+					...(memoryCleanup.archived > 0 ? { archived: memoryCleanup.archived } : {}),
+				}
+			: undefined;
 	const experience =
 		capture.experience || experienceCleanup.merged > 0 || experienceCleanup.archived > 0
 			? {
@@ -219,7 +232,7 @@ export async function runMemoryConsolidation(options: {
 		ok: true,
 		calls: 1,
 		lessons,
-		...(capture.memory ? { memory: capture.memory } : {}),
+		...(memory ? { memory } : {}),
 		...(experience ? { experience } : {}),
 	};
 }

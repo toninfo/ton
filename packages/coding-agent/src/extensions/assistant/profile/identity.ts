@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { snapshotAssistantFile } from "../evolution-snapshots.ts";
 import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
@@ -42,17 +42,32 @@ export function readIdentity(agentDir: string): LoadedIdentity {
 	return { path, text, default: true, bytes: Buffer.byteLength(text) };
 }
 
-export function writeIdentity(agentDir: string, text: string): { path: string; bytes: number } {
+export interface IdentityWriteResult {
+	path: string;
+	bytes: number;
+	/** Snapshot name of the previous on-disk identity, when one existed. */
+	snapshot?: string;
+}
+
+export function writeIdentity(
+	agentDir: string,
+	text: string,
+	options: { snapshotLabel?: string } = {},
+): IdentityWriteResult {
 	if (Buffer.byteLength(text) > IDENTITY_MAX_BYTES) {
 		throw new Error(`identity exceeds ${IDENTITY_MAX_BYTES} bytes`);
 	}
 	const path = getIdentityPath(agentDir);
-	if (existsSync(path)) snapshotAssistantFile(agentDir, "identity", path);
+	let snapshot: string | undefined;
+	if (existsSync(path)) {
+		const saved = snapshotAssistantFile(agentDir, "identity", path, options.snapshotLabel ?? "");
+		if (saved) snapshot = basename(saved);
+	}
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	atomicWriteFile(path, text.endsWith("\n") || text === "" ? text : `${text}\n`);
-	return { path, bytes: Buffer.byteLength(text) };
+	return { path, bytes: Buffer.byteLength(text), ...(snapshot ? { snapshot } : {}) };
 }
 
-export function resetIdentity(agentDir: string): { path: string; bytes: number } {
+export function resetIdentity(agentDir: string): IdentityWriteResult {
 	return writeIdentity(agentDir, defaultIdentity(agentDir));
 }

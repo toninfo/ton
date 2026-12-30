@@ -5,14 +5,22 @@
  * revision check keeps one producer from overwriting another producer's field changes.
  */
 
-import { readFileSync } from "node:fs";
-import { listEvolutionSnapshotsDetailed, snapshotAssistantFile } from "./evolution-snapshots.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
+import {
+	listEvolutionSnapshotsDetailed,
+	restoreEvolutionSnapshot,
+	snapshotAssistantFile,
+} from "./evolution-snapshots.ts";
 import { acquireNamedLock } from "./locks.ts";
+import { getIdentityPath } from "./paths.ts";
 import { getSelfPath, loadSelf, type SelfModel, saveSelf } from "./self.ts";
 import {
 	changedSelfFields,
 	isTrackedSelfField,
+	recordIdentityChange,
 	recordSelfChange,
+	type SelfChangeCheck,
 	type TrackedSelfField,
 } from "./self-change-checks.ts";
 
@@ -222,7 +230,9 @@ export async function restoreSelfRevision(
 	} catch {
 		return { ok: false, error: "快照文件损坏，无法回滚" };
 	}
-	const restoreFields = fields.filter((field): field is TrackedSelfField => isTrackedSelfField(field));
+	const restoreFields = fields.filter(
+		(field): field is TrackedSelfField => field !== "identity" && isTrackedSelfField(field),
+	);
 	if (restoreFields.length === 0) return { ok: false, error: "没有可回滚的字段" };
 	const result = await updateSelf(agentDir, {
 		owner: "manual",
@@ -236,4 +246,49 @@ export async function restoreSelfRevision(
 		},
 	});
 	return { ...result, restored_from: chosen.name, restored_fields: restoreFields };
+}
+
+/** Restore all fields recorded by one self change (identity snapshot and/or self-model fields). */
+export async function restoreSelfChange(
+	agentDir: string,
+	check: Pick<SelfChangeCheck, "revision_before" | "fields" | "identity_snapshot">,
+): Promise<SelfUpdateResult & { restored_from?: string; restored_fields?: string[] }> {
+	const restoredFields: string[] = [];
+	let restoredFrom: string | undefined;
+	if (check.fields.includes("identity")) {
+		if (!check.identity_snapshot) return { ok: false, error: "没有身份设定改动前的快照" };
+		const identityPath = getIdentityPath(agentDir);
+		let beforeSnapshot: string | undefined;
+		if (existsSync(identityPath)) {
+			const snap = snapshotAssistantFile(agentDir, "identity", identityPath, "pre-rollback");
+			if (snap) beforeSnapshot = basename(snap);
+		}
+		try {
+			const restored = restoreEvolutionSnapshot(agentDir, "identity", check.identity_snapshot);
+			restoredFields.push("identity");
+			restoredFrom = restored.restored_from;
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+		const current = loadSelf(agentDir);
+		recordIdentityChange(agentDir, {
+			at: new Date().toISOString(),
+			revision: current?.revision ?? 0,
+			writer: "manual",
+			...(beforeSnapshot ? { snapshot: beforeSnapshot } : {}),
+		});
+	}
+	const selfFields = check.fields.filter((field) => field !== "identity");
+	if (selfFields.length > 0) {
+		const result = await restoreSelfRevision(agentDir, check.revision_before, selfFields);
+		if (!result.ok) return result;
+		restoredFields.push(...(result.restored_fields ?? selfFields));
+		restoredFrom = restoredFrom ?? result.restored_from;
+	}
+	if (restoredFields.length === 0) return { ok: false, error: "没有可回滚的字段" };
+	return {
+		ok: true,
+		...(restoredFrom ? { restored_from: restoredFrom } : {}),
+		restored_fields: restoredFields,
+	};
 }

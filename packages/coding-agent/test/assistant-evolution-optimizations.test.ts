@@ -29,6 +29,7 @@ import {
 	enqueueFeedbackReview,
 	loadFailedFeedback,
 	loadFeedbackQueue,
+	retryFailedFeedback,
 } from "../src/extensions/assistant/shui-feedback.ts";
 import { maintenanceTaskProfileRole, shuiMaintenanceLogPath } from "../src/extensions/assistant/shui-maintenance.ts";
 import {
@@ -246,6 +247,12 @@ describe("debounced feedback queue and per-task profiles", () => {
 			expect(failed).toHaveLength(1);
 			expect(failed[0]).toMatchObject({ feedback: "一直失败也要保留", attempts: 3 });
 			expect(latestFeedbackStatuses(dir).get("msg-2")?.status).toBe("failed");
+			const retried = await retryFailedFeedback(dir, "msg-2", new Date(clock + 1000));
+			expect(retried.ok).toBe(true);
+			expect(loadFailedFeedback(dir)).toEqual([]);
+			expect(loadFeedbackQueue(dir)).toHaveLength(1);
+			expect(loadFeedbackQueue(dir)[0]?.feedback).toBe("一直失败也要保留");
+			expect(latestFeedbackStatuses(dir).get("msg-2")?.status).toBe("pending");
 		} finally {
 			store.close();
 		}

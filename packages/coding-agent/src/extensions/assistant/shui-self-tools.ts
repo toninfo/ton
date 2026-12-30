@@ -5,8 +5,8 @@ import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts"
 import { assistantName, shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity, writeIdentity } from "./profile/identity.ts";
 import { appendSelfReflection, ensureSelf, loadSelf, type SelfModel } from "./self.ts";
-import { evaluateSelfChangeEffects } from "./self-change-checks.ts";
-import { restoreSelfRevision, updateSelf } from "./self-store.ts";
+import { evaluateSelfChangeEffects, recordIdentityChange } from "./self-change-checks.ts";
+import { restoreSelfChange, updateSelf } from "./self-store.ts";
 
 export interface ShuiSelfUpdateOutcome {
 	ok: boolean;
@@ -170,7 +170,16 @@ export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpda
 			}
 			if (identityText !== undefined) {
 				try {
-					writeIdentity(agentDir, identityText);
+					const previousIdentity = readIdentity(agentDir).text;
+					const written = writeIdentity(agentDir, identityText, { snapshotLabel: "self-change" });
+					if (previousIdentity.trimEnd() !== identityText.trimEnd()) {
+						recordIdentityChange(agentDir, {
+							at: now.toISOString(),
+							revision: loadSelf(agentDir)?.revision ?? 0,
+							writer: "review",
+							...(written.snapshot ? { snapshot: written.snapshot } : {}),
+						});
+					}
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					options.onResult?.({ ok: false, calls: 1, error: message });
@@ -236,7 +245,7 @@ export function createShuiRollbackSelfTool(agentDir: string, options: { now?: Da
 					details: { ok: false, id: "", restored_fields: [] },
 				};
 			}
-			const result = await restoreSelfRevision(agentDir, candidate.check.revision_before, candidate.check.fields);
+			const result = await restoreSelfChange(agentDir, candidate.check);
 			if (!result.ok) {
 				return {
 					content: [{ type: "text" as const, text: `回滚失败：${result.error ?? "未知错误"}` }],

@@ -47,6 +47,7 @@ function createMock() {
       messagePosts: [],
       deleteCalls: [],
       feedbackCalls: [],
+      feedbackRetryCalls: [],
       searchCalls: [],
       uploads: new Map(),
       delays: {},
@@ -211,6 +212,16 @@ function createMock() {
         const target = state.messages.find((message) => message.id === body.id);
         if (target) target.feedback = { status: "done", summary: "调整了自我" };
         return json(200, { ok: true, entry: { id: `fb-${state.feedbackCalls.length}`, feedback: body.text || "" } });
+      }
+      if (req.method === "POST" && url.pathname === "/api/messages/feedback/retry") {
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        state.feedbackRetryCalls.push(body.id);
+        const target = state.messages.find((message) => message.id === body.id);
+        if (!target?.feedback || target.feedback.status !== "failed") {
+          return json(400, { ok: false, error: "反馈不需要重试" });
+        }
+        target.feedback = { status: "pending", attempts: 1 };
+        return json(200, { ok: true, entry: { id: "fb-retry", feedback: "" } });
       }
       if (req.method === "POST" && url.pathname === "/api/messages/delete") {
         const body = JSON.parse((await readBody()).toString() || "{}");
@@ -748,6 +759,37 @@ try {
       "document.querySelector(\".msg-row[data-id='fb2']\")?.textContent?.includes('调整了自我')",
       "feedback status shown",
     );
+  });
+
+  await test("反馈失败可点击重试", async () => {
+    await bootScenario({
+      messages: [
+        { id: "u1", at: "2026-12-25T08:00:00.000Z", author: "user", text: "问个问题" },
+        {
+          id: "f1",
+          at: "2026-12-25T08:00:05.000Z",
+          author: "shui",
+          text: "答错内容",
+          feedback: { status: "failed", error: "模型超时" },
+        },
+      ],
+    });
+    await cdp.waitFor(
+      "document.querySelector(\".msg-row[data-id='f1'] .msg-feedback-retry\") !== null",
+      "failed feedback tag visible",
+    );
+    check(
+      (await cdp.eval("document.querySelector(\".msg-row[data-id='f1'] .msg-feedback-retry\").textContent")).includes(
+        "反馈未处理",
+      ),
+      "failed feedback label",
+    );
+    await cdp.click(".msg-row[data-id='f1'] .msg-feedback-retry");
+    await cdp.waitFor(
+      "document.querySelector(\".msg-row[data-id='f1']\")?.textContent?.includes('反馈处理中')",
+      "feedback pending after retry",
+    );
+    eq(mock.state.feedbackRetryCalls.at(-1), "f1", "feedback retry called");
   });
 
   await test("触摸发送按钮保持输入框焦点并一次发送", async () => {

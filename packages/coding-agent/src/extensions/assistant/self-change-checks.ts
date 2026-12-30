@@ -17,7 +17,7 @@ const MAX_CHECKS = 40;
 const MAX_EVALUATIONS_PER_CHECK = 20;
 const EVALUATION_MIN_INTERVAL_MS = 12 * 60 * 60_000;
 
-const TRACKED_FIELDS = [
+const SELF_MODEL_FIELDS = [
 	["narrative", "自述"],
 	["intro", "自我介绍"],
 	["embodiment", "形象"],
@@ -33,8 +33,9 @@ const TRACKED_FIELDS = [
 	["tensions", "矛盾"],
 ] as const;
 
-export type TrackedSelfField = (typeof TRACKED_FIELDS)[number][0];
-const FIELD_LABELS = new Map<string, string>(TRACKED_FIELDS);
+const IDENTITY_FIELD = "identity" as const;
+export type TrackedSelfField = (typeof SELF_MODEL_FIELDS)[number][0] | typeof IDENTITY_FIELD;
+const FIELD_LABELS = new Map<string, string>([...SELF_MODEL_FIELDS, [IDENTITY_FIELD, "身份设定"]]);
 
 export interface SelfChangeCheck {
 	id: string;
@@ -43,6 +44,8 @@ export interface SelfChangeCheck {
 	revision_after: number;
 	writer: string;
 	fields: TrackedSelfField[];
+	/** Pre-change identity snapshot name (for rollback). */
+	identity_snapshot?: string;
 	baseline: SelfOutcomeMetrics;
 }
 
@@ -131,7 +134,7 @@ export function isTrackedSelfField(field: string): field is TrackedSelfField {
 
 export function changedSelfFields(before: SelfModel, after: SelfModel): TrackedSelfField[] {
 	const changed: TrackedSelfField[] = [];
-	for (const [field] of TRACKED_FIELDS) {
+	for (const [field] of SELF_MODEL_FIELDS) {
 		if (JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null)) changed.push(field);
 	}
 	return changed;
@@ -169,6 +172,9 @@ export function loadSelfChangeChecks(agentDir: string): SelfChangeCheck[] {
 				revision_after: entry.revision_after,
 				writer: typeof entry.writer === "string" ? entry.writer : "unknown",
 				fields,
+				...(typeof entry.identity_snapshot === "string" && entry.identity_snapshot.trim()
+					? { identity_snapshot: entry.identity_snapshot.trim() }
+					: {}),
 				baseline: entry.baseline,
 			});
 		}
@@ -195,6 +201,7 @@ export function recordSelfChange(
 		revisionAfter: number;
 		writer: string;
 		fields: readonly TrackedSelfField[];
+		identitySnapshot?: string;
 	},
 ): SelfChangeCheck | undefined {
 	if (input.fields.length === 0) return undefined;
@@ -209,12 +216,29 @@ export function recordSelfChange(
 		revision_after: input.revisionAfter,
 		writer: input.writer,
 		fields: [...input.fields],
+		...(input.identitySnapshot?.trim() ? { identity_snapshot: input.identitySnapshot.trim() } : {}),
 		baseline,
 	};
 	const checks = loadSelfChangeChecks(agentDir);
 	checks.push(check);
 	saveSelfChangeChecks(agentDir, checks);
 	return check;
+}
+
+/** Record an identity.md rewrite with the same baseline/effect tracking as self fields. */
+export function recordIdentityChange(
+	agentDir: string,
+	input: { at: string; revision: number; writer: string; snapshot?: string; fields?: readonly TrackedSelfField[] },
+): SelfChangeCheck | undefined {
+	const fields = input.fields?.length ? input.fields : ([IDENTITY_FIELD] as const);
+	return recordSelfChange(agentDir, {
+		at: input.at,
+		revisionBefore: input.revision,
+		revisionAfter: input.revision,
+		writer: input.writer,
+		fields,
+		...(input.snapshot ? { identitySnapshot: input.snapshot } : {}),
+	});
 }
 
 function zeroMetrics(from: string, to: string): SelfOutcomeMetrics {
@@ -258,9 +282,19 @@ export function evaluateSelfChangeEffects(
 	const minAgeMs = Math.max(0, options.minAgeHours ?? DEFAULT_MIN_AGE_HOURS) * 60 * 60_000;
 	const latestCheckId = checks.at(-1)?.id;
 	let snapshots: ReturnType<typeof listEvolutionSnapshotsDetailed> | undefined;
-	const snapshotAvailable = (revision: number): boolean => {
-		snapshots ??= listEvolutionSnapshotsDetailed(agentDir, "self");
-		return snapshots.some((entry) => entry.name.endsWith(`-rev${revision}.json`));
+	let identitySnapshots: ReturnType<typeof listEvolutionSnapshotsDetailed> | undefined;
+	const snapshotAvailable = (check: SelfChangeCheck): boolean => {
+		if (check.fields.includes(IDENTITY_FIELD)) {
+			identitySnapshots ??= listEvolutionSnapshotsDetailed(agentDir, "identity");
+			if (!check.identity_snapshot || !identitySnapshots.some((entry) => entry.name === check.identity_snapshot)) {
+				return false;
+			}
+		}
+		if (check.fields.some((field) => field !== IDENTITY_FIELD)) {
+			snapshots ??= listEvolutionSnapshotsDetailed(agentDir, "self");
+			if (!snapshots.some((entry) => entry.name.endsWith(`-rev${check.revision_before}.json`))) return false;
+		}
+		return true;
 	};
 	const effects: SelfChangeEffect[] = [];
 	let evaluationChanged = false;
@@ -328,7 +362,7 @@ export function evaluateSelfChangeEffects(
 				? "尚未到观察期"
 				: `改动后观察中（已过 ${round1(elapsedHours)} 小时，满 ${round1(minAgeMs / 3_600_000)} 小时后再评估）`;
 		const suggestRevert = compared && worse && check.id === latestCheckId;
-		const available = snapshotAvailable(check.revision_before);
+		const available = snapshotAvailable(check);
 		const effect: SelfChangeEffect = {
 			check,
 			fields: check.fields.map((field) => ({ field, label: FIELD_LABELS.get(field) ?? field })),

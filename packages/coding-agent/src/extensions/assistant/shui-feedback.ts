@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { penalizeExperienceForFeedback } from "./experience.ts";
-import { recordFeedbackStatus, updateFeedbackStatus } from "./feedback-status.ts";
+import { latestFeedbackStatuses, recordFeedbackStatus, updateFeedbackStatus } from "./feedback-status.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -128,6 +128,13 @@ function appendFailedFeedback(agentDir: string, entries: FailedFeedbackEntry[]):
 	atomicWriteFile(failedFeedbackPath(agentDir), `${JSON.stringify({ schema: 1, entries: next }, null, 2)}\n`);
 }
 
+function removeFailedFeedback(agentDir: string, id: string): void {
+	const existing = loadFailedFeedback(agentDir);
+	const next = existing.filter((entry) => entry.id !== id);
+	if (next.length === existing.length) return;
+	atomicWriteFile(failedFeedbackPath(agentDir), `${JSON.stringify({ schema: 1, entries: next }, null, 2)}\n`);
+}
+
 function queueId(now: Date): string {
 	return `fb_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -139,6 +146,7 @@ async function enqueueReview(
 	kind: "feedback" | "conversation",
 	now: Date,
 	replyId?: string,
+	retry = false,
 ): Promise<FeedbackQueueEntry | undefined> {
 	const text = feedback.trim().slice(0, 1000);
 	if (!text) return undefined;
@@ -171,10 +179,12 @@ async function enqueueReview(
 		} catch {
 			// Feedback status is an optional display layer.
 		}
-		try {
-			penalizeExperienceForFeedback(agentDir, text, now);
-		} catch {
-			// Experience adjustment is best effort.
+		if (!retry) {
+			try {
+				penalizeExperienceForFeedback(agentDir, text, now);
+			} catch {
+				// Experience adjustment is best effort.
+			}
 		}
 	}
 	spawnFeedbackWorker(agentDir);
@@ -188,8 +198,30 @@ export async function enqueueFeedbackReview(
 	reply = "",
 	now = new Date(),
 	replyId?: string,
+	options: { retry?: boolean } = {},
 ): Promise<FeedbackQueueEntry | undefined> {
-	return enqueueReview(agentDir, feedback, reply, "feedback", now, replyId);
+	return enqueueReview(agentDir, feedback, reply, "feedback", now, replyId, options.retry === true);
+}
+
+/** Requeue the latest failed feedback for a chat message without re-penalizing experience. */
+export async function retryFailedFeedback(
+	agentDir: string,
+	messageId: string,
+	now = new Date(),
+): Promise<{ ok: boolean; entry?: FeedbackQueueEntry; error?: string }> {
+	const id = messageId.trim();
+	if (!id) return { ok: false, error: "缺少消息 id" };
+	const record = latestFeedbackStatuses(agentDir).get(id);
+	if (!record) return { ok: false, error: "这条消息没有反馈记录" };
+	if (record.status !== "failed") return { ok: false, error: "反馈不需要重试" };
+	const failed = loadFailedFeedback(agentDir);
+	const match = failed.find((entry) => entry.id === record.id) ?? failed.find((entry) => entry.message_id === id);
+	const feedback = (match?.feedback ?? record.reason).trim();
+	if (!feedback) return { ok: false, error: "找不到原反馈内容" };
+	const entry = await enqueueFeedbackReview(agentDir, feedback, match?.reply ?? "", now, id, { retry: true });
+	if (!entry) return { ok: false, error: "未能写入反馈队列" };
+	if (match) removeFailedFeedback(agentDir, match.id);
+	return { ok: true, entry };
 }
 
 /** Queue a meaningful conversation for a lightweight post-conversation review. */

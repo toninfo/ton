@@ -45,7 +45,7 @@ import { routePendingChatReply } from "../chat-submit.ts";
 import { removeChatTask } from "../chat-tasks.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
-import { enqueueFeedbackReview } from "../shui-feedback.ts";
+import { enqueueFeedbackReview, retryFailedFeedback } from "../shui-feedback.ts";
 import { runDelegatedWorker } from "../shui-work-agent.ts";
 import { parse, parseNow, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -428,6 +428,13 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		const entry = await enqueueFeedbackReview(service.agentDir, feedback, message.text, new Date(), message.id);
 		out({ schema: 1, ok: Boolean(entry), entry }, () => (entry ? "已记入反馈队列" : "未能写入反馈队列"));
 		return entry ? 0 : 1;
+	}
+	if (action === "feedback-retry") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? text(parsed, "reply-id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat feedback-retry <message-id>");
+		const result = await retryFailedFeedback(service.agentDir, id, new Date());
+		out({ schema: 1, ...result }, () => (result.ok ? "已重新提交反馈" : (result.error ?? "重试失败")));
+		return result.ok ? 0 : 1;
 	}
 	if (action === "task-cancel") {
 		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();

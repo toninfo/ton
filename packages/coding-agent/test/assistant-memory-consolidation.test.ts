@@ -10,6 +10,7 @@ import {
 	appendShuiMemory,
 	applyShuiMemoryConsolidation,
 	loadShuiMemory,
+	loadShuiMemoryArchive,
 } from "../src/extensions/assistant/shui-memory.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 
@@ -141,6 +142,37 @@ describe("memory and experience consolidation", () => {
 		expect(listExperience(dir).map((entry) => entry.text)).toEqual(["发布前先跑测试再提交"]);
 		expect(loadExperienceArchive(dir).some((entry) => entry.id === stale.id)).toBe(true);
 		expect(seenPrompt).toContain("发布前先跑测试再提交");
+	});
+
+	it("merges near-duplicate long-term memory and archives stale one-off entries", async () => {
+		const dir = setup();
+		const old = new Date("2026-10-01T00:00:00Z");
+		const now = new Date("2026-12-28T10:00:00Z");
+		appendShuiMemory(dir, { text: "用户喜欢简洁回复", kind: "preference", now: old });
+		appendShuiMemory(dir, {
+			text: "用户喜欢简洁回复，不要废话",
+			kind: "preference",
+			now: new Date(old.getTime() + 1000),
+		});
+		const stale = appendShuiMemory(dir, { text: "一次性记录：磁盘清理", kind: "note", now: old });
+		appendShuiMemory(dir, { text: "用户周五前要看报表", kind: "preference", now: old });
+		let seenPrompt = "";
+		const result = await runMemoryConsolidation({
+			agentDir: dir,
+			now,
+			agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+				seenPrompt = options.prompt;
+				return { reply: "" };
+			},
+		});
+		expect(result.memory).toMatchObject({ merged: 1, archived: 1, total: 2 });
+		expect(loadShuiMemory(dir).map((entry) => entry.text)).toEqual([
+			"用户喜欢简洁回复，不要废话",
+			"用户周五前要看报表",
+		]);
+		expect(loadShuiMemoryArchive(dir).some((entry) => entry.id === stale.entry.id)).toBe(true);
+		expect(seenPrompt).toContain("用户喜欢简洁回复，不要废话");
+		expect(seenPrompt).not.toContain("一次性记录：磁盘清理");
 	});
 
 	it("schedules consolidation daily after initializing the cursor", () => {

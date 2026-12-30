@@ -107,6 +107,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg-row.user .bubble { background: var(--bubble-user); color: var(--bubble-user-ink); border-bottom-right-radius: 6px; }
 .msg-row.local .bubble { opacity: 0.7; }
 .msg-meta { font-size: 11px; color: var(--muted); }
+.msg-feedback-retry { border: 0; padding: 0; background: transparent; color: #e5484d; cursor: pointer; }
 .msg-ack-row { align-self: flex-end; max-width: 92%; }
 .msg-ack { font-size: 11px; color: var(--muted); padding: 0 6px; }
 .msg-quick { display: flex; gap: 8px; }

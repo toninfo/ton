@@ -5672,6 +5672,18 @@ button.load-more:hover {
 .chat-feedback-tag.bad {
   color: var(--bad-text);
 }
+.chat-feedback-tag.retry {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-feedback-tag.retry:hover {
+  background: transparent;
+  text-decoration: underline;
+}
 
 .chat-typing-bubble {
   position: relative;
