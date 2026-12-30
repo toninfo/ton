@@ -14,11 +14,13 @@ import { getPackageDir } from "../../config.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import {
 	type ChatMessage,
+	cancelChatTask,
 	chatHistory,
 	chatUnread,
 	deleteChatMessage,
 	loadChatMessages,
 	markChatRead,
+	reconcileStaleChatTasks,
 	recoverInterruptedChatTurns,
 	searchChatMessages,
 	sendChatMessage,
@@ -31,6 +33,13 @@ import {
 	saveChatAttachment,
 } from "./chat-files.ts";
 import { readChatProgress, requestChatCancel } from "./chat-progress.ts";
+import {
+	clearChatQueue,
+	editChatQueueItem,
+	enqueueChatQueue,
+	kickChatQueue,
+	removeChatQueueItem,
+} from "./chat-queue.ts";
 import { submitUserChatMessage } from "./chat-submit.ts";
 import { isPrivateIPv4 } from "./lan.ts";
 import {
@@ -755,6 +764,7 @@ export async function startWebServer(
 			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 100;
 			const before = url.searchParams.get("before")?.trim() || undefined;
 			await recoverInterruptedChatTurns(agentDir);
+			await reconcileStaleChatTasks(agentDir, now());
 			const history = chatHistory(agentDir, { limit, ...(before ? { before } : {}), now: now() });
 			sendJson(response, 200, {
 				ok: true,
@@ -837,6 +847,132 @@ export async function startWebServer(
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
+			return;
+		}
+		if (request.method === "POST" && pathname.startsWith("/api/queue/")) {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const action = pathname.slice("/api/queue/".length);
+			try {
+				if (action === "add") {
+					if (!assistantIsWorking(agentDir)) {
+						sendJson(response, 503, { ok: false, error: "助理未上班" });
+						return;
+					}
+					const text = str(body.text).trim();
+					const questionId = str(body.questionId).trim().slice(0, 120);
+					const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+					if (rawAttachments.length > CHAT_ATTACHMENT_MAX_COUNT) {
+						sendJson(response, 400, { ok: false, error: "附件太多" });
+						return;
+					}
+					const attachments = [];
+					for (const entry of rawAttachments) {
+						const id = typeof entry === "string" ? entry.trim() : isRecord(entry) ? str(entry.id).trim() : "";
+						const attachment = id ? loadChatAttachment(agentDir, id, { deviceId: device.id }) : undefined;
+						if (!attachment) {
+							sendJson(response, 400, { ok: false, error: "附件不存在" });
+							return;
+						}
+						attachments.push(attachment);
+					}
+					const rawQuote = isRecord(body.quote) ? body.quote : null;
+					const quoteText = rawQuote ? str(rawQuote.text).trim().slice(0, 800) : "";
+					const quoteId = rawQuote ? str(rawQuote.id).trim().slice(0, 120) : "";
+					const quote = quoteText
+						? {
+								...(quoteId ? { id: quoteId } : {}),
+								author: rawQuote?.author === "shui" ? ("shui" as const) : ("user" as const),
+								text: quoteText,
+							}
+						: undefined;
+					if (!text && attachments.length === 0) {
+						sendJson(response, 400, { ok: false, error: "消息不能为空" });
+						return;
+					}
+					if ([...text].length > 2000) {
+						sendJson(response, 400, { ok: false, error: "消息太长" });
+						return;
+					}
+					const result = await enqueueChatQueue(agentDir, {
+						text,
+						...(attachments.length ? { attachments } : {}),
+						...(questionId ? { questionId } : {}),
+						...(quote ? { quote } : {}),
+						now: now(),
+					});
+					kickChatQueue(agentDir);
+					await pollChat();
+					sendJson(response, 200, { ok: true, ...result });
+					return;
+				}
+				if (action === "edit") {
+					const id = str(body.id).trim();
+					const result = await editChatQueueItem(agentDir, id, str(body.text));
+					if (!result.ok) {
+						sendJson(response, 404, { ok: false, error: "队列中没有这条消息" });
+						return;
+					}
+					sendJson(response, 200, { ok: true, queue: result.queue });
+					return;
+				}
+				if (action === "remove") {
+					const result = await removeChatQueueItem(agentDir, str(body.id).trim());
+					sendJson(response, 200, { ok: true, ...result });
+					return;
+				}
+				if (action === "clear") {
+					const result = await clearChatQueue(agentDir);
+					sendJson(response, 200, { ok: true, ...result });
+					return;
+				}
+				if (action === "kick") {
+					kickChatQueue(agentDir);
+					sendJson(response, 200, { ok: true });
+					return;
+				}
+				sendJson(response, 404, { ok: false, error: "unknown queue action" });
+			} catch (error) {
+				sendJson(response, error instanceof AssistantError ? 400 : 500, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/tasks/cancel") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const id = str(body.id).trim();
+			if (!id) {
+				sendJson(response, 400, { ok: false, error: "缺少任务 id" });
+				return;
+			}
+			const result = await cancelChatTask(agentDir, id, now());
+			await pollChat();
+			sendJson(response, 200, { ok: true, ...result });
 			return;
 		}
 		if (request.method === "POST" && pathname === "/api/messages/delete") {

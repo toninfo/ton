@@ -1,7 +1,7 @@
 /** Shui chat delegation tool: hand real operations to the configured work Agent in the background. */
 
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Type } from "typebox";
@@ -243,10 +243,21 @@ function defaultSpawnWorker(input: ShuiDelegateWorkerInput): { pid?: number; err
 			windowsHide: true,
 			env: { ...process.env, TON_CODING_AGENT_DIR: input.agentDir },
 		});
-		child.on("error", () => {});
+		child.on("error", () => {
+			try {
+				unlinkSync(input.promptPath);
+			} catch {
+				// Prompt cleanup is best effort.
+			}
+		});
 		child.unref();
 		return { pid: child.pid };
 	} catch (error) {
+		try {
+			unlinkSync(input.promptPath);
+		} catch {
+			// Prompt cleanup is best effort.
+		}
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
 }
@@ -359,6 +370,8 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				started_at: now.toISOString(),
 				user_text: task.slice(0, 120),
 				agent: agent.label,
+				timeout_seconds: timeoutSeconds,
+				log_path: logPath,
 			});
 			const spawnWorker = options.spawnWorker ?? defaultSpawnWorker;
 			let spawned: { pid?: number; error?: string };

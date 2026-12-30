@@ -203,6 +203,36 @@ export function killProcessTree(pid: number): void {
 			// Ignore errors if taskkill fails.
 		}
 	} else {
+		// Detached descendants can sit in their own process group, so collect the ppid tree too.
+		try {
+			const listed = spawnSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8", timeout: 3000 });
+			const children = new Map<number, number[]>();
+			for (const line of String(listed.stdout ?? "").split("\n")) {
+				const [childPid, parentPid] = line.trim().split(/\s+/).map(Number);
+				if (!Number.isInteger(childPid) || !Number.isInteger(parentPid)) continue;
+				const list = children.get(parentPid) ?? [];
+				list.push(childPid);
+				children.set(parentPid, list);
+			}
+			const queue = [...(children.get(pid) ?? [])];
+			const descendants: number[] = [];
+			while (queue.length > 0) {
+				const current = queue.shift();
+				if (current === undefined) break;
+				descendants.push(current);
+				queue.push(...(children.get(current) ?? []));
+			}
+			// Kill children first so they cannot respawn while the parent is dying.
+			for (const child of descendants.reverse()) {
+				try {
+					process.kill(child, "SIGKILL");
+				} catch {
+					// Already exited.
+				}
+			}
+		} catch {
+			// /proc or ps unavailable; fall through to the direct kill.
+		}
 		// Use SIGKILL on Unix/Linux/Mac
 		try {
 			process.kill(-pid, "SIGKILL");

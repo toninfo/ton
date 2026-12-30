@@ -17,6 +17,8 @@ export interface ChatTaskRecord {
 	user_text: string;
 	agent?: string;
 	pid?: number;
+	timeout_seconds?: number;
+	log_path?: string;
 }
 
 const TASK_LOCK = "chat-tasks";
@@ -52,13 +54,41 @@ function parseTask(raw: unknown): ChatTaskRecord | undefined {
 		user_text: userText.slice(0, 200),
 		...(typeof raw.agent === "string" && raw.agent.trim() ? { agent: raw.agent.trim().slice(0, 80) } : {}),
 		...(typeof raw.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0 ? { pid: raw.pid } : {}),
+		...(typeof raw.timeout_seconds === "number" && Number.isFinite(raw.timeout_seconds) && raw.timeout_seconds > 0
+			? { timeout_seconds: Math.round(raw.timeout_seconds) }
+			: {}),
+		...(typeof raw.log_path === "string" && raw.log_path.trim()
+			? { log_path: raw.log_path.trim().slice(0, 500) }
+			: {}),
 	};
 }
 
-function taskIsLive(task: ChatTaskRecord, now = Date.now()): boolean {
-	if (task.pid && !alive(task.pid)) return false;
+export function chatTaskState(task: ChatTaskRecord, now = Date.now()): "alive" | "dead" | "expired" {
 	const started = Date.parse(task.started_at ?? task.at);
-	return Number.isFinite(started) && now - started <= TASK_MAX_AGE_MS;
+	if (!Number.isFinite(started)) return "expired";
+	const maxAge = task.timeout_seconds ? task.timeout_seconds * 1000 + 120_000 : TASK_MAX_AGE_MS;
+	if (now - started > maxAge) {
+		return task.pid && !alive(task.pid) ? "dead" : "expired";
+	}
+	if (task.pid) return alive(task.pid) ? "alive" : "dead";
+	return now - started > 60_000 ? "dead" : "alive";
+}
+
+function taskIsLive(task: ChatTaskRecord, now = Date.now()): boolean {
+	return chatTaskState(task, now) === "alive";
+}
+
+/** Every stored task, including dead/expired records awaiting reconciliation. */
+export function listAllChatTasks(agentDir: string): ChatTaskRecord[] {
+	const path = tasksPath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		const raw = Array.isArray(parsed) ? parsed : isRecord(parsed) && Array.isArray(parsed.tasks) ? parsed.tasks : [];
+		return raw.map(parseTask).filter((task): task is ChatTaskRecord => task !== undefined);
+	} catch {
+		return [];
+	}
 }
 
 /** Tasks still running; dead worker pids and old records are ignored. */

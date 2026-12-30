@@ -6,6 +6,7 @@ import {
 	allChatMessages,
 	answerChatQuestion,
 	approvalVerdict,
+	cancelChatTask,
 	chatArchiveDir,
 	chatHistory,
 	chatStatePath,
@@ -22,6 +23,7 @@ import {
 	postShuiNotice,
 	readArchivedChatMessages,
 	reconcileOpenQuestions,
+	reconcileStaleChatTasks,
 	recoverInterruptedChatTurns,
 	resolveItemQuestions,
 	searchChatMessages,
@@ -29,6 +31,16 @@ import {
 } from "../src/extensions/assistant/chat.ts";
 import { decodeChatAttachmentBase64, saveChatAttachment } from "../src/extensions/assistant/chat-files.ts";
 import { requestChatCancel } from "../src/extensions/assistant/chat-progress.ts";
+import {
+	clearChatQueue,
+	editChatQueueItem,
+	enqueueChatQueue,
+	loadChatQueue,
+	removeChatQueueItem,
+	takeNextChatQueueItem,
+} from "../src/extensions/assistant/chat-queue.ts";
+import { runChatQueue } from "../src/extensions/assistant/chat-queue-runner.ts";
+import { registerChatTask } from "../src/extensions/assistant/chat-tasks.ts";
 import type { ShuiAgentTurnOptions } from "../src/extensions/assistant/shui-agent.ts";
 import { ShuiAgentCancelledError } from "../src/extensions/assistant/shui-agent-session.ts";
 import { loadFeedbackQueue } from "../src/extensions/assistant/shui-feedback.ts";
@@ -90,6 +102,93 @@ describe("assistant chat", () => {
 			["user", "帮我查一下"],
 			["shui", "已停止。"],
 		]);
+	});
+
+	it("stores, edits, removes and drains the server-side chat queue", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		const first = await enqueueChatQueue(agentDir, { text: "第一条排队", now });
+		expect(chatHistory(agentDir).queue.map((item) => item.text)).toEqual(["第一条排队"]);
+		await enqueueChatQueue(agentDir, { text: "第二条排队", now });
+		const edited = await editChatQueueItem(agentDir, first.item.id, "改过的第一条");
+		expect(edited.ok).toBe(true);
+		expect(edited.queue.map((item) => item.text)).toEqual(["改过的第一条", "第二条排队"]);
+		const removed = await removeChatQueueItem(agentDir, first.item.id);
+		expect(removed.removed).toBe(true);
+		expect(loadChatQueue(agentDir).map((item) => item.text)).toEqual(["第二条排队"]);
+		expect((await takeNextChatQueueItem(agentDir))?.text).toBe("第二条排队");
+		expect(loadChatQueue(agentDir)).toEqual([]);
+		await enqueueChatQueue(agentDir, { text: "待清空", now });
+		expect(await clearChatQueue(agentDir)).toMatchObject({ cleared: 1, queue: [] });
+	});
+
+	it("drains the server queue in order and requeues on failure", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		await enqueueChatQueue(agentDir, { text: "第一条", now });
+		await enqueueChatQueue(agentDir, { text: "第二条", now });
+		const processed: string[] = [];
+		const result = await runChatQueue(agentDir, agentDir, {
+			submit: async (item) => {
+				processed.push(item.text);
+				return { ok: true };
+			},
+		});
+		expect(result).toEqual({ processed: 2 });
+		expect(processed).toEqual(["第一条", "第二条"]);
+		expect(loadChatQueue(agentDir)).toEqual([]);
+
+		await enqueueChatQueue(agentDir, { text: "会失败", now });
+		await enqueueChatQueue(agentDir, { text: "留着", now });
+		const failed = await runChatQueue(agentDir, agentDir, {
+			submit: async () => {
+				throw new Error("模型挂了");
+			},
+		});
+		expect(failed).toMatchObject({ processed: 0, stopped: "模型挂了" });
+		expect(loadChatQueue(agentDir).map((item) => item.text)).toEqual(["会失败", "留着"]);
+	});
+
+	it("reconciles dead background tasks and cancels running ones", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 18, 10, 0);
+		await registerChatTask(agentDir, {
+			id: "ct-dead",
+			at: "2026-12-01T00:00:00.000Z",
+			kind: "task",
+			status: "running",
+			executor: "work",
+			started_at: "2026-12-01T00:00:00.000Z",
+			user_text: "掉线的任务",
+			agent: "Claude Code",
+		});
+		expect(await reconcileStaleChatTasks(agentDir, now)).toEqual({ failed: 1 });
+		const history = chatHistory(agentDir);
+		expect(history.tasks).toEqual([]);
+		expect(history.messages.at(-1)).toMatchObject({
+			kind: "task_result",
+			task_id: "ct-dead",
+			text: expect.stringContaining("没有正常回写结果"),
+		});
+
+		await registerChatTask(agentDir, {
+			id: "ct-cancel",
+			at: now.toISOString(),
+			kind: "task",
+			status: "running",
+			executor: "work",
+			started_at: now.toISOString(),
+			user_text: "要取消的任务",
+			agent: "Claude Code",
+		});
+		const cancelled = await cancelChatTask(agentDir, "ct-cancel", now);
+		expect(cancelled.cancelled).toBe(true);
+		expect(chatHistory(agentDir).messages.at(-1)).toMatchObject({
+			kind: "task_result",
+			task_id: "ct-cancel",
+			text: expect.stringContaining("已停止后台任务"),
+		});
+		expect(chatHistory(agentDir).tasks).toEqual([]);
 	});
 
 	it("appends a background task result once and marks it unread", async () => {

@@ -41,7 +41,6 @@ let identityLoadedAt = 0;
 let identityLoading = false;
 
 const CHAT_DRAFT_KEY = "ton-chat-draft";
-const CHAT_QUEUE_KEY = "ton-chat-queue";
 
 function loadChatDraft() {
 	try {
@@ -68,58 +67,11 @@ function clearChatDraft() {
 	}
 }
 
-function loadChatQueue() {
-	try {
-		const raw = JSON.parse(localStorage.getItem(CHAT_QUEUE_KEY) || "[]");
-		if (!Array.isArray(raw)) return [];
-		return raw
-			.map((entry) => {
-				if (!entry || typeof entry !== "object") return null;
-				const text = typeof entry.text === "string" ? entry.text : "";
-				const attachments = Array.isArray(entry.attachments)
-					? entry.attachments.filter((item) => item && typeof item.id === "string")
-					: [];
-				const quote =
-					entry.quote && typeof entry.quote.text === "string"
-						? {
-								...(typeof entry.quote.id === "string" && entry.quote.id ? { id: entry.quote.id } : {}),
-								author: entry.quote.author === "shui" ? "shui" : "user",
-								text: entry.quote.text,
-							}
-						: null;
-				const questionId = typeof entry.questionId === "string" ? entry.questionId : "";
-				if (!text.trim() && attachments.length === 0) return null;
-				return { text, attachments, quote, questionId, failed: entry.failed === true };
-			})
-			.filter(Boolean);
-	} catch {
-		return [];
-	}
-}
-
-function saveChatQueue(view) {
-	try {
-		const items = (view.queue || [])
-			.filter((item) => !item.override)
-			.map((item) => ({
-				text: item.text || "",
-				attachments: item.attachments || [],
-				quote: item.quote || null,
-				questionId: item.questionId || "",
-				failed: item.failed === true,
-			}));
-		if (items.length > 0) localStorage.setItem(CHAT_QUEUE_KEY, JSON.stringify(items));
-		else localStorage.removeItem(CHAT_QUEUE_KEY);
-	} catch {
-		// Queue persistence is optional.
-	}
-}
-
 function executorLabel(executor) {
 	return executor === "work" ? "Work Agent" : "Ton Agent";
 }
 
-function messageSignature(messages, tasks) {
+function messageSignature(messages, tasks, queue = []) {
 	const messagePart = messages
 		.map(
 			(message) =>
@@ -127,7 +79,8 @@ function messageSignature(messages, tasks) {
 		)
 		.join(",");
 	const taskPart = tasks.map((task) => `${task.id}:${task.status}`).join(",");
-	return `${messagePart}|${taskPart}`;
+	const queuePart = queue.map((item) => `${item.id}:${item.text || ""}`).join(",");
+	return `${messagePart}|${taskPart}|${queuePart}`;
 }
 
 function isNearBottom(view) {
@@ -275,6 +228,12 @@ function updateComposer(view) {
 	view.send.setAttribute("aria-label", label);
 }
 
+function applyChatQueue(view, result) {
+	if (Array.isArray(result?.queue)) view.queue = result.queue;
+	renderChatQueue(view);
+	updateComposer(view);
+}
+
 function renderChatQueue(view) {
 	const bar = view.queueBar;
 	if (!bar) return;
@@ -284,24 +243,81 @@ function renderChatQueue(view) {
 		bar.replaceChildren();
 		return;
 	}
-	const failed = queue.some((item) => item.failed);
+	const updateQueue = (result, label) => {
+		applyChatQueue(view, result);
+		if (label) view.ctx.toast(label);
+	};
 	const head = el(
 		"div.chat-queue-head",
 		{},
-		el("span", { text: failed ? `发送失败 ${queue.length} 条` : `排队中 ${queue.length} 条` }),
-		!view.sending
-			? el("button.link", {
-					type: "button",
-					text: "重试",
-					onclick: () => void drainChatQueue(view, view.ctx),
-				})
-			: null,
+		el("span", { text: `排队中 ${queue.length} 条` }),
+		el(
+			"span.chat-queue-actions",
+			{},
+			!view.sending
+				? el("button.link", {
+						type: "button",
+						text: "继续",
+						onclick: () => {
+							void ton("chat", "queue-kick", "--json").catch((error) => view.ctx.toast(`启动失败：${errorText(error)}`));
+						},
+					})
+				: null,
+			el("button.link", {
+				type: "button",
+				text: "清空",
+				onclick: () => {
+					void ton("chat", "queue-clear", "--json")
+						.then((result) => updateQueue(result, "已清空队列"))
+						.catch((error) => view.ctx.toast(`清空失败：${errorText(error)}`));
+				},
+			}),
+		),
 	);
 	const rows = queue.map((item) => {
 		const preview = item.text || chatAttachmentLabel(item.attachments || []);
+		if (view.editingQueueId === item.id) {
+			const input = el("input.chat-queue-edit", { type: "text", value: item.text || "", "aria-label": "编辑排队消息" });
+			const save = el("button.link", {
+				type: "button",
+				text: "保存",
+				onclick: () => {
+					const text = input.value.trim();
+					if (!text && !item.attachments?.length) return;
+					void ton("chat", "queue-edit", "--id", item.id, "--text", text, "--json")
+						.then((result) => {
+							view.editingQueueId = null;
+							updateQueue(result, "已修改排队消息");
+						})
+						.catch((error) => view.ctx.toast(`保存失败：${errorText(error)}`));
+				},
+			});
+			const cancel = el("button.link", {
+				type: "button",
+				text: "取消",
+				onclick: () => {
+					view.editingQueueId = null;
+					renderChatQueue(view);
+				},
+			});
+			return el("div.chat-queue-item.editing", {}, input, save, cancel);
+		}
 		const metaParts = [];
 		if (item.quote?.text) metaParts.push(`引用：${item.quote.text.replace(/\s+/g, " ").slice(0, 40)}`);
 		if (item.attachments?.length) metaParts.push(`${item.attachments.length} 个附件`);
+		const edit = el(
+			"button.chat-queue-remove",
+			{
+				type: "button",
+				title: "编辑",
+				"aria-label": "编辑",
+				onclick: () => {
+					view.editingQueueId = item.id;
+					renderChatQueue(view);
+				},
+			},
+			icon("draft", 12),
+		);
 		const remove = el(
 			"button.chat-queue-remove",
 			{
@@ -309,20 +325,19 @@ function renderChatQueue(view) {
 				title: "移出队列",
 				"aria-label": "移出队列",
 				onclick: () => {
-					const index = view.queue.indexOf(item);
-					if (index >= 0) view.queue.splice(index, 1);
-					saveChatQueue(view);
-					renderChatQueue(view);
-					updateComposer(view);
+					void ton("chat", "queue-remove", "--id", item.id, "--json")
+						.then((result) => updateQueue(result))
+						.catch((error) => view.ctx.toast(`移除失败：${errorText(error)}`));
 				},
 			},
 			icon("x", 12),
 		);
 		return el(
-			`div.chat-queue-item${item.failed ? ".failed" : ""}`,
+			"div.chat-queue-item",
 			{},
 			el("span.chat-queue-text", { text: preview, title: preview }),
 			metaParts.length > 0 ? el("span.chat-queue-meta", { text: metaParts.join(" · ") }) : null,
+			edit,
 			remove,
 		);
 	});
@@ -968,20 +983,90 @@ function updateContextBar(view) {
 	view.tasksLabel.textContent = `${taskCount} 个任务正在执行`;
 }
 
+function openChatTasksDialog(view) {
+	const overlay = el("div.support-dialog-overlay");
+	const close = () => overlay.remove();
+	const list = el("div.chat-task-list");
+	const render = () => {
+		const tasks = Array.isArray(view.tasks) ? view.tasks : [];
+		if (tasks.length === 0) {
+			list.replaceChildren(el("div.chat-task-empty", { text: "没有正在执行的任务" }));
+			return;
+		}
+		list.replaceChildren(
+			...tasks.map((task) => {
+				const meta = [
+					task.agent || executorLabel(task.executor),
+					task.started_at ? shortTime(task.started_at) : "",
+					task.log_path ? `日志：${task.log_path}` : "",
+				].filter(Boolean);
+				const stop = el("button.link", {
+					type: "button",
+					title: "停止任务",
+					"aria-label": "停止任务",
+					text: "停止",
+					onclick: async (event) => {
+						const button = event.currentTarget;
+						if (button.disabled) return;
+						button.disabled = true;
+						try {
+							await ton("chat", "task-cancel", "--id", task.id);
+							view.tasks = (view.tasks || []).filter((entry) => entry.id !== task.id);
+							render();
+							updateContextBar(view);
+							if ((view.tasks || []).length === 0) close();
+							view.ctx.toast("已停止后台任务");
+							await refreshChatData(view.ctx, { force: true });
+						} catch (error) {
+							button.disabled = false;
+							view.ctx.toast(`停止失败：${errorText(error)}`);
+						}
+					},
+				});
+				return el(
+					"div.chat-task-row",
+					{},
+					el(
+						"div.chat-task-info",
+						{},
+						el("div.chat-task-title", { text: task.user_text || "后台任务" }),
+						el("div.chat-task-meta", { text: meta.join(" · ") }),
+					),
+					stop,
+				);
+			}),
+		);
+	};
+	render();
+	const head = el(
+		"div.support-dialog-head",
+		{},
+		el("div.support-dialog-title", {}, el("h3", { text: "正在执行的任务" })),
+		el("button.small.icon-button", { type: "button", title: "关闭", "aria-label": "关闭", onclick: close }, icon("x", 14)),
+	);
+	const dialog = el("div.support-dialog.chat-task-dialog", {}, head, list);
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) close();
+	});
+	overlay.append(dialog);
+	document.body.append(overlay);
+}
+
 function retryInterruptedMessage(view, message) {
 	const text = typeof message.text === "string" ? message.text.trim() : "";
 	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
 	if (!text && attachments.length === 0) return;
-	view.queue.push({
+	const item = {
 		text,
 		attachments,
 		quote: message.quote && typeof message.quote.text === "string" ? { ...message.quote } : null,
 		questionId: "",
-	});
-	saveChatQueue(view);
-	renderChatQueue(view);
-	updateComposer(view);
-	if (!view.sending) void drainChatQueue(view, view.ctx);
+	};
+	if (view.sending || view.queue.length > 0) {
+		void enqueueChatOnServer(view, item).catch((error) => view.ctx.toast(`排队失败：${errorText(error)}`));
+	} else {
+		void sendDirectChatMessage(view, view.ctx, item);
+	}
 }
 
 function messageRow(view, message, tasksById, name) {
@@ -1278,7 +1363,7 @@ function renderChatMessages(view) {
 function setChatData(view, messages, tasks) {
 	view.messages = messages;
 	view.tasks = tasks;
-	view.signature = messageSignature(messages, tasks);
+	view.signature = messageSignature(messages, tasks, view.queue);
 	renderChatMessages(view);
 }
 
@@ -1292,6 +1377,7 @@ async function refreshChatData(ctx, options = {}) {
 		if (ctx.current !== "chat" || chatView !== view) return false;
 		const fresh = Array.isArray(data?.messages) ? data.messages : [];
 		const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+		const queue = Array.isArray(data?.queue) ? data.queue : [];
 		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
 		const freshIds = new Set(fresh.map((message) => message.id));
 		// Pages the user already pulled from the archive stay above the live page across polls.
@@ -1301,7 +1387,7 @@ async function refreshChatData(ctx, options = {}) {
 		const messages = loadedEarlier.length > 0 ? [...loadedEarlier, ...fresh] : fresh;
 		const totalRaw = Number(data?.total);
 		const total = Number.isFinite(totalRaw) ? totalRaw : messages.length;
-		const signature = messageSignature(messages, tasks);
+		const signature = messageSignature(messages, tasks, queue);
 		if (!options.force && signature === view.signature) {
 			view.total = total;
 			view.hasMore = total > view.messages.length;
@@ -1312,7 +1398,9 @@ async function refreshChatData(ctx, options = {}) {
 		const arrived = messages.filter((message) => !previousIds.has(message.id)).length;
 		view.messages = messages;
 		view.tasks = tasks;
+		view.queue = queue;
 		view.signature = signature;
+		renderChatQueue(view);
 		view.total = total;
 		view.hasMore = total > messages.length;
 		if (chatSearchActive(view)) {
@@ -1425,35 +1513,63 @@ async function sendQueuedChatMessage(view, ctx, item) {
 	return true;
 }
 
-async function drainChatQueue(view, ctx) {
-	if (view.sending) return;
+async function enqueueChatOnServer(view, item) {
+	const args = ["chat", "enqueue"];
+	if (item.text) args.push("--text", item.text);
+	for (const attachment of item.attachments || []) args.push("--attach", attachment.id);
+	if (item.quote?.id) args.push("--quote", item.quote.id);
+	if (item.questionId) args.push("--question", item.questionId);
+	args.push("--json");
+	const result = await ton(...args);
+	applyChatQueue(view, result);
+	setTimeout(() => {
+		if (chatView === view && view.ctx.current === "chat" && !view.sending) void refreshChatData(view.ctx, { force: false });
+	}, 900);
+}
+
+async function sendDirectChatMessage(view, ctx, item) {
+	if (view.sending || view.pending || view.queue.length > 0) return;
+	const uploadsSnapshot = (view.uploads || []).slice();
+	const quoteSnapshot = view.quote ? { ...view.quote } : null;
+	if (!item.override) {
+		view.input.value = "";
+		clearChatDraft();
+		view.uploads = [];
+		renderChatUploads(view);
+		if (item.quote) clearChatQuote(view);
+		autosize(view.input);
+	}
 	view.sending = true;
-	for (const entry of view.queue) entry.failed = false;
-	let failed = false;
+	view.editingQueueId = null;
+	renderChatQueue(view);
+	updateComposer(view);
+	let ok = false;
 	try {
-		while (view.queue.length > 0 && chatView === view) {
-			const item = view.queue.shift();
-			saveChatQueue(view);
-			renderChatQueue(view);
-			updateComposer(view);
-			const ok = await sendQueuedChatMessage(view, ctx, item);
-			if (!ok) {
-				item.failed = true;
-				view.queue.unshift(item);
-				saveChatQueue(view);
-				failed = true;
-				break;
-			}
-		}
+		ok = await sendQueuedChatMessage(view, ctx, item);
 	} finally {
-		view.sending = false;
 		view.pending = null;
-		if (chatView === view) {
-			renderChatQueue(view);
-			updateComposer(view);
-			renderChatMessages(view);
-			if (ctx.current === "chat" && !failed && !chatSearchActive(view)) focusComposer(view);
+		view.sending = false;
+	}
+	if (!ok && !item.override) {
+		if (!view.input.value.trim() && item.text) {
+			view.input.value = item.text;
+			saveChatDraft(item.text);
 		}
+		if (uploadsSnapshot.length > 0 && view.uploads.length === 0) {
+			view.uploads = uploadsSnapshot;
+			renderChatUploads(view);
+		}
+		if (quoteSnapshot && !view.quote) {
+			view.quote = quoteSnapshot;
+			renderChatQuoteBar(view);
+		}
+		autosize(view.input);
+	}
+	if (chatView === view) {
+		renderChatQueue(view);
+		updateComposer(view);
+		renderChatMessages(view);
+		if (ctx.current === "chat" && ok && !chatSearchActive(view)) focusComposer(view);
 	}
 }
 
@@ -1466,19 +1582,43 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 	if (!text && attachments.length === 0) return;
 	if (view.search || view.searchOpen) resetChatSearch(view, ctx, { keepRow: false, focus: "composer" });
 	const quote = !override && view.quote ? { ...view.quote } : null;
-	if (!override) {
-		view.input.value = "";
-		clearChatDraft();
-		if (quote) clearChatQuote(view);
-		view.uploads = [];
-		renderChatUploads(view);
-		autosize(view.input);
+	const item = { text, attachments, quote, questionId: questionId ?? "", override };
+	if (view.sending || view.queue.length > 0) {
+		const uploadsSnapshot = override ? [] : (view.uploads || []).slice();
+		const quoteSnapshot = override ? null : view.quote ? { ...view.quote } : null;
+		if (!override) {
+			view.input.value = "";
+			clearChatDraft();
+			view.uploads = [];
+			renderChatUploads(view);
+			if (quote) clearChatQuote(view);
+			autosize(view.input);
+		}
+		updateComposer(view);
+		try {
+			await enqueueChatOnServer(view, item);
+		} catch (error) {
+			if (!override) {
+				if (!view.input.value.trim() && text) {
+					view.input.value = text;
+					saveChatDraft(text);
+				}
+				if (uploadsSnapshot.length > 0 && view.uploads.length === 0) {
+					view.uploads = uploadsSnapshot;
+					renderChatUploads(view);
+				}
+				if (quoteSnapshot && !view.quote) {
+					view.quote = quoteSnapshot;
+					renderChatQuoteBar(view);
+				}
+				autosize(view.input);
+				updateComposer(view);
+			}
+			ctx.toast(`排队失败：${errorText(error)}`);
+		}
+		return;
 	}
-	view.queue.push({ text, attachments, quote, questionId: questionId ?? "", override });
-	saveChatQueue(view);
-	renderChatQueue(view);
-	updateComposer(view);
-	if (!view.sending) await drainChatQueue(view, ctx);
+	await sendDirectChatMessage(view, ctx, item);
 }
 
 async function renderChat(ctx) {
@@ -1489,6 +1629,7 @@ async function renderChat(ctx) {
 	]);
 	const messages = Array.isArray(data?.messages) ? data.messages : [];
 	const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+	const queue = Array.isArray(data?.queue) ? data.queue : [];
 	const totalRaw = Number(data?.total);
 	const total = Number.isFinite(totalRaw) ? totalRaw : messages.length;
 	const name = assistantName();
@@ -1591,7 +1732,7 @@ async function renderChat(ctx) {
 		quotePreview,
 		quote: null,
 		queueBar,
-		queue: loadChatQueue(),
+		queue,
 		pendingQuestionButton,
 		pendingQuestionLabel,
 		tasksButton,
@@ -1600,7 +1741,7 @@ async function renderChat(ctx) {
 		searchInput,
 		searchToggle: selfBar.searchButton,
 		ctx,
-		signature: messageSignature(messages, tasks),
+		signature: messageSignature(messages, tasks, queue),
 		sending: false,
 		pending: null,
 		stickToBottom: true,
@@ -1666,7 +1807,8 @@ async function renderChat(ctx) {
 			}
 		}
 		if (!target) {
-			void ctx.navigate("overview");
+			if ((view.tasks || []).length > 0) openChatTasksDialog(view);
+			else void ctx.navigate("overview");
 			return;
 		}
 		if (chatSearchActive(view)) resetChatSearch(view, view.ctx, { keepRow: false, focus: "composer" });
@@ -1741,11 +1883,6 @@ async function renderChat(ctx) {
 			view.input.focus();
 		}
 		void markChatReadIfOpen(ctx);
-		if (view.queue.length > 0 && !view.queue.some((item) => item.failed)) {
-			setTimeout(() => {
-				if (chatView === view && !view.sending && view.queue.length > 0) void drainChatQueue(view, ctx);
-			}, 0);
-		}
 	});
 	if (!focusBound) {
 		focusBound = true;
@@ -1805,7 +1942,12 @@ export const chatTab = {
 	poll(ctx) {
 		if (!chatView) return;
 		void refreshSelfAvatar();
-		if (chatView.sending || chatView.tasks.length === 0) return;
+		if (chatView.sending) return;
+		const waiting =
+			chatView.tasks.length > 0 ||
+			(chatView.queue?.length ?? 0) > 0 ||
+			chatView.messages.some((message) => message.pending);
+		if (!waiting) return;
 		void refreshChatData(ctx);
 	},
 	refresh(ctx) {

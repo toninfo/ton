@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	allChatMessages,
+	cancelChatTask,
 	chatHistory,
 	chatUnread,
 	clearChat,
@@ -14,6 +15,7 @@ import {
 	postChatTaskResult,
 	postShuiNotice,
 	readArchivedChatMessages,
+	reconcileStaleChatTasks,
 	recoverInterruptedChatTurns,
 	searchChatMessages,
 	sendChatMessage,
@@ -28,6 +30,15 @@ import {
 	saveChatAttachment,
 } from "../chat-files.ts";
 import { readChatProgress, requestChatCancel } from "../chat-progress.ts";
+import {
+	clearChatQueue,
+	editChatQueueItem,
+	enqueueChatQueue,
+	kickChatQueue,
+	loadChatQueue,
+	removeChatQueueItem,
+} from "../chat-queue.ts";
+import { runChatQueue } from "../chat-queue-runner.ts";
 import { routePendingChatReply } from "../chat-submit.ts";
 import { removeChatTask } from "../chat-tasks.ts";
 import { DEFAULT_ASSISTANT_NAME } from "../profile/core.ts";
@@ -63,6 +74,87 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	});
 	const [action = "history"] = parsed.positionals;
 	const name = service.settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
+	if (action === "queue") {
+		const queue = loadChatQueue(service.agentDir);
+		out({ schema: 1, queue }, () =>
+			queue.length === 0
+				? "队列为空"
+				: queue.map((item, index) => `${index + 1}. ${item.text || "[附件]"}`).join("\n"),
+		);
+		return 0;
+	}
+	if (action === "enqueue") {
+		const message = text(parsed, "text")?.trim() ?? "";
+		const attachmentIds = [
+			...new Set(
+				parsed
+					.valuesOf("attach")
+					.map((id) => id.trim())
+					.filter(Boolean),
+			),
+		];
+		if (attachmentIds.length > CHAT_ATTACHMENT_MAX_COUNT) throw new AssistantError("附件太多");
+		const attachments: ChatAttachment[] = [];
+		for (const id of attachmentIds) {
+			const attachment = loadChatAttachment(service.agentDir, id);
+			if (!attachment) throw new AssistantError(`找不到附件：${id}`);
+			attachments.push(attachment);
+		}
+		if (!message && attachments.length === 0) throw new Error("--text 不能为空");
+		const quoteId = text(parsed, "quote")?.trim();
+		let quote: { id?: string; author: "user" | "shui"; text: string } | undefined;
+		if (quoteId) {
+			const found = allChatMessages(service.agentDir).find((entry) => entry.id === quoteId);
+			if (!found) throw new AssistantError(`找不到引用的消息：${quoteId}`);
+			const quoteText =
+				found.text.trim() ||
+				(found.attachments?.length ? `[附件：${found.attachments.map((a) => a.name).join("、")}]` : "");
+			if (quoteText) quote = { id: found.id, author: found.author, text: quoteText.slice(0, 800) };
+		}
+		const questionId = text(parsed, "question")?.trim() || undefined;
+		const result = await enqueueChatQueue(service.agentDir, {
+			text: message,
+			...(attachments.length ? { attachments } : {}),
+			...(quote ? { quote } : {}),
+			...(questionId ? { questionId } : {}),
+			now: parseNow(parsed),
+		});
+		kickChatQueue(service.agentDir);
+		out({ schema: 1, ok: true, ...result }, () => `已加入队列（共 ${result.queue.length} 条）`);
+		return 0;
+	}
+	if (action === "queue-edit") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat queue-edit <id> --text <text>");
+		const result = await editChatQueueItem(service.agentDir, id, text(parsed, "text") ?? "");
+		if (!result.ok) throw new AssistantError("队列中没有这条消息");
+		out({ schema: 1, ok: true, queue: result.queue }, () => "已更新排队消息");
+		return 0;
+	}
+	if (action === "queue-remove") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat queue-remove <id>");
+		const result = await removeChatQueueItem(service.agentDir, id);
+		out({ schema: 1, ok: result.removed, ...result }, () => (result.removed ? "已移出队列" : "队列中没有这条消息"));
+		return result.removed ? 0 : 1;
+	}
+	if (action === "queue-clear") {
+		const result = await clearChatQueue(service.agentDir);
+		out({ schema: 1, ok: true, ...result }, () => `已清空队列（${result.cleared} 条）`);
+		return 0;
+	}
+	if (action === "queue-kick") {
+		kickChatQueue(service.agentDir);
+		out({ schema: 1, ok: true, queue: loadChatQueue(service.agentDir) }, () => "已启动队列发送");
+		return 0;
+	}
+	if (action === "queue-run") {
+		const result = await runChatQueue(service.agentDir, homedir());
+		out({ schema: 1, ok: !result.stopped, ...result }, () =>
+			result.stopped ? `队列处理停止：${result.stopped}` : `队列处理完成（${result.processed} 条）`,
+		);
+		return result.stopped ? 1 : 0;
+	}
 	if (action === "delegate-run") {
 		const taskId = text(parsed, "task-id")?.trim();
 		if (!taskId) throw new AssistantError("delegate-run requires --task-id");
@@ -141,6 +233,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		const before = text(parsed, "before")?.trim() || undefined;
 		const now = parseNow(parsed);
 		await recoverInterruptedChatTurns(service.agentDir);
+		await reconcileStaleChatTasks(service.agentDir, now);
 		await service.reconcileChatQuestions(now);
 		const history = chatHistory(service.agentDir, { limit, now, ...(before ? { before } : {}) });
 		out(history, () =>
@@ -292,6 +385,15 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		});
 		out({ schema: 1, ...result }, () => `${name}：${result.reply.text}`);
 		return 0;
+	}
+	if (action === "task-cancel") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat task-cancel <task-id>");
+		const result = await cancelChatTask(service.agentDir, id);
+		out({ schema: 1, ok: result.cancelled, ...result }, () =>
+			result.cancelled ? "已停止后台任务" : "任务不存在或已结束",
+		);
+		return result.cancelled ? 0 : 1;
 	}
 	if (action === "delete") {
 		const id = text(parsed, "id")?.trim();

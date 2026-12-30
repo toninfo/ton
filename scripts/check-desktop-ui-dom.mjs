@@ -34,6 +34,7 @@ const fixtureState = {
 	chatReadCalls: 0,
 	chatSent: [],
 	chatSendGate: null,
+	chatQueue: [],
 	chatUploads: [],
 	chatAttachSent: [],
 	closePanelCalls: 0,
@@ -125,6 +126,35 @@ function fixture(command, payload) {
 					return { schema: 1, ok: true, count: 0, read_id: fixtureState.chatQuestion ? "c4" : "c2" };
 				}
 				if (args[1] === "unread") return { schema: 1, count: 0, unread: false };
+				if (args[1] === "enqueue") {
+					const textAt = args.indexOf("--text");
+					const text = textAt >= 0 ? String(args[textAt + 1] ?? "") : "";
+					const item = {
+						id: `cq-${fixtureState.chatQueue.length + 1}`,
+						at: "2026-12-18T02:01:00.000Z",
+						text,
+					};
+					fixtureState.chatQueue.push(item);
+					return { schema: 1, ok: true, item, queue: fixtureState.chatQueue };
+				}
+				if (args[1] === "queue-edit") {
+					const id = String(args[args.indexOf("--id") + 1] ?? "");
+					const text = String(args[args.indexOf("--text") + 1] ?? "");
+					const item = fixtureState.chatQueue.find((entry) => entry.id === id);
+					if (item) item.text = text;
+					return { schema: 1, ok: Boolean(item), queue: fixtureState.chatQueue };
+				}
+				if (args[1] === "queue-remove") {
+					const id = String(args[args.indexOf("--id") + 1] ?? "");
+					const before = fixtureState.chatQueue.length;
+					fixtureState.chatQueue = fixtureState.chatQueue.filter((entry) => entry.id !== id);
+					return { schema: 1, ok: fixtureState.chatQueue.length !== before, queue: fixtureState.chatQueue };
+				}
+				if (args[1] === "queue-clear") {
+					fixtureState.chatQueue = [];
+					return { schema: 1, ok: true, cleared: 0, queue: fixtureState.chatQueue };
+				}
+				if (args[1] === "queue-kick") return { schema: 1, ok: true };
 				if (args[1] === "upload") {
 					const name = String(args[args.indexOf("--name") + 1] ?? "file");
 					const mime = String(args[args.indexOf("--mime") + 1] ?? "");
@@ -196,7 +226,16 @@ function fixture(command, payload) {
 					return { schema: 1, query, messages, total: messages.length };
 				}
 				if (process.env.TON_DOM_CHAT_EMPTY === "1") {
-					return { schema: 1, messages: [], tasks: [], pending: false, unread_count: 0, total: 0, has_more: false };
+					return {
+						schema: 1,
+						messages: [],
+						tasks: [],
+						queue: fixtureState.chatQueue,
+						pending: false,
+						unread_count: 0,
+						total: 0,
+						has_more: false,
+					};
 				}
 				const base = chatFixtureMessages();
 				const before = args.includes("--before") ? args[args.indexOf("--before") + 1] : undefined;
@@ -217,6 +256,7 @@ function fixture(command, payload) {
 				return {
 					schema: 1,
 					messages: base,
+					queue: fixtureState.chatQueue,
 					tasks: fixtureState.chatTasks
 						? [
 								{
@@ -1210,7 +1250,7 @@ async function runTab(tab) {
 			"chat: sending with attachments should pass one --attach id",
 		);
 		assert(window.document.querySelector(".chat-upload-bar")?.hidden, "chat: upload bar should hide after sending");
-		// While a reply is in flight, later messages queue instead of interrupting it.
+		// While a reply is in flight, later messages go to the server-side queue instead of interrupting it.
 		let releaseSend;
 		fixtureState.chatSendGate = new Promise((resolve) => {
 			releaseSend = resolve;
@@ -1230,42 +1270,64 @@ async function runTab(tab) {
 		chatInput.dispatchEvent(new window.Event("input", { bubbles: true }));
 		assert(!window.document.querySelector(".chat-send").disabled, "chat: send should stay enabled while processing");
 		submitText("排队第二条");
+		const queueDeadline = Date.now() + 3000;
+		while (
+			Date.now() < queueDeadline &&
+			!window.document.querySelector(".chat-queue-bar:not([hidden])")?.textContent?.includes("排队第二条")
+		) {
+			await sleep(10);
+		}
 		assert(
 			window.document.querySelector(".chat-queue-bar:not([hidden])")?.textContent?.includes("排队第二条"),
 			"chat: message sent while processing should be queued",
 		);
+		assert(fixtureState.chatQueue[0]?.text === "排队第二条", "chat: queued on server");
 		assert(!fixtureState.chatSent.includes("排队第二条"), "chat: queued message must wait for the current turn");
 		assert(chatInput.value === "", "chat: queued message should clear the composer");
-		assert(
-			(window.localStorage.getItem("ton-chat-queue") || "").includes("排队第二条"),
-			"chat: queue should persist in localStorage",
-		);
 		submitText("排队第三条");
+		const thirdDeadline = Date.now() + 3000;
+		while (
+			Date.now() < thirdDeadline &&
+			!window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队中 2 条")
+		) {
+			await sleep(10);
+		}
 		assert(
 			window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队中 2 条"),
 			"chat: queue bar should show queued count",
 		);
-		window.document.querySelectorAll(".chat-queue-remove")[1]?.click();
-		assert(
-			!window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队第三条"),
-			"chat: removing a queued message should drop it",
-		);
-		fixtureState.chatSendGate = null;
-		releaseSend();
-		const queueDone = Date.now() + 3000;
+		window.document.querySelector('.chat-queue-bar [aria-label="编辑"]')?.click();
+		const editInput = window.document.querySelector(".chat-queue-edit");
+		assert(editInput, "chat: queue edit input missing");
+		editInput.value = "排队第二条改";
+		[...window.document.querySelectorAll(".chat-queue-item .link")].find((b) => b.textContent === "保存")?.click();
+		const editDeadline = Date.now() + 3000;
 		while (
-			Date.now() < queueDone &&
-			(window.document.querySelector(".chat-queue-bar:not([hidden])") ||
-				window.document.querySelector(".chat-typing-row"))
+			Date.now() < editDeadline &&
+			!window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队第二条改")
 		) {
 			await sleep(10);
 		}
-		const queuedTail = fixtureState.chatSent.slice(-2);
-		assert(
-			queuedTail.length === 2 && queuedTail[0] === "排队第一条" && queuedTail[1] === "排队第二条",
-			`chat: queued messages should send in order (${queuedTail.join(",")})`,
-		);
-		assert(window.document.querySelector(".chat-queue-bar")?.hidden, "chat: queue bar should hide once drained");
+		assert(fixtureState.chatQueue[0]?.text === "排队第二条改", "chat: editing queued message should call server");
+		window.document.querySelectorAll(".chat-queue-bar [aria-label=\"移出队列\"]")[1]?.click();
+		const removeDeadline = Date.now() + 3000;
+		while (
+			Date.now() < removeDeadline &&
+			window.document.querySelector(".chat-queue-bar")?.textContent?.includes("排队第三条")
+		) {
+			await sleep(10);
+		}
+		assert(!fixtureState.chatQueue.some((entry) => entry.text === "排队第三条"), "chat: remove should drop queued item");
+		[...window.document.querySelectorAll(".chat-queue-head .link")].find((b) => b.textContent === "清空")?.click();
+		const clearDeadline = Date.now() + 3000;
+		while (Date.now() < clearDeadline && (!window.document.querySelector(".chat-queue-bar")?.hidden || fixtureState.chatQueue.length > 0)) {
+			await sleep(10);
+		}
+		assert(window.document.querySelector(".chat-queue-bar")?.hidden, "chat: clear should empty the queue bar");
+		fixtureState.chatSendGate = null;
+		releaseSend();
+		const finishDeadline = Date.now() + 3000;
+		while (Date.now() < finishDeadline && window.document.querySelector(".chat-typing-row")) await sleep(10);
 		const lateApprovalButtons = [
 			...window.document.querySelectorAll('[data-message-id="c4"] .chat-question-action'),
 		];

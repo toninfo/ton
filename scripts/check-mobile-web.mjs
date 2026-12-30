@@ -39,6 +39,7 @@ function createMock() {
         { id: "m2", at: "2026-12-25T08:00:05.000Z", author: "shui", text: "在呢，怎么了？" },
       ],
       tasks: [],
+      queue: [],
       unreadCount: 0,
       readCalls: 0,
       presenceCalls: [],
@@ -138,6 +139,7 @@ function createMock() {
           device: { id: "d-test", name: "iPhone" },
           messages,
           tasks: state.tasks,
+          queue: state.queue,
           pending: state.tasks.length > 0,
           unread_count: state.unreadCount,
           total: all.length,
@@ -161,6 +163,46 @@ function createMock() {
           (message.text || "").toLowerCase().includes(query),
         );
         return json(200, { ok: true, query, messages, total: messages.length });
+      }
+      if (req.method === "POST" && url.pathname === "/api/tasks/cancel") {
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        const before = state.tasks.length;
+        state.tasks = state.tasks.filter((task) => task.id !== body.id);
+        return json(200, { ok: true, cancelled: state.tasks.length !== before });
+      }
+      if (req.method === "POST" && url.pathname.startsWith("/api/queue/")) {
+        const action = url.pathname.slice("/api/queue/".length);
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        if (action === "add") {
+          const item = {
+            id: `cq-${++seq}`,
+            at: new Date().toISOString(),
+            text: String(body.text || ""),
+            attachments: (Array.isArray(body.attachments) ? body.attachments : [])
+              .map((entry) => state.uploads.get(entry?.id))
+              .filter(Boolean),
+            ...(body.quote ? { quote: body.quote } : {}),
+            ...(body.questionId ? { questionId: body.questionId } : {}),
+          };
+          state.queue.push(item);
+          return json(200, { ok: true, item, queue: state.queue });
+        }
+        if (action === "edit") {
+          const item = state.queue.find((entry) => entry.id === body.id);
+          if (!item) return json(404, { ok: false, error: "队列中没有这条消息" });
+          item.text = String(body.text || "");
+          return json(200, { ok: true, queue: state.queue });
+        }
+        if (action === "remove") {
+          const before = state.queue.length;
+          state.queue = state.queue.filter((entry) => entry.id !== body.id);
+          return json(200, { ok: true, removed: state.queue.length !== before, queue: state.queue });
+        }
+        if (action === "clear") {
+          state.queue = [];
+          return json(200, { ok: true, cleared: 0, queue: state.queue });
+        }
+        if (action === "kick") return json(200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/api/messages/delete") {
         const body = JSON.parse((await readBody()).toString() || "{}");
@@ -592,6 +634,37 @@ try {
     eq(await cdp.eval("document.querySelector('.row-focus')?.dataset.id"), "q1", "focused message");
   });
 
+  await test("任务条打开任务列表并可停止", async () => {
+    await bootScenario({
+      tasks: [
+        {
+          id: "ct1",
+          kind: "task",
+          status: "running",
+          executor: "work",
+          agent: "Claude Code",
+          started_at: "2026-12-25T09:00:00.000Z",
+          log_path: "/tmp/ct1.log",
+          user_text: "后台任务详情",
+        },
+      ],
+    });
+    await cdp.waitFor("!document.getElementById('pending-bar').hidden", "task pending bar visible");
+    await cdp.click("#pending-bar");
+    await cdp.waitFor("!document.getElementById('task-dialog').hidden", "task dialog visible");
+    check(
+      (await cdp.eval("document.getElementById('task-dialog').textContent")).includes("后台任务详情"),
+      "task title shown",
+    );
+    check(
+      (await cdp.eval("document.getElementById('task-dialog').textContent")).includes("Claude Code"),
+      "task agent shown",
+    );
+    await cdp.click(".task-dialog-stop");
+    await cdp.waitFor("document.getElementById('task-dialog').hidden", "task dialog closes after cancel");
+    eq(mock.state.tasks.length, 0, "task cancelled");
+  });
+
   await test("发送消息、草稿保存与恢复、引用回复、长按删除", async () => {
     await bootScenario({
       messages: [
@@ -687,8 +760,8 @@ try {
     eq(await cdp.eval("localStorage.getItem('ton-web-chat-draft')"), "第二条草稿", "new draft stored");
   });
 
-  await test("处理中继续发送会排队并按顺序发出", async () => {
-    await bootScenario({ delays: { message: 400 } });
+  await test("处理中继续发送会写入服务端队列并支持编辑移除", async () => {
+    await bootScenario({ delays: { message: 300 } });
     await cdp.setInput("#input", "队列第一条");
     await cdp.click("#send-btn");
     await sleep(60);
@@ -701,17 +774,26 @@ try {
     );
     eq(await cdp.eval("document.getElementById('input').value"), "", "queued input cleared");
     eq(mock.state.messagePosts.length, 1, "second message waits for the first turn");
-    check(
-      (await cdp.eval("localStorage.getItem('ton-web-chat-queue') || ''")).includes("队列第二条"),
-      "queue persisted",
-    );
-    await cdp.waitFor(
-      "document.getElementById('queue-bar').hidden && document.querySelectorAll('.msg-row.local').length === 0",
-      "queue drained",
-      6000,
-    );
-    eq(mock.state.messagePosts.length, 2, "both messages posted");
-    eq(mock.state.messagePosts[1].text, "队列第二条", "messages sent in order");
+    eq(mock.state.queue.length, 1, "message stored in server queue");
+    eq(mock.state.queue[0].text, "队列第二条", "server queue text");
+    await cdp.waitFor("document.querySelectorAll('.msg-row.local').length <= 1", "first message done", 4000);
+    await cdp.eval(`(() => {
+      const edit = document.querySelector("#queue-bar .queue-op");
+      edit?.click();
+    })()`);
+    await cdp.waitFor("document.querySelector('.queue-edit-input')", "queue edit input");
+    await cdp.eval(`(() => {
+      const input = document.querySelector('.queue-edit-input');
+      input.value = '队列改过';
+      document.querySelector('#queue-bar .queue-item .queue-retry')?.click();
+    })()`);
+    await cdp.waitFor("!document.getElementById('queue-bar').hidden", "queue still visible");
+    eq(mock.state.queue[0].text, "队列改过", "server queue edited");
+    await cdp.eval(`(() => {
+      document.querySelector("#queue-bar .queue-remove")?.click();
+    })()`);
+    await cdp.waitFor("document.getElementById('queue-bar').hidden", "queue cleared by remove");
+    eq(mock.state.queue.length, 0, "server queue empty after remove");
   });
 
   await test("审批快捷按钮绑定具体问题且不吞草稿/引用", async () => {

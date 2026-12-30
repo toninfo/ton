@@ -42,6 +42,7 @@ const state = {
   historySignature: "",
   failedSend: null,
   queue: [],
+  editingQueueId: null,
   viewer: null,
   menuText: "",
   menuMessage: null,
@@ -51,51 +52,21 @@ const state = {
 };
 
 const DRAFT_KEY = "ton-web-chat-draft";
-const QUEUE_KEY = "ton-web-chat-queue";
-
-function loadQueue() {
+async function chatQueueRequest(action, body = {}, messageText = "") {
   try {
-    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .map((entry) => {
-        if (!entry || typeof entry !== "object") return null;
-        const text = typeof entry.text === "string" ? entry.text : "";
-        const attachments = Array.isArray(entry.attachments)
-          ? entry.attachments.filter((item) => item && typeof item.id === "string")
-          : [];
-        const quote =
-          entry.quote && typeof entry.quote.text === "string"
-            ? {
-                ...(typeof entry.quote.id === "string" && entry.quote.id ? { id: entry.quote.id } : {}),
-                author: entry.quote.author === "shui" ? "shui" : "user",
-                text: entry.quote.text,
-              }
-            : null;
-        const questionId = typeof entry.questionId === "string" ? entry.questionId : "";
-        if (!text.trim() && attachments.length === 0) return null;
-        return { text, attachments, quote, questionId, quick: Boolean(questionId) };
-      })
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-function saveQueue() {
-  try {
-    const items = (state.queue || [])
-      .filter((item) => !item.quick)
-      .map((item) => ({
-        text: item.text || "",
-        attachments: item.attachments || [],
-        quote: item.quote || null,
-        questionId: item.questionId || "",
-      }));
-    if (items.length > 0) localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
-    else localStorage.removeItem(QUEUE_KEY);
-  } catch {
-    // Queue persistence is optional.
+    const data = await api(`/api/queue/${action}`, { method: "POST", body });
+    if (Array.isArray(data?.queue)) {
+      state.queue = data.queue;
+      renderQueueBar();
+      updateSendState();
+    }
+    if (messageText) toast(messageText);
+  } catch (error) {
+    if (error.unauthorized) {
+      showPair();
+      return;
+    }
+    toast(error.message || "队列操作失败");
   }
 }
 
@@ -113,35 +84,74 @@ function renderQueueBar() {
   const label = document.createElement("span");
   label.textContent = `排队中 ${queue.length} 条`;
   head.append(label);
+  const actions = document.createElement("span");
+  actions.className = "queue-head-actions";
   if (!state.sending) {
-    const send = document.createElement("button");
-    send.type = "button";
-    send.className = "queue-retry";
-    send.textContent = "发送";
-    send.addEventListener("click", () => void drainQueue());
-    head.append(send);
+    const kick = document.createElement("button");
+    kick.type = "button";
+    kick.className = "queue-retry";
+    kick.textContent = "继续";
+    kick.addEventListener("click", () => void chatQueueRequest("kick"));
+    actions.append(kick);
   }
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "queue-retry";
+  clear.textContent = "清空";
+  clear.addEventListener("click", () => void chatQueueRequest("clear", {}, "已清空队列"));
+  actions.append(clear);
+  head.append(actions);
   bar.replaceChildren(
     head,
     ...queue.map((item) => {
       const row = document.createElement("div");
       row.className = "queue-item";
+      if (state.editingQueueId === item.id) {
+        const input = document.createElement("input");
+        input.className = "queue-edit-input";
+        input.type = "text";
+        input.value = item.text || "";
+        input.setAttribute("aria-label", "编辑排队消息");
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "queue-retry";
+        save.textContent = "保存";
+        save.addEventListener("click", () => {
+          const text = input.value.trim();
+          if (!text && !(item.attachments || []).length) return;
+          state.editingQueueId = null;
+          void chatQueueRequest("edit", { id: item.id, text }, "已修改排队消息");
+        });
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "queue-retry";
+        cancel.textContent = "取消";
+        cancel.addEventListener("click", () => {
+          state.editingQueueId = null;
+          renderQueueBar();
+        });
+        row.append(input, save, cancel);
+        return row;
+      }
       const text = document.createElement("span");
       text.className = "queue-text";
       text.textContent = item.text || `[附件：${(item.attachments || []).map((a) => a.name).join("、")}]`;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "queue-op";
+      edit.setAttribute("aria-label", "编辑排队消息");
+      edit.textContent = "改";
+      edit.addEventListener("click", () => {
+        state.editingQueueId = item.id;
+        renderQueueBar();
+      });
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "queue-remove";
       remove.setAttribute("aria-label", "移出队列");
       remove.textContent = "×";
-      remove.addEventListener("click", () => {
-        const index = state.queue.indexOf(item);
-        if (index >= 0) state.queue.splice(index, 1);
-        saveQueue();
-        renderQueueBar();
-        updateSendState();
-      });
-      row.append(text, remove);
+      remove.addEventListener("click", () => void chatQueueRequest("remove", { id: item.id }));
+      row.append(text, edit, remove);
       return row;
     }),
   );
@@ -386,6 +396,63 @@ function scrollToMessage(id) {
   setTimeout(() => row.classList.remove("row-focus"), 1500);
   updateJumpButton();
   return true;
+}
+
+function renderTaskDialog() {
+  const list = $("task-dialog-list");
+  if (!list) return;
+  const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+  list.replaceChildren(
+    ...(tasks.length === 0
+      ? [Object.assign(document.createElement("div"), { className: "task-dialog-empty", textContent: "没有正在执行的任务" })]
+      : tasks.map((task) => {
+          const row = document.createElement("div");
+          row.className = "task-dialog-row";
+          const info = document.createElement("div");
+          info.className = "task-dialog-info";
+          const title = document.createElement("div");
+          title.className = "task-dialog-title";
+          title.textContent = task.user_text || "后台任务";
+          const meta = document.createElement("div");
+          meta.className = "task-dialog-meta";
+          meta.textContent = [
+            task.agent || (task.executor === "ton" ? "Ton Agent" : "工作 Agent"),
+            task.started_at ? String(task.started_at).slice(11, 16) : "",
+            task.log_path ? `日志：${task.log_path}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          info.append(title, meta);
+          const stop = document.createElement("button");
+          stop.type = "button";
+          stop.className = "task-dialog-stop";
+          stop.textContent = "停止";
+          stop.addEventListener("click", async () => {
+            stop.disabled = true;
+            try {
+              const result = await api("/api/tasks/cancel", { method: "POST", body: { id: task.id } });
+              toast(result?.cancelled ? "已停止后台任务" : "任务已结束");
+              await loadHistory({ forceRender: true });
+              renderTaskDialog();
+              if (state.tasks.length === 0) $("task-dialog").hidden = true;
+            } catch (error) {
+              if (error.unauthorized) {
+                showPair();
+                return;
+              }
+              stop.disabled = false;
+              toast(error.message || "停止失败");
+            }
+          });
+          row.append(info, stop);
+          return row;
+        })),
+  );
+}
+
+function openTaskDialog() {
+  renderTaskDialog();
+  $("task-dialog").hidden = false;
 }
 
 function updateRetryBar() {
@@ -1413,6 +1480,12 @@ function buildMessageRow(message, previousAt) {
     meta.textContent = label;
     head.append(meta);
   }
+  if (message.kind === "task_result") {
+    const tag = document.createElement("span");
+    tag.className = "msg-meta";
+    tag.textContent = message.task_agent || (message.task_executor === "ton" ? "Ton Agent" : "工作 Agent");
+    head.append(tag);
+  }
   if (head.childNodes.length > 0) col.append(head);
   const text = typeof message.text === "string" ? message.text : "";
   const attachments = Array.isArray(message.attachments) ? message.attachments : [];
@@ -1440,11 +1513,12 @@ function buildMessageRow(message, previousAt) {
         questionId: "",
         quick: false,
       };
-      state.queue.unshift(item);
-      saveQueue();
-      renderQueueBar();
-      updateSendState();
-      void drainQueue();
+      void submitItem(item, {
+        onQueueError: (error) => {
+          if (error.unauthorized) showPair();
+          else toast(error.message || "排队失败");
+        },
+      });
     });
     col.append(retry);
   }
@@ -1712,18 +1786,21 @@ async function runSearch(rawQuery) {
   }
 }
 
-function historySignature(messages, tasks) {
+function historySignature(messages, tasks, queue = []) {
   return JSON.stringify({
     messages: messages.map((message) => [
       message.id,
       message.answered_at || "",
       message.resolved_at || "",
       message.resolution || "",
+      message.pending ? "p" : "",
+      message.interrupted ? "i" : "",
       typeof message.text === "string" ? message.text : "",
       Array.isArray(message.attachments) ? message.attachments.map((attachment) => attachment.id) : [],
       message.quote?.text || "",
     ]),
     tasks: tasks.map((task) => [task.id, task.status]),
+    queue: queue.map((item) => [item.id, item.text || ""]),
   });
 }
 
@@ -1772,9 +1849,13 @@ async function loadHistoryNow(options = {}) {
     state.device = data.device || state.device;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-    const signature = historySignature(incoming, tasks);
+    const queue = Array.isArray(data.queue) ? data.queue : [];
+    const signature = historySignature(incoming, tasks, queue);
     const hasLocal = state.messages.some((message) => message.local);
     if (!options.before && !options.forceRender && !hasLocal && signature === state.historySignature) {
+      state.queue = queue;
+      renderQueueBar();
+      updateSendState();
       state.total = typeof data.total === "number" ? data.total : state.messages.length;
       state.working = data.working !== false;
       state.unreadCount = Number.isFinite(Number(data.unread_count)) ? Number(data.unread_count) : 0;
@@ -1813,6 +1894,9 @@ async function loadHistoryNow(options = {}) {
       }
     }
     state.tasks = tasks;
+    state.queue = queue;
+    renderQueueBar();
+    updateSendState();
     state.hasMore = options.before ? data.has_more === true : older.length > 0 ? state.hasMore : data.has_more === true;
     if (!options.before) state.historySignature = signature;
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
@@ -2159,24 +2243,46 @@ async function runQueuedSend(item) {
   }
 }
 
-async function drainQueue() {
-  if (state.sending) return;
-  if (state.queue.length === 0) {
+async function enqueueChatOnServer(item) {
+  const data = await api("/api/queue/add", {
+    method: "POST",
+    body: {
+      text: item.text || "",
+      attachments: (item.attachments || []).map((attachment) => ({ id: attachment.id })),
+      ...(item.quote ? { quote: item.quote } : {}),
+      ...(item.questionId ? { questionId: item.questionId } : {}),
+    },
+  });
+  if (Array.isArray(data?.queue)) {
+    state.queue = data.queue;
     renderQueueBar();
     updateSendState();
-    return;
+  }
+}
+
+function restoreComposerInput(text) {
+  const input = $("input");
+  if (!input || input.value.trim() || !text) return;
+  input.value = text;
+  saveDraftNow();
+  resizeInput();
+}
+
+async function submitItem(item, handlers = {}) {
+  if (state.sending || state.queue.length > 0) {
+    try {
+      await enqueueChatOnServer(item);
+      return true;
+    } catch (error) {
+      if (handlers.onQueueError) handlers.onQueueError(error);
+      return false;
+    }
   }
   state.sending = true;
   setStopVisible(true);
   updateSendState();
   try {
-    while (state.queue.length > 0) {
-      const item = state.queue.shift();
-      saveQueue();
-      renderQueueBar();
-      const ok = await runQueuedSend(item);
-      if (!ok) break;
-    }
+    return await runQueuedSend(item);
   } finally {
     state.sending = false;
     setStopVisible(false);
@@ -2217,11 +2323,24 @@ async function sendText(rawText, options = {}) {
     if (state.quote) clearQuote();
     resizeInput();
   }
-  state.queue.push({ text, attachments, quote, questionId: quickQuestionId, quick });
-  if (!quick) saveQueue();
-  renderQueueBar();
-  updateSendState();
-  if (!state.sending) await drainQueue();
+  const item = { text, attachments, quote, questionId: quickQuestionId, quick };
+  await submitItem(item, {
+    onQueueError: (error) => {
+      if (error.unauthorized) {
+        showPair();
+        return;
+      }
+      if (!quick) {
+        restoreComposerInput(text);
+        restoreFailedAttachments(attachments);
+        if (quote && !state.quote) {
+          state.quote = quote;
+          renderQuoteBar();
+        }
+      }
+      toast(error.message || "排队失败");
+    },
+  });
 }
 
 function retryFailedSend() {
@@ -2247,11 +2366,12 @@ function retryFailedSend() {
     if (state.uploads.length > 0) clearUploads();
     if (state.quote && state.quote.text === item.quote?.text) clearQuote();
   }
-  state.queue.unshift(item);
-  saveQueue();
-  renderQueueBar();
-  updateSendState();
-  void drainQueue();
+  void submitItem(item, {
+    onQueueError: (error) => {
+      if (error.unauthorized) showPair();
+      else toast(error.message || "排队失败");
+    },
+  });
 }
 
 async function boot() {
@@ -2262,7 +2382,7 @@ async function boot() {
     state.device = me.device || null;
     showChat();
     restoreDraft();
-    state.queue = loadQueue();
+    state.queue = [];
     renderQueueBar();
     resizeInput();
     setConn("连接中…");
@@ -2273,7 +2393,6 @@ async function boot() {
       void syncPushSubscription(false).then(() => updateBanner());
     }
     state.booted = true;
-    if (state.queue.length > 0) void drainQueue();
     if (state.presenceTimer) clearInterval(state.presenceTimer);
     state.presenceTimer = setInterval(() => {
       if (presenceActive()) void syncPresence(true);
@@ -2492,8 +2611,14 @@ function wireEvents() {
         if (!scrollToMessage(target.id)) jumpToLatest(true);
       });
     } else if (state.tasks.length > 0) {
-      requestAnimationFrame(() => jumpToLatest(true));
+      openTaskDialog();
     }
+  });
+  $("task-dialog-close")?.addEventListener("click", () => {
+    $("task-dialog").hidden = true;
+  });
+  $("task-dialog")?.addEventListener("click", (event) => {
+    if (event.target === $("task-dialog")) $("task-dialog").hidden = true;
   });
   $("menu-copy")?.addEventListener("click", async () => {
     const text = state.menuText;

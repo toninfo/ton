@@ -9,9 +9,11 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { killProcessTree } from "../../utils/shell.ts";
 import { type ChatAttachment, chatAttachmentFilePath, parseChatAttachments } from "./chat-files.ts";
 import { clearChatCancel, consumeChatCancel, createChatProgressReporter, registerChatAbort } from "./chat-progress.ts";
-import { listChatTasks } from "./chat-tasks.ts";
+import { type ChatQueueItem, kickChatQueue, loadChatQueue } from "./chat-queue.ts";
+import { chatTaskState, listAllChatTasks, listChatTasks, removeChatTask } from "./chat-tasks.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -116,6 +118,9 @@ export interface ChatTaskSummary {
 	executor: ChatTaskExecutor;
 	started_at?: string;
 	user_text: string;
+	agent?: string;
+	log_path?: string;
+	timeout_seconds?: number;
 }
 
 export interface ChatHistory {
@@ -127,6 +132,8 @@ export interface ChatHistory {
 	/** Messages across the active file and the archive; `messages` is one page of these. */
 	total: number;
 	has_more: boolean;
+	/** Pending messages queued server-side for all clients. */
+	queue: ChatQueueItem[];
 }
 
 export interface ChatSearchResult {
@@ -1024,6 +1031,65 @@ export async function postChatTaskResult(
 	}
 }
 
+/** Turn dead/expired background tasks into visible failure results and remove their records. */
+export async function reconcileStaleChatTasks(agentDir: string, now = new Date()): Promise<{ failed: number }> {
+	let failed = 0;
+	for (const task of listAllChatTasks(agentDir)) {
+		const state = chatTaskState(task, now.getTime());
+		if (state === "alive") continue;
+		if (state === "expired" && task.pid) {
+			try {
+				killProcessTree(task.pid);
+			} catch {
+				// Best effort; the worker may already be gone.
+			}
+		}
+		const messages = loadChatMessages(agentDir);
+		const hasResult = messages.some((message) => message.kind === "task_result" && message.task_id === task.id);
+		if (!hasResult) {
+			const reason = state === "expired" ? "超过等待时限" : "执行进程已退出";
+			await postChatTaskResult(agentDir, {
+				taskId: task.id,
+				executor: task.executor,
+				agentLabel: task.agent ?? "工作 Agent",
+				text: `后台任务 ${task.id} 没有正常回写结果（${reason}），任务内容：${task.user_text}`,
+				ok: false,
+				now,
+			});
+			failed += 1;
+		}
+		await removeChatTask(agentDir, task.id);
+	}
+	return { failed };
+}
+
+/** Stop one running background task and post its cancelled result. */
+export async function cancelChatTask(
+	agentDir: string,
+	taskId: string,
+	now = new Date(),
+): Promise<{ cancelled: boolean; message?: ChatMessage }> {
+	const task = listAllChatTasks(agentDir).find((entry) => entry.id === taskId);
+	if (!task) return { cancelled: false };
+	if (task.pid) {
+		try {
+			killProcessTree(task.pid);
+		} catch {
+			// Already gone.
+		}
+	}
+	const result = await postChatTaskResult(agentDir, {
+		taskId: task.id,
+		executor: task.executor,
+		agentLabel: task.agent ?? "工作 Agent",
+		text: `已停止后台任务 ${task.id}：${task.user_text}`,
+		ok: false,
+		now,
+	});
+	await removeChatTask(agentDir, task.id);
+	return { cancelled: true, message: result.message };
+}
+
 export function chatHistory(
 	agentDir: string,
 	options: { limit?: number; before?: string; now?: Date } = {},
@@ -1050,17 +1116,26 @@ export function chatHistory(
 			executor: task.executor,
 			...(task.started_at ? { started_at: task.started_at } : {}),
 			user_text: task.user_text,
+			...(task.agent ? { agent: task.agent } : {}),
+			...(task.log_path ? { log_path: task.log_path } : {}),
+			...(task.timeout_seconds ? { timeout_seconds: task.timeout_seconds } : {}),
 		})),
 		pending: false,
 		unread_count: unreadCount,
 		total: all.length,
 		has_more: start > 0,
+		queue: loadChatQueue(agentDir),
 	};
 }
 
 const SHUI_TURN_LOCK = "shui-chat-turn";
 const SHUI_TURN_LOCK_WAIT_MS = 20_000;
 const SHUI_TURN_LOCK_MAX_AGE_MS = 15 * 60_000;
+
+/** True while a chat turn (normal or queue runner) holds the turn lock. */
+export function chatTurnActive(agentDir: string): boolean {
+	return inspectNamedLock(agentDir, SHUI_TURN_LOCK, SHUI_TURN_LOCK_MAX_AGE_MS) !== undefined;
+}
 
 async function resolveToolApprovalQuestion(
 	agentDir: string,
@@ -1390,7 +1465,14 @@ async function sendShuiAgentChatMessage(
 				reply: makeSimpleReply("已停止。"),
 			});
 		if (target) {
-			if (!verdict) throw new Error("请直接回复「同意」或「拒绝」");
+			if (!verdict) {
+				return appendAgentTurnReply({
+					agentDir,
+					userMessage,
+					reply: makeSimpleReply("请直接回复「同意」或「拒绝」"),
+					failed: true,
+				});
+			}
 			if (verdict === "reject") {
 				rejectToolApproval(agentDir, target.id, now);
 				await resolveToolApprovalQuestion(agentDir, target.questionMessageId, "rejected", now);
@@ -1515,13 +1597,17 @@ export async function sendChatMessage(options: ChatSendOptions): Promise<ChatSen
 	const quote = parseChatQuote(options.quote);
 	if (!text && attachments.length === 0) throw new Error("消息不能为空");
 	const now = options.now ?? new Date();
-	const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
-	if (!result.failed) {
-		if (detectUserFeedback(result.user.text)) {
-			await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
-		} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
-			await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
+	try {
+		const result = await sendShuiAgentChatMessage(options, { text, attachments, quote, now });
+		if (!result.failed) {
+			if (detectUserFeedback(result.user.text)) {
+				await enqueueFeedbackReview(options.agentDir, result.user.text, result.reply.text, now);
+			} else if (detectMeaningfulConversation(result.user.text, result.reply.text)) {
+				await enqueueConversationReview(options.agentDir, result.user.text, result.reply.text, now);
+			}
 		}
+		return result;
+	} finally {
+		kickChatQueue(options.agentDir);
 	}
-	return result;
 }
