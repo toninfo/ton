@@ -1,0 +1,286 @@
+/** Baseline and follow-up metrics for each self-model change, so evolution can be judged by outcomes. */
+
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ulid } from "../time.ts";
+import { listEvolutionSnapshotsDetailed } from "./evolution-snapshots.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
+import { getAssistantDir } from "./paths.ts";
+import type { SelfModel } from "./self.ts";
+import { collectSelfMetrics, type SelfOutcomeMetrics } from "./self-mirror.ts";
+
+const DAY_MS = 24 * 60 * 60_000;
+const BASELINE_DAYS = 7;
+const AFTER_DAYS = 7;
+const DEFAULT_MIN_AGE_HOURS = 6;
+const MAX_CHECKS = 40;
+
+const TRACKED_FIELDS = [
+	["narrative", "自述"],
+	["intro", "自我介绍"],
+	["embodiment", "形象"],
+	["traits", "性格"],
+	["values", "价值观"],
+	["boundaries", "边界"],
+	["voice", "说话方式"],
+	["hobbies", "爱好"],
+	["limits", "限制"],
+	["goals", "目标"],
+	["current_focus", "最近琢磨"],
+	["open_questions", "开放问题"],
+	["tensions", "矛盾"],
+] as const;
+
+export type TrackedSelfField = (typeof TRACKED_FIELDS)[number][0];
+const FIELD_LABELS = new Map<string, string>(TRACKED_FIELDS);
+
+export interface SelfChangeCheck {
+	id: string;
+	at: string;
+	revision_before: number;
+	revision_after: number;
+	writer: string;
+	fields: TrackedSelfField[];
+	baseline: SelfOutcomeMetrics;
+}
+
+export interface SelfChangeEffect {
+	check: SelfChangeCheck;
+	fields: { field: string; label: string }[];
+	compared: boolean;
+	elapsed_hours: number;
+	verdict: "pending" | "worse" | "better" | "same";
+	before: SelfOutcomeMetrics;
+	after: SelfOutcomeMetrics;
+	summary: string;
+	worse: boolean;
+	better: boolean;
+	suggest_revert: boolean;
+	snapshot_available: boolean;
+	can_revert: boolean;
+}
+
+function checksPath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "self-change-checks.json");
+}
+
+export function isTrackedSelfField(field: string): field is TrackedSelfField {
+	return FIELD_LABELS.has(field);
+}
+
+export function changedSelfFields(before: SelfModel, after: SelfModel): TrackedSelfField[] {
+	const changed: TrackedSelfField[] = [];
+	for (const [field] of TRACKED_FIELDS) {
+		if (JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null)) changed.push(field);
+	}
+	return changed;
+}
+
+export function loadSelfChangeChecks(agentDir: string): SelfChangeCheck[] {
+	const path = checksPath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as { checks?: unknown } | unknown[];
+		const raw = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.checks) ? parsed.checks : [];
+		const checks: SelfChangeCheck[] = [];
+		for (const item of raw) {
+			if (!item || typeof item !== "object") continue;
+			const entry = item as Partial<SelfChangeCheck>;
+			if (
+				typeof entry.id !== "string" ||
+				typeof entry.at !== "string" ||
+				!Number.isFinite(Date.parse(entry.at)) ||
+				typeof entry.revision_before !== "number" ||
+				typeof entry.revision_after !== "number"
+			) {
+				continue;
+			}
+			const fields = Array.isArray(entry.fields)
+				? entry.fields.filter(
+						(field): field is TrackedSelfField => typeof field === "string" && isTrackedSelfField(field),
+					)
+				: [];
+			if (fields.length === 0 || !entry.baseline) continue;
+			checks.push({
+				id: entry.id,
+				at: entry.at,
+				revision_before: entry.revision_before,
+				revision_after: entry.revision_after,
+				writer: typeof entry.writer === "string" ? entry.writer : "unknown",
+				fields,
+				baseline: entry.baseline,
+			});
+		}
+		return checks;
+	} catch {
+		return [];
+	}
+}
+
+function saveSelfChangeChecks(agentDir: string, checks: SelfChangeCheck[]): void {
+	mkdirSync(getAssistantDir(agentDir), { recursive: true, mode: 0o700 });
+	atomicWriteFile(
+		checksPath(agentDir),
+		`${JSON.stringify({ schema: 1, checks: checks.slice(-MAX_CHECKS) }, null, 2)}\n`,
+	);
+}
+
+/** Record a self update and the 7-day behavior baseline that preceded it. */
+export function recordSelfChange(
+	agentDir: string,
+	input: {
+		at: string;
+		revisionBefore: number;
+		revisionAfter: number;
+		writer: string;
+		fields: readonly TrackedSelfField[];
+	},
+): SelfChangeCheck | undefined {
+	if (input.fields.length === 0) return undefined;
+	const atMs = Date.parse(input.at);
+	if (!Number.isFinite(atMs)) return undefined;
+	const at = new Date(atMs);
+	const baseline = collectSelfMetrics(agentDir, new Date(atMs - BASELINE_DAYS * DAY_MS), at);
+	const check: SelfChangeCheck = {
+		id: `chg_${ulid()}`,
+		at: at.toISOString(),
+		revision_before: input.revisionBefore,
+		revision_after: input.revisionAfter,
+		writer: input.writer,
+		fields: [...input.fields],
+		baseline,
+	};
+	const checks = loadSelfChangeChecks(agentDir);
+	checks.push(check);
+	saveSelfChangeChecks(agentDir, checks);
+	return check;
+}
+
+function zeroMetrics(from: string, to: string): SelfOutcomeMetrics {
+	return {
+		from,
+		to,
+		days: 0,
+		user_corrections: 0,
+		notes_failed: 0,
+		notes_total: 0,
+		verifications_failed: 0,
+		verifications_total: 0,
+		failed_agent_calls: 0,
+		agent_calls_total: 0,
+		maintenance_failed: 0,
+		maintenance_total: 0,
+	};
+}
+
+function rate(failed: number, total: number): number {
+	return total > 0 ? failed / total : 0;
+}
+
+function pct(value: number): string {
+	return `${Math.round(value * 100)}%`;
+}
+
+function round1(value: number): string {
+	return value.toFixed(1);
+}
+
+/** Compare each recent change's post-change window against its stored baseline. */
+export function evaluateSelfChangeEffects(
+	agentDir: string,
+	now = new Date(),
+	options: { limit?: number; minAgeHours?: number } = {},
+): SelfChangeEffect[] {
+	const checks = loadSelfChangeChecks(agentDir);
+	const limit = Math.max(1, options.limit ?? 5);
+	const minAgeMs = Math.max(0, options.minAgeHours ?? DEFAULT_MIN_AGE_HOURS) * 60 * 60_000;
+	const latestCheckId = checks.at(-1)?.id;
+	let snapshots: ReturnType<typeof listEvolutionSnapshotsDetailed> | undefined;
+	const snapshotAvailable = (revision: number): boolean => {
+		snapshots ??= listEvolutionSnapshotsDetailed(agentDir, "self");
+		return snapshots.some((entry) => entry.name.endsWith(`-rev${revision}.json`));
+	};
+	const effects: SelfChangeEffect[] = [];
+	for (const check of checks.slice(-limit).reverse()) {
+		const atMs = Date.parse(check.at);
+		if (!Number.isFinite(atMs)) continue;
+		const elapsedMs = now.getTime() - atMs;
+		const compared = elapsedMs >= minAgeMs;
+		const afterEnd = Math.min(now.getTime(), atMs + AFTER_DAYS * DAY_MS);
+		const after =
+			compared && afterEnd > atMs
+				? collectSelfMetrics(agentDir, new Date(atMs), new Date(afterEnd))
+				: zeroMetrics(new Date(atMs).toISOString(), new Date(Math.max(atMs, afterEnd)).toISOString());
+		const before = check.baseline;
+		const beforeDays = Math.max(before.days, 1 / 24);
+		const afterDays = Math.max(after.days, 1 / 24);
+		const beforeCorrRate = before.user_corrections / beforeDays;
+		const afterCorrRate = after.user_corrections / afterDays;
+		const beforeV = rate(before.verifications_failed, before.verifications_total);
+		const afterV = rate(after.verifications_failed, after.verifications_total);
+		const beforeCalls = rate(before.failed_agent_calls, before.agent_calls_total);
+		const afterCalls = rate(after.failed_agent_calls, after.agent_calls_total);
+		const beforeNotes = rate(before.notes_failed, before.notes_total);
+		const afterNotes = rate(after.notes_failed, after.notes_total);
+		const beforeMaint = rate(before.maintenance_failed, before.maintenance_total);
+		const afterMaint = rate(after.maintenance_failed, after.maintenance_total);
+		let worse = false;
+		let better = false;
+		if (compared) {
+			if (after.user_corrections > 0 && afterCorrRate - beforeCorrRate >= 0.5) worse = true;
+			if (before.user_corrections > 0 && beforeCorrRate - afterCorrRate >= 0.5) better = true;
+			if (after.verifications_total >= 2) {
+				const delta = afterV - beforeV;
+				if (delta >= 0.25) worse = true;
+				else if (delta <= -0.25) better = true;
+			}
+			if (after.agent_calls_total >= 3) {
+				const delta = afterCalls - beforeCalls;
+				if (delta >= 0.2) worse = true;
+				else if (delta <= -0.2) better = true;
+			}
+			if (after.notes_total >= 2) {
+				const delta = afterNotes - beforeNotes;
+				if (delta >= 0.25) worse = true;
+				else if (delta <= -0.25) better = true;
+			}
+			if (after.maintenance_total >= 2) {
+				const delta = afterMaint - beforeMaint;
+				if (delta >= 0.25) worse = true;
+				else if (delta <= -0.25) better = true;
+			}
+		}
+		const parts = [`用户纠正 ${round1(beforeCorrRate)}→${round1(afterCorrRate)} 次/天`];
+		if (after.verifications_total > 0) {
+			parts.push(`验收未通过 ${pct(beforeV)}→${pct(afterV)}`);
+		}
+		if (after.agent_calls_total > 0) parts.push(`Agent 失败率 ${pct(beforeCalls)}→${pct(afterCalls)}`);
+		if (after.notes_total > 0) parts.push(`自动任务失败率 ${pct(beforeNotes)}→${pct(afterNotes)}`);
+		if (after.maintenance_total > 0) parts.push(`维护失败率 ${pct(beforeMaint)}→${pct(afterMaint)}`);
+		const elapsedHours = Math.round(Math.max(0, elapsedMs) / 36_000) / 100;
+		const verdict = !compared ? "pending" : worse ? "worse" : better ? "better" : "same";
+		const summary = compared
+			? parts.join("；")
+			: elapsedMs <= 0
+				? "尚未到观察期"
+				: `改动后观察中（已过 ${round1(elapsedHours)} 小时，满 ${round1(minAgeMs / 3_600_000)} 小时后再评估）`;
+		const suggestRevert = compared && worse && check.id === latestCheckId;
+		const available = snapshotAvailable(check.revision_before);
+		effects.push({
+			check,
+			fields: check.fields.map((field) => ({ field, label: FIELD_LABELS.get(field) ?? field })),
+			compared,
+			elapsed_hours: elapsedHours,
+			verdict,
+			before,
+			after,
+			summary,
+			worse,
+			better,
+			suggest_revert: suggestRevert,
+			snapshot_available: available,
+			can_revert: suggestRevert && available,
+		});
+	}
+	return effects;
+}

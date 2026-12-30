@@ -6,6 +6,7 @@ import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from ".
 import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
 import { loadSelf, type SelfListHistoryEntry, type SelfTextHistoryEntry } from "./self.ts";
+import { evaluateSelfChangeEffects, type SelfChangeEffect } from "./self-change-checks.ts";
 import { checkSelfConsistency, type SelfConsistencyReport } from "./self-consistency.ts";
 import { buildSelfMirror, renderSelfMirror, type SelfMirror } from "./self-mirror.ts";
 import { readShuiMaintenanceLog } from "./shui-maintenance.ts";
@@ -61,6 +62,7 @@ export interface EvolutionOverview {
 	mirror: SelfMirror;
 	mirror_lines: string[];
 	consistency: SelfConsistencyReport;
+	change_effects: SelfChangeEffect[];
 	history: {
 		intro: SelfTextHistoryEntry[];
 		traits: SelfListHistoryEntry[];
@@ -141,6 +143,7 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 	const mirror = buildSelfMirror(agentDir, now);
 	const mirrorLines = renderSelfMirror(mirror).split("\n");
 	const consistency = checkSelfConsistency(self);
+	const changeEffects = evaluateSelfChangeEffects(agentDir, now, { limit: 8 });
 	return {
 		schema: 1,
 		goals: self?.goals ?? [],
@@ -166,6 +169,7 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 		mirror,
 		mirror_lines: mirrorLines,
 		consistency,
+		change_effects: changeEffects,
 		history: {
 			intro: self?.intro_history ?? [],
 			traits: self?.traits_history ?? [],

@@ -92,7 +92,63 @@ async function renderEvolution(ctx) {
 				),
 			)
 		: null;
+	const changeEffects = Array.isArray(evolutionData?.change_effects) ? evolutionData.change_effects : [];
+	const effectsGroup = changeEffects.length
+		? el(
+				"section.ov-group",
+				{},
+				el("h3", { text: "自我改动效果" }),
+				el(
+					"div.ov-runs",
+					{},
+					...changeEffects.map((effect) => {
+						const labels =
+							(Array.isArray(effect?.fields) ? effect.fields : [])
+								.map((field) => field.label || field.field)
+								.join("、") || "自我";
+						const tone = !effect?.compared
+							? "观察中"
+							: effect.worse
+								? "变差"
+								: effect.better
+									? "变好"
+									: "持平";
+						const rollback = effect?.can_revert
+							? el("button.link", {
+									type: "button",
+									text: "回滚这次改动",
+									onclick: async () => {
+										const id = effect.check?.id;
+										if (!id) return;
+										try {
+											await ton("self", "restore-change", "--id", id);
+											ctx.toast("已回滚这次改动");
+											await ctx.navigate("evolution");
+										} catch (error) {
+											ctx.toast(`回滚失败：${errorText(error)}`);
+										}
+									},
+								})
+							: null;
+						return el(
+							"article.ov-run",
+							{},
+							el(
+								"div.ov-run-head",
+								{},
+								el("span.ov-run-title", { text: `${labels} · ${tone}` }),
+								el("span.spacer"),
+								el("span.ov-run-meta", { text: changeTime(effect?.check?.at) }),
+								rollback,
+							),
+							el("div.ov-run-note.ov-memory-text", { text: String(effect?.summary ?? "") }),
+						);
+					}),
+				),
+			)
+		: null;
 	const nodes = [
+		effectsGroup,
 		mirrorGroup,
 		consistencyGroup,
 		summary ? el("article.ov-run", {}, el("div.ov-run-note.ov-memory-text", { text: summary })) : null,

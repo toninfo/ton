@@ -996,7 +996,7 @@ export async function startWebServer(
 				sendJson(response, 404, { ok: false, error: "消息不存在" });
 				return;
 			}
-			const feedback = str(body.text).trim() || "用户认为这条回复需要改进";
+			const feedback = (str(body.text) || str(body.reason)).trim() || "用户认为这条回复需要改进";
 			const entry = await enqueueFeedbackReview(agentDir, feedback, message.text, now());
 			sendJson(response, 200, { ok: Boolean(entry), entry: entry ?? null });
 			return;

@@ -288,3 +288,10 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .task-dialog-meta { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .task-dialog-stop { flex: none; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: #e5484d; font-size: 12px; }
 .task-dialog-empty { padding: 12px 0; color: var(--muted); font-size: 12.5px; }
+.feedback-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.feedback-chips button { padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text); font-size: 12.5px; }
+.feedback-reason { width: 100%; min-height: 76px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 14px; resize: vertical; outline: none; }
+.feedback-reason:focus { border-color: var(--accent); }
+.feedback-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.feedback-submit { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 650; }
+.feedback-submit:disabled { opacity: 0.45; }

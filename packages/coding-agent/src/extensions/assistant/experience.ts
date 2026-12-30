@@ -183,13 +183,18 @@ function scopeLabel(scope: ExperienceScope): string {
 	return parts.length ? ` [${parts.join(" ")}]` : "";
 }
 
-/** Compact block for judge/triage prompts: latest first, bounded. */
-export function renderExperienceForPrompt(
+export interface RenderedExperience {
+	text: string;
+	ids: string[];
+}
+
+/** Pick the same bounded experience set a prompt will see, returning both text and entry ids. */
+export function renderExperienceForPromptDetailed(
 	agentDir: string,
 	maxEntries = MAX_PROMPT_ENTRIES,
 	maxBytes = MAX_PROMPT_BYTES,
 	query?: string,
-): string {
+): RenderedExperience {
 	const all = listExperience(agentDir);
 	const queryText = query?.trim() ?? "";
 	const terms = queryText ? retrievalTerms(queryText) : [];
@@ -199,12 +204,9 @@ export function renderExperienceForPrompt(
 			.map((entry) => {
 				const semantic = semanticScoreText(agentDir, queryText, experienceSemanticText(entry));
 				const lexical = terms.length > 0 ? scoreRetrieval(experienceSemanticText(entry), terms) : 0;
-				return {
-					entry,
-					semantic,
-					lexical,
-					score: semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical,
-				};
+				const raw = semantic !== undefined ? semantic * 50 + Math.min(lexical, 30) : lexical;
+				const confidence = Math.max(0, Math.min(1, typeof entry.confidence === "number" ? entry.confidence : 0.7));
+				return { entry, semantic, lexical, score: raw * (0.5 + confidence) };
 			})
 			.filter((item) => (item.semantic !== undefined && item.semantic >= 0.35) || item.lexical > 0)
 			.sort((a, b) => b.score - a.score || b.entry.updated_at.localeCompare(a.entry.updated_at))
@@ -214,10 +216,67 @@ export function renderExperienceForPrompt(
 		entries = [...relevant, ...entries.filter((entry) => !seen.has(entry.id))].slice(0, maxEntries);
 	}
 	const lines: string[] = [];
+	const ids: string[] = [];
 	for (const entry of entries) {
 		const line = `- ${entry.text}${scopeLabel(entry.scope)}`;
 		if (Buffer.byteLength([...lines, line].join("\n")) > maxBytes) break;
 		lines.push(line);
+		ids.push(entry.id);
 	}
-	return lines.join("\n");
+	return { text: lines.join("\n"), ids };
+}
+
+/** Compact block for judge/triage prompts: latest first, bounded. */
+export function renderExperienceForPrompt(
+	agentDir: string,
+	maxEntries = MAX_PROMPT_ENTRIES,
+	maxBytes = MAX_PROMPT_BYTES,
+	query?: string,
+): string {
+	return renderExperienceForPromptDetailed(agentDir, maxEntries, maxBytes, query).text;
+}
+
+/**
+ * Reward or penalize the experience rules that shaped an outcome. When injected entry ids are
+ * known they win; otherwise the top lexically matching rules stand in.
+ */
+export function reinforceExperienceForOutcome(
+	agentDir: string,
+	input: {
+		ids?: readonly string[];
+		text?: string;
+		success: boolean;
+		evidence?: string;
+		now?: Date;
+	},
+): number {
+	const now = input.now ?? new Date();
+	const file = read(agentDir);
+	const injected = input.ids !== undefined;
+	const wanted = new Set((input.ids ?? []).map((id) => id.trim()).filter(Boolean));
+	let targets = injected ? file.entries.filter((entry) => wanted.has(entry.id)).slice(0, 4) : [];
+	if (!injected) {
+		const terms = retrievalTerms(input.text ?? "");
+		if (terms.length < 2) return 0;
+		targets = file.entries
+			.map((entry) => ({
+				entry,
+				score: scoreRetrieval(`${entry.text}${scopeLabel(entry.scope)}`, terms),
+			}))
+			.filter((item) => item.score > 0)
+			.sort((a, b) => b.score - a.score)
+			.slice(0, 2)
+			.map((item) => item.entry);
+	}
+	if (targets.length === 0) return 0;
+	const delta = input.success ? 0.08 : -0.12;
+	const suffix = input.evidence?.trim().slice(0, 160);
+	const evidence = `${input.success ? "outcome:success" : "outcome:failure"}${suffix ? `:${suffix}` : ""}`;
+	for (const entry of targets) {
+		entry.confidence = Math.max(0, Math.min(1, entry.confidence + delta));
+		entry.updated_at = now.toISOString();
+		entry.evidence = [...new Set([...entry.evidence, evidence])].slice(-10);
+	}
+	write(agentDir, file, "outcome");
+	return targets.length;
 }

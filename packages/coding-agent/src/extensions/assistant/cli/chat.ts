@@ -67,6 +67,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		file: "value",
 		attach: "multi",
 		"task-id": "value",
+		"reply-id": "value",
 		"agent-id": "value",
 		cwd: "value",
 		"timeout-seconds": "value",
@@ -418,8 +419,8 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		}
 	}
 	if (action === "feedback") {
-		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
-		if (!id) throw new AssistantError("Usage: ton assistant chat feedback <message-id>");
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? text(parsed, "reply-id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant chat feedback <message-id> [--text <原因>]");
 		const message = loadChatMessages(service.agentDir).find((entry) => entry.id === id);
 		if (!message) throw new AssistantError("消息不存在");
 		const feedback = text(parsed, "text")?.trim() || "用户认为这条回复需要改进";

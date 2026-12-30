@@ -1,0 +1,114 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { evolutionOverview } from "../src/extensions/assistant/evolution-summary.ts";
+import { ensureSelf, loadSelf } from "../src/extensions/assistant/self.ts";
+import { evaluateSelfChangeEffects, loadSelfChangeChecks } from "../src/extensions/assistant/self-change-checks.ts";
+import { runSelfReview } from "../src/extensions/assistant/self-review.ts";
+import { restoreSelfRevision, updateSelf } from "../src/extensions/assistant/self-store.ts";
+import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+
+function setup(): string {
+	const dir = mkdtempSync(join(tmpdir(), "ton-self-change-"));
+	ensureSelf(dir, "我是 Shui。");
+	return dir;
+}
+
+describe("self change effect tracking", () => {
+	it("records baseline, detects worse outcomes, and rolls back one revision", async () => {
+		const dir = setup();
+		const before = loadSelf(dir);
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "新介绍";
+			},
+		});
+		const checks = loadSelfChangeChecks(dir);
+		const check = checks.at(-1);
+		expect(check).toBeDefined();
+		expect(check?.fields).toEqual(["intro"]);
+		expect(check?.revision_before).toBe(before?.revision);
+		expect(check?.revision_after).toBe((before?.revision ?? 0) + 1);
+		expect(check?.baseline.days).toBeCloseTo(7, 1);
+
+		const countBeforeMood = loadSelfChangeChecks(dir).length;
+		await updateSelf(dir, {
+			owner: "mood",
+			mutate: (draft) => {
+				draft.mood = "有点开心";
+			},
+		});
+		expect(loadSelfChangeChecks(dir)).toHaveLength(countBeforeMood);
+
+		const atMs = Date.parse(check?.at ?? "");
+		const store = AssistantStore.open(dir);
+		try {
+			for (const offset of [60 * 60_000, 2 * 60 * 60_000]) {
+				store.event({
+					now: new Date(atMs + offset),
+					actor: "system",
+					action: "agent_verified",
+					detail: { verdict: "blocked", reason: "缺证据" },
+				});
+			}
+		} finally {
+			store.close();
+		}
+		const now = new Date(atMs + 24 * 60 * 60_000);
+		const effects = evaluateSelfChangeEffects(dir, now, { limit: 5 });
+		const effect = effects.find((entry) => entry.check.id === check?.id);
+		expect(effect?.compared).toBe(true);
+		expect(effect?.worse).toBe(true);
+		expect(effect?.verdict).toBe("worse");
+		expect(effect?.suggest_revert).toBe(true);
+		expect(effect?.can_revert).toBe(true);
+		expect(effect?.summary).toContain("验收未通过");
+		expect(evolutionOverview(dir, now).change_effects.some((entry) => entry.check.id === check?.id)).toBe(true);
+
+		const restored = await restoreSelfRevision(dir, check?.revision_before ?? 0, check?.fields ?? []);
+		expect(restored.ok).toBe(true);
+		expect(loadSelf(dir)?.intro).toBe(before?.intro);
+	});
+
+	it("shows the last change effect in the next self review prompt", async () => {
+		const dir = setup();
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.intro = "改一下介绍";
+			},
+		});
+		const check = loadSelfChangeChecks(dir).at(-1);
+		const atMs = Date.parse(check?.at ?? "");
+		const store = AssistantStore.open(dir);
+		try {
+			for (const offset of [60 * 60_000, 2 * 60 * 60_000]) {
+				store.event({
+					now: new Date(atMs + offset),
+					actor: "system",
+					action: "agent_verified",
+					detail: { verdict: "blocked", reason: "缺证据" },
+				});
+			}
+			let seenPrompt = "";
+			const result = await runSelfReview({
+				agentDir: dir,
+				store,
+				now: new Date(atMs + 24 * 60 * 60_000),
+				agentTurn: async (options: ShuiMaintenanceTurnOptions) => {
+					seenPrompt = options.prompt;
+					return { reply: "" };
+				},
+			});
+			expect(result.ok).toBe(true);
+			expect(seenPrompt).toContain("上次改动后的变化");
+			expect(seenPrompt).toContain("变差");
+			expect(seenPrompt).toContain("可一键回滚");
+		} finally {
+			store.close();
+		}
+	});
+});

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
+import { reinforceExperienceForOutcome } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
 import { resolveWorkspace } from "./repo-match.ts";
@@ -172,7 +173,7 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 		const evidence = typeof note.evidence === "string" ? note.evidence : "";
 		const quick = deterministic(payload, evidence);
 		if (quick?.verdict) {
-			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "");
+			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "", agentDir);
 			return quick;
 		}
 
@@ -244,10 +245,28 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 			});
 			return { checked: true, verdict: "unknown", reason, model: true };
 		}
-		await applyVerdict(store, item.id, parsed.verdict, parsed.reason);
+		await applyVerdict(store, item.id, parsed.verdict, parsed.reason, agentDir);
 		return { checked: true, verdict: parsed.verdict, reason: parsed.reason, model: true };
 	} finally {
 		store.close();
+	}
+}
+
+function injectedExperienceIds(store: AssistantStore, itemId: string): string[] | undefined {
+	const row = store.db
+		.prepare(
+			`SELECT detail FROM events WHERE item_id = ? AND action = 'auto_context'
+			 ORDER BY id DESC LIMIT 1`,
+		)
+		.get(itemId) as { detail?: string | null } | undefined;
+	if (!row) return undefined;
+	if (!row.detail) return [];
+	try {
+		const detail = JSON.parse(row.detail) as { experience_ids?: unknown };
+		if (!Array.isArray(detail.experience_ids)) return [];
+		return detail.experience_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+	} catch {
+		return [];
 	}
 }
 
@@ -256,16 +275,32 @@ async function applyVerdict(
 	itemId: string,
 	verdict: VerifyVerdict,
 	reason: string,
+	agentDir?: string,
 ): Promise<void> {
 	const item = store.getItem(itemId);
 	if (!item || item.state === "deleted") return;
+	const now = new Date();
 	store.event({
-		now: new Date(),
+		now,
 		actor: "system",
 		action: "agent_verified",
 		itemId,
 		detail: { verdict, reason: reason.slice(0, 1000) },
 	});
+	if (agentDir && (verdict === "done" || verdict === "blocked" || verdict === "needs_user")) {
+		try {
+			const ids = injectedExperienceIds(store, itemId);
+			reinforceExperienceForOutcome(agentDir, {
+				...(ids !== undefined ? { ids } : {}),
+				text: `${item.title}\n${item.context ?? ""}`,
+				success: verdict === "done",
+				evidence: `verify:${verdict}:${itemId}`,
+				now,
+			});
+		} catch {
+			// Experience confidence is best effort; verification still stands.
+		}
+	}
 	if (verdict === "done" || verdict === "unknown") {
 		if (verdict === "done" && item.state !== "done") {
 			store.setState(itemId, { to: "done", now: new Date(), actor: "system", reason: "verified" });

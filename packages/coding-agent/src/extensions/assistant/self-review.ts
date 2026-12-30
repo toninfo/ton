@@ -16,6 +16,7 @@ import { naturalnessReport } from "./naturalness.ts";
 import { renderShuiCore } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { ensureSelf, renderSelfForPrompt } from "./self.ts";
+import { evaluateSelfChangeEffects } from "./self-change-checks.ts";
 import { checkSelfConsistency } from "./self-consistency.ts";
 import { buildSelfMirror, renderRecentSelfChanges, renderSelfMirror } from "./self-mirror.ts";
 import { recentEventDigest } from "./shui-events.ts";
@@ -177,6 +178,15 @@ export async function runSelfReview(options: {
 			: {}),
 	});
 	const consistency = checkSelfConsistency(current);
+	const changeEffects = evaluateSelfChangeEffects(options.agentDir, options.now, { limit: 3, minAgeHours: 6 });
+	const effectLines = changeEffects
+		.filter((effect) => effect.compared)
+		.map((effect) => {
+			const fields = effect.fields.map((field) => field.label).join("、");
+			const tone = effect.worse ? "；变差" : effect.better ? "；变好" : "";
+			const revert = effect.can_revert ? "（可一键回滚）" : "";
+			return `- ${effect.check.at.slice(0, 16).replace("T", " ")} ${fields}：${effect.summary}${tone}${revert}`;
+		});
 	const introUpdatedAt = current.intro_updated_at ? Date.parse(current.intro_updated_at) : Number.NaN;
 	const introAgeDays = Number.isFinite(introUpdatedAt)
 		? Math.max(0, Math.floor((options.now.getTime() - introUpdatedAt) / DAY_MS))
@@ -203,6 +213,9 @@ export async function runSelfReview(options: {
 		"",
 		"最近自我改动（供回看效果）：",
 		renderRecentSelfChanges(mirror),
+		"",
+		"上次改动后的变化：",
+		effectLines.length ? effectLines.join("\n") : "（暂无已到观察期的改动）",
 		"",
 		"自我模型提醒（只是提示，不是限制）：",
 		consistency.lines.join("\n") || "（无）",

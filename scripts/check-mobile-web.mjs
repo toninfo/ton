@@ -46,6 +46,7 @@ function createMock() {
       historyCalls: [],
       messagePosts: [],
       deleteCalls: [],
+      feedbackCalls: [],
       searchCalls: [],
       uploads: new Map(),
       delays: {},
@@ -203,6 +204,11 @@ function createMock() {
           return json(200, { ok: true, cleared: 0, queue: state.queue });
         }
         if (action === "kick") return json(200, { ok: true });
+      }
+      if (req.method === "POST" && url.pathname === "/api/messages/feedback") {
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        state.feedbackCalls.push(body);
+        return json(200, { ok: true, entry: { id: `fb-${state.feedbackCalls.length}`, feedback: body.text || "" } });
       }
       if (req.method === "POST" && url.pathname === "/api/messages/delete") {
         const body = JSON.parse((await readBody()).toString() || "{}");
@@ -714,6 +720,28 @@ try {
     await cdp.click("#menu-delete");
     await cdp.waitFor("!document.querySelector(\".msg-row[data-id='m2']\")", "deleted row gone");
     check(mock.state.deleteCalls.includes("m2"), "delete API called");
+  });
+
+  await test("首页反馈先选择原因再提交", async () => {
+    await bootScenario({
+      messages: [
+        { id: "fb1", at: "2026-12-25T08:00:00.000Z", author: "user", text: "问个问题" },
+        { id: "fb2", at: "2026-12-25T08:00:05.000Z", author: "shui", text: "答错内容" },
+      ],
+    });
+    const row = await cdp.center(".msg-row[data-id='fb2']");
+    await cdp.touchStart(row.x, row.y);
+    await sleep(620);
+    await cdp.touchEnd();
+    await cdp.waitFor("!document.getElementById('message-menu').hidden", "feedback menu");
+    await cdp.click("#menu-feedback");
+    await cdp.waitFor("!document.getElementById('feedback-dialog').hidden", "feedback dialog visible");
+    await cdp.eval(`document.querySelector('#feedback-dialog .feedback-chips button[data-reason="事实不对"]').click()`);
+    await cdp.waitFor("!document.getElementById('feedback-submit').disabled", "feedback submit enabled");
+    await cdp.click("#feedback-submit");
+    await cdp.waitFor("document.getElementById('feedback-dialog').hidden", "feedback dialog closes");
+    eq(mock.state.feedbackCalls.at(-1)?.id, "fb2", "feedback targets the reply");
+    eq(mock.state.feedbackCalls.at(-1)?.text, "事实不对", "feedback includes concrete reason");
   });
 
   await test("触摸发送按钮保持输入框焦点并一次发送", async () => {

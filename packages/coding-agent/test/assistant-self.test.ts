@@ -99,6 +99,7 @@ describe("Shui self-model", () => {
 			expect(seenTask).toContain("shui_update_self");
 			expect(seenPrompt).toContain("当前自我");
 			expect(seenPrompt).toContain("最近对话");
+			expect(seenPrompt).toContain("上次改动后的变化");
 			const self = loadSelf(agentDir);
 			expect(self?.revision).toBe(2);
 			expect(self?.narrative).toBe("我比昨天更克制。");

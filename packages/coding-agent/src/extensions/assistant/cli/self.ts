@@ -17,8 +17,9 @@ import {
 	refreshPortrait,
 } from "../portrait.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
+import { loadSelfChangeChecks } from "../self-change-checks.ts";
 import { markSelfReviewDone, runMicroReview, runSelfReview } from "../self-review.ts";
-import { restoreSelfField, type SelfRestorableField } from "../self-store.ts";
+import { restoreSelfField, restoreSelfRevision, type SelfRestorableField } from "../self-store.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue, enqueueFeedbackReview } from "../shui-feedback.ts";
@@ -135,6 +136,19 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		});
 		return 0;
 	}
+	if (action === "restore-change") {
+		const id = (parsed.positionals[1] ?? text(parsed, "id") ?? "").trim();
+		if (!id) throw new AssistantError("Usage: ton assistant self restore-change <change-id>");
+		const check = loadSelfChangeChecks(service.agentDir).find((entry) => entry.id === id);
+		if (!check) throw new AssistantError("没有找到这条自我改动记录");
+		const result = await restoreSelfRevision(service.agentDir, check.revision_before, check.fields);
+		if (!result.ok) throw new AssistantError(result.error ?? "回滚失败");
+		out(
+			{ schema: 1, ok: true, id, revision_before: check.revision_before, restored_from: result.restored_from },
+			() => `已回滚这次自我改动（revision ${check.revision_before}）`,
+		);
+		return 0;
+	}
 	if (action === "evolution") {
 		const overview = evolutionOverview(service.agentDir);
 		out({ ...overview }, () =>
@@ -152,6 +166,18 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 					: "最近反思：暂无",
 				...overview.mirror_lines,
 				overview.consistency.lines.length ? `自我模型提醒：\n${overview.consistency.lines.join("\n")}` : "",
+				overview.change_effects?.length
+					? `自我改动效果：\n${overview.change_effects
+							.map(
+								(effect) =>
+									`- ${effect.check.at.slice(0, 16).replace("T", " ")} ${effect.fields
+										.map((field) => field.label)
+										.join(
+											"、",
+										)}：${effect.summary}${effect.worse ? "（变差）" : effect.better ? "（变好）" : ""}`,
+							)
+							.join("\n")}`
+					: "",
 				overview.history.intro.length
 					? `最近自我介绍变化：\n${overview.history.intro
 							.slice(-3)

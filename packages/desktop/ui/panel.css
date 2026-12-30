@@ -6872,6 +6872,49 @@ button.chat-attachment:hover {
   padding: 8px 0;
 }
 
+.chat-feedback-dialog {
+  width: min(460px, 92vw);
+}
+.chat-feedback-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.chat-feedback-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.chat-feedback-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.chat-feedback-input {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.chat-feedback-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.chat-feedback-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
 .chat-queue-actions {
   display: inline-flex;
   align-items: center;

@@ -13,7 +13,7 @@ import { KbService } from "../kb/service.ts";
 import { createMemoryService } from "../memory/service.ts";
 import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
 import { snapshotAssistantFile } from "./evolution-snapshots.ts";
-import { renderExperienceForPrompt } from "./experience.ts";
+import { renderExperienceForPromptDetailed } from "./experience.ts";
 import { ensureAssistantDir, getAssistantDir } from "./paths.ts";
 import type { WorkspaceConfig } from "./repo-match.ts";
 import { renderShuiMemory } from "./shui-memory.ts";
@@ -34,6 +34,8 @@ export interface AutoContext {
 	/** Shui 的长期记忆摘要与经验摘要（只读线索） */
 	shuiMemory?: string;
 	experience?: string;
+	/** Experience entry ids injected into the prompt, linked back to task outcomes. */
+	experienceIds?: string[];
 	/** 最近其它编程 Agent 的活动（只读线索） */
 	agentActivity?: string;
 	/** Colleague preferred forms of address from people-aliases.yaml. */
@@ -296,8 +298,11 @@ export async function gatherAutoContext(
 		// Shui memory is optional.
 	}
 	try {
-		const experience = renderExperienceForPrompt(agentDir, 8, 1200, text);
-		if (experience) context.experience = experience;
+		const experience = renderExperienceForPromptDetailed(agentDir, 8, 1200, text);
+		if (experience.text) {
+			context.experience = experience.text;
+			if (experience.ids.length > 0) context.experienceIds = experience.ids;
+		}
 	} catch {
 		// Experience is optional.
 	}

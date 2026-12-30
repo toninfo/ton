@@ -1052,6 +1052,79 @@ function openChatTasksDialog(view) {
 	document.body.append(overlay);
 }
 
+function openChatFeedbackDialog(view, message) {
+	const overlay = el("div.support-dialog-overlay");
+	const close = () => overlay.remove();
+	const input = el("textarea.chat-feedback-input", {
+		rows: "3",
+		placeholder: "哪里不对？可以直接写",
+		"aria-label": "反馈原因",
+	});
+	const submit = el("button.small.primary", {
+		type: "button",
+		text: "发送反馈",
+		onclick: async () => {
+			const reason = input.value.trim();
+			if (!reason) {
+				view.ctx.toast("先写一下哪里不对");
+				input.focus();
+				return;
+			}
+			submit.disabled = true;
+			submit.textContent = "发送中…";
+			try {
+				await ton("chat", "feedback", "--id", message.id, "--text", reason, "--json");
+				view.ctx.toast("已记下，Shui 会复盘这条回复");
+				close();
+			} catch (error) {
+				submit.disabled = false;
+				submit.textContent = "发送反馈";
+				view.ctx.toast(`反馈失败：${errorText(error)}`);
+			}
+		},
+	});
+	submit.disabled = true;
+	input.addEventListener("input", () => {
+		submit.disabled = !input.value.trim();
+	});
+	const reasons = ["答非所问", "太长", "事实不对", "语气不对", "又犯老毛病"];
+	const chips = el(
+		"div.chat-feedback-chips",
+		{},
+		...reasons.map((reason) =>
+			el("button.chat-feedback-chip", {
+				type: "button",
+				text: reason,
+				onclick: () => {
+					input.value = reason;
+					submit.disabled = false;
+					input.focus();
+				},
+			}),
+		),
+	);
+	const head = el(
+		"div.support-dialog-head",
+		{},
+		el("div.support-dialog-title", {}, el("h3", { text: "反馈这条回复" })),
+		el("button.small.icon-button", { type: "button", title: "关闭", "aria-label": "关闭", onclick: close }, icon("x", 14)),
+	);
+	const dialog = el(
+		"div.support-dialog.chat-feedback-dialog",
+		{},
+		head,
+		chips,
+		input,
+		el("div.chat-feedback-actions", {}, submit),
+	);
+	overlay.addEventListener("click", (event) => {
+		if (event.target === overlay) close();
+	});
+	overlay.append(dialog);
+	document.body.append(overlay);
+	input.focus();
+}
+
 function retryInterruptedMessage(view, message) {
 	const text = typeof message.text === "string" ? message.text.trim() : "";
 	const attachments = Array.isArray(message.attachments) ? message.attachments : [];
@@ -1176,16 +1249,7 @@ function messageRow(view, message, tasksById, name) {
 		isUser && message.interrupted
 			? iconButton("reply", "重新发送", () => retryInterruptedMessage(view, message))
 			: null,
-		!isUser
-			? iconButton("warn", "反馈这条回复", async () => {
-					try {
-						await ton("chat", "feedback", "--id", message.id, "--json");
-						view.ctx.toast("已记下，Shui 会复盘这条回复");
-					} catch (error) {
-						view.ctx.toast(`反馈失败：${errorText(error)}`);
-					}
-				})
-			: null,
+		!isUser ? iconButton("warn", "反馈这条回复", () => openChatFeedbackDialog(view, message)) : null,
 		iconButton("copy", "复制消息", async () => {
 			const ok = await copyText(quoteMessageText(message));
 			view.ctx.toast(ok ? "已复制" : "复制失败");

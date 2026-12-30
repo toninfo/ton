@@ -1,10 +1,12 @@
 /** Objective behavior mirror for self-review: what actually happened in the recent window. */
 
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { lessonsPath } from "./auto-context.ts";
 import { loadChatMessages } from "./chat.ts";
 import { listEpisodes } from "./episodes.ts";
 import { listExperience } from "./experience.ts";
+import { getAssistantDir } from "./paths.ts";
 import { loadSelf, type SelfListHistoryEntry } from "./self.ts";
 import { readAgentCallLog } from "./shui-agent-log.ts";
 import { detectUserFeedback } from "./shui-feedback-detect.ts";
@@ -140,6 +142,68 @@ function selfHistory(model: ReturnType<typeof loadSelf>, from: string): SelfMirr
 		for (const entry of history ?? []) push(field, entry.at, (entry.items ?? []).join("；"));
 	}
 	return changes.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+}
+
+export interface SelfOutcomeMetrics {
+	from: string;
+	to: string;
+	days: number;
+	user_corrections: number;
+	notes_failed: number;
+	notes_total: number;
+	verifications_failed: number;
+	verifications_total: number;
+	failed_agent_calls: number;
+	agent_calls_total: number;
+	maintenance_failed: number;
+	maintenance_total: number;
+}
+
+/** Normalized counts for an arbitrary window; used before/after a self change. */
+export function collectSelfMetrics(agentDir: string, fromDate: Date, toDate: Date): SelfOutcomeMetrics {
+	const from = fromDate.toISOString();
+	const to = toDate.toISOString();
+	const days = Math.max((toDate.getTime() - fromDate.getTime()) / DAY_MS, 1 / 24);
+	let eventStats = {
+		notes: { done: 0, failed: 0, blocked: 0, waiting_user: 0, total: 0 },
+		verifications: { done: 0, blocked: 0, needs_user: 0, unknown: 0, total: 0 },
+		autoDispatches: { launched: 0, failed: 0 },
+		approvals: { approved: 0, rejected: 0 },
+	};
+	if (existsSync(join(getAssistantDir(agentDir), "state.db"))) {
+		let store: AssistantStore | undefined;
+		try {
+			store = AssistantStore.open(agentDir);
+			eventStats = eventWindow(store, from, to);
+		} catch {
+			// Missing DB or schema differences simply yield zeroed counters.
+		} finally {
+			try {
+				store?.close();
+			} catch {
+				// Ignore close errors.
+			}
+		}
+	}
+	const calls = callWindow(agentDir, from, to);
+	const maintenance = readShuiMaintenanceLog(agentDir, 500).filter((entry) => entry.at >= from && entry.at <= to);
+	const verdictTotal =
+		eventStats.verifications.done + eventStats.verifications.blocked + eventStats.verifications.needs_user;
+	const verdictFailed = eventStats.verifications.blocked + eventStats.verifications.needs_user;
+	return {
+		from,
+		to,
+		days,
+		user_corrections: correctionsSince(agentDir, from, to),
+		notes_failed: eventStats.notes.failed + eventStats.notes.blocked,
+		notes_total: eventStats.notes.total,
+		verifications_failed: verdictFailed,
+		verifications_total: verdictTotal,
+		failed_agent_calls: calls.failed,
+		agent_calls_total: calls.total,
+		maintenance_failed: maintenance.filter((entry) => !entry.ok).length,
+		maintenance_total: maintenance.length,
+	};
 }
 
 export function buildSelfMirror(

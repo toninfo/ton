@@ -7,7 +7,9 @@ import {
 	listExperience,
 	penalizeExperienceForFeedback,
 	recordExperience,
+	reinforceExperienceForOutcome,
 	renderExperienceForPrompt,
+	renderExperienceForPromptDetailed,
 } from "../src/extensions/assistant/experience.ts";
 
 function tempAgentDir(): string {
@@ -53,6 +55,55 @@ describe("assistant experience memory", () => {
 		expect(adjusted?.evidence.some((item) => item.startsWith("feedback:"))).toBe(true);
 		const boosted = adjustExperienceConfidence(agentDir, first.id, 0.2, "verified", new Date("2026-12-30T01:00:00Z"));
 		expect(boosted?.confidence).toBeCloseTo(0.6);
+	});
+
+	it("returns injected experience ids and reinforces them from outcomes", () => {
+		const agentDir = tempAgentDir();
+		const first = recordExperience(agentDir, {
+			text: "部署前先看构建日志",
+			source: "manual",
+			confidence: 0.6,
+			now: new Date("2026-12-30T00:00:00Z"),
+		});
+		const second = recordExperience(agentDir, {
+			text: "群消息非 @我 不报",
+			scope: { peer: "群_1" },
+			source: "not_mine",
+			confidence: 0.5,
+			now: new Date("2026-12-30T00:00:01Z"),
+		});
+		const rendered = renderExperienceForPromptDetailed(agentDir, 8, 1200, "部署构建日志");
+		expect(rendered.text).toContain("部署前先看构建日志");
+		expect(rendered.ids).toContain(first.id);
+		expect(
+			reinforceExperienceForOutcome(agentDir, {
+				ids: [first.id],
+				success: true,
+				evidence: "verify:done:item-1",
+				now: new Date("2026-12-30T01:00:00Z"),
+			}),
+		).toBe(1);
+		expect(listExperience(agentDir).find((entry) => entry.id === first.id)?.confidence).toBeCloseTo(0.68);
+		expect(
+			reinforceExperienceForOutcome(agentDir, {
+				ids: [first.id],
+				success: false,
+				evidence: "verify:blocked:item-2",
+				now: new Date("2026-12-30T02:00:00Z"),
+			}),
+		).toBe(1);
+		const failed = listExperience(agentDir).find((entry) => entry.id === first.id);
+		expect(failed?.confidence).toBeCloseTo(0.56);
+		expect(failed?.evidence.some((item) => item.includes("verify:blocked:item-2"))).toBe(true);
+		// Without injected ids the best lexical match is penalized instead.
+		expect(
+			reinforceExperienceForOutcome(agentDir, {
+				text: "群消息默认不报",
+				success: false,
+				now: new Date("2026-12-30T03:00:00Z"),
+			}),
+		).toBe(1);
+		expect(listExperience(agentDir).find((entry) => entry.id === second.id)?.confidence).toBeCloseTo(0.38);
 	});
 
 	it("renders the latest rules with their scope for prompts", () => {

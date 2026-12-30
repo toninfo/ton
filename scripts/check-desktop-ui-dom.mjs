@@ -37,6 +37,8 @@ const fixtureState = {
 	chatQueue: [],
 	chatUploads: [],
 	chatAttachSent: [],
+	chatFeedback: [],
+	evolutionRestored: [],
 	closePanelCalls: 0,
 	momentLikes: 0,
 	memoryForgotten: [],
@@ -155,6 +157,12 @@ function fixture(command, payload) {
 					return { schema: 1, ok: true, cleared: 0, queue: fixtureState.chatQueue };
 				}
 				if (args[1] === "queue-kick") return { schema: 1, ok: true };
+				if (args[1] === "feedback") {
+					const id = String(args[args.indexOf("--id") + 1] ?? "");
+					const reason = String(args[args.indexOf("--text") + 1] ?? "");
+					fixtureState.chatFeedback.push({ id, reason });
+					return { schema: 1, ok: true };
+				}
 				if (args[1] === "upload") {
 					const name = String(args[args.indexOf("--name") + 1] ?? "file");
 					const mime = String(args[args.indexOf("--mime") + 1] ?? "");
@@ -298,8 +306,25 @@ function fixture(command, payload) {
 						goals: ["持续成长"],
 						reflections: [{ at: "2026-12-27T10:00:00.000Z", text: "先查再答" }],
 						snapshots: { counts: { self: 1, memory: 2 } },
+						change_effects: [
+							{
+								check: { id: "chg1", at: "2026-12-28T10:00:00.000Z" },
+								fields: [{ field: "intro", label: "自我介绍" }],
+								compared: true,
+								verdict: "worse",
+								worse: true,
+								better: false,
+								summary: "用户纠正 0.0→1.0 次/天；验收未通过 0%→50%",
+								can_revert: true,
+							},
+						],
 						weekly_summary: "最近 7 天：后台维护 2 次（成功 2，失败 0）",
 					};
+				}
+				if (args[1] === "restore-change") {
+					const id = String(args[args.indexOf("--id") + 1] ?? "");
+					fixtureState.evolutionRestored.push(id);
+					return { schema: 1, ok: true, id };
 				}
 				if (args[1] === "memory") {
 					if (args[2] === "forget") {
@@ -1053,6 +1078,34 @@ async function runTab(tab) {
 		assert(markdown?.querySelector("code"), "chat: markdown inline code missing");
 		assert(markdown?.querySelector("table th") && markdown?.querySelector("table td"), "chat: markdown table missing");
 		assert(markdown?.querySelectorAll("ul li").length === 2, "chat: markdown list missing");
+		const feedbackButton = window.document.querySelector(
+			'.chat-row.shui .chat-message-actions button[aria-label="反馈这条回复"]',
+		);
+		assert(feedbackButton, "chat: feedback button missing");
+		feedbackButton.click();
+		const feedbackDialog = window.document.querySelector(".chat-feedback-dialog");
+		assert(feedbackDialog, "chat: feedback dialog should open");
+		const feedbackSubmit = feedbackDialog.querySelector(".chat-feedback-actions button");
+		assert(feedbackSubmit?.disabled, "chat: feedback should require a reason");
+		const feedbackChip = [...feedbackDialog.querySelectorAll(".chat-feedback-chip")].find(
+			(node) => node.textContent === "答非所问",
+		);
+		assert(feedbackChip, "chat: feedback quick reason missing");
+		feedbackChip.click();
+		assert(!feedbackSubmit.disabled, "chat: choosing a reason should enable submit");
+		feedbackSubmit.click();
+		const feedbackDeadline = Date.now() + 3000;
+		while (
+			Date.now() < feedbackDeadline &&
+			(fixtureState.chatFeedback.length === 0 || window.document.querySelector(".chat-feedback-dialog"))
+		) {
+			await sleep(10);
+		}
+		assert(
+			fixtureState.chatFeedback.some((entry) => entry.reason === "答非所问"),
+			"chat: feedback should send the concrete reason",
+		);
+		assert(!window.document.querySelector(".chat-feedback-dialog"), "chat: feedback dialog should close");
 		const jumpButton = window.document.querySelector(".chat-jump-latest");
 		assert(jumpButton?.hidden, "chat: jump button should be hidden at the latest message");
 		const chatScroll = window.document.querySelector(".chat-scroll");
@@ -1382,6 +1435,15 @@ async function runTab(tab) {
 			window.document.body.textContent.includes("持续成长") && window.document.body.textContent.includes("先查再答"),
 			"evolution: goals/reflections missing",
 		);
+		assert(window.document.body.textContent.includes("自我改动效果"), "evolution: change effects missing");
+		const rollbackButton = [...window.document.querySelectorAll("button.link")].find(
+			(node) => node.textContent === "回滚这次改动",
+		);
+		assert(rollbackButton, "evolution: rollback button missing");
+		rollbackButton.click();
+		const rollbackDeadline = Date.now() + 2000;
+		while (Date.now() < rollbackDeadline && !fixtureState.evolutionRestored.includes("chg1")) await sleep(10);
+		assert(fixtureState.evolutionRestored.includes("chg1"), "evolution: rollback should call restore-change");
 	}
 	if (tab === "memory") {
 		assert(

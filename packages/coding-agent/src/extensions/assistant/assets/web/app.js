@@ -48,6 +48,7 @@ const state = {
   menuMessage: null,
   menuOpenedAt: 0,
   menuDeleteArmed: false,
+  feedbackMessage: null,
   quote: null,
 };
 
@@ -229,6 +230,28 @@ async function copyText(text) {
   } catch {
     return false;
   }
+}
+
+function updateFeedbackSubmit() {
+  const input = $("feedback-reason");
+  const button = $("feedback-submit");
+  if (button) button.disabled = !(input && input.value.trim());
+}
+
+function openFeedbackDialog(message) {
+  state.feedbackMessage = message;
+  const input = $("feedback-reason");
+  if (input) input.value = "";
+  updateFeedbackSubmit();
+  const dialog = $("feedback-dialog");
+  if (dialog) dialog.hidden = false;
+  setTimeout(() => input?.focus(), 0);
+}
+
+function closeFeedbackDialog() {
+  const dialog = $("feedback-dialog");
+  if (dialog) dialog.hidden = true;
+  state.feedbackMessage = null;
 }
 
 function showMessageMenu(message, anchor = null) {
@@ -2645,18 +2668,47 @@ function wireEvents() {
     hideMessageMenu();
     if (message) setQuote(message);
   });
-  $("menu-feedback")?.addEventListener("click", async () => {
+  $("menu-feedback")?.addEventListener("click", () => {
     const message = state.menuMessage;
     hideMessageMenu();
+    if (message) openFeedbackDialog(message);
+  });
+  $("feedback-dialog-close")?.addEventListener("click", closeFeedbackDialog);
+  $("feedback-dialog")?.addEventListener("click", (event) => {
+    if (event.target === $("feedback-dialog")) closeFeedbackDialog();
+  });
+  $("feedback-reason")?.addEventListener("input", updateFeedbackSubmit);
+  document.querySelectorAll("#feedback-dialog .feedback-chips button").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = $("feedback-reason");
+      if (!input) return;
+      input.value = button.dataset.reason || "";
+      updateFeedbackSubmit();
+      input.focus();
+    });
+  });
+  $("feedback-submit")?.addEventListener("click", async () => {
+    const message = state.feedbackMessage;
+    const input = $("feedback-reason");
+    const button = $("feedback-submit");
+    const reason = input ? input.value.trim() : "";
     if (!message) return;
+    if (!reason) {
+      toast("先写一下哪里不对");
+      input?.focus();
+      return;
+    }
+    if (button) button.disabled = true;
     try {
-      const result = await api("/api/messages/feedback", { method: "POST", body: { id: message.id } });
+      const result = await api("/api/messages/feedback", { method: "POST", body: { id: message.id, text: reason } });
       toast(result?.ok ? "已记下，Shui 会复盘这条回复" : "反馈写入失败");
+      closeFeedbackDialog();
     } catch (error) {
       if (error.unauthorized) {
         showPair();
         return;
       }
+      if (button) button.disabled = false;
       toast(error.message || "反馈失败");
     }
   });

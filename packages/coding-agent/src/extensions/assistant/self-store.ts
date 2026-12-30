@@ -5,9 +5,16 @@
  * revision check keeps one producer from overwriting another producer's field changes.
  */
 
-import { snapshotAssistantFile } from "./evolution-snapshots.ts";
+import { readFileSync } from "node:fs";
+import { listEvolutionSnapshotsDetailed, snapshotAssistantFile } from "./evolution-snapshots.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { getSelfPath, loadSelf, type SelfModel, saveSelf } from "./self.ts";
+import {
+	changedSelfFields,
+	isTrackedSelfField,
+	recordSelfChange,
+	type TrackedSelfField,
+} from "./self-change-checks.ts";
 
 export type SelfWriter = "review" | "mood" | "manual" | "seed";
 
@@ -47,6 +54,7 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		}
 		const draft = structuredClone(current);
 		options.mutate(draft, current);
+		const changedFields = changedSelfFields(current, draft);
 		draft.revision = current.revision + 1;
 		const previousUpdated = Date.parse(current.updated_at);
 		const nextUpdated = Number.isFinite(previousUpdated) ? Math.max(Date.now(), previousUpdated + 1) : Date.now();
@@ -111,6 +119,19 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		}
 		snapshotAssistantFile(agentDir, "self", getSelfPath(agentDir), `rev${current.revision}`);
 		saveSelf(agentDir, draft);
+		if (changedFields.length > 0) {
+			try {
+				recordSelfChange(agentDir, {
+					at: draft.updated_at,
+					revisionBefore: current.revision,
+					revisionAfter: draft.revision,
+					writer: options.owner,
+					fields: changedFields,
+				});
+			} catch {
+				// Change tracking is best effort; the self update itself already succeeded.
+			}
+		}
 		return { ok: true, model: draft, previous: current };
 	} catch (error) {
 		return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -179,4 +200,40 @@ export async function restoreSelfField(
 		},
 	});
 	return { ...result, restored_from: entry.at };
+}
+
+/**
+ * Roll back selected fields of one self update from the pre-change snapshot (`rev<n>`), leaving
+ * everything changed later (mood, later edits) untouched.
+ */
+export async function restoreSelfRevision(
+	agentDir: string,
+	revision: number,
+	fields: readonly string[],
+): Promise<SelfUpdateResult & { restored_from?: string; restored_fields?: string[] }> {
+	const entries = listEvolutionSnapshotsDetailed(agentDir, "self");
+	const chosen = entries.find((entry) => entry.name.endsWith(`-rev${revision}.json`));
+	if (!chosen) return { ok: false, error: `找不到 revision ${revision} 的快照` };
+	let snapshot: Record<string, unknown>;
+	try {
+		const parsed = JSON.parse(readFileSync(chosen.path, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+		snapshot = parsed as Record<string, unknown>;
+	} catch {
+		return { ok: false, error: "快照文件损坏，无法回滚" };
+	}
+	const restoreFields = fields.filter((field): field is TrackedSelfField => isTrackedSelfField(field));
+	if (restoreFields.length === 0) return { ok: false, error: "没有可回滚的字段" };
+	const result = await updateSelf(agentDir, {
+		owner: "manual",
+		waitMs: 5000,
+		mutate: (draft) => {
+			const target = draft as unknown as Record<string, unknown>;
+			for (const field of restoreFields) {
+				const value = snapshot[field];
+				if (typeof value === "string" || Array.isArray(value)) target[field] = structuredClone(value);
+			}
+		},
+	});
+	return { ...result, restored_from: chosen.name, restored_fields: restoreFields };
 }

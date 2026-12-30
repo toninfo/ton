@@ -14,6 +14,7 @@ import { renderApprovalRulesForPrompt } from "./approval-rules.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
 import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "./auto-writeback.ts";
 import { postItemResult } from "./chat.ts";
+import { reinforceExperienceForOutcome } from "./experience.ts";
 import { type GhRun, ghRunList } from "./github-runs.ts";
 import { acquireWorkspaceLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -462,9 +463,32 @@ export async function executeAutoItem(
 						lessons: [],
 						shuiMemory: undefined,
 						experience: undefined,
+						experienceIds: undefined,
 						agentActivity: undefined,
 					}
 				: gathered;
+		const experienceIds = Array.isArray(context.experienceIds) ? context.experienceIds : [];
+		// Record every attempt, even with zero injected rules, so verification can tell the
+		// difference between "nothing was injected" and "no context record exists".
+		store.event({
+			now: new Date(),
+			actor: "system",
+			action: "auto_context",
+			itemId: item.id,
+			detail: { experience_ids: experienceIds },
+		});
+		const reinforce = (success: boolean, evidence: string) => {
+			try {
+				reinforceExperienceForOutcome(agentDir, {
+					ids: experienceIds,
+					text: `${item.title}\n${item.context ?? ""}`,
+					success,
+					evidence,
+				});
+			} catch {
+				// Experience reinforcement is best effort.
+			}
+		};
 		const workspace = resolveWorkspace(settings, payload, `${item.title}\n${item.context ?? ""}`);
 		const target = workspace?.path ?? homedir();
 		// The lock protects a matched project workspace; tasks that fall back to home are not
@@ -611,6 +635,9 @@ export async function executeAutoItem(
 				}
 			}
 			if (result.ok && ["waiting_user", "blocked", "verifying"].includes(noteStatus)) {
+				if (noteStatus === "waiting_user" || noteStatus === "blocked") {
+					reinforce(false, `auto_note:${noteStatus}:${item.id}`);
+				}
 				appendLesson(agentDir, `awaiting ${item.title}：${noteStatus}`);
 				if ((noteStatus === "waiting_user" || noteStatus === "blocked") && lastNote) {
 					try {
@@ -651,6 +678,7 @@ export async function executeAutoItem(
 				const final = terminalNote(lastNote);
 				const finalChat = chatResultFromNote(lastNote);
 				if (final?.status === "done") {
+					if (!verification?.checked) reinforce(true, `auto_done:${item.id}`);
 					bubbleNotify(agentDir, settings, item, "finished", item.title, final.message, "P3");
 					if (finalChat) {
 						await syncChatResult(agentDir, item, "done", finalChat.message, finalChat.evidence, new Date());
@@ -673,6 +701,7 @@ export async function executeAutoItem(
 				} else {
 					const noResult = "编码代理已退出（退出码 0），但没有回写结果。需要查看日志确认它做了什么。";
 					const noResultAt = new Date();
+					reinforce(false, `auto_no_result:${item.id}`);
 					wrapperNote(store, item, "blocked", noResult, noResultAt);
 					await syncChatResult(agentDir, item, "blocked", noResult, undefined, noResultAt);
 					bubbleNotify(agentDir, settings, item, "finished", item.title, noResult, "P3");
@@ -685,6 +714,7 @@ export async function executeAutoItem(
 			} else {
 				const failed = `自动处理失败：${result.status}${result.error ? ` · ${result.error.slice(-300)}` : ""}`;
 				const failedAt = new Date();
+				reinforce(false, `auto_failed:${item.id}`);
 				wrapperNote(store, item, "failed", failed, failedAt);
 				await syncChatResult(agentDir, item, "failed", failed, undefined, failedAt);
 				bubbleNotify(agentDir, settings, item, "failed", item.title, failed, "P2");

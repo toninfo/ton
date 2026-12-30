@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { listExperience, recordExperience } from "../src/extensions/assistant/experience.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 import { parseVerdict, verifyAgentItem } from "../src/extensions/assistant/verify.ts";
@@ -45,6 +46,52 @@ describe("agent acceptance", () => {
 		const store = AssistantStore.open(agentDir);
 		expect(store.getItem(itemId)?.state).toBe("reported");
 		store.close();
+	});
+});
+
+describe("experience reinforcement", () => {
+	it("penalizes the experience injected into a failed verification", async () => {
+		const { agentDir, itemId } = setup();
+		const entry = recordExperience(agentDir, {
+			text: "写个测试前先看日志",
+			confidence: 0.7,
+			now: new Date("2026-12-30T00:00:00Z"),
+		});
+		const store = AssistantStore.open(agentDir);
+		store.event({
+			now: new Date(),
+			actor: "system",
+			action: "auto_context",
+			itemId,
+			detail: { experience_ids: [entry.id] },
+		});
+		store.close();
+		const result = await verifyAgentItem(agentDir, itemId);
+		expect(result.verdict).toBe("blocked");
+		const updated = listExperience(agentDir).find((item) => item.id === entry.id);
+		expect(updated?.confidence).toBeCloseTo(0.58);
+		expect(updated?.evidence.some((item) => item.includes("verify:blocked"))).toBe(true);
+	});
+
+	it("leaves experience alone when the run injected none", async () => {
+		const { agentDir, itemId } = setup();
+		const entry = recordExperience(agentDir, {
+			text: "写个测试前先看日志",
+			confidence: 0.7,
+			now: new Date("2026-12-30T00:00:00Z"),
+		});
+		const store = AssistantStore.open(agentDir);
+		store.event({
+			now: new Date(),
+			actor: "system",
+			action: "auto_context",
+			itemId,
+			detail: { experience_ids: [] },
+		});
+		store.close();
+		const result = await verifyAgentItem(agentDir, itemId);
+		expect(result.verdict).toBe("blocked");
+		expect(listExperience(agentDir).find((item) => item.id === entry.id)?.confidence).toBeCloseTo(0.7);
 	});
 });
 

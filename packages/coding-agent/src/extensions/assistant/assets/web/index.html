@@ -98,6 +98,26 @@
       </div>
     </div>
 
+    <div id="feedback-dialog" class="task-dialog feedback-dialog" hidden>
+      <div class="task-dialog-panel">
+        <div class="task-dialog-head">
+          <span>反馈这条回复</span>
+          <button id="feedback-dialog-close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="feedback-chips">
+          <button type="button" data-reason="答非所问">答非所问</button>
+          <button type="button" data-reason="太长">太长</button>
+          <button type="button" data-reason="事实不对">事实不对</button>
+          <button type="button" data-reason="语气不对">语气不对</button>
+          <button type="button" data-reason="又犯老毛病">又犯老毛病</button>
+        </div>
+        <textarea id="feedback-reason" class="feedback-reason" rows="3" placeholder="哪里不对？可以直接写" aria-label="反馈原因"></textarea>
+        <div class="feedback-actions">
+          <button id="feedback-submit" class="feedback-submit" type="button" disabled>发送反馈</button>
+        </div>
+      </div>
+    </div>
+
     <div id="message-menu" class="message-menu" hidden>
       <div class="message-menu-panel" id="message-menu-panel">
         <button id="menu-copy" type="button" aria-label="复制">
