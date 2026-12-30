@@ -1427,6 +1427,27 @@ function buildMessageRow(message, previousAt) {
   }
   const attachmentBox = renderMessageAttachments(attachments);
   if (attachmentBox) col.append(attachmentBox);
+  if (message.interrupted && message.author === "user") {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "msg-retry";
+    retry.textContent = "重新发送";
+    retry.addEventListener("click", () => {
+      const item = {
+        text: typeof message.text === "string" ? message.text : "",
+        attachments: Array.isArray(message.attachments) ? message.attachments : [],
+        quote: message.quote && typeof message.quote.text === "string" ? { ...message.quote } : null,
+        questionId: "",
+        quick: false,
+      };
+      state.queue.unshift(item);
+      saveQueue();
+      renderQueueBar();
+      updateSendState();
+      void drainQueue();
+    });
+    col.append(retry);
+  }
   const pendingQuestion =
     message.author === "shui" &&
     message.kind === "question" &&
