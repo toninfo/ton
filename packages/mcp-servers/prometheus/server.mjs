@@ -236,8 +236,11 @@ function cleanText(value) {
 		.trim();
 }
 
-function hashAlertName(name) {
-	return createHash("sha1").update(name).digest("hex").slice(0, 16);
+function hashAlertKey(name, hosts, startsAt) {
+	return createHash("sha1")
+		.update(`${name}\u0000${hosts.join(",")}\u0000${startsAt}`)
+		.digest("hex")
+		.slice(0, 16);
 }
 
 async function activeAlerts() {
@@ -314,7 +317,7 @@ async function assistantSnapshot(args) {
 				Date.parse(right.startsAt) - Date.parse(left.startsAt),
 		)
 		.map((group) => {
-			const hosts = [...group.hosts];
+			const hosts = [...group.hosts].sort();
 			const hostText =
 				hosts.length > 5 ? `${hosts.slice(0, 5).join("、")} 等 ${hosts.length} 台` : hosts.join("、");
 			const context = [
@@ -326,7 +329,7 @@ async function assistantSnapshot(args) {
 				.join(" · ")
 				.slice(0, 500);
 			return {
-				id: `am:${hashAlertName(group.name)}`,
+				id: `am:${hashAlertKey(group.name, hosts, group.startsAt)}`,
 				stream: "alerts",
 				title: group.name.slice(0, 80),
 				observed_at: group.startsAt,

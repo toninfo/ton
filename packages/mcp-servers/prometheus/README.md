@@ -76,7 +76,7 @@ descending. Host names come from `node_uname_info` when available; otherwise `in
 
 ## Alert grouping
 
-`ton_assistant_items` returns one item per `alertname`, not per instance:
+`ton_assistant_items` returns one item per `alertname` + host set + start time, not per instance:
 
 - `context` includes the instance count, up to five host names, and the alert description.
 - `observed_at` is the newest `startsAt` in the group.
