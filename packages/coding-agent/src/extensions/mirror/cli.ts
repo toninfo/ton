@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
+import { stripGuardEnv } from "../../core/guard-env.ts";
 import { CliArgs } from "../cli.ts";
 import { nodeId, readLeases } from "../fleet/leases.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
@@ -186,6 +187,7 @@ export async function runMirrorCommand(args: string[], options: MirrorCommandOpt
 			await new Promise<void>((resolve, reject) => {
 				const child = spawn("ssh", [peer, remoteBin, "mirror", "apply-profile"], {
 					stdio: ["pipe", "ignore", "pipe"],
+					env: stripGuardEnv(process.env),
 				});
 				let stderr = "";
 				child.stderr.on("data", (chunk: Buffer) => {

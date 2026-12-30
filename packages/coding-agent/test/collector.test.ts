@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readCollectorStatus, runCollectorDaemon, runCollectorOnce } from "../src/extensions/collector/service.ts";
+import {
+	mirrorSyncNote,
+	readCollectorStatus,
+	runCollectorDaemon,
+	runCollectorOnce,
+} from "../src/extensions/collector/service.ts";
 
 function tempAgentDir(): string {
 	return mkdtempSync(join(tmpdir(), "ton-collector-"));
@@ -53,5 +58,35 @@ describe("collector daemon", () => {
 		expect(saved?.runs).toBe(1);
 		expect(existsSync(join(agentDir, "collector", "daemon.log"))).toBe(true);
 		expect(readFileSync(join(agentDir, "collector", "daemon.log"), "utf8")).toContain("daemon start");
+	});
+});
+
+describe("mirror sync health note", () => {
+	it("includes the first failure reason so failures are diagnosable", () => {
+		const note = mirrorSyncNote({
+			ok: false,
+			results: [
+				{
+					slot: "wechat",
+					direction: "push",
+					ok: false,
+					error: "CIFS 安全拦截：SSH 命令缺少远端 timeout\nrsync error",
+				},
+				{ slot: "email", direction: "pull", ok: false, error: "other" },
+			],
+		});
+		expect(note).toBe("节点同步 失败 (2)：wechat push CIFS 安全拦截：SSH 命令缺少远端 timeout");
+		expect(mirrorSyncNote({ ok: true, results: [{ slot: "wechat", direction: "push", ok: true }] })).toBe(
+			"节点同步 ok (1)",
+		);
+	});
+
+	it("truncates long failure reasons", () => {
+		const note = mirrorSyncNote({
+			ok: false,
+			results: [{ slot: "git", direction: "pull", ok: false, error: "x".repeat(300) }],
+		});
+		expect(note.length).toBeLessThan(200);
+		expect(note.endsWith("…")).toBe(true);
 	});
 });

@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { MirrorConfig } from "../src/extensions/mirror/config.ts";
 import { planMirrorSync, runMirrorSync } from "../src/extensions/mirror/sync.ts";
@@ -71,5 +71,38 @@ describe("mirror sync run", () => {
 		});
 		expect(result.ok).toBe(false);
 		expect(result.results.filter((item) => item.direction !== "skip").every((item) => item.ok === false)).toBe(true);
+	});
+
+	it("strips external-agent guard env before spawning rsync", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "ton-mirror-env-"));
+		const guardBin = "/home/u/.ton/agent/assistant/guards/bin";
+		const guardShell = "/home/u/.ton/agent/assistant/guards/shell/bash";
+		const basePath = process.env.PATH ?? "/usr/bin";
+		const polluted: NodeJS.ProcessEnv = {
+			PATH: [guardBin, guardBin, basePath].join(delimiter),
+			SHELL: guardShell,
+			SHUI_REAL_SHELL: "/bin/bash",
+			TON_DANGER_GUARD: "1",
+			TON_GUARD_BIN: guardBin,
+			TON_GUARD_SHELL: guardShell,
+			TON_CODING_AGENT_DIR: "/home/u/.ton/agent",
+		};
+		const seen: NodeJS.ProcessEnv[] = [];
+		const result = await runMirrorSync(agentDir, "/local/archive", config(), {
+			env: polluted,
+			run: async (_args, env) => {
+				seen.push(env);
+			},
+		});
+		expect(result.ok).toBe(true);
+		expect(seen).toHaveLength(2);
+		for (const env of seen) {
+			const entries = (env.PATH ?? "").split(delimiter);
+			expect(entries).not.toContain(guardBin);
+			expect(env.SHELL).toBe("/bin/bash");
+			expect(env.TON_DANGER_GUARD).toBeUndefined();
+			expect(env.TON_GUARD_BIN).toBeUndefined();
+			expect(env.TON_CODING_AGENT_DIR).toBe("/home/u/.ton/agent");
+		}
 	});
 });

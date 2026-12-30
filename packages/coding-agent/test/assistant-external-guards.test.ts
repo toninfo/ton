@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { agentInvocation } from "../src/extensions/assistant/agents.ts";
@@ -146,7 +146,8 @@ describe("external agent CIFS guards", () => {
 		const bin = fakeTonBin();
 		const env = { ...process.env, TON_BIN: bin, SHELL: "/bin/bash" };
 		expect(prepareExternalAgentGuard("claude", agentDir, env, true, true).env.TON_DANGER_GUARD).toBe("1");
-		expect(prepareExternalAgentGuard("claude", agentDir, env, true, false).env.TON_DANGER_GUARD).toBeUndefined();
+		// Explicit empty value masks any leaked TON_DANGER_GUARD in a merged parent env.
+		expect(prepareExternalAgentGuard("claude", agentDir, env, true, false).env.TON_DANGER_GUARD).toBe("");
 	});
 
 	it("wires scoped guards into every external agent invocation", () => {
@@ -195,5 +196,27 @@ describe("external agent CIFS guards", () => {
 
 		// Without agentDir the legacy invocation shape is preserved.
 		expect(agentInvocation("cursor", "do it", { env }).args).toEqual(["-p", "--force", "do it"]);
+	});
+
+	it("does not stack guard env across nested invocations or leak danger guard", () => {
+		const agentDir = tempDir("ton-guard-nested-");
+		const bin = fakeTonBin();
+		const env = { ...process.env, TON_BIN: bin, SHELL: "/bin/bash" };
+		const outer = prepareExternalAgentGuard("claude", agentDir, env, true, true);
+		expect(outer.env.TON_DANGER_GUARD).toBe("1");
+
+		const nestedEnv = { ...env, ...outer.env };
+		const inner = prepareExternalAgentGuard("claude", agentDir, nestedEnv, false, true);
+		expect(inner.env.TON_DANGER_GUARD).toBe("");
+		const guardBin = join(agentDir, "assistant", "guards", "bin");
+		const entries = (inner.env.PATH ?? "").split(delimiter);
+		expect(entries[0]).toBe(guardBin);
+		expect(entries.filter((entry) => entry === guardBin)).toHaveLength(1);
+		expect(inner.env.SHUI_REAL_SHELL).toBe("/bin/bash");
+
+		// A guard shell path inherited as $SHELL must not be recorded as the real shell.
+		const guardShell = join(agentDir, "assistant", "guards", "shell", "bash");
+		const recursive = prepareExternalAgentGuard("codex", agentDir, { ...env, SHELL: guardShell }, false, true);
+		expect(recursive.env.SHUI_REAL_SHELL).toBe("/bin/bash");
 	});
 });

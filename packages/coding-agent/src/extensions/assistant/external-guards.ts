@@ -13,6 +13,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripGuardEnv } from "../../core/guard-env.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -55,9 +56,14 @@ function guardDir(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "guards");
 }
 
+function isGuardShellPath(shell: string): boolean {
+	const normalized = shell.replace(/\\/g, "/").replace(/\/+$/, "");
+	return normalized.includes("shui-guard") || normalized.endsWith("/assistant/guards/shell/bash");
+}
+
 function realShellPath(env: NodeJS.ProcessEnv): string {
 	const shell = env.SHELL?.trim();
-	if (shell && !shell.includes("shui-guard") && existsSync(shell)) return shell;
+	if (shell && !isGuardShellPath(shell) && existsSync(shell)) return shell;
 	return process.platform === "win32" ? env.ComSpec?.trim() || "cmd.exe" : "/bin/bash";
 }
 
@@ -252,15 +258,21 @@ export function prepareExternalAgentGuard(
 ): ExternalGuardSetup {
 	const root = guardDir(agentDir);
 	const binDir = join(root, "bin");
-	writePathShims(binDir, env);
+	// Start from a clean env so nested agent invocations never stack PATH shims or inherit a
+	// leaked danger guard from a parent process.
+	const cleanEnv = stripGuardEnv(env);
+	writePathShims(binDir, cleanEnv);
 	const guardEnv: Record<string, string> = {
-		PATH: [binDir, env.PATH ?? process.env.PATH ?? ""].filter(Boolean).join(delimiter),
-		...(fullAuto && dangerGuard ? { TON_DANGER_GUARD: "1" } : {}),
+		PATH: [binDir, cleanEnv.PATH ?? process.env.PATH ?? ""].filter(Boolean).join(delimiter),
+		// Explicit empty value overrides any stale TON_DANGER_GUARD in a merged process.env.
+		TON_DANGER_GUARD: fullAuto && dangerGuard ? "1" : "",
+		TON_GUARD_BIN: binDir,
 	};
-	const shell = writeShellWrapper(root, env);
+	const shell = writeShellWrapper(root, cleanEnv);
 	if (shell) {
 		guardEnv.SHELL = shell;
-		guardEnv.SHUI_REAL_SHELL = realShellPath(env);
+		guardEnv.SHUI_REAL_SHELL = realShellPath(cleanEnv);
+		guardEnv.TON_GUARD_SHELL = shell;
 	}
 	const args = (() => {
 		switch (agent) {

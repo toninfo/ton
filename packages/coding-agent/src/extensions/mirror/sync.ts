@@ -7,6 +7,7 @@ import { exec, execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { stripGuardEnv } from "../../core/guard-env.ts";
 import type { FleetLeases } from "../fleet/leases.ts";
 import { ensureArchiveLayout } from "../kb/archive/layout.ts";
 import { getMirrorDir, getMirrorStatusPath, loadMirrorConfig, type MirrorConfig } from "./config.ts";
@@ -66,11 +67,14 @@ function sshCommand(config: MirrorConfig): string {
 	return parts.join(" ");
 }
 
-function rsyncEnv(): NodeJS.ProcessEnv {
-	if (process.platform !== "win32") return process.env;
+function rsyncEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	// rsync spawns `ssh` by name from PATH; strip external-agent guard shims so a polluted
+	// daemon environment cannot block archive sync with a CIFS guard false positive.
+	const clean = stripGuardEnv(base);
+	if (process.platform !== "win32") return clean;
 	// Cygwin ssh 用 HOME 找 known_hosts；桌面会话里没有 HOME。
-	const home = process.env.HOME ?? process.env.USERPROFILE;
-	return home ? { ...process.env, HOME: toRsyncPath(home) } : process.env;
+	const home = clean.HOME ?? clean.USERPROFILE;
+	return home ? { ...clean, HOME: toRsyncPath(home) } : clean;
 }
 
 function remoteFor(config: MirrorConfig, slot: string): string {
@@ -164,7 +168,11 @@ export async function pullSlotFromPeer(agentDir: string, slot: string): Promise<
 				env: rsyncEnv(),
 			});
 		} else {
-			await execFileAsync(rsync, args, { timeout: RSYNC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+			await execFileAsync(rsync, args, {
+				timeout: RSYNC_TIMEOUT_MS,
+				maxBuffer: 16 * 1024 * 1024,
+				env: rsyncEnv(),
+			});
 		}
 		return { ok: true };
 	} catch (error) {
@@ -174,10 +182,12 @@ export async function pullSlotFromPeer(agentDir: string, slot: string): Promise<
 
 export interface MirrorRunOptions {
 	/** 测试注入：默认 rsync */
-	run?: (args: string[]) => Promise<void>;
+	run?: (args: string[], env: NodeJS.ProcessEnv) => Promise<void>;
 	/** 有租约时按 owner 决定同步方向 */
 	leases?: FleetLeases;
 	localNode?: string;
+	/** 测试注入：子进程环境，默认 process.env 去掉 Agent guard 注入 */
+	env?: NodeJS.ProcessEnv;
 }
 
 export async function runMirrorSync(
@@ -186,6 +196,7 @@ export async function runMirrorSync(
 	config: MirrorConfig,
 	options: MirrorRunOptions = {},
 ): Promise<{ ok: boolean; results: MirrorRunResult[] }> {
+	const childEnv = rsyncEnv(options.env ?? process.env);
 	const run =
 		options.run ??
 		(async (args: string[]) => {
@@ -196,11 +207,15 @@ export async function runMirrorSync(
 				await execShellAsync(`"${rsync}" ${quoted}`, {
 					timeout: RSYNC_TIMEOUT_MS,
 					maxBuffer: 16 * 1024 * 1024,
-					env: rsyncEnv(),
+					env: childEnv,
 				});
 				return;
 			}
-			await execFileAsync(rsync, args, { timeout: RSYNC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+			await execFileAsync(rsync, args, {
+				timeout: RSYNC_TIMEOUT_MS,
+				maxBuffer: 16 * 1024 * 1024,
+				env: childEnv,
+			});
 		});
 	const plan =
 		options.leases && options.localNode
@@ -213,7 +228,7 @@ export async function runMirrorSync(
 			continue;
 		}
 		try {
-			await run(command.args);
+			await run(command.args, childEnv);
 			results.push({ slot: command.slot, direction: command.direction, ok: true });
 		} catch (error) {
 			const detail =

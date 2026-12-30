@@ -627,6 +627,7 @@ ton assistant doctor [--json]
 - 所有数据只在本地：`state.db` 存各数据源条目的标题、摘要与 `payload` 片段，不外传。
 - 发给模型的只有候选摘要（标题、来源、时间、是否需要回复），不整段贴聊天记录或邮件正文；`payload` 里的原文只落本地库。
 - 各数据源的 MCP token、归档路径只写在 `~/.ton/agent/mcp.json` 或数据源自己的配置里，绝不进仓库。
+- 外部编码 Agent 的 CIFS/危险命令 guard（PATH shims、`$SHELL` wrapper、`TON_DANGER_GUARD`、`TON_GUARD_*` 标记）只作用于该 Agent 的 shell 调用：`ton` CLI 启动时（`guard-shell` 自身除外）剥离从父进程继承的 guard 环境，每次外部 Agent 调用再从干净环境重新注入一份；mirror 的 rsync/ssh 子进程也会再剥离一次。这样部署脚本或定时任务重启出的长驻 daemon 不会把 guard 误用到 ssh/rsync 上（比如节点同步被 CIFS 拦截）。
 - 桌面端不加远程接口，不监听端口；与核心只通过子进程 stdout 通信。
 
 ## 14. 测试

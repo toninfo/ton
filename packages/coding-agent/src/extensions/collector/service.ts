@@ -71,6 +71,20 @@ export interface CollectorDeps {
 	mirror?: () => Promise<{ ok: boolean; note: string }>;
 }
 
+/** 节点同步摘要：失败时带首个失败槽位的第一行原因，避免只看到「失败 (4)」无从排查。 */
+export function mirrorSyncNote(result: {
+	ok: boolean;
+	results: Array<{ slot: string; direction: string; ok: boolean; error?: string }>;
+}): string {
+	const base = `节点同步 ${result.ok ? "ok" : "失败"} (${result.results.length})`;
+	if (result.ok) return base;
+	const failed = result.results.find((item) => !item.ok && item.direction !== "skip");
+	const detail = failed?.error?.split(/\r?\n/)[0]?.trim();
+	if (!failed || !detail) return base;
+	const reason = detail.length > 120 ? `${detail.slice(0, 120)}…` : detail;
+	return `${base}：${failed.slot} ${failed.direction} ${reason}`;
+}
+
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 function logLine(agentDir: string, line: string): void {
@@ -354,7 +368,7 @@ export async function runCollectorOnce(
 						localNode: nodeId(),
 					});
 					if (!result.ok) ok = false;
-					const note = `节点同步 ${result.ok ? "ok" : "失败"} (${result.results.length})`;
+					const note = mirrorSyncNote(result);
 					notes.push(note);
 					health({ id: "mirror", kind: "service", ok: result.ok, note });
 				}
