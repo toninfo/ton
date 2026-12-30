@@ -813,19 +813,31 @@ export async function markItemQuestionAnswered(
 		}
 		if (!updated) return { updated: false };
 		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
-		const quoteText = question?.text.trim().slice(0, 800) || "";
-		const quoteAuthor = question?.author === "user" ? "user" : "shui";
-		messages.push({
-			id: newChatId("cm", options.now),
-			at: stamp,
-			author: "user",
-			text,
-			...(quoteText
-				? { quote: { ...(question?.id ? { id: question.id } : {}), author: quoteAuthor, text: quoteText } }
-				: {}),
-			ref_item_id: options.itemId,
-			...(question?.ref_title ? { ref_title: question.ref_title } : {}),
-		});
+		const alreadyMirrored = Boolean(
+			question?.id &&
+				messages.some(
+					(message) =>
+						message.author === "user" &&
+						message.text.trim() === text &&
+						message.quote?.id === question.id &&
+						!message.ref_item_id,
+				),
+		);
+		if (!alreadyMirrored) {
+			const quoteText = question?.text.trim().slice(0, 800) || "";
+			const quoteAuthor = question?.author === "user" ? "user" : "shui";
+			messages.push({
+				id: newChatId("cm", options.now),
+				at: stamp,
+				author: "user",
+				text,
+				...(quoteText
+					? { quote: { ...(question?.id ? { id: question.id } : {}), author: quoteAuthor, text: quoteText } }
+					: {}),
+				ref_item_id: options.itemId,
+				...(question?.ref_title ? { ref_title: question.ref_title } : {}),
+			});
+		}
 		saveChatMessages(agentDir, messages);
 		syncChatUnread(agentDir, loadChatMessages(agentDir));
 		return { updated: true };

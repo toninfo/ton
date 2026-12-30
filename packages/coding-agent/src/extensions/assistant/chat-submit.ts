@@ -49,7 +49,6 @@ export async function routePendingChatReply(
 		// Shui's own pi tool-approval questions are handled by sendChatMessage, not inbox items.
 		if (candidate && !candidate.ref_item_id) return undefined;
 	}
-	if (!input.questionId && (input.quote || (input.attachments?.length ?? 0) > 0)) return undefined;
 	const isPending = (itemId: string): boolean => {
 		try {
 			const item = service.requireItem(itemId);
@@ -60,6 +59,18 @@ export async function routePendingChatReply(
 			return false;
 		}
 	};
+	const quotedQuestion =
+		!input.questionId && input.quote?.id
+			? allChatMessages(service.agentDir).find(
+					(message) =>
+						message.id === input.quote?.id &&
+						message.kind === "question" &&
+						Boolean(message.ref_item_id) &&
+						!message.answered_at &&
+						!message.resolved_at,
+				)
+			: undefined;
+	if (!input.questionId && !quotedQuestion && (input.quote || (input.attachments?.length ?? 0) > 0)) return undefined;
 	let question: ChatMessage | undefined;
 	if (input.questionId) {
 		const found = allChatMessages(service.agentDir).find(
@@ -71,6 +82,9 @@ export async function routePendingChatReply(
 		}
 		if (!isPending(found.ref_item_id)) throw new AssistantError("这条问题已经处理过了");
 		question = found;
+	} else if (quotedQuestion) {
+		if (!quotedQuestion.ref_item_id || !isPending(quotedQuestion.ref_item_id)) return undefined;
+		question = quotedQuestion;
 	} else {
 		question = pendingChatQuestion(service.agentDir, isPending);
 	}
@@ -102,7 +116,7 @@ export async function routePendingChatReply(
 			ackText: answered.ack.text,
 		};
 	}
-	if (!input.questionId) {
+	if (!input.questionId && !quotedQuestion) {
 		const judged = input.judge
 			? await input.judge({ question: question.text, itemTitle: item.title, text: input.text })
 			: await judgePendingReply(service.agentDir, {
@@ -162,8 +176,19 @@ export async function submitUserChatMessage(options: SubmitUserChatMessageOption
 		return { schema: 1, ok: true, queued: true, item: queued.item, queue: queued.queue };
 	};
 	if (options.queueWhenBusy !== false && chatTurnActive(options.agentDir)) return enqueueIfBusy();
+	const quotedOpenQuestion = options.quote?.id
+		? allChatMessages(options.agentDir).some(
+				(message) =>
+					message.id === options.quote?.id &&
+					message.kind === "question" &&
+					Boolean(message.ref_item_id) &&
+					!message.answered_at &&
+					!message.resolved_at,
+			)
+		: false;
 	const hasOpenQuestion =
 		Boolean(options.questionId) ||
+		quotedOpenQuestion ||
 		(!options.quote &&
 			(options.attachments?.length ?? 0) === 0 &&
 			loadChatMessages(options.agentDir).some(

@@ -467,6 +467,41 @@ describe("auto dispatch", () => {
 		});
 	});
 
+	it("routes a quoted reply to its open question without needing the reply judge", async () => {
+		const agentDir = agentDirWith();
+		const store = AssistantStore.open(agentDir);
+		stores.push(store);
+		const item = reportedItem(store);
+		const launched: string[] = [];
+		const service = serviceWith(agentDir, launched);
+		const run = async (args: string[]) => {
+			const lines: string[] = [];
+			const errors: string[] = [];
+			const code = await runAssistantCommand(args, {
+				cwd: agentDir,
+				agentDir,
+				service,
+				log: (line) => lines.push(line),
+				error: (line) => errors.push(line),
+			});
+			return { code, lines, errors };
+		};
+		expect((await run(["chat", "ask", item.id, "--text", "要排除 permanent_bak 吗？", "--json"])).code).toBe(0);
+		const question = chatHistory(agentDir).messages.find(
+			(message) => message.kind === "question" && message.ref_item_id === item.id,
+		);
+		expect(question?.id).toBeTruthy();
+		const replied = await run(["chat", "send", "--text", "好,谢谢你", "--quote", question?.id ?? "", "--json"]);
+		expect(replied.code).toBe(0);
+		expect(JSON.parse(replied.lines.at(-1) ?? "{}")).toMatchObject({ ok: true, routed: "item_answer" });
+		expect(launched).toEqual([item.id]);
+		expect(store.getItem(item.id)!.needs_answer).toBe(0);
+		expect(store.getItem(item.id)!.state).toBe("working");
+		const history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.id === question?.id)?.answered_at).toBeTruthy();
+		expect(history.messages.at(-2)).toMatchObject({ author: "user", text: "好,谢谢你" });
+	});
+
 	it("blocks auto runs from sending user-authored chat messages or answers", async () => {
 		const agentDir = agentDirWith();
 		const store = AssistantStore.open(agentDir);
