@@ -18,6 +18,7 @@ import {
 } from "../portrait.ts";
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { markSelfReviewDone, runMicroReview, runSelfReview } from "../self-review.ts";
+import { restoreSelfField, type SelfRestorableField } from "../self-store.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue } from "../shui-feedback.ts";
@@ -95,6 +96,8 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		name: "value",
 		snapshot: "value",
 		label: "value",
+		field: "value",
+		at: "value",
 		drain: "flag",
 		"debounce-ms": "value",
 	});
@@ -105,6 +108,21 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out(
 			{ schema: 1, path: getSelfPath(service.agentDir), self, markdown },
 			() => markdown || "还没有自我模型；运行 `ton assistant self review` 生成。",
+		);
+		return 0;
+	}
+	if (action === "restore-field") {
+		const field = (parsed.positionals[1] ?? text(parsed, "field") ?? "").trim();
+		if (field !== "intro" && field !== "traits" && field !== "values") {
+			throw new AssistantError("Usage: ton assistant self restore-field intro|traits|values [--at <iso>]");
+		}
+		const at = text(parsed, "at")?.trim() || undefined;
+		const result = await restoreSelfField(service.agentDir, field as SelfRestorableField, at);
+		if (!result.ok) throw new AssistantError(result.error ?? "恢复失败");
+		out(
+			{ schema: 1, ok: true, field, restored_from: result.restored_from, self: result.model },
+			() =>
+				`已恢复${field === "intro" ? "自我介绍" : field === "traits" ? "性格" : "价值观"}（${result.restored_from ?? ""}）`,
 		);
 		return 0;
 	}

@@ -1,9 +1,9 @@
 // Evolution tab: Shui's weekly summary, long-term goals, reflections and snapshots.
 
-import { el, ton } from "../../common.js";
+import { el, errorText, ton } from "../../common.js";
 import { emptyState } from "../../ui-kit.js";
 
-async function renderEvolution() {
+async function renderEvolution(ctx) {
 	const evolutionData = await ton("self", "evolution").catch(() => null);
 	const goals = Array.isArray(evolutionData?.goals) ? evolutionData.goals : [];
 	const reflections = Array.isArray(evolutionData?.reflections) ? evolutionData.reflections : [];
@@ -17,6 +17,20 @@ async function renderEvolution() {
 	const introHistory = Array.isArray(history.intro) ? history.intro : [];
 	const latestTraits = Array.isArray(history.traits) ? history.traits.at(-1) : undefined;
 	const latestValues = Array.isArray(history.values) ? history.values.at(-1) : undefined;
+	const restoreButton = (field, at) =>
+		el("button.link", {
+			type: "button",
+			text: "恢复",
+			onclick: async () => {
+				try {
+					await ton("self", "restore-field", "--field", field, "--at", at);
+					ctx.toast("已恢复历史版本");
+					await ctx.navigate("evolution");
+				} catch (error) {
+					ctx.toast(`恢复失败：${errorText(error)}`);
+				}
+			},
+		});
 	const nodes = [
 		summary ? el("article.ov-run", {}, el("div.ov-run-note.ov-memory-text", { text: summary })) : null,
 		goals.length
@@ -48,7 +62,9 @@ async function renderEvolution() {
 					"div.ov-run-head",
 					{},
 					el("span.ov-run-title", { text: "自我介绍" }),
+					el("span.spacer"),
 					el("span.ov-run-meta", { text: changeTime(entry.at) }),
+					restoreButton("intro", entry.at),
 				),
 				el("div.ov-run-note.ov-memory-text", { text: String(entry.text ?? "") }),
 			),
@@ -61,7 +77,9 @@ async function renderEvolution() {
 						"div.ov-run-head",
 						{},
 						el("span.ov-run-title", { text: "性格变化" }),
+						el("span.spacer"),
 						el("span.ov-run-meta", { text: changeTime(latestTraits.at) }),
+						restoreButton("traits", latestTraits.at),
 					),
 					el("div.ov-run-note.ov-memory-text", { text: (latestTraits.items ?? []).join("；") }),
 				)
@@ -74,7 +92,9 @@ async function renderEvolution() {
 						"div.ov-run-head",
 						{},
 						el("span.ov-run-title", { text: "价值观变化" }),
+						el("span.spacer"),
 						el("span.ov-run-meta", { text: changeTime(latestValues.at) }),
+						restoreButton("values", latestValues.at),
 					),
 					el("div.ov-run-note.ov-memory-text", { text: (latestValues.items ?? []).join("；") }),
 				)

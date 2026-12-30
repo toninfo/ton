@@ -48,7 +48,9 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		const draft = structuredClone(current);
 		options.mutate(draft, current);
 		draft.revision = current.revision + 1;
-		draft.updated_at = new Date().toISOString();
+		const previousUpdated = Date.parse(current.updated_at);
+		const nextUpdated = Number.isFinite(previousUpdated) ? Math.max(Date.now(), previousUpdated + 1) : Date.now();
+		draft.updated_at = new Date(nextUpdated).toISOString();
 		if (draft.intro !== current.intro && draft.intro.trim()) {
 			draft.intro_updated_at = draft.updated_at;
 			draft.intro_history = [...(current.intro_history ?? []), { at: draft.updated_at, text: draft.intro }].slice(
@@ -109,4 +111,56 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 	} finally {
 		lock.release();
 	}
+}
+
+export type SelfRestorableField = "intro" | "traits" | "values";
+
+/** Restore intro/traits/values from the change history (latest prior value by default). */
+export async function restoreSelfField(
+	agentDir: string,
+	field: SelfRestorableField,
+	at?: string,
+): Promise<SelfUpdateResult & { restored_from?: string }> {
+	const current = loadSelf(agentDir);
+	if (!current) return { ok: false, error: "self.json 不存在" };
+	const textEntry = () => {
+		const history = current.intro_history ?? [];
+		return at ? [...history].reverse().find((entry) => entry.at === at) : history.at(-1);
+	};
+	const listEntry = (history: readonly { at: string; items: string[] }[] | undefined) =>
+		at ? [...(history ?? [])].reverse().find((entry) => entry.at === at) : history?.at(-1);
+	if (field === "intro") {
+		const entry = textEntry();
+		if (!entry) return { ok: false, error: "没有可恢复的自我介绍历史" };
+		const result = await updateSelf(agentDir, {
+			owner: "manual",
+			waitMs: 5000,
+			mutate: (draft) => {
+				draft.intro = entry.text;
+			},
+		});
+		return { ...result, restored_from: entry.at };
+	}
+	if (field === "traits") {
+		const entry = listEntry(current.traits_history);
+		if (!entry) return { ok: false, error: "没有可恢复的性格历史" };
+		const result = await updateSelf(agentDir, {
+			owner: "manual",
+			waitMs: 5000,
+			mutate: (draft) => {
+				draft.traits = [...entry.items];
+			},
+		});
+		return { ...result, restored_from: entry.at };
+	}
+	const entry = listEntry(current.values_history);
+	if (!entry) return { ok: false, error: "没有可恢复的价值观历史" };
+	const result = await updateSelf(agentDir, {
+		owner: "manual",
+		waitMs: 5000,
+		mutate: (draft) => {
+			draft.values = [...entry.items];
+		},
+	});
+	return { ...result, restored_from: entry.at };
 }
