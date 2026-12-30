@@ -1,18 +1,20 @@
 /** Read-only views and restore operations for Shui's archived memories, rules, notes and moments. */
 
+import { loadEpisodesArchive, restoreAllEpisodesFromArchive, restoreEpisodeFromArchive } from "./episodes.ts";
 import { loadExperienceArchive, restoreAllExperienceFromArchive, restoreExperienceFromArchive } from "./experience.ts";
 import { loadArchivedMomentHistory } from "./moment.ts";
 import { loadFailedFeedback } from "./shui-feedback.ts";
 import { loadShuiMemoryArchive, restoreAllShuiMemoryFromArchive, restoreShuiMemoryFromArchive } from "./shui-memory.ts";
 import { loadShuiNotesArchive, restoreAllShuiNotesFromArchive, restoreShuiNoteFromArchive } from "./shui-notes.ts";
 
-export const ARCHIVE_KINDS = ["memory", "experience", "notes", "moments", "feedback"] as const;
+export const ARCHIVE_KINDS = ["memory", "experience", "notes", "episodes", "moments", "feedback"] as const;
 export type ArchiveKind = (typeof ARCHIVE_KINDS)[number];
 
 const ARCHIVE_LABELS: Record<ArchiveKind, string> = {
 	memory: "长期记忆",
 	experience: "经验规则",
 	notes: "私人笔记",
+	episodes: "共同经历",
 	moments: "形象日记",
 	feedback: "失败反馈",
 };
@@ -43,7 +45,7 @@ export interface ArchiveOverview {
 	categories: ArchiveCategoryView[];
 }
 
-const RESTORABLE_KINDS = new Set<ArchiveKind>(["memory", "experience", "notes"]);
+const RESTORABLE_KINDS = new Set<ArchiveKind>(["memory", "experience", "notes", "episodes"]);
 
 export function archiveOverview(agentDir: string, options: { kind?: string; limit?: number } = {}): ArchiveOverview {
 	const limit = Math.max(1, Math.min(200, Math.trunc(options.limit ?? 50) || 50));
@@ -95,6 +97,17 @@ export function archiveOverview(agentDir: string, options: { kind?: string; limi
 		})),
 	);
 	add(
+		"episodes",
+		loadEpisodesArchive(agentDir).map((entry) => ({
+			id: entry.id,
+			at: entry.at,
+			label: entry.source,
+			text: `${entry.title}｜${entry.text}`,
+			...(entry.archive_reason ? { reason: entry.archive_reason } : {}),
+			restorable: true,
+		})),
+	);
+	add(
 		"moments",
 		loadArchivedMomentHistory(agentDir).map((entry) => ({
 			id: entry.id,
@@ -134,7 +147,9 @@ export function restoreArchiveEntry(
 			? restoreShuiMemoryFromArchive(agentDir, key)
 			: kind === "experience"
 				? restoreExperienceFromArchive(agentDir, key)
-				: restoreShuiNoteFromArchive(agentDir, key);
+				: kind === "notes"
+					? restoreShuiNoteFromArchive(agentDir, key)
+					: restoreEpisodeFromArchive(agentDir, key);
 	if (!restored) return { schema: 1, ok: false, kind, id: key, error: "归档中没有找到这条记录" };
 	return { schema: 1, ok: true, kind, id: key };
 }
@@ -152,6 +167,8 @@ export function restoreAllArchiveEntries(
 			? restoreAllShuiMemoryFromArchive(agentDir)
 			: kind === "experience"
 				? restoreAllExperienceFromArchive(agentDir)
-				: restoreAllShuiNotesFromArchive(agentDir);
+				: kind === "notes"
+					? restoreAllShuiNotesFromArchive(agentDir)
+					: restoreAllEpisodesFromArchive(agentDir);
 	return { schema: 1, ok: true, kind, restored };
 }

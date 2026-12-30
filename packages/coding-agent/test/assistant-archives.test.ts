@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import {
 	restoreAllArchiveEntries,
 	restoreArchiveEntry,
 } from "../src/extensions/assistant/archives.ts";
+import { episodesPath, listEpisodes, recordEpisode } from "../src/extensions/assistant/episodes.ts";
 import { consolidateExperience, listExperience, recordExperience } from "../src/extensions/assistant/experience.ts";
 import { saveMomentState } from "../src/extensions/assistant/moment.ts";
 import { drainFeedbackQueue, enqueueFeedbackReview } from "../src/extensions/assistant/shui-feedback.ts";
@@ -37,6 +38,27 @@ describe("assistant archives", () => {
 		appendShuiNote(dir, { text: "旧笔记：周末想去散步", kind: "thought", now: old });
 		appendShuiNote(dir, { text: "另一个旧笔记：想学做面包", kind: "thought", now: old });
 		consolidateShuiNotes(dir, now);
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(
+			episodesPath(dir),
+			JSON.stringify({
+				schema: 1,
+				entries: Array.from({ length: 200 }, (_, index) => ({
+					id: `ep${index}`,
+					at: old.toISOString(),
+					title: `旧经历${index}`,
+					text: `旧的共同经历内容 ${index}`,
+					source: "chat",
+				})),
+			}),
+		);
+		recordEpisode(dir, {
+			title: "新共同经历",
+			text: "最新的一条共同经历",
+			people: ["对方"],
+			source: "chat",
+			now,
+		});
 		saveMomentState(dir, {
 			schema: 1,
 			updated_at: "2026-03-01T00:00:00.000Z",
@@ -81,6 +103,7 @@ describe("assistant archives", () => {
 			["memory", 1],
 			["experience", 1],
 			["notes", 2],
+			["episodes", 1],
 			["moments", 1],
 			["feedback", 1],
 		]);
@@ -95,6 +118,10 @@ describe("assistant archives", () => {
 		expect(loadShuiNotes(dir).some((entry) => entry.id === noteItems[0]?.id)).toBe(true);
 		expect(restoreAllArchiveEntries(dir, "notes")).toMatchObject({ ok: true, restored: 1 });
 		expect(loadShuiNotes(dir)).toHaveLength(2);
+		const episodeItem = overview.categories.find((category) => category.kind === "episodes")?.items[0];
+		expect(episodeItem?.id).toBe("ep0");
+		expect(restoreArchiveEntry(dir, "episodes", episodeItem?.id ?? "").ok).toBe(true);
+		expect(listEpisodes(dir).some((entry) => entry.id === "ep0")).toBe(true);
 		const momentItem = overview.categories.find((category) => category.kind === "moments")?.items[0];
 		expect(restoreArchiveEntry(dir, "moments", momentItem?.id ?? "")).toMatchObject({
 			ok: false,

@@ -8,6 +8,7 @@
  * VACUUM is rate-limited separately because it rewrites the file and is not safe to run every day.
  */
 
+import { cleanupMomentImages, type MomentImageCleanupResult } from "./moment.ts";
 import type { AssistantStore } from "./store.ts";
 
 const MAINTENANCE_KEY = "last_maintenance_at";
@@ -27,6 +28,7 @@ export interface MaintenanceResult {
 	freePages: number;
 	totalPages: number;
 	pageSize: number;
+	moment_images?: MomentImageCleanupResult;
 }
 
 function numberPragma(store: AssistantStore, name: string): number {
@@ -37,7 +39,7 @@ function numberPragma(store: AssistantStore, name: string): number {
 export function runMaintenance(
 	store: AssistantStore,
 	now: Date,
-	options: { force?: boolean; vacuum?: boolean } = {},
+	options: { force?: boolean; vacuum?: boolean; agentDir?: string; momentLargeRetentionDays?: number } = {},
 ): MaintenanceResult {
 	const last = store.getCursor(MAINTENANCE_KEY);
 	if (!options.force && last && now.getTime() - Date.parse(last) < DAY_MS) {
@@ -73,6 +75,11 @@ export function runMaintenance(
 			// A concurrent reader can block VACUUM; next maintenance retries.
 		}
 	}
+	const momentImages = options.agentDir
+		? cleanupMomentImages(options.agentDir, now, {
+				...(options.momentLargeRetentionDays ? { largeRetentionDays: options.momentLargeRetentionDays } : {}),
+			})
+		: undefined;
 	store.setCursor(MAINTENANCE_KEY, now.toISOString(), now);
 	return {
 		ran: true,
@@ -82,5 +89,6 @@ export function runMaintenance(
 		freePages,
 		totalPages,
 		pageSize,
+		...(momentImages ? { moment_images: momentImages } : {}),
 	};
 }

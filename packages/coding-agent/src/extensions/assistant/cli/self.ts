@@ -200,7 +200,9 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	if (action === "archive-restore") {
 		const kind = (parsed.positionals[1] ?? text(parsed, "kind") ?? "").trim();
 		if (!kind) {
-			throw new AssistantError("Usage: ton assistant self archive-restore <memory|experience|notes> [id|--all]");
+			throw new AssistantError(
+				"Usage: ton assistant self archive-restore <memory|experience|notes|episodes> [id|--all]",
+			);
 		}
 		const result = parsed.flag("all")
 			? restoreAllArchiveEntries(service.agentDir, kind)

@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runMaintenance } from "../src/extensions/assistant/maintenance.ts";
+import { momentThumbDir, saveMomentState } from "../src/extensions/assistant/moment.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 
@@ -43,6 +44,61 @@ describe("maintenance", () => {
 			expect(second.reason).toBe("not due");
 			const forced = runMaintenance(store, new Date(now.getTime() + 60 * 60_000), { force: true });
 			expect(forced.ran).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("cleans orphan moment images and optionally ages out large copies", () => {
+		const { dir, store } = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		const old = new Date("2026-10-01T00:00:00.000Z");
+		try {
+			saveMomentState(dir, {
+				schema: 1,
+				id: "m-active",
+				updated_at: now.toISOString(),
+				duty: "off",
+				activity: "当前",
+				mood: "平静",
+				narrative: "当前自述",
+				scene: "",
+				history: [
+					{
+						id: "m-recent",
+						at: now.toISOString(),
+						duty: "off",
+						activity: "最近",
+						mood: "平静",
+						narrative: "最近自述",
+						scene: "",
+					},
+				],
+			});
+			const dirPath = momentThumbDir(dir);
+			mkdirSync(dirPath, { recursive: true });
+			const files = {
+				activeThumb: "m-active.jpg",
+				activeLarge: "m-active-large.jpg",
+				recentLarge: "m-recent-large.jpg",
+				orphan: "orphan.jpg",
+			};
+			for (const name of Object.values(files)) writeFileSync(join(dirPath, name), "data");
+			utimesSync(join(dirPath, files.activeThumb), old, old);
+			utimesSync(join(dirPath, files.activeLarge), old, old);
+			utimesSync(join(dirPath, files.orphan), old, old);
+			utimesSync(join(dirPath, files.recentLarge), now, now);
+			const result = runMaintenance(store, now, {
+				force: true,
+				agentDir: dir,
+				momentLargeRetentionDays: 30,
+			});
+			expect(result.moment_images).toMatchObject({ orphan_removed: 1, large_removed: 1 });
+			expect(result.moment_images?.freed_bytes).toBeGreaterThan(0);
+			expect(existsSync(join(dirPath, files.orphan))).toBe(false);
+			expect(existsSync(join(dirPath, files.activeLarge))).toBe(false);
+			expect(existsSync(join(dirPath, files.activeThumb))).toBe(true);
+			expect(existsSync(join(dirPath, files.recentLarge))).toBe(true);
 		} finally {
 			store.close();
 		}

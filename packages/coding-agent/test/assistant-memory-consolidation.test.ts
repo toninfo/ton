@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compactLessons, lessonsPath } from "../src/extensions/assistant/auto-context.ts";
-import { listEpisodes, recordEpisode } from "../src/extensions/assistant/episodes.ts";
+import { listEpisodes, loadEpisodesArchive, recordEpisode } from "../src/extensions/assistant/episodes.ts";
 import { listExperience, loadExperienceArchive, recordExperience } from "../src/extensions/assistant/experience.ts";
 import {
 	MEMORY_CONSOLIDATION_KEY,
@@ -223,6 +223,7 @@ describe("memory and experience consolidation", () => {
 		]);
 		expect(loadShuiNotesArchive(dir).some((note) => note.text === "一次性想法：周末去散步")).toBe(true);
 		expect(listEpisodes(dir)).toHaveLength(1);
+		expect(loadEpisodesArchive(dir)).toHaveLength(1);
 	});
 
 	it("retries failed memory consolidation after 15 minutes up to 3 times", () => {

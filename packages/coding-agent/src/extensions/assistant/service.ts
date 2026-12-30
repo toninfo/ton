@@ -394,7 +394,7 @@ export class AssistantService {
 				await this.reconcileChatQuestions(now);
 			});
 			await runStage("maintenance", () => {
-				runMaintenance(this.store, now);
+				runMaintenance(this.store, now, { agentDir: this.agentDir });
 			});
 			await runStage("resolvable", () => {
 				if (!output.batch) return;

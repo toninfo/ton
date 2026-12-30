@@ -14,6 +14,7 @@ import { textSimilarity } from "./text-similarity.ts";
 import { isRecord, str } from "./util.ts";
 
 const MAX_EPISODES = 200;
+const MAX_EPISODE_ARCHIVE = 500;
 const MAX_TEXT = 1000;
 
 export interface EpisodeEntry {
@@ -27,8 +28,50 @@ export interface EpisodeEntry {
 	evidence?: string[];
 }
 
+export interface ArchivedEpisodeEntry extends EpisodeEntry {
+	archived_at: string;
+	archive_reason: string;
+}
+
 export function episodesPath(agentDir: string): string {
 	return join(getAssistantDir(agentDir), "episodes.json");
+}
+
+export function episodesArchivePath(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "episodes-archive.json");
+}
+
+export function loadEpisodesArchive(agentDir: string): ArchivedEpisodeEntry[] {
+	const path = episodesArchivePath(agentDir);
+	if (!existsSync(path)) return [];
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+		if (!isRecord(raw) || !Array.isArray(raw.entries)) return [];
+		return raw.entries as ArchivedEpisodeEntry[];
+	} catch {
+		return [];
+	}
+}
+
+function writeEpisodesArchive(agentDir: string, entries: ArchivedEpisodeEntry[]): void {
+	atomicWriteFile(
+		episodesArchivePath(agentDir),
+		`${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_EPISODE_ARCHIVE) }, null, 2)}\n`,
+	);
+}
+
+function appendEpisodesArchive(agentDir: string, entries: EpisodeEntry[], reason: string): void {
+	if (entries.length === 0) return;
+	const existing = loadEpisodesArchive(agentDir);
+	const seen = new Set(existing.map((entry) => entry.id));
+	const now = new Date().toISOString();
+	const next = [...existing];
+	for (const entry of entries) {
+		if (seen.has(entry.id)) continue;
+		seen.add(entry.id);
+		next.push({ ...entry, archived_at: now, archive_reason: reason });
+	}
+	writeEpisodesArchive(agentDir, next);
 }
 
 function asList(value: unknown, max = 10, maxChars = 80): string[] | undefined {
@@ -73,8 +116,11 @@ export function listEpisodes(agentDir: string): EpisodeEntry[] {
 
 function saveEpisodes(agentDir: string, entries: EpisodeEntry[], snapshotLabel = ""): void {
 	const path = episodesPath(agentDir);
+	const overflow = entries.length > MAX_EPISODES ? entries.slice(0, entries.length - MAX_EPISODES) : [];
+	const active = entries.slice(-MAX_EPISODES);
 	if (snapshotLabel) snapshotAssistantFile(agentDir, "episodes", path, snapshotLabel);
-	atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: entries.slice(-MAX_EPISODES) }, null, 2)}\n`);
+	if (overflow.length > 0) appendEpisodesArchive(agentDir, overflow, "overflow");
+	atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: active }, null, 2)}\n`);
 }
 
 export function recordEpisode(
@@ -139,18 +185,55 @@ export function consolidateEpisodes(agentDir: string, options: { similarity?: nu
 		if (group) group.push(entry);
 		else groups.push([entry]);
 	}
+	const duplicates: EpisodeEntry[] = [];
 	const mergedEntries = groups.map((members) => {
 		if (members.length === 1) return members[0] as EpisodeEntry;
 		const sorted = [...members].sort((a, b) => b.at.localeCompare(a.at) || b.text.length - a.text.length);
 		const base = sorted[0] as EpisodeEntry;
+		duplicates.push(...members.filter((entry) => entry.id !== base.id));
 		return {
 			...base,
 			evidence: [...new Set(members.flatMap((entry) => entry.evidence ?? []))].slice(-20),
 		};
 	});
 	const merged = entries.length - mergedEntries.length;
-	if (merged > 0) saveEpisodes(agentDir, mergedEntries, "consolidate");
+	if (merged > 0) {
+		saveEpisodes(agentDir, mergedEntries, "consolidate");
+		appendEpisodesArchive(agentDir, duplicates, "duplicate");
+	}
 	return { merged, remaining: mergedEntries.length };
+}
+
+/** Move one archived episode back into the active file. */
+export function restoreEpisodeFromArchive(agentDir: string, id: string): EpisodeEntry | undefined {
+	const key = id.trim();
+	if (!key) return undefined;
+	const archive = loadEpisodesArchive(agentDir);
+	const index = archive.findIndex((entry) => entry.id === key);
+	if (index < 0) return undefined;
+	const [raw] = archive.splice(index, 1);
+	if (!raw) return undefined;
+	const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
+	const entries = listEpisodes(agentDir);
+	if (!entries.some((item) => item.id === entry.id)) entries.push(entry);
+	saveEpisodes(agentDir, entries, "restore-archive");
+	writeEpisodesArchive(agentDir, archive);
+	return entry;
+}
+
+/** Restore all archived episodes back into the active file. */
+export function restoreAllEpisodesFromArchive(agentDir: string): number {
+	const archive = loadEpisodesArchive(agentDir);
+	if (archive.length === 0) return 0;
+	const entries = listEpisodes(agentDir);
+	for (const raw of archive) {
+		if (entries.some((item) => item.id === raw.id)) continue;
+		const { archived_at: _archivedAt, archive_reason: _archiveReason, ...entry } = raw;
+		entries.push(entry);
+	}
+	saveEpisodes(agentDir, entries, "restore-archive");
+	writeEpisodesArchive(agentDir, []);
+	return archive.length;
 }
 
 export function removeEpisode(agentDir: string, id: string): boolean {

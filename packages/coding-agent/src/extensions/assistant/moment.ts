@@ -13,6 +13,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -1423,6 +1424,81 @@ async function generateMomentImage(options: {
 	const image = await assistantFetch(url, { signal: AbortSignal.timeout(120_000) });
 	if (!image.ok) throw new Error(`下载图片失败 HTTP ${image.status}`);
 	return Buffer.from(await image.arrayBuffer());
+}
+
+export interface MomentImageCleanupResult {
+	orphan_removed: number;
+	large_removed: number;
+	freed_bytes: number;
+}
+
+/** Remove unreferenced moment images and optionally age out large lightbox copies. */
+export function cleanupMomentImages(
+	agentDir: string,
+	now = new Date(),
+	options: { largeRetentionDays?: number } = {},
+): MomentImageCleanupResult {
+	const result: MomentImageCleanupResult = { orphan_removed: 0, large_removed: 0, freed_bytes: 0 };
+	const dir = momentThumbDir(agentDir);
+	if (!existsSync(dir)) return result;
+	const referenced = new Set<string>();
+	const state = loadMomentState(agentDir);
+	if (state) {
+		if (state.id || state.updated_at || state.narrative) {
+			referenced.add(safeMomentId(state.id ?? momentIdFor(state.updated_at, state.narrative)));
+		}
+		for (const entry of state.history ?? []) referenced.add(safeMomentId(entry.id));
+	}
+	for (const entry of loadArchivedMomentHistory(agentDir)) referenced.add(safeMomentId(entry.id));
+	const retentionMs =
+		options.largeRetentionDays && options.largeRetentionDays > 0 ? options.largeRetentionDays * 24 * 60 * 60_000 : 0;
+	const nowMs = now.getTime();
+	let files: string[];
+	try {
+		files = readdirSync(dir);
+	} catch {
+		return result;
+	}
+	for (const name of files) {
+		const path = join(dir, name);
+		let size = 0;
+		let mtimeMs = 0;
+		try {
+			const info = statSync(path);
+			if (!info.isFile()) continue;
+			size = info.size;
+			mtimeMs = info.mtimeMs;
+		} catch {
+			continue;
+		}
+		const match = /^(.+?)(-large)?\.(jpg|png)$/.exec(name);
+		let remove = false;
+		if (!match) {
+			const temp = name.includes(".tmp-");
+			if (temp && nowMs - mtimeMs > 60 * 60_000) {
+				remove = true;
+				result.orphan_removed += 1;
+			}
+		} else {
+			const base = match[1] ?? "";
+			const isLarge = Boolean(match[2]);
+			if (!referenced.has(base)) {
+				remove = true;
+				result.orphan_removed += 1;
+			} else if (isLarge && retentionMs > 0 && nowMs - mtimeMs > retentionMs) {
+				remove = true;
+				result.large_removed += 1;
+			}
+		}
+		if (!remove) continue;
+		try {
+			unlinkSync(path);
+			result.freed_bytes += size;
+		} catch {
+			// A concurrent reader/writer may hold it; next maintenance retries.
+		}
+	}
+	return result;
 }
 
 function writeImage(path: string, bytes: Buffer): void {
