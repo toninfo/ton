@@ -12,7 +12,9 @@ import { createShuiNotesTools, loadShuiNotes, recentNotesText } from "./shui-not
 import type { AssistantStore } from "./store.ts";
 
 export const EXPLORATION_KEY = "exploration_at";
+export const EXPLORATION_FAILURE_KEY = "exploration_failures";
 const EXPLORATION_GAP_MS = 3 * 24 * 60 * 60 * 1000;
+const EXPLORATION_RETRY_DELAYS_MS = [30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000];
 
 const TASK_INSTRUCTIONS = `这是你的自处时间：没有必须完成的任务，也不用讨好谁。你可以顺着最近的好奇心，用 shui_knowledge_search / shui_knowledge_read 查一点知识库里的资料，或者回看自己的旧笔记，然后决定要不要写一条私人笔记（shui_write_note）。
 - 可以很轻：只是查一小段、想一个问题、记一句观察；没有想探索的可以不调用任何工具，保持原样。
@@ -66,6 +68,15 @@ export async function runExploration(options: {
 
 /** First run initializes the cursor; afterwards explore every 3 days. */
 export function explorationDue(store: AssistantStore, now: Date): boolean {
+	const failure = store.getCursor(EXPLORATION_FAILURE_KEY);
+	if (failure) {
+		try {
+			const parsed = JSON.parse(failure) as { next_at?: unknown };
+			if (typeof parsed.next_at === "number" && parsed.next_at > now.getTime()) return false;
+		} catch {
+			// Corrupt retry state does not block exploration.
+		}
+	}
 	const last = store.getCursor(EXPLORATION_KEY);
 	if (!last) {
 		store.setCursor(EXPLORATION_KEY, now.toISOString(), now);
@@ -73,4 +84,35 @@ export function explorationDue(store: AssistantStore, now: Date): boolean {
 	}
 	const at = Date.parse(last);
 	return Number.isFinite(at) && now.getTime() - at >= EXPLORATION_GAP_MS;
+}
+
+export function markExplorationDone(store: AssistantStore, now: Date): void {
+	store.setCursor(EXPLORATION_KEY, now.toISOString(), now);
+	store.deleteCursor(EXPLORATION_FAILURE_KEY);
+}
+
+/** Retry a failed exploration with 30m/2h/6h backoff, up to 3 retries before waiting for the next window. */
+export function markExplorationFailed(
+	store: AssistantStore,
+	now: Date,
+): { failures: number; gaveUp: boolean; next_at?: string } {
+	let failures = 0;
+	try {
+		const parsed = JSON.parse(store.getCursor(EXPLORATION_FAILURE_KEY) ?? "{}") as { count?: unknown };
+		if (typeof parsed.count === "number" && Number.isSafeInteger(parsed.count) && parsed.count >= 0) {
+			failures = parsed.count;
+		}
+	} catch {
+		// Corrupt retry state starts a fresh retry budget.
+	}
+	failures += 1;
+	const delay = EXPLORATION_RETRY_DELAYS_MS[failures - 1];
+	if (delay === undefined) {
+		store.setCursor(EXPLORATION_KEY, now.toISOString(), now);
+		store.deleteCursor(EXPLORATION_FAILURE_KEY);
+		return { failures, gaveUp: true };
+	}
+	const nextAt = new Date(now.getTime() + delay).toISOString();
+	store.setCursor(EXPLORATION_FAILURE_KEY, JSON.stringify({ count: failures, next_at: Date.parse(nextAt) }), now);
+	return { failures, gaveUp: false, next_at: nextAt };
 }

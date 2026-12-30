@@ -2,6 +2,14 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	clearPortraitRefreshFailures,
+	clearPortraitStale,
+	markPortraitRefreshFailed,
+	portraitNeedsRefresh,
+	portraitRetryBlocked,
+} from "../src/extensions/assistant/portrait-flags.ts";
+import { writeIdentity } from "../src/extensions/assistant/profile/identity.ts";
 import { ensureSelf, getSelfPath, loadSelf, type SelfModel } from "../src/extensions/assistant/self.ts";
 import { restoreSelfField, updateSelf } from "../src/extensions/assistant/self-store.ts";
 
@@ -171,6 +179,36 @@ describe("self store", () => {
 		const tensionsAt = self?.tensions_history?.[0]?.at;
 		expect((await restoreSelfField(dir, "tensions", tensionsAt)).ok).toBe(true);
 		expect(loadSelf(dir)?.tensions).toEqual(["矛盾一"]);
+	});
+
+	it("marks the portrait stale on embodiment/identity edits and backs off failures", async () => {
+		const dir = setup();
+		expect(portraitNeedsRefresh(dir)).toBe(false);
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.embodiment = "最近想换短发。";
+			},
+		});
+		expect(portraitNeedsRefresh(dir)).toBe(true);
+		clearPortraitStale(dir);
+		expect(portraitNeedsRefresh(dir)).toBe(false);
+		writeIdentity(dir, "# Shui\n\n## 我是谁\n新身份设定。\n");
+		expect(portraitNeedsRefresh(dir)).toBe(true);
+		const now = new Date("2026-12-30T00:00:00Z");
+		expect(markPortraitRefreshFailed(dir, "模型失败", now)).toMatchObject({ failures: 1, gaveUp: false });
+		expect(portraitRetryBlocked(dir, new Date(now.getTime() + 29 * 60_000))).toBe(true);
+		expect(portraitRetryBlocked(dir, new Date(now.getTime() + 30 * 60_000))).toBe(false);
+		const firstRetry = new Date(now.getTime() + 30 * 60_000);
+		expect(markPortraitRefreshFailed(dir, "模型失败", firstRetry)).toMatchObject({ failures: 2, gaveUp: false });
+		expect(portraitRetryBlocked(dir, new Date(firstRetry.getTime() + 2 * 60 * 60_000 - 1))).toBe(true);
+		const secondRetry = new Date(firstRetry.getTime() + 2 * 60 * 60_000);
+		expect(markPortraitRefreshFailed(dir, "模型失败", secondRetry)).toMatchObject({ failures: 3, gaveUp: false });
+		const thirdRetry = new Date(secondRetry.getTime() + 6 * 60 * 60_000);
+		expect(markPortraitRefreshFailed(dir, "模型失败", thirdRetry)).toMatchObject({ failures: 0, gaveUp: true });
+		expect(portraitRetryBlocked(dir, new Date(thirdRetry.getTime() + 23 * 60 * 60_000))).toBe(true);
+		expect(portraitRetryBlocked(dir, new Date(thirdRetry.getTime() + 24 * 60 * 60_000))).toBe(false);
+		clearPortraitRefreshFailures(dir);
 	});
 
 	it("quarantines a corrupt self file instead of overwriting it", () => {

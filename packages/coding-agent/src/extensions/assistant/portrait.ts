@@ -13,6 +13,7 @@ import { formatLocalIso } from "../time.ts";
 import { assistantFetch } from "./http.ts";
 import { agnesKey, loadModels } from "./models.ts";
 import { getAssistantDir } from "./paths.ts";
+import { clearPortraitRefreshFailures, clearPortraitStale } from "./portrait-flags.ts";
 import { shuiCoreFacts } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf, renderSelfForPrompt } from "./self.ts";
@@ -160,18 +161,36 @@ function createPortraitDirectionTool(capture: { direction?: string }): ToolDefin
 	});
 }
 
+function currentMomentContext(agentDir: string): string {
+	const path = join(getAssistantDir(agentDir), "moment.json");
+	if (!existsSync(path)) return "";
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		const activity = typeof raw.activity === "string" ? raw.activity.trim().slice(0, 160) : "";
+		const outfit = typeof raw.outfit === "string" ? raw.outfit.trim().slice(0, 200) : "";
+		const scene = typeof raw.scene === "string" ? raw.scene.trim().slice(0, 240) : "";
+		return [activity ? `状态：${activity}` : "", outfit ? `衣着：${outfit}` : "", scene ? `场景：${scene}` : ""]
+			.filter(Boolean)
+			.join("；");
+	} catch {
+		return "";
+	}
+}
+
 export function buildPortraitDirectionPrompt(agentDir: string, now: Date, mood: string, previousLook?: string): string {
 	const facts = shuiCoreFacts(agentDir);
 	const self = renderSelfForPrompt(agentDir, 3000).trim();
 	const identity = readIdentity(agentDir).text.trim().slice(0, 2000);
 	const events = recentEventDigest(agentDir, { now, maxChars: 1200 });
+	const moment = currentMomentContext(agentDir);
 	return [
 		`现在是 ${formatLocalIso(now)}。`,
 		`你此刻的心情：${mood || "平静"}。`,
-		options_or_empty(previousLook),
+		previousLookLine(previousLook),
 		self ? `你当前的自我（供参考，形象怎么呈现由你决定）：\n${self}` : "",
 		identity ? `你的身份设定：\n${identity}` : "",
 		events ? `最近真实发生的事（只作参考，要不要体现在形象里由你决定）：\n${events}` : "",
+		moment ? `最近一条此刻自述与造型（只作参考）：\n${moment}` : "",
 		"",
 		`这是你自己的新形象照。以下是固定身份事实，不能改变：你是女性、${facts.ageText}（${facts.birthYear} 年出生）、人类；你的脸必须基于基础照片保持同一张脸，不能换脸、变物种、改变年龄/性别呈现或做大幅整容。除此以外，发型、妆容、服装、配饰、表情、姿态、场景、背景、光线、构图和画面风格全部由你决定，可以延续也可以彻底改变。请写出具体方向。`,
 	]
@@ -179,7 +198,7 @@ export function buildPortraitDirectionPrompt(agentDir: string, now: Date, mood: 
 		.join("\n");
 }
 
-function options_or_empty(previousLook?: string): string {
+function previousLookLine(previousLook?: string): string {
 	return previousLook
 		? `你上一次的形象描述（可以延续一部分，也可以完全换掉非固定部分）：\n${previousLook.slice(0, 1500)}`
 		: "";
@@ -420,6 +439,12 @@ export async function refreshPortrait(
 		look: lookText,
 		overview_url: overview.ok ? (overview.url ?? "") : "",
 	});
+	try {
+		clearPortraitStale(agentDir);
+		clearPortraitRefreshFailures(agentDir);
+	} catch {
+		// Portrait flags are best effort.
+	}
 	return {
 		ok: true,
 		url,

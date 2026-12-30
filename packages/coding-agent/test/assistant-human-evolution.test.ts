@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { listEpisodes, recordEpisode, renderEpisodesForPrompt } from "../src/extensions/assistant/episodes.ts";
 import { listEvolutionSnapshotsDetailed } from "../src/extensions/assistant/evolution-snapshots.ts";
 import { evolutionOverview } from "../src/extensions/assistant/evolution-summary.ts";
-import { explorationDue, runExploration } from "../src/extensions/assistant/exploration.ts";
+import {
+	EXPLORATION_KEY,
+	explorationDue,
+	markExplorationDone,
+	markExplorationFailed,
+	runExploration,
+} from "../src/extensions/assistant/exploration.ts";
 import {
 	loadMomentState,
 	momentDue,
@@ -274,6 +280,33 @@ describe("conversation review, exploration and naturalness", () => {
 			expect(task).toBe("conversation-review");
 			expect(sawEpisodeTool).toBe(true);
 			expect(listEpisodes(dir)[0]?.title).toBe("约定先查机房侧");
+		} finally {
+			store.close();
+		}
+	});
+
+	it("retries exploration with capped backoff", () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-28T10:00:00Z");
+			store.setCursor(EXPLORATION_KEY, new Date(now.getTime() - 4 * 24 * 3600_000).toISOString(), now);
+			expect(explorationDue(store, now)).toBe(true);
+			expect(markExplorationFailed(store, now)).toMatchObject({ failures: 1, gaveUp: false });
+			expect(explorationDue(store, new Date(now.getTime() + 29 * 60_000))).toBe(false);
+			const retry1 = new Date(now.getTime() + 30 * 60_000);
+			expect(explorationDue(store, retry1)).toBe(true);
+			expect(markExplorationFailed(store, retry1)).toMatchObject({ failures: 2, gaveUp: false });
+			expect(explorationDue(store, new Date(retry1.getTime() + 2 * 60 * 60_000 - 1))).toBe(false);
+			const retry2 = new Date(retry1.getTime() + 2 * 60 * 60_000);
+			expect(explorationDue(store, retry2)).toBe(true);
+			expect(markExplorationFailed(store, retry2)).toMatchObject({ failures: 3, gaveUp: false });
+			const retry3 = new Date(retry2.getTime() + 6 * 60 * 60_000);
+			expect(explorationDue(store, retry3)).toBe(true);
+			expect(markExplorationFailed(store, retry3)).toMatchObject({ failures: 4, gaveUp: true });
+			expect(explorationDue(store, new Date(retry3.getTime() + 60_000))).toBe(false);
+			markExplorationDone(store, new Date(retry3.getTime() + 3 * 24 * 3600_000));
+			expect(explorationDue(store, new Date(retry3.getTime() + 4 * 24 * 3600_000))).toBe(false);
 		} finally {
 			store.close();
 		}

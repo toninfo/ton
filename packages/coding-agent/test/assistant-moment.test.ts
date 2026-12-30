@@ -8,6 +8,7 @@ import { acquireNamedLock } from "../src/extensions/assistant/locks.ts";
 import {
 	appendMomentReply,
 	buildMomentImagePrompt,
+	formatRecentRepliesForPrompt,
 	likeMoment,
 	likesForMoment,
 	loadArchivedMomentHistory,
@@ -96,6 +97,7 @@ describe("assistant moment", () => {
 		const reply = await appendMomentReply(agentDir, "m0", "user", "旧自述还能留言", new Date("2026-03-02T00:00:00Z"));
 		expect(reply.text).toBe("旧自述还能留言");
 		expect(await likeMoment(agentDir, "m0")).toBe(1);
+		expect(formatRecentRepliesForPrompt(agentDir)).toContain("关于「活动0」");
 	});
 
 	it("lets the model choose freely both on and off duty", async () => {

@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { basename, dirname, join } from "node:path";
 import { atomicWriteFile } from "./fs-atomic.ts";
 import { getAssistantDir } from "./paths.ts";
+import { markPortraitStale } from "./portrait-flags.ts";
 
 const MAX_SNAPSHOTS_PER_CATEGORY = 40;
 export const EVOLUTION_SNAPSHOT_CATEGORIES = [
@@ -197,5 +198,12 @@ export function restoreEvolutionSnapshot(
 	}
 	if (existsSync(target)) snapshotAssistantFile(agentDir, category, target, "pre-restore");
 	atomicWriteFile(target, content.endsWith("\n") || content === "" ? content : `${content}\n`);
+	if (category === "identity") {
+		try {
+			markPortraitStale(agentDir, "identity-restore");
+		} catch {
+			// Portrait flag is best effort.
+		}
+	}
 	return { category, path: target, snapshot: chosen.path, restored_from: chosen.name };
 }

@@ -26,6 +26,7 @@ import { requestMomentRefresh } from "./moment.ts";
 import { runMoodCheck } from "./mood.ts";
 import { autoKindOf } from "./policy/auto.ts";
 import { portraitMoodCooldownDue, refreshPortrait } from "./portrait.ts";
+import { markPortraitRefreshFailed, portraitRetryBlocked } from "./portrait-flags.ts";
 import { profileStatus } from "./profile/analyze.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { AssistantRuntime } from "./runtime.ts";
@@ -515,14 +516,23 @@ export class AssistantService {
 		if (!models.portrait.auto) return result.calls;
 		// A mood change no longer forces a full avatar redraw on every tick; the daily fallback
 		// still refreshes the portrait, and explicit shui_look requests bypass this cooldown.
+		if (portraitRetryBlocked(this.agentDir, now)) return result.calls;
 		if (!portraitMoodCooldownDue(this.agentDir, now)) return result.calls;
 		const portrait = await refreshPortrait(this.agentDir, { now, reason: "mood", mood: result.mood });
+		const retry = portrait.ok
+			? undefined
+			: markPortraitRefreshFailed(this.agentDir, portrait.error ?? "未知错误", now);
 		this.store.event({
 			now,
 			actor: "system",
 			action: portrait.ok ? "portrait_refresh" : "portrait_error",
 			runId: output.run_id,
-			detail: { mood: result.mood, url: portrait.url ?? "", error: portrait.error ?? "" },
+			detail: {
+				mood: result.mood,
+				url: portrait.url ?? "",
+				error: portrait.error ?? "",
+				...(retry ? { retry } : {}),
+			},
 		});
 		return result.calls;
 	}

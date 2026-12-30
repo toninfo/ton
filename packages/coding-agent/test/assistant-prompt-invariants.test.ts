@@ -167,12 +167,27 @@ describe("assistant prompt invariants", () => {
 				messages: [{ id: "c1", at: now.toISOString(), author: "user", text: "周末去旧书店逛逛吧" }],
 			}),
 		);
+		writeFileSync(
+			join(dir, "assistant", "moment.json"),
+			JSON.stringify({
+				schema: 1,
+				updated_at: now.toISOString(),
+				duty: "off",
+				activity: "在窗边翻相册",
+				mood: "平静",
+				narrative: "旧照片摊了一桌。",
+				scene: "窗边木桌和下午的光",
+				outfit: "米白色针织开衫",
+			}),
+		);
 		const prompt = buildPortraitDirectionPrompt(dir, now, "平静", "上次穿了米色外套");
 		expect(prompt).toContain("宽松的深色衣服");
 		expect(prompt).toContain("旧书店");
 		expect(prompt).toContain("旧照片");
 		expect(prompt).toContain("周末去旧书店逛逛吧");
 		expect(prompt).toContain("上次穿了米色外套");
+		expect(prompt).toContain("米白色针织开衫");
+		expect(prompt).toContain("窗边木桌和下午的光");
 	});
 
 	it("preserves face identity in portraits/moments while leaving styling free", () => {

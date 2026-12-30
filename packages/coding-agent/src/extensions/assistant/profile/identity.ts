@@ -3,6 +3,7 @@ import { basename, dirname } from "node:path";
 import { snapshotAssistantFile } from "../evolution-snapshots.ts";
 import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
+import { markPortraitStale } from "../portrait-flags.ts";
 import { shuiCoreFacts } from "./core.ts";
 
 export const IDENTITY_MAX_BYTES = 12000;
@@ -58,13 +59,26 @@ export function writeIdentity(
 		throw new Error(`identity exceeds ${IDENTITY_MAX_BYTES} bytes`);
 	}
 	const path = getIdentityPath(agentDir);
+	let previous: string | undefined;
 	let snapshot: string | undefined;
 	if (existsSync(path)) {
+		try {
+			previous = readFileSync(path, "utf8");
+		} catch {
+			previous = undefined;
+		}
 		const saved = snapshotAssistantFile(agentDir, "identity", path, options.snapshotLabel ?? "");
 		if (saved) snapshot = basename(saved);
 	}
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	atomicWriteFile(path, text.endsWith("\n") || text === "" ? text : `${text}\n`);
+	if (previous === undefined || previous.trimEnd() !== text.trimEnd()) {
+		try {
+			markPortraitStale(agentDir, "identity");
+		} catch {
+			// Portrait flag is best effort.
+		}
+	}
 	return { path, bytes: Buffer.byteLength(text), ...(snapshot ? { snapshot } : {}) };
 }
 

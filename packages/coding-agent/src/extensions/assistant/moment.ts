@@ -552,7 +552,7 @@ function momentEntryById(agentDir: string, momentId: string) {
 	}
 	const active = (state.history ?? []).find((entry) => entry.id === momentId);
 	if (active) return { ...active, is_current: false };
-	const archived = loadArchivedMomentHistory(agentDir).find((entry) => entry.id === momentId);
+	const archived = findArchivedMoment(agentDir, momentId);
 	return archived ? { ...archived, is_current: false } : undefined;
 }
 
@@ -601,7 +601,7 @@ export function momentRepliesState(
 	};
 }
 
-function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
+export function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 	const state = loadMomentState(agentDir);
 	if (!state) return "";
 	const titles = new Map<string, string>();
@@ -610,8 +610,16 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 	for (const entry of state.history ?? []) if (entry.activity) titles.set(entry.id, entry.activity);
 	const flat: Array<{ at: string; author: "user" | "shui"; text: string; context: string }> = [];
 	for (const [id, replies] of Object.entries(loadAllMomentReplies(agentDir))) {
+		let context = titles.get(id) ?? "";
+		if (!context && replies.length > 0) {
+			const archived = findArchivedMoment(agentDir, id);
+			if (archived?.activity) {
+				titles.set(id, archived.activity);
+				context = archived.activity;
+			}
+		}
 		for (const reply of replies) {
-			flat.push({ at: reply.at, author: reply.author, text: reply.text, context: titles.get(id) ?? "" });
+			flat.push({ at: reply.at, author: reply.author, text: reply.text, context });
 		}
 	}
 	flat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -669,6 +677,89 @@ function archiveMonthName(at: string): string {
 	return month ?? "unknown";
 }
 
+interface MomentArchiveIndex {
+	schema: 1;
+	total: number;
+	months: Array<{ month: string; count: number }>;
+}
+
+function momentArchiveIndexPath(agentDir: string): string {
+	return join(momentArchiveDir(agentDir), "index.json");
+}
+
+function readArchiveMonthEntries(agentDir: string, month: string): MomentHistoryEntry[] {
+	try {
+		const parsed = JSON.parse(readFileSync(join(momentArchiveDir(agentDir), `${month}.json`), "utf8")) as {
+			entries?: unknown;
+		};
+		return parseMomentHistoryEntries(parsed.entries);
+	} catch {
+		return [];
+	}
+}
+
+function rebuildMomentArchiveIndex(agentDir: string): MomentArchiveIndex {
+	const dir = momentArchiveDir(agentDir);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	let files: string[];
+	try {
+		files = readdirSync(dir);
+	} catch {
+		files = [];
+	}
+	const months: Array<{ month: string; count: number }> = [];
+	for (const file of files) {
+		if (!file.endsWith(".json") || file === "index.json") continue;
+		const month = file.slice(0, -5);
+		if (!/^[A-Za-z0-9_-]+$/.test(month)) continue;
+		const entries = readArchiveMonthEntries(agentDir, month);
+		if (entries.length > 0) months.push({ month, count: entries.length });
+	}
+	months.sort((a, b) => b.month.localeCompare(a.month));
+	const index: MomentArchiveIndex = {
+		schema: 1,
+		total: months.reduce((sum, entry) => sum + entry.count, 0),
+		months,
+	};
+	atomicWriteFile(momentArchiveIndexPath(agentDir), `${JSON.stringify(index, null, 2)}\n`);
+	return index;
+}
+
+function loadMomentArchiveIndex(agentDir: string): MomentArchiveIndex {
+	if (!existsSync(momentArchiveDir(agentDir))) return { schema: 1, total: 0, months: [] };
+	const path = momentArchiveIndexPath(agentDir);
+	if (existsSync(path)) {
+		try {
+			const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<MomentArchiveIndex>;
+			if (
+				parsed.schema === 1 &&
+				typeof parsed.total === "number" &&
+				Array.isArray(parsed.months) &&
+				parsed.months.every(
+					(entry) =>
+						entry &&
+						typeof entry.month === "string" &&
+						typeof entry.count === "number" &&
+						Number.isFinite(entry.count),
+				)
+			) {
+				return {
+					schema: 1,
+					total: parsed.total,
+					months: parsed.months.map((entry) => ({ month: entry.month, count: entry.count })),
+				};
+			}
+		} catch {
+			// Rebuild below.
+		}
+	}
+	try {
+		return rebuildMomentArchiveIndex(agentDir);
+	} catch {
+		return { schema: 1, total: 0, months: [] };
+	}
+}
+
 /** Move old moment history entries into monthly archive files; returns false if archiving failed. */
 function archiveMomentHistoryEntries(agentDir: string, entries: readonly MomentHistoryEntry[]): boolean {
 	if (entries.length === 0) return true;
@@ -702,19 +793,19 @@ function archiveMomentHistoryEntries(agentDir: string, entries: readonly MomentH
 			existing.sort((a, b) => a.at.localeCompare(b.at));
 			atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: existing }, null, 2)}\n`);
 		}
+		rebuildMomentArchiveIndex(agentDir);
 		return true;
 	} catch {
 		return false;
 	}
 }
 
-/** All archived moment history entries (oldest archive files first). */
-export function loadArchivedMomentHistory(agentDir: string): MomentHistoryEntry[] {
+function archivedEntriesChronological(agentDir: string): MomentHistoryEntry[] {
 	const dir = momentArchiveDir(agentDir);
 	let files: string[];
 	try {
 		files = readdirSync(dir)
-			.filter((name) => name.endsWith(".json"))
+			.filter((name) => name.endsWith(".json") && name !== "index.json")
 			.sort();
 	} catch {
 		return [];
@@ -722,18 +813,53 @@ export function loadArchivedMomentHistory(agentDir: string): MomentHistoryEntry[
 	const entries: MomentHistoryEntry[] = [];
 	const seen = new Set<string>();
 	for (const file of files) {
-		try {
-			const parsed = JSON.parse(readFileSync(join(dir, file), "utf8")) as { entries?: unknown };
-			for (const entry of parseMomentHistoryEntries(parsed.entries)) {
-				if (seen.has(entry.id)) continue;
-				seen.add(entry.id);
-				entries.push(entry);
-			}
-		} catch {
-			// Ignore a corrupt archive file; active history still works.
+		const month = file.slice(0, -5);
+		for (const entry of readArchiveMonthEntries(agentDir, month)) {
+			if (seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			entries.push(entry);
 		}
 	}
 	return entries;
+}
+
+/** All archived moment history entries (oldest archive files first). */
+export function loadArchivedMomentHistory(agentDir: string): MomentHistoryEntry[] {
+	return archivedEntriesChronological(agentDir);
+}
+
+/** Paginated archive slice, newest first; only reads the month files that overlap the page. */
+export function momentArchiveSlice(agentDir: string, offset: number, limit: number): MomentHistoryEntry[] {
+	const safeOffset = Math.max(0, Math.trunc(offset) || 0);
+	const safeLimit = Math.max(0, Math.trunc(limit) || 0);
+	if (safeLimit === 0) return [];
+	const index = loadMomentArchiveIndex(agentDir);
+	let skip = safeOffset;
+	let need = safeLimit;
+	const out: MomentHistoryEntry[] = [];
+	for (const { month, count } of index.months) {
+		if (need <= 0) break;
+		if (skip >= count) {
+			skip -= count;
+			continue;
+		}
+		const entries = readArchiveMonthEntries(agentDir, month).sort((a, b) => a.at.localeCompare(b.at));
+		const newestFirst = [...entries].reverse();
+		const slice = newestFirst.slice(skip, skip + need);
+		out.push(...slice);
+		need -= slice.length;
+		skip = 0;
+	}
+	return out;
+}
+
+export function findArchivedMoment(agentDir: string, id: string): MomentHistoryEntry | undefined {
+	const index = loadMomentArchiveIndex(agentDir);
+	for (const { month } of index.months) {
+		const found = readArchiveMonthEntries(agentDir, month).find((entry) => entry.id === id);
+		if (found) return found;
+	}
+	return undefined;
 }
 
 export function loadMomentState(agentDir: string): MomentState | undefined {
@@ -1600,17 +1726,24 @@ export async function momentHistoryPage(
 		seen.add(entry.id);
 		entries.push({ ...entry, is_current: false });
 	}
-	for (const entry of [...loadArchivedMomentHistory(agentDir)].reverse()) {
-		if (seen.has(entry.id)) continue;
-		seen.add(entry.id);
-		entries.push({ ...entry, is_current: false });
-	}
 	entries.sort((a, b) => {
 		const diff = Date.parse(b.at) - Date.parse(a.at);
 		if (Number.isFinite(diff) && diff !== 0) return diff;
 		return Number(a.is_current) - Number(b.is_current);
 	});
-	const page = entries.slice(offset, offset + limit);
+	const archiveIndex = loadMomentArchiveIndex(agentDir);
+	const activeIds = new Set(entries.map((entry) => entry.id));
+	const page: Entry[] = [];
+	if (offset < entries.length) page.push(...entries.slice(offset, offset + limit));
+	const remaining = limit - page.length;
+	if (remaining > 0) {
+		const archiveOffset = Math.max(0, offset - entries.length);
+		for (const entry of momentArchiveSlice(agentDir, archiveOffset, remaining)) {
+			if (activeIds.has(entry.id)) continue;
+			page.push({ ...entry, is_current: false });
+		}
+	}
+	const total = entries.length + archiveIndex.total;
 	const allReplies = loadAllMomentReplies(agentDir);
 	const allLikes = loadAllMomentLikes(agentDir);
 	const items: MomentTimelineItem[] = [];
@@ -1634,10 +1767,10 @@ export async function momentHistoryPage(
 		});
 	}
 	return {
-		total: entries.length,
+		total,
 		limit,
 		offset,
-		has_more: offset + items.length < entries.length,
+		has_more: offset + items.length < total,
 		items,
 	};
 }

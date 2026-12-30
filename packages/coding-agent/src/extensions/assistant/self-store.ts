@@ -14,6 +14,7 @@ import {
 } from "./evolution-snapshots.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { getIdentityPath } from "./paths.ts";
+import { markPortraitStale } from "./portrait-flags.ts";
 import { getSelfPath, loadSelf, type SelfModel, saveSelf } from "./self.ts";
 import {
 	changedSelfFields,
@@ -143,6 +144,13 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 		}
 		snapshotAssistantFile(agentDir, "self", getSelfPath(agentDir), `rev${current.revision}`);
 		saveSelf(agentDir, draft);
+		if (changedFields.includes("embodiment")) {
+			try {
+				markPortraitStale(agentDir, "self", new Date(draft.updated_at));
+			} catch {
+				// Portrait flag is best effort.
+			}
+		}
 		if (changedFields.length > 0) {
 			try {
 				recordSelfChange(agentDir, {

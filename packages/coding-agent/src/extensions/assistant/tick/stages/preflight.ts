@@ -5,10 +5,10 @@
  */
 
 import { readCollectorStatus } from "../../../collector/service.ts";
-import { MINUTE, toStored } from "../../../time.ts";
+import { MINUTE } from "../../../time.ts";
 import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "../../archive-sync.ts";
 import { snapshotEvolutionCurrent } from "../../evolution-snapshots.ts";
-import { EXPLORATION_KEY, explorationDue, runExploration } from "../../exploration.ts";
+import { explorationDue, markExplorationDone, markExplorationFailed, runExploration } from "../../exploration.ts";
 import {
 	markMemoryConsolidationDone,
 	markMemoryConsolidationFailed,
@@ -17,6 +17,7 @@ import {
 } from "../../memory-consolidation.ts";
 import { loadModels } from "../../models.ts";
 import { portraitDue, refreshPortrait } from "../../portrait.ts";
+import { markPortraitRefreshFailed, portraitNeedsRefresh, portraitRetryBlocked } from "../../portrait-flags.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
 import { maybeRequestReview } from "../../review.ts";
 import {
@@ -56,10 +57,12 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 
 	// 0c. Daily self-review: Shui revises her own self-model, no approval step.
 	const dailySelfReviewDue = !options.snapshots && !options.mockTriage && selfReviewDue(store, now);
-	if (
-		dailySelfReviewDue ||
-		(!options.snapshots && !options.mockTriage && selfReviewHotDue(store, options.agentDir, now))
-	) {
+	const hotSelfReviewDue = !options.snapshots && !options.mockTriage && selfReviewHotDue(store, options.agentDir, now);
+	const reviewRan = dailySelfReviewDue || hotSelfReviewDue;
+	let reviewMoodChanged = false;
+	let reviewAppearanceChanged = false;
+	let reviewMood: string | undefined;
+	if (reviewRan) {
 		try {
 			snapshotEvolutionCurrent(options.agentDir, "goals", "daily");
 			const review = await runSelfReview({
@@ -78,24 +81,9 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				runId,
 				detail: { calls: review.calls, error: review.error ?? "", ...(retry ? { retry } : {}) },
 			});
-			const models = options.models?.() ?? loadModels(options.agentDir);
-			const moodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
-			const appearanceChanged = review.ok && review.appearance_changed === true;
-			// The daily fallback must still run when the self-review model fails.
-			if (models.portrait.auto && (moodChanged || appearanceChanged || portraitDue(options.agentDir, now))) {
-				const portrait = await refreshPortrait(options.agentDir, {
-					now,
-					reason: appearanceChanged ? "self-change" : moodChanged ? "mood" : "daily",
-					mood: review.ok ? review.mood : undefined,
-				});
-				store.event({
-					now,
-					actor: "system",
-					action: portrait.ok ? "portrait_refresh" : "portrait_error",
-					runId,
-					detail: { mood: review.mood ?? "", url: portrait.url ?? "", error: portrait.error ?? "" },
-				});
-			}
+			reviewMoodChanged = review.ok && Boolean(review.mood) && review.mood !== review.previousMood;
+			reviewAppearanceChanged = review.ok && review.appearance_changed === true;
+			reviewMood = review.ok ? review.mood : undefined;
 		} catch (error) {
 			const retry = markSelfReviewFailed(store, now);
 			store.event({
@@ -104,6 +92,36 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				action: "self_review_error",
 				runId,
 				detail: { error: error instanceof Error ? error.message : String(error), retry },
+			});
+		}
+	}
+
+	// Portrait refresh covers self/identity edits from any entry point and the daily fallback.
+	if (!options.snapshots && !options.mockTriage) {
+		const models = options.models?.() ?? loadModels(options.agentDir);
+		const dirty = portraitNeedsRefresh(options.agentDir);
+		const wanted =
+			reviewMoodChanged || reviewAppearanceChanged || dirty || (reviewRan && portraitDue(options.agentDir, now));
+		if (models.portrait.auto && wanted && !portraitRetryBlocked(options.agentDir, now)) {
+			const portrait = await refreshPortrait(options.agentDir, {
+				now,
+				reason: reviewAppearanceChanged || dirty ? "self-change" : reviewMoodChanged ? "mood" : "daily",
+				mood: reviewMood,
+			});
+			const retry = portrait.ok
+				? undefined
+				: markPortraitRefreshFailed(options.agentDir, portrait.error ?? "未知错误", now);
+			store.event({
+				now,
+				actor: "system",
+				action: portrait.ok ? "portrait_refresh" : "portrait_error",
+				runId,
+				detail: {
+					mood: reviewMood ?? "",
+					url: portrait.url ?? "",
+					error: portrait.error ?? "",
+					...(retry ? { retry } : {}),
+				},
 			});
 		}
 	}
@@ -158,22 +176,28 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				timeoutMs: Math.min(settings.maxTriageMs, 45_000),
 			});
 			ctx.modelCalls += exploration.calls;
-			store.setCursor(EXPLORATION_KEY, toStored(now), now);
+			const retry = exploration.ok ? undefined : markExplorationFailed(store, now);
+			if (exploration.ok) markExplorationDone(store, now);
 			store.event({
 				now,
 				actor: "system",
 				action: exploration.ok ? "exploration" : "exploration_error",
 				runId,
-				detail: { calls: exploration.calls, notes: exploration.notes ?? 0, error: exploration.error ?? "" },
+				detail: {
+					calls: exploration.calls,
+					notes: exploration.notes ?? 0,
+					error: exploration.error ?? "",
+					...(retry ? { retry } : {}),
+				},
 			});
 		} catch (error) {
-			store.setCursor(EXPLORATION_KEY, toStored(now), now);
+			const retry = markExplorationFailed(store, now);
 			store.event({
 				now,
 				actor: "system",
 				action: "exploration_error",
 				runId,
-				detail: { error: error instanceof Error ? error.message : String(error) },
+				detail: { error: error instanceof Error ? error.message : String(error), retry },
 			});
 		}
 	}
