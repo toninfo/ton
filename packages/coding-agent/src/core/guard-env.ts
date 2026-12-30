@@ -10,7 +10,16 @@
 
 import { delimiter } from "node:path";
 
-const GUARD_ENV_KEYS = ["TON_DANGER_GUARD", "SHUI_REAL_SHELL", "TON_GUARD_BIN", "TON_GUARD_SHELL"] as const;
+/** One-shot marker for a ton process that should run with the danger guard enabled. */
+export const DANGER_GUARD_ONCE_ENV = "TON_DANGER_GUARD_ONCE";
+
+const GUARD_ENV_KEYS = [
+	"TON_DANGER_GUARD",
+	"TON_DANGER_GUARD_ONCE",
+	"SHUI_REAL_SHELL",
+	"TON_GUARD_BIN",
+	"TON_GUARD_SHELL",
+] as const;
 
 function normalizeEntry(value: string): string {
 	return value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -43,6 +52,13 @@ export function stripGuardEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
 	const pathValue = env[pathKey];
 	if (typeof pathValue === "string" && pathValue.length > 0) {
 		const kept = pathValue.split(delimiter).filter((entry) => !isGuardBinDir(entry, binMarkers));
+		if (kept.length === 0) {
+			kept.push(
+				process.platform === "win32"
+					? `${env.SystemRoot?.trim() || "C:\\Windows"}\\System32`
+					: "/usr/local/bin:/usr/bin:/bin".split(":").join(delimiter),
+			);
+		}
 		next[pathKey] = kept.join(delimiter);
 	}
 	const shell = env.SHELL;
@@ -76,4 +92,15 @@ export function sanitizeGuardProcessEnv(env: NodeJS.ProcessEnv = process.env): b
 		}
 	}
 	return changed;
+}
+
+/**
+ * Clean env for a ton CLI process. Returns true when this run was explicitly marked with
+ * `TON_DANGER_GUARD_ONCE=1` (a delegated ton work agent), so the caller can enable the danger
+ * guard in-process without leaving marker env for child processes.
+ */
+export function sanitizeTonProcessEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+	const dangerGuard = env[DANGER_GUARD_ONCE_ENV] === "1";
+	sanitizeGuardProcessEnv(env);
+	return dangerGuard;
 }

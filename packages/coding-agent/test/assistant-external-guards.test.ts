@@ -219,4 +219,14 @@ describe("external agent CIFS guards", () => {
 		const recursive = prepareExternalAgentGuard("codex", agentDir, { ...env, SHELL: guardShell }, false, true);
 		expect(recursive.env.SHUI_REAL_SHELL).toBe("/bin/bash");
 	});
+
+	it("marks ton work agents with a one-shot danger guard marker instead of inherited env", () => {
+		const agentDir = tempDir("ton-guard-ton-");
+		const bin = fakeTonBin();
+		const env = { ...process.env, TON_BIN: bin, SHELL: "/bin/bash" };
+		const guarded = agentInvocation("ton", "do it", { agentDir, env, fullAuto: true, dangerGuard: true });
+		expect(guarded.env).toEqual({ TON_DANGER_GUARD_ONCE: "1" });
+		const leaked = agentInvocation("ton", "do it", { agentDir, env, fullAuto: false });
+		expect(leaked.env).toBeUndefined();
+	});
 });

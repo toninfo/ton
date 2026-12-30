@@ -1,6 +1,11 @@
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sanitizeGuardProcessEnv, stripGuardEnv } from "../src/core/guard-env.ts";
+import {
+	DANGER_GUARD_ONCE_ENV,
+	sanitizeGuardProcessEnv,
+	sanitizeTonProcessEnv,
+	stripGuardEnv,
+} from "../src/core/guard-env.ts";
 
 const GUARD_BIN = "/home/u/.ton/agent/assistant/guards/bin";
 const GUARD_SHELL = "/home/u/.ton/agent/assistant/guards/shell/bash";
@@ -51,5 +56,32 @@ describe("guard environment cleanup", () => {
 		expect(env.PATH).toBe("/usr/bin");
 		expect(env.TON_DANGER_GUARD).toBeUndefined();
 		expect(sanitizeGuardProcessEnv(env)).toBe(false);
+	});
+
+	it("keeps a usable PATH when only guard shims were present", () => {
+		const clean = stripGuardEnv({ PATH: GUARD_BIN });
+		expect(clean.PATH).toBeTruthy();
+		expect(clean.PATH?.split(delimiter)).not.toContain(GUARD_BIN);
+		if (process.platform !== "win32") expect(clean.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
+	});
+
+	it("enables the danger guard only for a marked ton process, not inherited env", () => {
+		const inherited: NodeJS.ProcessEnv = {
+			PATH: [GUARD_BIN, "/usr/bin"].join(delimiter),
+			TON_DANGER_GUARD: "1",
+			TON_GUARD_BIN: GUARD_BIN,
+		};
+		expect(sanitizeTonProcessEnv(inherited)).toBe(false);
+		expect(inherited.TON_DANGER_GUARD).toBeUndefined();
+		expect(inherited.PATH).toBe("/usr/bin");
+
+		const marked: NodeJS.ProcessEnv = {
+			...inherited,
+			TON_DANGER_GUARD: "1",
+			[DANGER_GUARD_ONCE_ENV]: "1",
+		};
+		expect(sanitizeTonProcessEnv(marked)).toBe(true);
+		expect(marked.TON_DANGER_GUARD).toBeUndefined();
+		expect(marked[DANGER_GUARD_ONCE_ENV]).toBeUndefined();
 	});
 });

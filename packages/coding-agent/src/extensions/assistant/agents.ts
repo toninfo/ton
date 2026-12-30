@@ -7,6 +7,7 @@
 
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
+import { DANGER_GUARD_ONCE_ENV } from "../../core/guard-env.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { prepareClaudeAutoMcpConfig, prepareExternalAgentGuard } from "./external-guards.ts";
 
@@ -220,7 +221,7 @@ export function agentInvocation(id: CodingAgentId, prompt: string, options: Invo
 			return {
 				file,
 				args: [...prefix, "-p", "--no-session", "--no-approve", prompt],
-				...(options.fullAuto && options.dangerGuard !== false ? { env: { TON_DANGER_GUARD: "1" } } : {}),
+				...(options.fullAuto && options.dangerGuard !== false ? { env: { [DANGER_GUARD_ONCE_ENV]: "1" } } : {}),
 			};
 		}
 	}

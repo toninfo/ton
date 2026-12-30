@@ -1,5 +1,17 @@
 /** Hard guard for extremely dangerous commands that still need explicit user approval in Full Auto. */
 
+let runtimeDangerGuardEnabled = false;
+
+/** Enable the catastrophic-command guard for this process without relying on inherited env. */
+export function setDangerGuardEnabled(enabled: boolean): void {
+	runtimeDangerGuardEnabled = enabled;
+}
+
+/** Whether catastrophic commands should be blocked in this process. */
+export function isDangerGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return runtimeDangerGuardEnabled || env.TON_DANGER_GUARD === "1";
+}
+
 function rmIsRecursiveForce(command: string): boolean {
 	const re = /\brm\s+([^\n;&|]+)/g;
 	for (let match = re.exec(command); match; match = re.exec(command)) {

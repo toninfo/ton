@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { checkShellCommand } from "../../core/cifs-safety.ts";
-import { checkCriticalDangerCommand } from "../../core/danger-safety.ts";
+import { checkCriticalDangerCommand, isDangerGuardEnabled } from "../../core/danger-safety.ts";
 
 interface GuardOptions {
 	command?: string;
@@ -117,7 +117,7 @@ function deny(cursor: boolean, reason: string): number {
 }
 
 function checkDanger(command: string): string | undefined {
-	if (process.env.TON_DANGER_GUARD !== "1") return undefined;
+	if (!isDangerGuardEnabled()) return undefined;
 	const danger = checkCriticalDangerCommand(command);
 	if (!danger) return undefined;
 	return `${danger}。该命令需要用户确认，请停止执行并在结果中明确报告这条命令，不要尝试改写绕过。`;

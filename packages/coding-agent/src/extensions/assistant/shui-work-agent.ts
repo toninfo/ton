@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
+import { DANGER_GUARD_ONCE_ENV } from "../../core/guard-env.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { renderPeopleAliasesForPrompt } from "../people-aliases.ts";
@@ -101,6 +102,11 @@ export async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<Shu
 					fullAuto: input.fullAuto,
 					dangerGuard: input.approved !== true,
 				});
+	const tonGuardEnv =
+		!invocation && input.fullAuto && input.approved !== true && input.agent.id === "ton"
+			? { [DANGER_GUARD_ONCE_ENV]: "1" }
+			: undefined;
+	const taskEnv = invocation?.env ?? tonGuardEnv;
 	const result = await runAutoTask({
 		name: "shui-chat-work",
 		agentDir: input.agentDir,
@@ -109,10 +115,7 @@ export async function runDelegatedWork(input: ShuiDelegateRunInput): Promise<Shu
 		timeoutSeconds: input.timeoutSeconds,
 		logPath: input.logPath,
 		...(invocation ? { command: { file: invocation.file, args: invocation.args, promptMode: "arg" as const } } : {}),
-		...((invocation?.env ??
-		(input.fullAuto && input.approved !== true && input.agent.id === "ton" ? { TON_DANGER_GUARD: "1" } : undefined))
-			? { env: invocation?.env ?? { TON_DANGER_GUARD: "1" } }
-			: {}),
+		...(taskEnv ? { env: taskEnv } : {}),
 		...(input.signal ? { signal: input.signal } : {}),
 	});
 	let output = "";

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CIFS_MOUNTS, CIFS_REDLINE, checkShellCommand } from "../src/core/cifs-safety.ts";
+import { setDangerGuardEnabled } from "../src/core/danger-safety.ts";
 import { type BashOperations, createBashTool } from "../src/core/tools/bash.ts";
 import { autoTaskPrompt } from "../src/extensions/assistant/auto.ts";
 import { reviewPrompt } from "../src/extensions/assistant/review.ts";
@@ -155,6 +156,31 @@ describe("Bash tool guard", () => {
 			await tool.execute("c2", { command: "echo ok" });
 			expect(calls).toBe(1);
 		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("blocks catastrophic commands when the danger guard is enabled in-process", async () => {
+		let calls = 0;
+		const operations: BashOperations = {
+			exec: async () => {
+				calls += 1;
+				return { exitCode: 0 };
+			},
+		};
+		const dir = mkdtempSync(join(tmpdir(), "ton-danger-guard-"));
+		const previous = process.env.TON_DANGER_GUARD;
+		delete process.env.TON_DANGER_GUARD;
+		setDangerGuardEnabled(true);
+		try {
+			const tool = createBashTool(dir, { operations });
+			await expect(tool.execute("d1", { command: "rm -rf /" })).rejects.toThrow(/极其危险/);
+			expect(calls).toBe(0);
+			await tool.execute("d2", { command: "echo ok" });
+			expect(calls).toBe(1);
+		} finally {
+			setDangerGuardEnabled(false);
+			if (previous !== undefined) process.env.TON_DANGER_GUARD = previous;
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});

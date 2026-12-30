@@ -14,7 +14,7 @@ import {
 	untrackDetachedChildPid,
 } from "../../utils/shell.ts";
 import { checkShellCommand } from "../cifs-safety.ts";
-import { checkCriticalDangerCommand } from "../danger-safety.ts";
+import { checkCriticalDangerCommand, isDangerGuardEnabled } from "../danger-safety.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import { OutputAccumulator } from "./output-accumulator.ts";
 import { BASH_UPDATE_THROTTLE_MS, createShellRenderers } from "./renderers/bash.ts";
@@ -270,7 +270,7 @@ export function createShellToolDefinition(
 			const resolvedCommand = commandPrefix ? `${commandPrefix}\n${command}` : command;
 			const effectiveCwd = ctx?.cwd || cwd;
 			if (config.name === "bash") {
-				if (process.env.TON_DANGER_GUARD === "1") {
+				if (isDangerGuardEnabled()) {
 					const danger = checkCriticalDangerCommand(resolvedCommand);
 					if (danger) {
 						throw new Error(
