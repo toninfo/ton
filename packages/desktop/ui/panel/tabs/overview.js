@@ -500,7 +500,7 @@ async function refreshOverviewAssistant(ctx, options = {}) {
 		if (!momentData || ctx.current !== "overview" || overviewView !== view) return true;
 		const pending = Boolean(momentData.pending);
 		momentPending = pending;
-		if (pending && !momentData.running) {
+		if (momentData.enabled !== false && pending && !momentData.running) {
 			void ton("moment", "refresh", "--detach").catch(() => {});
 		}
 		const signature = momentDataSignature(momentData);
@@ -556,7 +556,7 @@ async function renderOverview(ctx) {
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
-	if (momentData?.pending && !momentData?.running) {
+	if (status.enabled !== false && momentData?.pending && !momentData?.running) {
 		void ton("moment", "refresh", "--detach").catch(() => {});
 	}
 	const assistant = await assistantOverview(ctx, selfData, momentData, assistantOnDuty);

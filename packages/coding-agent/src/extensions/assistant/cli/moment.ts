@@ -66,6 +66,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 	const [action = "show"] = parsed.positionals;
 	const now = new Date();
 	const duty = currentDuty(service, now);
+	const enabled = service.settings.enabled !== false;
 	if (action === "show") {
 		const state = loadMomentState(service.agentDir) ?? null;
 		const image = momentImageDataUrl(service.agentDir);
@@ -74,6 +75,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 		out(
 			{
 				schema: 1,
+				enabled,
 				duty,
 				state,
 				replies: state?.id ? repliesForMoment(service.agentDir, state.id) : [],
@@ -81,7 +83,7 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 				replies_pending: state?.id ? momentReplyPending(service.agentDir, state.id) : false,
 				image,
 				image_path: momentImagePath(service.agentDir),
-				pending: due.due,
+				pending: enabled && due.due,
 				running,
 				due,
 			},
@@ -189,6 +191,13 @@ export async function runMomentCommand(rest: string[], service: AssistantService
 	}
 	if (action === "refresh") {
 		if (parsed.flag("detach")) {
+			if (!enabled) {
+				out(
+					{ schema: 1, ok: true, skipped: true, reason: "assistant disabled" },
+					() => "助理未上班，不自动更新此刻状态",
+				);
+				return 0;
+			}
 			const due = momentDue(service.agentDir, now, duty);
 			if (!due.due) {
 				out({ schema: 1, ok: true, skipped: true, reason: due.reason }, () => "此刻状态还新鲜，不用刷新");

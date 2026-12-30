@@ -328,9 +328,11 @@ export async function runAssistantDaemon(
 			status.note = "tick failed";
 			appendLog(agentDir, `tick error: ${status.lastError}`);
 		}
+		const enabled = service.settings.enabled !== false;
 		const paused = service.store.getCursor("paused_until");
-		const duty = service.settings.enabled && !(paused && paused > now.toISOString()) ? "on" : "off";
-		if (momentDue(agentDir, now, duty).due) {
+		const duty = enabled && !(paused && paused > now.toISOString()) ? "on" : "off";
+		// "未上班" disables autonomous output on this machine; temporary pause keeps off-duty moments.
+		if (enabled && momentDue(agentDir, now, duty).due) {
 			status.note = "moment";
 			status.updatedAt = clock().toISOString();
 			writeStatus(agentDir, status);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -134,6 +134,29 @@ describe("assistant daemon", () => {
 			now: () => now,
 		});
 		expect(sleeps).toEqual([60_000, 60_000, 300_000, 300_000]);
+	});
+
+	it("does not refresh moments automatically while the assistant is off duty", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		const controller = new AbortController();
+		const service = fakeService(dir, async (_trigger, tickNow) => ({
+			finished_at: tickNow.toISOString(),
+			exit_code: 3,
+			reason: "assistant disabled",
+			degraded: [],
+			decision: "silent",
+		}));
+		await runAssistantDaemon(dir, dir, {
+			service,
+			immediate: true,
+			signal: controller.signal,
+			sleep: async () => {
+				controller.abort();
+			},
+			now: () => now,
+		});
+		expect(existsSync(momentStatePath(dir))).toBe(false);
 	});
 
 	it("reconciles the colleague support MCP server and logs starts once", async () => {
