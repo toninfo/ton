@@ -30,12 +30,17 @@ async function renderEvolution(ctx) {
 		});
 	const historyFields = [
 		["intro", "自我介绍", "text"],
+		["narrative", "自述", "text"],
+		["embodiment", "形象", "text"],
+		["current_focus", "最近琢磨", "text"],
 		["traits", "性格", "list"],
 		["values", "价值观", "list"],
 		["boundaries", "边界", "list"],
 		["voice", "说话方式", "list"],
 		["hobbies", "爱好", "list"],
 		["limits", "限制", "list"],
+		["open_questions", "开放问题", "list"],
+		["tensions", "矛盾", "list"],
 		["goals", "目标", "list"],
 	];
 	const historySections = historyFields.flatMap(([field, label, kind]) => {

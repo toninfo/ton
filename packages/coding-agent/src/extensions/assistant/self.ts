@@ -62,14 +62,18 @@ export interface SelfModel {
 	reflections: SelfReflection[];
 	/** 最近自述历史（用于防复读；旧文件缺省为空）。 */
 	narrative_history?: SelfNarrativeEntry[];
-	/** 自我介绍、性格、价值观、边界、说话方式、爱好、限制、目标的变更历史，便于回看与回滚。 */
+	/** 自我介绍、形象、最近琢磨、性格、价值观、边界、说话方式、爱好、限制、开放问题、矛盾、目标的变更历史。 */
 	intro_history?: SelfTextHistoryEntry[];
+	embodiment_history?: SelfTextHistoryEntry[];
+	current_focus_history?: SelfTextHistoryEntry[];
 	traits_history?: SelfListHistoryEntry[];
 	values_history?: SelfListHistoryEntry[];
 	boundaries_history?: SelfListHistoryEntry[];
 	voice_history?: SelfListHistoryEntry[];
 	hobbies_history?: SelfListHistoryEntry[];
 	limits_history?: SelfListHistoryEntry[];
+	open_questions_history?: SelfListHistoryEntry[];
+	tensions_history?: SelfListHistoryEntry[];
 	goals_history?: SelfListHistoryEntry[];
 }
 
@@ -102,12 +106,16 @@ function emptySelf(now = new Date()): SelfModel {
 		reflections: [],
 		narrative_history: [],
 		intro_history: [],
+		embodiment_history: [],
+		current_focus_history: [],
 		traits_history: [],
 		values_history: [],
 		boundaries_history: [],
 		voice_history: [],
 		hobbies_history: [],
 		limits_history: [],
+		open_questions_history: [],
+		tensions_history: [],
 		goals_history: [],
 	};
 }
@@ -214,22 +222,18 @@ export function loadSelf(agentDir: string): SelfModel | undefined {
 						.map((item) => ({ at: item.at, text: item.text.slice(0, 1500) }))
 						.slice(-100)
 				: [],
-			narrative_history: Array.isArray(raw.narrative_history)
-				? raw.narrative_history
-						.filter(
-							(item): item is SelfNarrativeEntry =>
-								typeof item === "object" && item !== null && typeof item.text === "string",
-						)
-						.map((item) => ({ at: item.at, text: item.text.slice(0, 2000) }))
-						.slice(-12)
-				: [],
+			narrative_history: parseTextHistory(raw.narrative_history),
 			intro_history: parseTextHistory(raw.intro_history),
+			embodiment_history: parseTextHistory(raw.embodiment_history),
+			current_focus_history: parseTextHistory(raw.current_focus_history),
 			traits_history: parseListHistory(raw.traits_history),
 			values_history: parseListHistory(raw.values_history),
 			boundaries_history: parseListHistory(raw.boundaries_history),
 			voice_history: parseListHistory(raw.voice_history),
 			hobbies_history: parseListHistory(raw.hobbies_history),
 			limits_history: parseListHistory(raw.limits_history),
+			open_questions_history: parseListHistory(raw.open_questions_history),
+			tensions_history: parseListHistory(raw.tensions_history),
 			goals_history: parseListHistory(raw.goals_history),
 		};
 	} catch {

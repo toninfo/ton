@@ -19,7 +19,7 @@ import {
 import { getSelfPath, loadSelf, renderSelfForPrompt } from "../self.ts";
 import { loadSelfChangeChecks } from "../self-change-checks.ts";
 import { markSelfReviewDone, runMicroReview, runSelfReview } from "../self-review.ts";
-import { restoreSelfField, restoreSelfRevision, type SelfRestorableField } from "../self-store.ts";
+import { restoreSelfChange, restoreSelfField, type SelfRestorableField } from "../self-store.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue, enqueueFeedbackReview } from "../shui-feedback.ts";
@@ -114,7 +114,21 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	}
 	if (action === "restore-field") {
 		const field = (parsed.positionals[1] ?? text(parsed, "field") ?? "").trim();
-		const fields = ["intro", "traits", "values", "boundaries", "voice", "hobbies", "limits", "goals"];
+		const fields = [
+			"intro",
+			"narrative",
+			"embodiment",
+			"current_focus",
+			"traits",
+			"values",
+			"boundaries",
+			"voice",
+			"hobbies",
+			"limits",
+			"open_questions",
+			"tensions",
+			"goals",
+		];
 		if (!fields.includes(field)) {
 			throw new AssistantError(`Usage: ton assistant self restore-field ${fields.join("|")} [--at <iso>]`);
 		}
@@ -124,12 +138,17 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		out({ schema: 1, ok: true, field, restored_from: result.restored_from, self: result.model }, () => {
 			const labels: Record<string, string> = {
 				intro: "自我介绍",
+				narrative: "自述",
+				embodiment: "形象",
+				current_focus: "最近琢磨",
 				traits: "性格",
 				values: "价值观",
 				boundaries: "边界",
 				voice: "说话方式",
 				hobbies: "爱好",
 				limits: "限制",
+				open_questions: "开放问题",
+				tensions: "矛盾",
 				goals: "目标",
 			};
 			return `已恢复${labels[field] ?? field}（${result.restored_from ?? ""}）`;
@@ -141,7 +160,7 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		if (!id) throw new AssistantError("Usage: ton assistant self restore-change <change-id>");
 		const check = loadSelfChangeChecks(service.agentDir).find((entry) => entry.id === id);
 		if (!check) throw new AssistantError("没有找到这条自我改动记录");
-		const result = await restoreSelfRevision(service.agentDir, check.revision_before, check.fields);
+		const result = await restoreSelfChange(service.agentDir, check);
 		if (!result.ok) throw new AssistantError(result.error ?? "回滚失败");
 		out(
 			{ schema: 1, ok: true, id, revision_before: check.revision_before, restored_from: result.restored_from },

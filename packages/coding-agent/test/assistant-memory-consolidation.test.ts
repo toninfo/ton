@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { compactLessons, lessonsPath } from "../src/extensions/assistant/auto-context.ts";
 import { listEpisodes, recordEpisode } from "../src/extensions/assistant/episodes.ts";
 import { listExperience, loadExperienceArchive, recordExperience } from "../src/extensions/assistant/experience.ts";
-import { memoryConsolidationDue, runMemoryConsolidation } from "../src/extensions/assistant/memory-consolidation.ts";
+import {
+	MEMORY_CONSOLIDATION_KEY,
+	markMemoryConsolidationDone,
+	markMemoryConsolidationFailed,
+	memoryConsolidationDue,
+	runMemoryConsolidation,
+} from "../src/extensions/assistant/memory-consolidation.ts";
 import type { ShuiMaintenanceTurnOptions } from "../src/extensions/assistant/shui-maintenance.ts";
 import {
 	appendShuiMemory,
@@ -217,6 +223,30 @@ describe("memory and experience consolidation", () => {
 		]);
 		expect(loadShuiNotesArchive(dir).some((note) => note.text === "一次性想法：周末去散步")).toBe(true);
 		expect(listEpisodes(dir)).toHaveLength(1);
+	});
+
+	it("retries failed memory consolidation after 15 minutes up to 3 times", () => {
+		const dir = setup();
+		const store = AssistantStore.open(dir);
+		try {
+			const now = new Date("2026-12-28T10:00:00Z");
+			store.setCursor(MEMORY_CONSOLIDATION_KEY, new Date(now.getTime() - 25 * 3600_000).toISOString(), now);
+			expect(memoryConsolidationDue(store, now)).toBe(true);
+			expect(markMemoryConsolidationFailed(store, now)).toEqual({ failures: 1, gaveUp: false });
+			expect(memoryConsolidationDue(store, new Date(now.getTime() + 5 * 60_000))).toBe(false);
+			const retryAt = new Date(now.getTime() + 15 * 60_000);
+			expect(memoryConsolidationDue(store, retryAt)).toBe(true);
+			expect(markMemoryConsolidationFailed(store, retryAt)).toEqual({ failures: 2, gaveUp: false });
+			const secondRetryAt = new Date(retryAt.getTime() + 15 * 60_000);
+			expect(memoryConsolidationDue(store, secondRetryAt)).toBe(true);
+			expect(markMemoryConsolidationFailed(store, secondRetryAt)).toEqual({ failures: 3, gaveUp: true });
+			expect(memoryConsolidationDue(store, new Date(secondRetryAt.getTime() + 60_000))).toBe(false);
+			expect(memoryConsolidationDue(store, new Date(secondRetryAt.getTime() + 24 * 3600_000))).toBe(true);
+			markMemoryConsolidationDone(store, new Date(secondRetryAt.getTime() + 24 * 3600_000));
+			expect(memoryConsolidationDue(store, new Date(secondRetryAt.getTime() + 25 * 3600_000))).toBe(false);
+		} finally {
+			store.close();
+		}
 	});
 
 	it("schedules consolidation daily after initializing the cursor", () => {

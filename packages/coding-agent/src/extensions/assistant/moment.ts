@@ -6,13 +6,23 @@
  */
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
 import { resizeImageInProcess } from "../../utils/image-resize-core.ts";
 import { formatLocalIso } from "../time.ts";
 import { appendLesson } from "./auto-context.ts";
+import { atomicWriteFile } from "./fs-atomic.ts";
 import { assistantFetch } from "./http.ts";
 import { acquireNamedLock, inspectNamedLock } from "./locks.ts";
 import { agnesKey, loadModels } from "./models.ts";
@@ -33,6 +43,7 @@ const CADENCE_MIN_MS = 5 * 60 * 60_000;
 const CADENCE_SPREAD_MS = 2 * 60 * 60_000;
 const MIN_FOLLOWUP_MINUTES = 1;
 const MAX_FOLLOWUP_MINUTES = 7 * 24 * 60;
+const MAX_MOMENT_HISTORY = 120;
 
 export type MomentDuty = "on" | "off";
 export type MomentPhase = "night" | "morning" | "midday" | "afternoon" | "evening" | "overtime";
@@ -612,6 +623,117 @@ function formatRecentRepliesForPrompt(agentDir: string, limit = 12): string {
 		.join("\n");
 }
 
+export function momentArchiveDir(agentDir: string): string {
+	return join(getAssistantDir(agentDir), "moment-archive");
+}
+
+function parseMomentHistoryEntries(raw: unknown): MomentHistoryEntry[] {
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.filter((entry): entry is MomentHistoryEntry => {
+			if (!entry || typeof entry !== "object") return false;
+			const item = entry as Partial<MomentHistoryEntry>;
+			return typeof item.activity === "string" && typeof item.narrative === "string";
+		})
+		.map((entry): MomentHistoryEntry => {
+			const at = typeof entry.at === "string" ? entry.at : "";
+			const entryNarrative = entry.narrative.slice(0, 8000);
+			const entryPhase = normalizePhase(entry.phase);
+			const entryFormat = (entry as { format?: unknown }).format;
+			return {
+				id: typeof entry.id === "string" && entry.id ? entry.id : momentIdFor(at, entryNarrative),
+				at,
+				duty: entry.duty === "on" ? "on" : "off",
+				activity: entry.activity.slice(0, 200),
+				mood: typeof entry.mood === "string" ? entry.mood.slice(0, 200) : "",
+				narrative: entryNarrative,
+				scene: typeof entry.scene === "string" ? entry.scene.slice(0, 2000) : "",
+				...(typeof entry.outfit === "string" && entry.outfit.trim()
+					? { outfit: entry.outfit.trim().slice(0, 500) }
+					: {}),
+				...(entryPhase ? { phase: entryPhase } : {}),
+				...(entryFormat === "thought"
+					? { format: "thought" as const }
+					: entryFormat === "photo"
+						? { format: "photo" as const }
+						: {}),
+				...(typeof entry.trigger === "string" && entry.trigger ? { trigger: entry.trigger } : {}),
+			};
+		});
+}
+
+function archiveMonthName(at: string): string {
+	const month = /^(\d{4}-\d{2})/.exec(at)?.[1];
+	return month ?? "unknown";
+}
+
+/** Move old moment history entries into monthly archive files; returns false if archiving failed. */
+function archiveMomentHistoryEntries(agentDir: string, entries: readonly MomentHistoryEntry[]): boolean {
+	if (entries.length === 0) return true;
+	try {
+		const dir = momentArchiveDir(agentDir);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const byMonth = new Map<string, MomentHistoryEntry[]>();
+		for (const entry of entries) {
+			const month = archiveMonthName(entry.at);
+			const list = byMonth.get(month) ?? [];
+			list.push(entry);
+			byMonth.set(month, list);
+		}
+		for (const [month, monthEntries] of byMonth) {
+			const path = join(dir, `${month}.json`);
+			let existing: MomentHistoryEntry[] = [];
+			if (existsSync(path)) {
+				try {
+					const parsed = JSON.parse(readFileSync(path, "utf8")) as { entries?: unknown };
+					existing = parseMomentHistoryEntries(parsed.entries);
+				} catch {
+					existing = [];
+				}
+			}
+			const seen = new Set(existing.map((entry) => entry.id));
+			for (const entry of monthEntries) {
+				if (seen.has(entry.id)) continue;
+				seen.add(entry.id);
+				existing.push(entry);
+			}
+			existing.sort((a, b) => a.at.localeCompare(b.at));
+			atomicWriteFile(path, `${JSON.stringify({ schema: 1, entries: existing }, null, 2)}\n`);
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** All archived moment history entries (oldest archive files first). */
+export function loadArchivedMomentHistory(agentDir: string): MomentHistoryEntry[] {
+	const dir = momentArchiveDir(agentDir);
+	let files: string[];
+	try {
+		files = readdirSync(dir)
+			.filter((name) => name.endsWith(".json"))
+			.sort();
+	} catch {
+		return [];
+	}
+	const entries: MomentHistoryEntry[] = [];
+	const seen = new Set<string>();
+	for (const file of files) {
+		try {
+			const parsed = JSON.parse(readFileSync(join(dir, file), "utf8")) as { entries?: unknown };
+			for (const entry of parseMomentHistoryEntries(parsed.entries)) {
+				if (seen.has(entry.id)) continue;
+				seen.add(entry.id);
+				entries.push(entry);
+			}
+		} catch {
+			// Ignore a corrupt archive file; active history still works.
+		}
+	}
+	return entries;
+}
+
 export function loadMomentState(agentDir: string): MomentState | undefined {
 	const path = momentStatePath(agentDir);
 	if (!existsSync(path)) return undefined;
@@ -640,39 +762,7 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 			...(typeof raw.next_at === "string" && raw.next_at ? { next_at: raw.next_at } : {}),
 			...(typeof raw.skipped_at === "string" && raw.skipped_at ? { skipped_at: raw.skipped_at } : {}),
 			...(typeof raw.trigger === "string" && raw.trigger ? { trigger: raw.trigger } : {}),
-			history: Array.isArray(raw.history)
-				? raw.history
-						.filter((entry): entry is MomentHistoryEntry => {
-							if (!entry || typeof entry !== "object") return false;
-							const item = entry as Partial<MomentHistoryEntry>;
-							return typeof item.activity === "string" && typeof item.narrative === "string";
-						})
-						.map((entry): MomentHistoryEntry => {
-							const at = typeof entry.at === "string" ? entry.at : "";
-							const entryNarrative = entry.narrative.slice(0, 8000);
-							const entryPhase = normalizePhase(entry.phase);
-							const entryFormat = (entry as { format?: unknown }).format;
-							return {
-								id: typeof entry.id === "string" && entry.id ? entry.id : momentIdFor(at, entryNarrative),
-								at,
-								duty: entry.duty === "on" ? "on" : "off",
-								activity: entry.activity.slice(0, 200),
-								mood: typeof entry.mood === "string" ? entry.mood.slice(0, 200) : "",
-								narrative: entryNarrative,
-								scene: typeof entry.scene === "string" ? entry.scene.slice(0, 2000) : "",
-								...(typeof entry.outfit === "string" && entry.outfit.trim()
-									? { outfit: entry.outfit.trim().slice(0, 500) }
-									: {}),
-								...(entryPhase ? { phase: entryPhase } : {}),
-								...(entryFormat === "thought"
-									? { format: "thought" as const }
-									: entryFormat === "photo"
-										? { format: "photo" as const }
-										: {}),
-								...(typeof entry.trigger === "string" && entry.trigger ? { trigger: entry.trigger } : {}),
-							};
-						})
-				: [],
+			history: parseMomentHistoryEntries(raw.history),
 			...(typeof raw.image_at === "string" ? { image_at: raw.image_at } : {}),
 			...(typeof raw.attempted_at === "string" ? { attempted_at: raw.attempted_at } : {}),
 			...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
@@ -683,6 +773,12 @@ export function loadMomentState(agentDir: string): MomentState | undefined {
 }
 
 export function saveMomentState(agentDir: string, state: MomentState): void {
+	if (Array.isArray(state.history) && state.history.length > MAX_MOMENT_HISTORY) {
+		const overflow = state.history.slice(0, state.history.length - MAX_MOMENT_HISTORY);
+		if (archiveMomentHistoryEntries(agentDir, overflow)) {
+			state.history = state.history.slice(-MAX_MOMENT_HISTORY);
+		}
+	}
 	mkdirSync(getAssistantDir(agentDir), { recursive: true });
 	const path = momentStatePath(agentDir);
 	const temp = `${path}.tmp-${process.pid}`;
@@ -1498,6 +1594,11 @@ export async function momentHistoryPage(
 		seen.add(currentId);
 	}
 	for (const entry of [...(state?.history ?? [])].reverse()) {
+		if (seen.has(entry.id)) continue;
+		seen.add(entry.id);
+		entries.push({ ...entry, is_current: false });
+	}
+	for (const entry of [...loadArchivedMomentHistory(agentDir)].reverse()) {
 		if (seen.has(entry.id)) continue;
 		seen.add(entry.id);
 		entries.push({ ...entry, is_current: false });

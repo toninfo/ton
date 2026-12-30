@@ -10,7 +10,8 @@ import { COLLECTOR_SYNC_KEY, collectorSyncCursor, maybeSyncCollectors } from "..
 import { snapshotEvolutionCurrent } from "../../evolution-snapshots.ts";
 import { EXPLORATION_KEY, explorationDue, runExploration } from "../../exploration.ts";
 import {
-	MEMORY_CONSOLIDATION_KEY,
+	markMemoryConsolidationDone,
+	markMemoryConsolidationFailed,
 	memoryConsolidationDue,
 	runMemoryConsolidation,
 } from "../../memory-consolidation.ts";
@@ -116,7 +117,8 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 				timeoutMs: settings.maxTriageMs,
 			});
 			ctx.modelCalls += result.calls;
-			store.setCursor(MEMORY_CONSOLIDATION_KEY, toStored(now), now);
+			const retry = result.ok ? undefined : markMemoryConsolidationFailed(store, now);
+			if (result.ok) markMemoryConsolidationDone(store, now);
 			store.event({
 				now,
 				actor: "system",
@@ -128,16 +130,19 @@ export async function runPreflight(ctx: TickContext): Promise<void> {
 					lessons: result.lessons ?? null,
 					memory: result.memory ?? null,
 					experience: result.experience ?? null,
+					notes: result.notes ?? null,
+					episodes: result.episodes ?? null,
+					...(retry ? { retry } : {}),
 				},
 			});
 		} catch (error) {
-			store.setCursor(MEMORY_CONSOLIDATION_KEY, toStored(now), now);
+			const retry = markMemoryConsolidationFailed(store, now);
 			store.event({
 				now,
 				actor: "system",
 				action: "memory_consolidation_error",
 				runId,
-				detail: { error: error instanceof Error ? error.message : String(error) },
+				detail: { error: error instanceof Error ? error.message : String(error), retry },
 			});
 		}
 	}

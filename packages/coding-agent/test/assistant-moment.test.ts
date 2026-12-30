@@ -10,6 +10,7 @@ import {
 	buildMomentImagePrompt,
 	likeMoment,
 	likesForMoment,
+	loadArchivedMomentHistory,
 	loadMomentState,
 	loadMomentWish,
 	momentDue,
@@ -23,6 +24,7 @@ import {
 	refreshMomentReplies,
 	replyLockName,
 	requestMomentRefresh,
+	saveMomentState,
 } from "../src/extensions/assistant/moment.ts";
 import { getAssistantDir } from "../src/extensions/assistant/paths.ts";
 import type {
@@ -60,6 +62,39 @@ function setup() {
 }
 
 describe("assistant moment", () => {
+	it("archives old moment history by month and still returns it in the timeline", async () => {
+		const agentDir = setup();
+		const history = Array.from({ length: 130 }, (_, index) => ({
+			id: `m${index}`,
+			at: `2026-${String(Math.floor(index / 60) + 1).padStart(2, "0")}-01T00:00:00.000Z`,
+			duty: "off" as const,
+			activity: `活动${index}`,
+			mood: "平静",
+			narrative: `自述${index}`,
+			scene: "",
+		}));
+		saveMomentState(agentDir, {
+			schema: 1,
+			updated_at: "2026-03-01T00:00:00.000Z",
+			duty: "off",
+			activity: "当前活动",
+			mood: "平静",
+			narrative: "当前自述",
+			scene: "",
+			history,
+		});
+		expect(loadMomentState(agentDir)?.history).toHaveLength(120);
+		const archived = loadArchivedMomentHistory(agentDir);
+		expect(archived).toHaveLength(10);
+		expect(archived.map((entry) => entry.id)).toContain("m0");
+		expect(archived.map((entry) => entry.id)).not.toContain("m10");
+		const firstPage = await momentHistoryPage(agentDir, { limit: 100, offset: 0 });
+		const secondPage = await momentHistoryPage(agentDir, { limit: 100, offset: 100 });
+		expect(firstPage.total).toBe(131);
+		expect(secondPage.items.some((item) => item.id === "m0")).toBe(true);
+		expect(firstPage.items.some((item) => item.id === "m129")).toBe(true);
+	});
+
 	it("lets the model choose freely both on and off duty", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 15, 15, 0);

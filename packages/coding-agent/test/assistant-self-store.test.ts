@@ -128,6 +128,51 @@ describe("self store", () => {
 		expect(loadSelf(dir)?.goals).toEqual(["先查再答"]);
 	});
 
+	it("tracks and restores narrative, embodiment, current_focus, open_questions and tensions", async () => {
+		const dir = setup();
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.narrative = "第一版自述";
+				draft.embodiment = "第一版形象";
+				draft.current_focus = "第一件琢磨的事";
+				draft.open_questions = ["问题一"];
+				draft.tensions = ["矛盾一"];
+			},
+		});
+		await updateSelf(dir, {
+			owner: "review",
+			mutate: (draft) => {
+				draft.narrative = "第二版自述";
+				draft.embodiment = "第二版形象";
+				draft.current_focus = "第二件琢磨的事";
+				draft.open_questions = ["问题一", "问题二"];
+				draft.tensions = ["矛盾二"];
+			},
+		});
+		const self = loadSelf(dir);
+		expect(self?.narrative_history?.map((entry) => entry.text)).toEqual(["第一版自述", "第二版自述"]);
+		expect(self?.embodiment_history?.map((entry) => entry.text)).toEqual(["第一版形象", "第二版形象"]);
+		expect(self?.current_focus_history?.map((entry) => entry.text)).toEqual(["第一件琢磨的事", "第二件琢磨的事"]);
+		expect(self?.open_questions_history?.map((entry) => entry.items)).toEqual([["问题一"], ["问题一", "问题二"]]);
+		expect(self?.tensions_history?.map((entry) => entry.items)).toEqual([["矛盾一"], ["矛盾二"]]);
+		const narrativeAt = self?.narrative_history?.[0]?.at;
+		expect((await restoreSelfField(dir, "narrative", narrativeAt)).ok).toBe(true);
+		expect(loadSelf(dir)?.narrative).toBe("第一版自述");
+		const embodimentAt = self?.embodiment_history?.[0]?.at;
+		expect((await restoreSelfField(dir, "embodiment", embodimentAt)).ok).toBe(true);
+		expect(loadSelf(dir)?.embodiment).toBe("第一版形象");
+		const focusAt = self?.current_focus_history?.[0]?.at;
+		expect((await restoreSelfField(dir, "current_focus", focusAt)).ok).toBe(true);
+		expect(loadSelf(dir)?.current_focus).toBe("第一件琢磨的事");
+		const questionsAt = self?.open_questions_history?.[0]?.at;
+		expect((await restoreSelfField(dir, "open_questions", questionsAt)).ok).toBe(true);
+		expect(loadSelf(dir)?.open_questions).toEqual(["问题一"]);
+		const tensionsAt = self?.tensions_history?.[0]?.at;
+		expect((await restoreSelfField(dir, "tensions", tensionsAt)).ok).toBe(true);
+		expect(loadSelf(dir)?.tensions).toEqual(["矛盾一"]);
+	});
+
 	it("quarantines a corrupt self file instead of overwriting it", () => {
 		const dir = setup();
 		writeFileSync(getSelfPath(dir), "{not json", "utf8");

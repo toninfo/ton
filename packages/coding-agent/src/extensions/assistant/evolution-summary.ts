@@ -65,12 +65,17 @@ export interface EvolutionOverview {
 	change_effects: SelfChangeEffect[];
 	history: {
 		intro: SelfTextHistoryEntry[];
+		narrative: SelfTextHistoryEntry[];
+		embodiment: SelfTextHistoryEntry[];
+		current_focus: SelfTextHistoryEntry[];
 		traits: SelfListHistoryEntry[];
 		values: SelfListHistoryEntry[];
 		boundaries: SelfListHistoryEntry[];
 		voice: SelfListHistoryEntry[];
 		hobbies: SelfListHistoryEntry[];
 		limits: SelfListHistoryEntry[];
+		open_questions: SelfListHistoryEntry[];
+		tensions: SelfListHistoryEntry[];
 		goals: SelfListHistoryEntry[];
 		identity: { at: string; snapshot: string; text: string }[];
 	};
@@ -173,12 +178,17 @@ export function evolutionOverview(agentDir: string, now = new Date()): Evolution
 		change_effects: changeEffects,
 		history: {
 			intro: self?.intro_history ?? [],
+			narrative: self?.narrative_history ?? [],
+			embodiment: self?.embodiment_history ?? [],
+			current_focus: self?.current_focus_history ?? [],
 			traits: self?.traits_history ?? [],
 			values: self?.values_history ?? [],
 			boundaries: self?.boundaries_history ?? [],
 			voice: self?.voice_history ?? [],
 			hobbies: self?.hobbies_history ?? [],
 			limits: self?.limits_history ?? [],
+			open_questions: self?.open_questions_history ?? [],
+			tensions: self?.tensions_history ?? [],
 			goals: self?.goals_history ?? [],
 			identity: listEvolutionSnapshotsDetailed(agentDir, "identity")
 				.slice(0, 12)

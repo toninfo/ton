@@ -26,7 +26,10 @@ import { consolidateShuiNotes } from "./shui-notes.ts";
 import type { AssistantStore } from "./store.ts";
 
 export const MEMORY_CONSOLIDATION_KEY = "memory_consolidation_at";
+export const MEMORY_CONSOLIDATION_FAILURE_KEY = "memory_consolidation_failures";
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MEMORY_RETRY_DELAY_MS = 15 * 60_000;
+const MEMORY_MAX_FAILURES = 3;
 
 const TASK_INSTRUCTIONS = `你是 Shui 的记忆整理维护任务。请整理她的长期记忆与经验，目标是保留重要信息、减少冗余、清理过期/一次性内容、处理明显冲突：
 - 长期记忆：保留用户明确偏好、承诺、跟进和重要事实；合并同义/重复条目；删除一次性或明确过期的内容；冲突时保留更新或更高置信度的表述。
@@ -253,4 +256,36 @@ export function memoryConsolidationDue(store: AssistantStore, now: Date): boolea
 	}
 	const at = Date.parse(last);
 	return Number.isFinite(at) && now.getTime() - at >= DAY_MS;
+}
+
+/** A completed consolidation counts for the day and clears retries. */
+export function markMemoryConsolidationDone(store: AssistantStore, now: Date): void {
+	store.setCursor(MEMORY_CONSOLIDATION_KEY, now.toISOString(), now);
+	store.deleteCursor(MEMORY_CONSOLIDATION_FAILURE_KEY);
+}
+
+/** Retry a failed consolidation after 15 minutes, up to 3 failures total. */
+export function markMemoryConsolidationFailed(store: AssistantStore, now: Date): { failures: number; gaveUp: boolean } {
+	let failures = 0;
+	try {
+		const raw = JSON.parse(store.getCursor(MEMORY_CONSOLIDATION_FAILURE_KEY) ?? "{}") as { count?: unknown };
+		if (typeof raw.count === "number" && Number.isSafeInteger(raw.count) && raw.count >= 0) {
+			failures = raw.count;
+		}
+	} catch {
+		// Corrupt retry state starts a fresh retry budget.
+	}
+	failures += 1;
+	if (failures >= MEMORY_MAX_FAILURES) {
+		store.setCursor(MEMORY_CONSOLIDATION_KEY, now.toISOString(), now);
+		store.deleteCursor(MEMORY_CONSOLIDATION_FAILURE_KEY);
+		return { failures, gaveUp: true };
+	}
+	store.setCursor(MEMORY_CONSOLIDATION_FAILURE_KEY, JSON.stringify({ count: failures }), now);
+	store.setCursor(
+		MEMORY_CONSOLIDATION_KEY,
+		new Date(now.getTime() - DAY_MS + MEMORY_RETRY_DELAY_MS).toISOString(),
+		now,
+	);
+	return { failures, gaveUp: false };
 }

@@ -73,6 +73,20 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 				-50,
 			);
 		}
+		const textHistoryFields = [
+			["embodiment", "embodiment_history"],
+			["current_focus", "current_focus_history"],
+		] as const;
+		for (const [field, historyKey] of textHistoryFields) {
+			const before = current[field] ?? "";
+			const after = draft[field] ?? "";
+			if (after !== before && after.trim()) {
+				draft[historyKey] = [
+					...(current[historyKey] ?? []),
+					{ at: draft.updated_at, text: after.slice(0, 2000) },
+				].slice(-50);
+			}
+		}
 		const listHistoryFields = [
 			["traits", "traits_history"],
 			["values", "values_history"],
@@ -80,6 +94,8 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 			["voice", "voice_history"],
 			["hobbies", "hobbies_history"],
 			["limits", "limits_history"],
+			["open_questions", "open_questions_history"],
+			["tensions", "tensions_history"],
 			["goals", "goals_history"],
 		] as const;
 		for (const [field, historyKey] of listHistoryFields) {
@@ -123,7 +139,7 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 			draft.narrative_history = [
 				...(draft.narrative_history ?? current.narrative_history ?? []),
 				{ at: draft.updated_at, text: draft.narrative.slice(0, 2000) },
-			].slice(-12);
+			].slice(-50);
 		}
 		snapshotAssistantFile(agentDir, "self", getSelfPath(agentDir), `rev${current.revision}`);
 		saveSelf(agentDir, draft);
@@ -150,13 +166,36 @@ export async function updateSelf(agentDir: string, options: SelfUpdateOptions): 
 
 export type SelfRestorableField =
 	| "intro"
+	| "narrative"
+	| "embodiment"
+	| "current_focus"
 	| "traits"
 	| "values"
 	| "boundaries"
 	| "voice"
 	| "hobbies"
 	| "limits"
+	| "open_questions"
+	| "tensions"
 	| "goals";
+
+const SELF_FIELD_LABELS: Record<SelfRestorableField, string> = {
+	intro: "自我介绍",
+	narrative: "自述",
+	embodiment: "形象",
+	current_focus: "最近琢磨",
+	traits: "性格",
+	values: "价值观",
+	boundaries: "边界",
+	voice: "说话方式",
+	hobbies: "爱好",
+	limits: "限制",
+	open_questions: "开放问题",
+	tensions: "矛盾",
+	goals: "目标",
+};
+
+const SELF_TEXT_FIELDS = ["intro", "narrative", "embodiment", "current_focus"] as const;
 
 /** Restore a field from the change history (latest prior value by default). */
 export async function restoreSelfField(
@@ -166,45 +205,47 @@ export async function restoreSelfField(
 ): Promise<SelfUpdateResult & { restored_from?: string }> {
 	const current = loadSelf(agentDir);
 	if (!current) return { ok: false, error: "self.json 不存在" };
-	if (field === "intro") {
-		const history = current.intro_history ?? [];
+	if ((SELF_TEXT_FIELDS as readonly string[]).includes(field)) {
+		const textHistory: Record<(typeof SELF_TEXT_FIELDS)[number], { at: string; text: string }[] | undefined> = {
+			intro: current.intro_history,
+			narrative: current.narrative_history,
+			embodiment: current.embodiment_history,
+			current_focus: current.current_focus_history,
+		};
+		const history = textHistory[field as (typeof SELF_TEXT_FIELDS)[number]] ?? [];
 		const entry = at ? [...history].reverse().find((item) => item.at === at) : history.at(-1);
-		if (!entry) return { ok: false, error: "没有可恢复的自我介绍历史" };
+		if (!entry) return { ok: false, error: `没有可恢复的${SELF_FIELD_LABELS[field]}历史` };
 		const result = await updateSelf(agentDir, {
 			owner: "manual",
 			waitMs: 5000,
 			mutate: (draft) => {
-				draft.intro = entry.text;
+				(draft as unknown as Record<string, unknown>)[field] = entry.text;
 			},
 		});
 		return { ...result, restored_from: entry.at };
 	}
-	const listHistory: Record<Exclude<SelfRestorableField, "intro">, { items: string[]; at: string }[] | undefined> = {
+	const listHistory: Record<
+		Exclude<SelfRestorableField, (typeof SELF_TEXT_FIELDS)[number]>,
+		{ items: string[]; at: string }[] | undefined
+	> = {
 		traits: current.traits_history,
 		values: current.values_history,
 		boundaries: current.boundaries_history,
 		voice: current.voice_history,
 		hobbies: current.hobbies_history,
 		limits: current.limits_history,
+		open_questions: current.open_questions_history,
+		tensions: current.tensions_history,
 		goals: current.goals_history,
 	};
-	const labels: Record<Exclude<SelfRestorableField, "intro">, string> = {
-		traits: "性格",
-		values: "价值观",
-		boundaries: "边界",
-		voice: "说话方式",
-		hobbies: "爱好",
-		limits: "限制",
-		goals: "目标",
-	};
-	const history = listHistory[field] ?? [];
+	const history = listHistory[field as Exclude<SelfRestorableField, (typeof SELF_TEXT_FIELDS)[number]>] ?? [];
 	const entry = at ? [...history].reverse().find((item) => item.at === at) : history.at(-1);
-	if (!entry) return { ok: false, error: `没有可恢复的${labels[field]}历史` };
+	if (!entry) return { ok: false, error: `没有可恢复的${SELF_FIELD_LABELS[field]}历史` };
 	const result = await updateSelf(agentDir, {
 		owner: "manual",
 		waitMs: 5000,
 		mutate: (draft) => {
-			draft[field] = [...entry.items];
+			(draft as unknown as Record<string, unknown>)[field] = [...entry.items];
 		},
 	});
 	return { ...result, restored_from: entry.at };
