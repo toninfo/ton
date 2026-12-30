@@ -64,7 +64,7 @@ export type ChatMessageKind =
 	| "item_result";
 export type ChatItemResultStatus = "done" | "failed" | "blocked";
 /** How an open question settled without a typed reply in the chat. */
-export type ChatQuestionResolution = "approved" | "rejected" | "closed" | "deleted";
+export type ChatQuestionResolution = "approved" | "rejected" | "handled" | "closed" | "deleted";
 export type ChatTaskExecutor = "ton" | "work";
 export type ChatTaskStatus = "queued" | "running";
 
@@ -240,6 +240,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const resolution: ChatQuestionResolution | undefined =
 		raw.resolution === "approved" ||
 		raw.resolution === "rejected" ||
+		raw.resolution === "handled" ||
 		raw.resolution === "closed" ||
 		raw.resolution === "deleted"
 			? raw.resolution

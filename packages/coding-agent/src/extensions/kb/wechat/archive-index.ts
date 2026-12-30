@@ -658,6 +658,20 @@ export class WechatArchiveIndex {
 		return row?.mtime ?? null;
 	}
 
+	/** Latest message sent by me in a session after the given ISO timestamp. */
+	latestSelfMessageAfter(session: string, afterIso: string): string | undefined {
+		const afterMs = Date.parse(afterIso);
+		if (!Number.isFinite(afterMs)) return undefined;
+		const rows = this.db
+			.prepare("SELECT ts, who FROM lines WHERE session = ? AND ts > ? ORDER BY ts DESC LIMIT 200")
+			.all(session, afterIso) as Array<{ ts: string; who: string }>;
+		for (const row of rows) {
+			const ts = Date.parse(row.ts);
+			if (this.selfIds.has(row.who) && Number.isFinite(ts) && ts > afterMs) return row.ts;
+		}
+		return undefined;
+	}
+
 	/** since 之后有新消息、且最后一条是对方发的会话。 */
 	recent(since: string, kind?: "dm" | "group", limit = 50): WechatSessionInfo[] {
 		const sinceIso = Number.isFinite(new Date(since).getTime()) ? new Date(since).toISOString() : since;

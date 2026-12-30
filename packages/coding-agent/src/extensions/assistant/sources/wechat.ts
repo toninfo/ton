@@ -107,3 +107,20 @@ export function probeWechat(agentDir: string, now: Date): SourceSnapshot {
 		index.close();
 	}
 }
+
+/** Latest message from the user's own WeChat account after `afterIso` in a session. */
+export function wechatSelfReplyAfter(agentDir: string, session: string, afterIso: string): string | undefined {
+	if (!session || !Number.isFinite(Date.parse(afterIso))) return undefined;
+	const root = resolveWechatArchiveRoot(agentDir);
+	if (!root) return undefined;
+	const selfIds = new Set([...loadWechatSelfIds(agentDir), "我"]);
+	const index = new WechatArchiveIndex(root, join(getKbDir(agentDir), "wechat-index.sqlite"), { selfIds });
+	try {
+		index.sync();
+		return index.latestSelfMessageAfter(session, afterIso);
+	} catch {
+		return undefined;
+	} finally {
+		index.close();
+	}
+}

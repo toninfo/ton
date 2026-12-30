@@ -366,6 +366,13 @@ export async function runAssistantDaemon(
 				appendLog(agentDir, `moment error: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		if (!enabled) {
+			try {
+				await service.reconcileChatQuestions(now);
+			} catch {
+				// Chat reconciliation is best-effort.
+			}
+		}
 		if (enabled && loadFeedbackQueue(agentDir).length > 0) spawnFeedbackWorker(agentDir);
 		try {
 			const backup = await runScheduledBackup(agentDir, service.store, now);

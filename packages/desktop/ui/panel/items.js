@@ -12,6 +12,7 @@ const CLOSE_LABEL = {
 	agent_done: "代理已完成",
 	false_positive: "误判",
 	resolved: "来源已解决",
+	handled_elsewhere: "已处理",
 	expired: "已过期",
 	recovered: "来源已恢复",
 	migrated: "已迁移",

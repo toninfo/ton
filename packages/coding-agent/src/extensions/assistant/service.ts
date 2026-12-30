@@ -19,6 +19,7 @@ import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, re
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
+import { autoSettleHandledWechatItems } from "./handled-elsewhere.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
 import { runMaintenance } from "./maintenance.ts";
 import { maintenanceHealth } from "./maintenance-health.ts";
@@ -1143,12 +1144,14 @@ export class AssistantService {
 		// A reopen starts a new occurrence; a question from the previous one is stale.
 		const staleOccurrence = Number.isFinite(askedMs) && Number.isFinite(reopenedAt) && reopenedAt >= askedMs;
 		if (!closed && !staleOccurrence && (item.needs_answer === 1 || item.needs_approval === 1)) return undefined;
+		if (!outcome && !staleOccurrence && item.close_reason === "handled_elsewhere") return "handled";
 		return outcome ?? "closed";
 	}
 
 	/** Settle chat questions whose inbox item no longer waits for a reply; best-effort. */
 	async reconcileChatQuestions(now: Date): Promise<number> {
 		try {
+			await this.autoSettleHandledWechatItems(now);
 			const result = await reconcileOpenQuestions(
 				this.agentDir,
 				(itemId, question) => this.chatQuestionResolution(itemId, question.at),
@@ -1158,6 +1161,11 @@ export class AssistantService {
 		} catch {
 			return 0;
 		}
+	}
+
+	/** Close pending questions whose WeChat conversation already has the user's own reply. */
+	async autoSettleHandledWechatItems(now: Date, onlyItemId?: string): Promise<number> {
+		return autoSettleHandledWechatItems(this.agentDir, this.store, now, onlyItemId);
 	}
 
 	/**

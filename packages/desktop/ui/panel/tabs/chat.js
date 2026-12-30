@@ -30,6 +30,7 @@ const QUICK_PROMPTS = ["看看现在有什么要处理的", "最近有什么事�
 const QUESTION_RESOLUTION_LABELS = {
 	approved: "已批准",
 	rejected: "已拒绝",
+	handled: "已处理",
 	closed: "已关闭",
 	deleted: "已删除",
 };

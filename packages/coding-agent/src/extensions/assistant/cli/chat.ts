@@ -273,6 +273,15 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		if (!question) throw new Error("--text 不能为空");
 		const now = parseNow(parsed);
 		const result = service.note(ref, { status: "waiting_user", message: question }, now);
+		const settled = await service.autoSettleHandledWechatItems(now, result.item.id);
+		const latest = service.store.getItem(result.item.id);
+		if (settled > 0 && latest?.state === "done" && latest.close_reason === "handled_elsewhere") {
+			out(
+				{ schema: 1, ok: true, item_id: result.item.id, handled_elsewhere: true },
+				() => `已确认用户已在微信回复，不再发待回复问题（${result.item.title}）`,
+			);
+			return 0;
+		}
 		const message = await postChatQuestion(service.agentDir, {
 			text: result.message,
 			itemId: result.item.id,
