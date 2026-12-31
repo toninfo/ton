@@ -1450,7 +1450,7 @@ export class AssistantService {
 					kind: "agent",
 					ok: true,
 					result: "launched",
-					message: options.message ?? "Full Auto 自动执行同事请求",
+					message: options.message ?? "全自主模式自动执行同事请求",
 				},
 			});
 			this.store.setState(item.id, {

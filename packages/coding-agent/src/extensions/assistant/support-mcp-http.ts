@@ -48,7 +48,7 @@ const tools = [
 	{
 		name: "shui_request",
 		description:
-			"向 Shui 提问或提交任务/操作请求（问答与执行统一入口）。Full Auto 时普通请求自动执行，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启 Full Auto 时全部需主人审批。会创建事项并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 不是终态或 timed_out=true，只表示本次等待窗口到期、请求尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
+			"向 Shui 提问或提交任务/操作请求（问答与执行统一入口）。全自主模式时普通请求自动执行，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启全自主模式时全部需主人审批。会创建事项并在本次调用中等待结果。wait_seconds 默认 30、最大 300（建议尽量设长）。若返回 status 不是终态或 timed_out=true，只表示本次等待窗口到期、请求尚未结束：必须继续调用 shui_wait 轮询，直到进入终态（done/failed/blocked/rejected）或你确认无法继续等待；不要仅因超时就结束本轮并让用户之后通知你。",
 		inputSchema: {
 			type: "object",
 			properties: {

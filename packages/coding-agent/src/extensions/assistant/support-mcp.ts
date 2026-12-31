@@ -1010,7 +1010,7 @@ export function supportPublicProfile(agentDir: string) {
 		role: facts.role,
 		intro: self?.intro?.trim().slice(0, 600) || "",
 		capabilities: [
-			"shui_request：向 Shui 提问或提交任务/操作（查资料、问答、写操作、发消息、查实时数据、改配置等统一入口）；Full Auto 时普通请求自动执行并把结果写入状态，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启 Full Auto 时全部需主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回非终态或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
+			"shui_request：向 Shui 提问或提交任务/操作（查资料、问答、写操作、发消息、查实时数据、改配置等统一入口）；全自主模式时普通请求自动执行并把结果写入状态，仅疑似涉及主人隐私或高风险操作才请主人审批；未开启全自主模式时全部需主人审批；支持 wait_seconds 阻塞等待（默认 30 秒，最大 300 秒，建议尽量设长）；若返回非终态或 timed_out=true，应继续调用 shui_wait 轮询，不要结束本轮等待主人通知",
 			"shui_wait：继续等待/轮询已提交请求，可重复调用；每次 wait_seconds 可设 60–300 秒；超时仍非终态时应继续调用",
 			"shui_check：立即查询请求状态与结果，不等待（恢复上下文时使用，不替代持续轮询）",
 		],

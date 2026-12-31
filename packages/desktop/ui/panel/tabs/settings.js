@@ -1021,13 +1021,13 @@ async function renderSettings(ctx) {
 	);
 	const fullAutoInput = el("input", { type: "checkbox" });
 	fullAutoInput.checked = settings.fullAuto === true;
-	fullAutoInput.title = "Full Auto：所有操作直接执行，不再询问确认";
+	fullAutoInput.title = "全自主模式：自主执行操作，不再询问确认";
 	fullAutoInput.addEventListener("change", async () => {
 		const next = fullAutoInput.checked;
 		fullAutoInput.disabled = true;
 		try {
 			await ton("settings", "set", `fullAuto=${next}`);
-			ctx.toast(next ? "Full Auto 已开启" : "Full Auto 已关闭");
+			ctx.toast(next ? "全自主模式已开启" : "全自主模式已关闭");
 		} catch (error) {
 			fullAutoInput.checked = !next;
 			ctx.toast(`失败：${errorText(error)}`);
@@ -1041,8 +1041,8 @@ async function renderSettings(ctx) {
 		field("上班", null, el("label.switch", {}, assistantOn, el("span.switch-track"))),
 		field("MCP", null, mcpControl),
 		field("手机", null, webControl),
+		field("全自主模式", null, el("label.switch", {}, fullAutoInput, el("span.switch-track"))),
 		workAgentField,
-		field("Full Auto", null, el("label.switch", {}, fullAutoInput, el("span.switch-track"))),
 	);
 	const assistantCard = el(
 		"section.card.card-wide.assistant-card",

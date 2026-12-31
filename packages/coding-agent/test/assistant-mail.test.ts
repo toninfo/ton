@@ -542,7 +542,7 @@ describe("assistant outbound mail", () => {
 			{ memories: [], kb: [], skills: [], lessons: [] },
 			[],
 		);
-		expect(prompt).toContain("Full Auto（完全自主）模式");
+		expect(prompt).toContain("全自主模式：");
 		expect(prompt).not.toContain("--status waiting_user --approval");
 		expect(prompt).not.toContain("必须先停下确认");
 		expect(prompt).toContain("高风险动作也已由对方授权");
