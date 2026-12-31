@@ -4,6 +4,7 @@ import { SHUI_AUTO_BACKUP_FAILURE_KEY } from "./backup.ts";
 import { EXPLORATION_FAILURE_KEY, EXPLORATION_KEY } from "./exploration.ts";
 import { MEMORY_CONSOLIDATION_FAILURE_KEY, MEMORY_CONSOLIDATION_KEY } from "./memory-consolidation.ts";
 import { portraitFailureInfo } from "./portrait-flags.ts";
+import { coreIdentityConflicts } from "./profile/core-sync.ts";
 import { SELF_REVIEW_FAILURE_KEY, SELF_REVIEW_KEY } from "./self-review.ts";
 import { loadFailedFeedback } from "./shui-feedback.ts";
 import { type MaintenanceLogEntry, readShuiMaintenanceLog } from "./shui-maintenance.ts";
@@ -126,6 +127,15 @@ export function maintenanceHealth(agentDir: string, store: AssistantStore, now =
 		} catch {
 			// Ignore corrupt backup retry state.
 		}
+	}
+	const coreConflicts = coreIdentityConflicts(agentDir);
+	if (coreConflicts.length > 0) {
+		issues.push({
+			key: "core_identity",
+			label: "身份设定",
+			failures: 1,
+			error: coreConflicts.join("；"),
+		});
 	}
 	const failedFeedback = loadFailedFeedback(agentDir);
 	if (failedFeedback.length > 0) {

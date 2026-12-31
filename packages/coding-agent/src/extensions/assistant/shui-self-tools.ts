@@ -2,8 +2,7 @@
 
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
-import { assistantName, shuiCoreFacts } from "./profile/core.ts";
-import { readIdentity, writeIdentity } from "./profile/identity.ts";
+import { identityFixedFactViolation, readIdentity, writeIdentity } from "./profile/identity.ts";
 import { appendSelfReflection, ensureSelf, loadSelf, type SelfModel } from "./self.ts";
 import { evaluateSelfChangeEffects, recordIdentityChange } from "./self-change-checks.ts";
 import { restoreSelfChange, updateSelf } from "./self-store.ts";
@@ -34,23 +33,6 @@ function textField(value: unknown, max: number): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const text = value.trim();
 	return text ? text.slice(0, max) : undefined;
-}
-
-export function identityFixedFactViolation(agentDir: string, text: string): string | undefined {
-	const facts = shuiCoreFacts(agentDir);
-	const heading = /^\s*#\s+(.+)$/m.exec(text)?.[1]?.trim();
-	if (heading && heading !== facts.name && heading !== assistantName(agentDir)) {
-		return `identity 标题姓名必须保持为 ${facts.name}`;
-	}
-	const gender = /性别\s*[：:]\s*([^\n]+)/.exec(text)?.[1]?.trim();
-	if (gender && !gender.startsWith(facts.gender)) return `identity 性别必须保持为 ${facts.gender}`;
-	const birthLine = /出生年\s*[：:]\s*(\d{4})/.exec(text)?.[1];
-	const birthPhrase = /(\d{4})\s*年出生/.exec(text)?.[1];
-	const birth = birthLine ?? birthPhrase;
-	if (birth && facts.birthYear && birth !== facts.birthYear) {
-		return `identity 出生年必须保持为 ${facts.birthYear} 年`;
-	}
-	return undefined;
 }
 
 export function createShuiUpdateSelfTool(agentDir: string, options: ShuiSelfUpdateToolOptions = {}): ToolDefinition {

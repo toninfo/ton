@@ -1,6 +1,6 @@
 // Schedule tab: cron jobs backed by the desktop schedule command.
 
-import { copyText, el, errorText, schedule, shortTime } from "../../common.js";
+import { copyText, el, errorText, invoke, schedule, shortTime } from "../../common.js";
 import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../../ui-kit.js";
 
@@ -72,18 +72,26 @@ function addUnseenFailure(jobId, runId) {
 	emitScheduleUnseen();
 }
 
+function clearBackendUnseen(jobId, runId = null) {
+	void invoke("schedule_unseen_clear", { jobId: jobId ?? null, runId }).catch(() => {});
+}
+
 function clearUnseenRun(jobId, runId) {
 	const ids = unseenFailures.get(jobId);
-	if (!ids?.delete(runId)) return;
-	if (ids.size === 0) unseenFailures.delete(jobId);
-	persistUnseenFailures();
-	emitScheduleUnseen();
+	if (ids?.delete(runId)) {
+		if (ids.size === 0) unseenFailures.delete(jobId);
+		persistUnseenFailures();
+		emitScheduleUnseen();
+	}
+	clearBackendUnseen(jobId, runId);
 }
 
 function clearUnseenFailures(jobId) {
-	if (!unseenFailures.delete(jobId)) return;
-	persistUnseenFailures();
-	emitScheduleUnseen();
+	if (unseenFailures.delete(jobId)) {
+		persistUnseenFailures();
+		emitScheduleUnseen();
+	}
+	clearBackendUnseen(jobId, null);
 }
 
 function unseenRunIdsFor(jobId) {
@@ -105,10 +113,25 @@ function isFailedRunStatus(status) {
 	return status === "failed" || status === "error" || status === "timeout";
 }
 
+async function syncBackendUnseen() {
+	try {
+		const remote = await invoke("schedule_unseen");
+		const failures = Array.isArray(remote?.failures) ? remote.failures : [];
+		for (const failure of failures) {
+			const jobId = typeof failure?.job_id === "string" ? failure.job_id : "";
+			const runId = Number(failure?.run_id);
+			if (jobId && Number.isFinite(runId)) addUnseenFailure(jobId, runId);
+		}
+	} catch {
+		// Backend failure sync is best-effort.
+	}
+}
+
 async function pollScheduleFailures() {
 	if (scheduleWatchRunning) return;
 	scheduleWatchRunning = true;
 	try {
+		await syncBackendUnseen();
 		const data = await schedule(["list"]);
 		const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
 		const stored = readScheduleWatch();

@@ -22,6 +22,7 @@ pub struct TrayStatus {
     pub pending: u64,
     pub pending_unread: u64,
     pub unread: u64,
+    pub schedule_failures: u64,
     pub health: Health,
     /// Error or degradation summary for the tooltip.
     pub message: String,
@@ -34,6 +35,7 @@ impl Default for TrayStatus {
             pending: 0,
             pending_unread: 0,
             unread: 0,
+            schedule_failures: 0,
             health: Health::Ok,
             message: String::new(),
             paused_until: None,
@@ -248,6 +250,9 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut TrayStatus)) {
     if status.unread > 0 {
         tooltip.push_str(&format!(" · 对话新消息 {}", status.unread));
     }
+    if status.schedule_failures > 0 {
+        tooltip.push_str(&format!(" · 定时失败 {}", status.schedule_failures));
+    }
     if let Some(until) = &status.paused_until {
         tooltip.push_str(&format!(
             " · 暂停至 {}",
@@ -272,7 +277,8 @@ pub async fn blink_loop(app: AppHandle) {
             Ok(status) => status.clone(),
             Err(_) => continue,
         };
-        let should_blink = status.pending_unread > 0 || status.unread > 0;
+        let should_blink =
+            status.pending_unread > 0 || status.unread > 0 || status.schedule_failures > 0;
         if !should_blink {
             if was_blinking || !on {
                 was_blinking = false;

@@ -101,6 +101,8 @@ fn main() {
             ipc::portrait_set_base,
             ipc::portrait_reset_base,
             ipc::schedule,
+            ipc::schedule_unseen,
+            ipc::schedule_unseen_clear,
             ipc::autostart_state,
             ipc::set_autostart,
             ipc::daemon_state,
@@ -151,6 +153,7 @@ fn main() {
             tauri::async_runtime::spawn(scheduler::run(handle.clone()));
             tauri::async_runtime::spawn(tray::blink_loop(handle.clone()));
             tauri::async_runtime::spawn(schedule::run(handle.clone()));
+            tauri::async_runtime::spawn(schedule::watch_loop(handle.clone()));
             tauri::async_runtime::spawn(watch::run(handle.clone()));
             tauri::async_runtime::spawn(bubbles::run(handle.clone()));
             tauri::async_runtime::spawn(daemon::run(handle.clone()));

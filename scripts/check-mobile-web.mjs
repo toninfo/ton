@@ -1339,6 +1339,24 @@ try {
     eq(await cdp.eval("localStorage.getItem('ton-web-search-history')"), null, "history storage cleared");
   });
 
+  await test("搜索高亮支持跨 Markdown 节点", async () => {
+    await bootScenario();
+    const result = await cdp.eval(`(async () => {
+      const module = await import('/app.js');
+      const root = document.createElement('div');
+      root.innerHTML = '<strong>部署</strong>脚本 <em>部署</em>脚本';
+      const before = root.textContent;
+      module.highlightSearchHits(root, '部署脚本');
+      return {
+        text: root.textContent,
+        before,
+        marks: [...root.querySelectorAll('mark.search-hit')].map((node) => node.textContent),
+      };
+    })()`);
+    eq(result.text, result.before, "highlight preserves visible text");
+    eq(result.marks.join(","), "部署,脚本,部署,脚本", "highlight spans markdown nodes");
+  });
+
   await test("加载更早与并发刷新合并且不丢历史", async () => {
     const all = Array.from({ length: 25 }, (_, index) => ({
       id: `h${index + 1}`,

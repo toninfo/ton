@@ -1869,32 +1869,59 @@ function renderSearchHistory() {
   box.replaceChildren(...items);
 }
 
-function highlightSearchHits(root, rawQuery) {
+export function highlightSearchHits(root, rawQuery) {
   const needle = String(rawQuery || "").trim().toLowerCase();
   if (!root || !needle) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes = [];
+  let combined = "";
   while (walker.nextNode()) {
     const node = walker.currentNode;
     const parent = node.parentElement;
-    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-    if (parent && parent.closest("mark.search-hit, script, style")) continue;
-    if (node.nodeValue.toLowerCase().includes(needle)) nodes.push(node);
+    if (!node.nodeValue) continue;
+    if (parent?.closest?.("mark.search-hit, script, style")) continue;
+    const start = combined.length;
+    combined += node.nodeValue;
+    nodes.push({ node, start, end: combined.length });
   }
-  for (const node of nodes) {
+  if (!combined) return;
+  const lower = combined.toLowerCase();
+  const matches = [];
+  let index = lower.indexOf(needle);
+  while (index >= 0) {
+    matches.push({ start: index, end: index + needle.length });
+    index = lower.indexOf(needle, index + needle.length);
+  }
+  if (matches.length === 0) return;
+  const rangesByNode = new Map();
+  for (const match of matches) {
+    for (const entry of nodes) {
+      if (entry.end <= match.start) continue;
+      if (entry.start >= match.end) break;
+      const localStart = Math.max(match.start, entry.start) - entry.start;
+      const localEnd = Math.min(match.end, entry.end) - entry.start;
+      if (localEnd <= localStart) continue;
+      let ranges = rangesByNode.get(entry.node);
+      if (!ranges) {
+        ranges = [];
+        rangesByNode.set(entry.node, ranges);
+      }
+      const previous = ranges[ranges.length - 1];
+      if (previous && previous[1] >= localStart) previous[1] = Math.max(previous[1], localEnd);
+      else ranges.push([localStart, localEnd]);
+    }
+  }
+  for (const [node, ranges] of rangesByNode) {
     const text = node.nodeValue || "";
-    const lower = text.toLowerCase();
-    let index = lower.indexOf(needle);
     const fragment = document.createDocumentFragment();
     let cursor = 0;
-    while (index >= 0) {
-      if (index > cursor) fragment.append(document.createTextNode(text.slice(cursor, index)));
+    for (const [start, end] of ranges) {
+      if (start > cursor) fragment.append(document.createTextNode(text.slice(cursor, start)));
       const mark = document.createElement("mark");
       mark.className = "search-hit";
-      mark.textContent = text.slice(index, index + needle.length);
+      mark.textContent = text.slice(start, end);
       fragment.append(mark);
-      cursor = index + needle.length;
-      index = lower.indexOf(needle, cursor);
+      cursor = end;
     }
     if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)));
     node.replaceWith(fragment);

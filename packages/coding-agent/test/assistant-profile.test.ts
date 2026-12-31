@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { autoTaskPrompt } from "../src/extensions/assistant/auto.ts";
 import { getIdentityPath, getPrefsPath, getProfileJsonPath } from "../src/extensions/assistant/paths.ts";
+import { clearPortraitStale, portraitNeedsRefresh } from "../src/extensions/assistant/portrait-flags.ts";
 import {
 	maybeRequestProfileAnalysis,
 	profileDue,
@@ -22,6 +23,7 @@ import {
 	renderShuiCore,
 	shuiCoreFacts,
 } from "../src/extensions/assistant/profile/core.ts";
+import { coreIdentityConflicts, syncCoreState } from "../src/extensions/assistant/profile/core-sync.ts";
 import type { EvidenceBundle } from "../src/extensions/assistant/profile/evidence.ts";
 import {
 	defaultIdentity,
@@ -117,6 +119,31 @@ describe("identity", () => {
 		resetIdentity(dir);
 		expect(readIdentity(dir).text).toBe(defaultIdentity(dir));
 		expect(() => writeIdentity(dir, "x".repeat(13000))).toThrow();
+	});
+
+	it("marks the portrait stale on manual core.md edits and checks identity conflicts", () => {
+		const dir = tempAgentDir();
+		settingsFor(dir);
+		writeFileSync(
+			join(dir, "assistant", "core.md"),
+			"# Shui 的固定起点\n\n- 性别：女\n- 出生年：2008 年\n- 岗位：特助\n",
+		);
+		writeIdentity(dir, "# Shui\n\n## 基本资料\n- 性别：女\n");
+		clearPortraitStale(dir);
+		const initial = syncCoreState(dir, new Date("2026-12-31T01:00:00.000Z"));
+		expect(initial.changed).toBe(false);
+		expect(initial.conflicts).toEqual([]);
+		expect(portraitNeedsRefresh(dir)).toBe(false);
+		writeFileSync(
+			join(dir, "assistant", "core.md"),
+			"# Shui 的固定起点\n\n- 性别：男\n- 出生年：2009 年\n- 岗位：特助\n",
+		);
+		const edited = syncCoreState(dir, new Date("2026-12-31T01:05:00.000Z"));
+		expect(edited.changed).toBe(true);
+		expect(edited.conflicts[0]).toContain("性别必须保持为 男");
+		expect(portraitNeedsRefresh(dir)).toBe(true);
+		writeIdentity(dir, "# Shui\n\n## 基本资料\n- 性别：男\n- 出生年：2009 年\n");
+		expect(coreIdentityConflicts(dir)).toEqual([]);
 	});
 
 	it("derives basic facts from core.md and the configured name", () => {

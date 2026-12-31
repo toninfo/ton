@@ -4,7 +4,7 @@ import { snapshotAssistantFile } from "../evolution-snapshots.ts";
 import { atomicWriteFile } from "../fs-atomic.ts";
 import { getIdentityPath } from "../paths.ts";
 import { markPortraitStale } from "../portrait-flags.ts";
-import { shuiCoreFacts } from "./core.ts";
+import { assistantName, shuiCoreFacts } from "./core.ts";
 
 export const IDENTITY_MAX_BYTES = 12000;
 
@@ -84,4 +84,22 @@ export function writeIdentity(
 
 export function resetIdentity(agentDir: string): IdentityWriteResult {
 	return writeIdentity(agentDir, defaultIdentity(agentDir));
+}
+
+/** Fixed facts in identity text that conflict with the current core.md/settings. */
+export function identityFixedFactViolation(agentDir: string, text: string): string | undefined {
+	const facts = shuiCoreFacts(agentDir);
+	const heading = /^\s*#\s+(.+)$/m.exec(text)?.[1]?.trim();
+	if (heading && heading !== facts.name && heading !== assistantName(agentDir)) {
+		return `identity 标题姓名必须保持为 ${facts.name}`;
+	}
+	const gender = /性别\s*[：:]\s*([^\n]+)/.exec(text)?.[1]?.trim();
+	if (gender && !gender.startsWith(facts.gender)) return `identity 性别必须保持为 ${facts.gender}`;
+	const birthLine = /出生年\s*[：:]\s*(\d{4})/.exec(text)?.[1];
+	const birthPhrase = /(\d{4})\s*年出生/.exec(text)?.[1];
+	const birth = birthLine ?? birthPhrase;
+	if (birth && facts.birthYear && birth !== facts.birthYear) {
+		return `identity 出生年必须保持为 ${facts.birthYear} 年`;
+	}
+	return undefined;
 }

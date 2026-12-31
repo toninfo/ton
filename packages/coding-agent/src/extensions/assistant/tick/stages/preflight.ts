@@ -19,6 +19,7 @@ import { loadModels } from "../../models.ts";
 import { portraitDue, refreshPortrait } from "../../portrait.ts";
 import { markPortraitRefreshFailed, portraitNeedsRefresh, portraitRetryBlocked } from "../../portrait-flags.ts";
 import { maybeRequestProfileAnalysis } from "../../profile/analyze.ts";
+import { syncCoreState } from "../../profile/core-sync.ts";
 import { maybeRequestReview } from "../../review.ts";
 import {
 	markSelfReviewDone,
@@ -31,6 +32,7 @@ import type { TickContext } from "../context.ts";
 
 export async function runPreflight(ctx: TickContext): Promise<void> {
 	const { store, settings, now, options, runId } = ctx;
+	if (!options.snapshots) syncCoreState(options.agentDir, now);
 	// 0. Keep the native KB warm ----------------------------------------------
 	// Collectors have no scheduler; sync in the background so this tick uses the previous index.
 	// When the collector daemon is alive it already syncs on its own interval; skip the duplicate.

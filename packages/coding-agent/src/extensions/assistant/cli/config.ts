@@ -16,6 +16,7 @@ import {
 import { getIdentityPath, getPrefsPath, getProfileJsonPath, getSettingsPath, getStateDbPath } from "../paths.ts";
 import { loadPortraitState, portraitImagePath, portraitStatePath } from "../portrait.ts";
 import { readShuiCore } from "../profile/core.ts";
+import { readCoreState, syncCoreState } from "../profile/core-sync.ts";
 import { readIdentity, resetIdentity, writeIdentity } from "../profile/identity.ts";
 import { renameAssistant } from "../profile/rename.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
@@ -204,7 +205,22 @@ export async function runIdentityCommand(
 	if (action === "show") {
 		const identity = readIdentity(service.agentDir);
 		const core = readShuiCore(service.agentDir);
-		out({ ...identity, core }, () => identity.text);
+		const synced = syncCoreState(service.agentDir);
+		out(
+			{
+				...identity,
+				core,
+				core_conflicts: synced.conflicts,
+				core_state: readCoreState(service.agentDir) ?? null,
+			},
+			() =>
+				[
+					identity.text.trimEnd(),
+					...(synced.conflicts.length > 0
+						? ["", "固定身份事实与 identity.md 不一致：", ...synced.conflicts.map((item) => `- ${item}`)]
+						: []),
+				].join("\n"),
+		);
 		return 0;
 	}
 	if (action === "set") {

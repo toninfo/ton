@@ -11,6 +11,7 @@ import { CONFIG_DIR_NAME } from "../../config.ts";
 import { createMcpCaller, type McpCaller } from "./mcp.ts";
 import { type AssistantModels, loadModels, modelsPath } from "./models.ts";
 import { getIdentityPath, getSettingsPath } from "./paths.ts";
+import { syncCoreState } from "./profile/core-sync.ts";
 import { type LoadedIdentity, readIdentity } from "./profile/identity.ts";
 import { ensureSelf } from "./self.ts";
 import { type LoadedSettings, loadSettings } from "./settings.ts";
@@ -115,6 +116,7 @@ export class AssistantRuntime {
 		this.identitySnapshot = new Snapshot(getIdentityPath(options.agentDir), () => readIdentity(options.agentDir));
 		// Seed once at startup; prompt building and reads stay side-effect free.
 		ensureSelf(options.agentDir, this.identity().text);
+		syncCoreState(options.agentDir);
 		// Fail fast on an unreadable settings file, like the previous service constructor.
 		this.settingsSnapshot.read();
 	}

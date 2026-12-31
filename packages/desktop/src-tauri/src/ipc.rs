@@ -635,6 +635,16 @@ async fn run_ton(
     }
 }
 
+#[tauri::command]
+pub fn schedule_unseen(app: AppHandle) -> Value {
+    crate::schedule::unseen_json(&app)
+}
+
+#[tauri::command]
+pub fn schedule_unseen_clear(app: AppHandle, job_id: Option<String>, run_id: Option<u64>) -> Value {
+    crate::schedule::clear_unseen(&app, job_id.as_deref(), run_id)
+}
+
 /// `ton schedule <args> --json`. Only `SCHEDULE_ALLOWED` subcommands; `execute` stays internal.
 #[tauri::command]
 pub async fn schedule(
