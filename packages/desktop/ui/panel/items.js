@@ -171,7 +171,7 @@ function itemNode(ctx, item, buttons) {
 			: null,
 		item.occurrence_count > 1
 			? el("div.item-meta", {
-					text: `同类事件第 ${item.occurrence_count} 次${item.occurrence_previous_at ? ` · 上次 ${shortTime(item.occurrence_previous_at)}` : ""}`,
+					text: `同类发生 ${item.occurrence_count} 次${item.occurrence_previous_at ? ` · 上次 ${shortTime(item.occurrence_previous_at)}` : ""}`,
 				})
 			: null,
 		item.excerpt || item.source_path

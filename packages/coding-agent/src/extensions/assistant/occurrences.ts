@@ -59,13 +59,19 @@ export function occurrenceSummaries(
 	for (const rows of groups.values()) {
 		if (rows.length < 2) continue;
 		for (const row of rows) {
+			const currentTime = rowTime(row);
 			const previous = rows
-				.filter((other) => other.id !== row.id)
+				.filter(
+					(other) =>
+						other.id !== row.id &&
+						(rowTime(other) < currentTime || (rowTime(other) === currentTime && other.id < row.id)),
+				)
 				.sort((a, b) => rowTime(b) - rowTime(a) || b.id.localeCompare(a.id))[0];
-			if (!previous) continue;
 			summaries.set(row.id, {
 				count: rows.length,
-				previousAt: toOutput(previous.closed_at ?? previous.last_seen_at ?? previous.first_seen_at),
+				previousAt: previous
+					? toOutput(previous.closed_at ?? previous.last_seen_at ?? previous.first_seen_at)
+					: null,
 			});
 		}
 	}
