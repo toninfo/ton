@@ -35,6 +35,10 @@ export interface ShuiMemoryEntry {
 	at: string;
 	kind: ShuiMemoryKind;
 	text: string;
+	/** Where this memory came from (chat, a task title, review, manual...). */
+	source?: string;
+	use_count?: number;
+	last_used_at?: string;
 }
 
 export interface ArchivedShuiMemoryEntry extends ShuiMemoryEntry {
@@ -100,7 +104,21 @@ export function loadShuiMemory(agentDir: string): ShuiMemoryEntry[] {
 				const kind = normalizeKind(entry.kind);
 				const text = str(entry.text).replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
 				const id = str(entry.id).trim() || fallbackMemoryId({ at, kind, text });
-				return { id, at, kind, text };
+				const source = str(entry.source).trim().slice(0, 120);
+				const useCount =
+					typeof entry.use_count === "number" && Number.isFinite(entry.use_count) && entry.use_count > 0
+						? Math.floor(entry.use_count)
+						: undefined;
+				const lastUsedAt = str(entry.last_used_at).trim().slice(0, 80);
+				return {
+					id,
+					at,
+					kind,
+					text,
+					...(source ? { source } : {}),
+					...(useCount ? { use_count: useCount } : {}),
+					...(lastUsedAt ? { last_used_at: lastUsedAt } : {}),
+				};
 			})
 			.filter((entry) => entry.text.length > 0)
 			.slice(-MAX_ENTRIES);
@@ -117,7 +135,7 @@ function saveShuiMemory(agentDir: string, entries: ShuiMemoryEntry[], snapshotLa
 
 export function appendShuiMemory(
 	agentDir: string,
-	input: { text: string; kind?: ShuiMemoryKind | string; now?: Date },
+	input: { text: string; kind?: ShuiMemoryKind | string; now?: Date; source?: string },
 ): { entry: ShuiMemoryEntry; added: boolean } {
 	const text = input.text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
 	if (!text) throw new Error("记忆内容不能为空");
@@ -126,7 +144,14 @@ export function appendShuiMemory(
 	const entries = loadShuiMemory(agentDir);
 	const duplicate = entries.slice(-20).find((entry) => entry.text === text);
 	if (duplicate) return { entry: duplicate, added: false };
-	const entry: ShuiMemoryEntry = { id: `mem_${ulid(now)}`, at: now.toISOString(), kind, text };
+	const source = input.source?.trim().slice(0, 120);
+	const entry: ShuiMemoryEntry = {
+		id: `mem_${ulid(now)}`,
+		at: now.toISOString(),
+		kind,
+		text,
+		...(source ? { source } : {}),
+	};
 	entries.push(entry);
 	saveShuiMemory(agentDir, entries, `add-${kind}`);
 	return { entry, added: true };
@@ -319,6 +344,23 @@ export function restoreAllShuiMemoryFromArchive(agentDir: string): number {
 	return archive.length;
 }
 
+/** Record which entries were actually shown to a prompt, throttled to once a minute per entry. */
+export function recordShuiMemoryUsage(agentDir: string, ids: readonly string[], now = new Date()): void {
+	const wanted = new Set(ids);
+	if (wanted.size === 0) return;
+	const entries = loadShuiMemory(agentDir);
+	let changed = false;
+	for (const entry of entries) {
+		if (!wanted.has(entry.id)) continue;
+		const last = entry.last_used_at ? Date.parse(entry.last_used_at) : 0;
+		if (Number.isFinite(last) && now.getTime() - last < 60_000) continue;
+		entry.use_count = (entry.use_count ?? 0) + 1;
+		entry.last_used_at = now.toISOString();
+		changed = true;
+	}
+	if (changed) saveShuiMemory(agentDir, entries);
+}
+
 export function renderShuiMemory(
 	agentDir: string,
 	options: { limit?: number; maxBytes?: number; query?: string } = {},
@@ -356,18 +398,25 @@ export function renderShuiMemory(
 		if (entry) selected.add(entry.id);
 	}
 	const lines: string[] = [];
+	const used: string[] = [];
 	for (const entry of [...entries].reverse()) {
 		if (!selected.has(entry.id)) continue;
 		const line = `- [${entry.kind}] ${entry.at.slice(0, 10)} ${entry.text}`;
 		if (Buffer.byteLength([line, ...lines].join("\n")) > maxBytes) break;
 		lines.push(line);
+		used.push(entry.id);
 	}
+	if (used.length > 0) recordShuiMemoryUsage(agentDir, used);
 	return lines.join("\n");
 }
 
 export function shuiRememberTool(
 	agentDir: string,
-	options: { now?: Date; onRemember?: (entry: ShuiMemoryEntry, added: boolean) => void } = {},
+	options: {
+		now?: Date;
+		source?: string;
+		onRemember?: (entry: ShuiMemoryEntry, added: boolean) => void;
+	} = {},
 ): ToolDefinition {
 	return defineTool({
 		name: "shui_remember",
@@ -388,6 +437,7 @@ export function shuiRememberTool(
 					text,
 					kind: typeof params.kind === "string" ? params.kind : undefined,
 					now: options.now ?? new Date(),
+					source: options.source ?? "对话",
 				});
 				options.onRemember?.(stored.entry, stored.added);
 				return {

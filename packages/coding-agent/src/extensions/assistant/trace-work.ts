@@ -173,6 +173,7 @@ export function buildWorkTrace(options: {
 				verdict: str(detail.verdict),
 				reason: str(detail.reason),
 				ts: toOutput(verified.ts),
+				...(Array.isArray(detail.checks) ? { checks: detail.checks } : {}),
 			};
 		}
 		const detail = parseDetail(anchor.detail);

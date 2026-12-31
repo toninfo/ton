@@ -15,7 +15,8 @@ import {
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { type ApprovalRule, addApprovalRule, approvalRuleDraftFromItem } from "./approval-rules.ts";
-import { clearAutoRunHandle, readAutoRunHandle, spawnDetachedAuto } from "./auto.ts";
+import { spawnDetachedAuto } from "./auto.ts";
+import { clearAutoRunHandle, readAutoRunHandle } from "./auto-run.ts";
 import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, resolveItemQuestions } from "./chat.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { duplicateInFlight, duplicateSummary } from "./duplicates.ts";
@@ -28,6 +29,7 @@ import { maintenanceHealth } from "./maintenance-health.ts";
 import type { McpCaller } from "./mcp.ts";
 import { requestMomentRefresh } from "./moment.ts";
 import { runMoodCheck } from "./mood.ts";
+import { occurrenceSummaries } from "./occurrences.ts";
 import { autoKindOf } from "./policy/auto.ts";
 import { portraitMoodCooldownDue, refreshPortrait } from "./portrait.ts";
 import { markPortraitRefreshFailed, portraitRetryBlocked } from "./portrait-flags.ts";
@@ -291,15 +293,20 @@ export class AssistantService {
 			);
 		const duplicateRows = this.store.listDuplicatesFor(items.map((item) => item.id));
 		const verificationFailed = this.store.latestVerificationFailures(items.map((item) => item.id));
+		const occurrences = occurrenceSummaries(this.store, new Date());
 		const merged = items.map((item) => {
 			const rows = duplicateRows.get(item.id);
 			const summary = rows && rows.length > 0 ? duplicateSummary(rows) : undefined;
-			const failed = verificationFailed.has(item.id) && item.needs_answer;
-			if (!summary && !failed) return item;
+			const failure = verificationFailed.get(item.id);
+			const failed = Boolean(failure) && item.needs_answer;
+			const stream = occurrences.get(item.id);
+			if (!summary && !failed && !stream) return item;
 			return {
 				...item,
 				...(failed ? { verification_failed: true } : {}),
+				...(failed && failure?.checks.length ? { verification_checks: failure.checks } : {}),
 				...(summary ? { duplicate_count: summary.count, duplicate_latest: summary.latest } : {}),
+				...(stream ? { occurrence_count: stream.count, occurrence_previous_at: stream.previousAt } : {}),
 			};
 		});
 		return { schema: 1, items: merged, counts: this.store.visibleCounts() };
@@ -836,7 +843,7 @@ export class AssistantService {
 		const payload = parsePayload(item);
 		const rule = ruleFromDismissal(item.server, item.title, payload);
 		if (rule) {
-			const added = addSuppression(this.agentDir, rule);
+			const added = addSuppression(this.agentDir, { ...rule, itemId: item.id });
 			if (added) {
 				this.store.event({
 					now,
@@ -1603,7 +1610,33 @@ export class AssistantService {
 				detail: { decision, reason: reason.slice(0, 500) },
 			});
 			await this.settleItemQuestions(item.id, "handled", now, "继续补缺项");
-			const answer = `验收未通过：${reason || "请根据验收意见补齐缺项"}\n请继续补齐未通过的部分；完成后重新回写 done 和可复核证据。`;
+			const rawChecks = Array.isArray(detail.checks) ? detail.checks : [];
+			const checks = rawChecks
+				.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+				.map((entry) => ({
+					item: typeof entry.item === "string" ? entry.item.trim() : "",
+					status: entry.status === "passed" ? "passed" : entry.status === "failed" ? "failed" : "unknown",
+					reason: typeof entry.reason === "string" ? entry.reason.trim() : "",
+				}))
+				.filter((entry) => entry.item);
+			const passed = checks.filter((entry) => entry.status === "passed").length;
+			const failedChecks = checks.filter((entry) => entry.status !== "passed");
+			const answerParts = [`验收未通过：${reason || "请根据验收意见补齐缺项"}`];
+			if (checks.length > 0) {
+				if (passed > 0) answerParts.push(`已通过 ${passed}/${checks.length} 项，不要重做已通过部分。`);
+				if (failedChecks.length > 0) {
+					answerParts.push("请只补齐以下未通过项：");
+					for (const check of failedChecks.slice(0, 12)) {
+						answerParts.push(`- ${check.item}${check.reason ? `：${check.reason}` : ""}`);
+					}
+				} else {
+					answerParts.push("请根据验收意见补齐缺项。");
+				}
+				answerParts.push("完成后重新回写 done 和可复核证据。");
+			} else {
+				answerParts.push("请继续补齐未通过的部分；完成后重新回写 done 和可复核证据。");
+			}
+			const answer = answerParts.join("\n");
 			const answered = this.answer(item.id, answer, now);
 			return {
 				schema: 1,

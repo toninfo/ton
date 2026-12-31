@@ -55,6 +55,14 @@ async function renderMemory(ctx) {
 				remove,
 			),
 			el("div.ov-run-note.ov-memory-text", { text: entry.text || "" }),
+			el("div.ov-run-meta", {
+				text: [
+					entry.source ? `来源：${entry.source}` : "来源：未记录",
+					entry.use_count > 0
+						? `引用 ${entry.use_count} 次${entry.last_used_at ? ` · 最近 ${timeLabel(entry.last_used_at)}` : ""}`
+						: "尚未引用",
+				].join(" · "),
+			}),
 		);
 		list.append(article);
 	}
@@ -88,16 +96,27 @@ async function renderMemory(ctx) {
 						}
 					},
 				});
+				const used = kind === "experience" ? (item.usedCount ?? 0) : (item.hits ?? 0);
+				const usageText = [
+					used > 0 ? `命中 ${used} 次` : "尚未命中",
+					item.lastUsedAt ? `最近 ${timeLabel(item.lastUsedAt)}` : "",
+					item.sourceItemTitle ? `来自「${item.sourceItemTitle}」` : "",
+					!item.sourceItemTitle && item.evidence ? `证据：${String(item.evidence).slice(0, 80)}` : "",
+				]
+					.filter(Boolean)
+					.join(" · ");
 				article.append(
 					el(
 						"div.ov-run-head",
 						{},
 						el("span.badge.muted", { text: label }),
+						item.stale ? el("span.badge.warn", { text: "长期未命中" }) : null,
 						el("span.spacer"),
 						el("span.ov-run-meta", { text: timeLabel(item.createdAt) }),
 						revoke,
 					),
 					el("div.ov-run-note.ov-memory-text", { text: item.label || "" }),
+					el("div.ov-run-meta.ov-rule-meta", { text: usageText }),
 				);
 				rows.append(article);
 			}

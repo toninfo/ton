@@ -316,31 +316,70 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 			out({ schema: 1, ok: removed, kind, id }, () => (removed ? `已撤销规则：${id}` : `找不到规则：${id}`));
 			return removed ? 0 : 1;
 		}
-		const approval = loadApprovalRules(service.agentDir).map((rule) => ({
-			id: rule.id,
-			label: rule.description || rule.title,
-			createdAt: rule.createdAt,
-		}));
-		const ignore = listSuppressions(service.agentDir).map((rule) => ({
-			id: rule.id,
-			label: describeSuppression(rule),
-			createdAt: rule.createdAt,
-		}));
-		const experience = listExperience(service.agentDir).map((entry) => ({
-			id: entry.id,
-			label: entry.text,
-			createdAt: entry.created_at,
-			hits: entry.hits,
-			confidence: entry.confidence,
-		}));
+		const usage = service.store.experienceUsage();
+		const stale = (at: string | undefined, used: number): boolean => {
+			const ms = Date.parse(at ?? "");
+			return used === 0 && Number.isFinite(ms) && Date.now() - ms > 30 * 24 * 60 * 60_000;
+		};
+		const itemTitle = (id: string | undefined): string | null => {
+			if (!id) return null;
+			return service.store.getItem(id)?.title ?? null;
+		};
+		const approval = loadApprovalRules(service.agentDir).map((rule) => {
+			const used = rule.hits ?? 0;
+			return {
+				id: rule.id,
+				label: rule.description || rule.title,
+				createdAt: rule.createdAt,
+				hits: used,
+				lastUsedAt: rule.lastUsedAt ?? null,
+				sourceItemTitle: itemTitle(rule.itemId),
+				stale: stale(rule.createdAt, used),
+			};
+		});
+		const ignore = listSuppressions(service.agentDir).map((rule) => {
+			const used = rule.hits ?? 0;
+			return {
+				id: rule.id,
+				label: describeSuppression(rule),
+				createdAt: rule.createdAt,
+				hits: used,
+				lastUsedAt: rule.lastUsedAt ?? null,
+				sourceItemTitle: itemTitle(rule.itemId),
+				stale: stale(rule.createdAt, used),
+			};
+		});
+		const experience = listExperience(service.agentDir).map((entry) => {
+			const use = usage.get(entry.id);
+			const used = use?.hits ?? 0;
+			return {
+				id: entry.id,
+				label: entry.text,
+				createdAt: entry.created_at,
+				hits: entry.hits,
+				usedCount: used,
+				lastUsedAt: use?.lastUsedAt ?? null,
+				confidence: entry.confidence,
+				evidence: entry.evidence.at(-1) ?? null,
+				stale: stale(entry.updated_at ?? entry.created_at, used),
+			};
+		});
 		out({ schema: 1, approval, ignore, experience }, () =>
 			[
 				`自动放行（${approval.length}）`,
-				...approval.map((rule) => `- ${rule.label}`),
+				...approval.map(
+					(rule) =>
+						`- ${rule.label}${rule.hits ? ` · 命中 ${rule.hits} 次` : " · 尚未命中"}${rule.sourceItemTitle ? ` · 来自「${rule.sourceItemTitle}」` : ""}`,
+				),
 				`默认忽略（${ignore.length}）`,
-				...ignore.map((rule) => `- ${rule.label}`),
+				...ignore.map(
+					(rule) =>
+						`- ${rule.label}${rule.hits ? ` · 命中 ${rule.hits} 次` : " · 尚未命中"}${rule.sourceItemTitle ? ` · 来自「${rule.sourceItemTitle}」` : ""}`,
+				),
 				`经验（${experience.length}）`,
-				...experience.map((entry) => `- ${entry.label}`),
+				...experience.map(
+					(entry) => `- ${entry.label}${entry.usedCount ? ` · 命中 ${entry.usedCount} 次` : " · 尚未命中"}`,
+				),
 			].join("\n"),
 		);
 		return 0;
@@ -484,7 +523,11 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 	if (action === "remember") {
 		const content = text(parsed, "text")?.trim() ?? "";
 		if (!content) throw new AssistantError("memory text is required (--text <text>)");
-		const stored = appendShuiMemory(service.agentDir, { text: content, kind: text(parsed, "kind") });
+		const stored = appendShuiMemory(service.agentDir, {
+			text: content,
+			kind: text(parsed, "kind"),
+			source: "手动",
+		});
 		out({ schema: 1, ok: true, added: stored.added, entry: stored.entry }, () =>
 			stored.added ? `已记下：${stored.entry.text}` : "这条长期记忆已经存在。",
 		);

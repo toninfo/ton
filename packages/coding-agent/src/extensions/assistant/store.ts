@@ -325,14 +325,68 @@ export class AssistantStore {
 			.run(server, stream, itemKey);
 	}
 
-	/** Items whose newest agent note is a failed verification. */
-	latestVerificationFailures(itemIds: readonly string[]): Set<string> {
-		const result = new Set<string>();
+	/** Recent items for same-source event stream counting. */
+	occurrenceRows(sinceIso: string): Array<{
+		id: string;
+		server: string;
+		stream: string;
+		title: string;
+		first_seen_at: string;
+		last_seen_at: string;
+		closed_at: string | null;
+	}> {
+		return this.db
+			.prepare(
+				`SELECT id, server, stream, title, first_seen_at, last_seen_at, closed_at
+				   FROM items
+				  WHERE state NOT IN ('deleted', 'dropped')
+				    AND server NOT IN ('legacy')
+				    AND COALESCE(closed_at, last_seen_at) >= ?`,
+			)
+			.all(sinceIso) as Array<{
+			id: string;
+			server: string;
+			stream: string;
+			title: string;
+			first_seen_at: string;
+			last_seen_at: string;
+			closed_at: string | null;
+		}>;
+	}
+
+	/** How often each experience rule was injected into an auto-task prompt. */
+	experienceUsage(): Map<string, { hits: number; lastUsedAt: string }> {
+		const result = new Map<string, { hits: number; lastUsedAt: string }>();
+		const rows = this.db
+			.prepare(
+				`SELECT je.value AS id, COUNT(*) AS n, MAX(e.ts) AS last_ts
+				   FROM events e, json_each(e.detail, '$.experience_ids') je
+				  WHERE e.action = 'auto_context'
+				    AND e.detail IS NOT NULL
+				    AND json_type(e.detail, '$.experience_ids') = 'array'
+				  GROUP BY je.value`,
+			)
+			.all() as Array<{ id: string; n: number; last_ts: string }>;
+		for (const row of rows) {
+			if (typeof row.id !== "string" || !row.id) continue;
+			result.set(row.id, { hits: Number(row.n) || 0, lastUsedAt: row.last_ts });
+		}
+		return result;
+	}
+
+	/** Items whose newest agent note is a failed verification, with any structured checks. */
+	latestVerificationFailures(
+		itemIds: readonly string[],
+	): Map<string, { message: string; checks: Array<{ item: string; status: string; reason?: string }> }> {
+		const result = new Map<
+			string,
+			{ message: string; checks: Array<{ item: string; status: string; reason?: string }> }
+		>();
 		for (let index = 0; index < itemIds.length; index += 100) {
 			const chunk = itemIds.slice(index, index + 100);
 			const rows = this.db
 				.prepare(
-					`SELECT e.item_id AS id FROM events e
+					`SELECT e.item_id AS id, e.detail AS detail FROM events e
 					  WHERE e.action = 'agent_note'
 					    AND e.item_id IN (${placeholders(chunk)})
 					    AND e.id = (
@@ -342,8 +396,31 @@ export class AssistantStore {
 					    AND json_extract(e.detail, '$.verified') = 1
 					    AND json_extract(e.detail, '$.status') IN ('blocked', 'waiting_user')`,
 				)
-				.all(...chunk) as Array<{ id: string }>;
-			for (const row of rows) result.add(row.id);
+				.all(...chunk) as Array<{ id: string; detail: string | null }>;
+			for (const row of rows) {
+				let message = "";
+				const checks: Array<{ item: string; status: string; reason?: string }> = [];
+				try {
+					const detail = JSON.parse(row.detail ?? "{}") as Record<string, unknown>;
+					message = typeof detail.message === "string" ? detail.message : "";
+					if (Array.isArray(detail.checks)) {
+						for (const raw of detail.checks) {
+							if (!raw || typeof raw !== "object") continue;
+							const entry = raw as Record<string, unknown>;
+							const itemText = typeof entry.item === "string" ? entry.item.trim() : "";
+							if (!itemText) continue;
+							const status = entry.status === "passed" || entry.status === "failed" ? entry.status : "unknown";
+							const reason =
+								typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : undefined;
+							checks.push({ item: itemText, status, ...(reason ? { reason } : {}) });
+							if (checks.length >= 20) break;
+						}
+					}
+				} catch {
+					// Malformed note details are ignored.
+				}
+				result.set(row.id, { message, checks });
+			}
 		}
 		return result;
 	}

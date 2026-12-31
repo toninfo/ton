@@ -1,9 +1,9 @@
 /** Generic auto-handle: a tool-enabled ton prompt for any inbox item triage marked `agent`. */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { recordUsage } from "../../core/usage-ledger.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
@@ -12,6 +12,7 @@ import { parseAgentUsage } from "./agent-usage.ts";
 import { agentInvocation, resolveCodingAgent } from "./agents.ts";
 import { renderApprovalRulesForPrompt } from "./approval-rules.ts";
 import { type AutoContext, appendLesson, formatAutoContext, gatherAutoContext } from "./auto-context.ts";
+import { clearAutoRunHandle, registerAutoRunHandle, updateAutoRunChild } from "./auto-run.ts";
 import { writeAutoAnswerMemories, writeAutoOutcomeMemory } from "./auto-writeback.ts";
 import { postItemResult } from "./chat.ts";
 import { reinforceExperienceForOutcome } from "./experience.ts";
@@ -236,73 +237,6 @@ export function autoTaskPrompt(
 export function getAutoLogPath(agentDir: string, itemId: string): string {
 	const dir = join(getAssistantDir(agentDir), "auto");
 	return join(dir, `${itemId}.log`);
-}
-
-export interface AutoRunHandle {
-	item_id: string;
-	pid: number;
-	child_pid?: number;
-	started_at: string;
-}
-
-export function autoRunPath(agentDir: string, itemId: string): string {
-	return join(getAssistantDir(agentDir), "auto", `${itemId}.run.json`);
-}
-
-function writeAutoRunHandle(agentDir: string, itemId: string, handle: AutoRunHandle): void {
-	const path = autoRunPath(agentDir, itemId);
-	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	writeFileSync(path, `${JSON.stringify(handle)}\n`, { mode: 0o600 });
-}
-
-export function readAutoRunHandle(agentDir: string, itemId: string): AutoRunHandle | undefined {
-	const path = autoRunPath(agentDir, itemId);
-	if (!existsSync(path)) return undefined;
-	try {
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<AutoRunHandle>;
-		if (
-			typeof parsed.pid !== "number" ||
-			!Number.isInteger(parsed.pid) ||
-			parsed.pid <= 0 ||
-			typeof parsed.started_at !== "string"
-		) {
-			return undefined;
-		}
-		return {
-			item_id: itemId,
-			pid: parsed.pid,
-			...(typeof parsed.child_pid === "number" && Number.isInteger(parsed.child_pid) && parsed.child_pid > 0
-				? { child_pid: parsed.child_pid }
-				: {}),
-			started_at: parsed.started_at,
-		};
-	} catch {
-		return undefined;
-	}
-}
-
-export function registerAutoRunHandle(agentDir: string, itemId: string, now = new Date()): void {
-	writeAutoRunHandle(agentDir, itemId, {
-		item_id: itemId,
-		pid: process.pid,
-		started_at: now.toISOString(),
-	});
-}
-
-export function updateAutoRunChild(agentDir: string, itemId: string, childPid: number): void {
-	const current = readAutoRunHandle(agentDir, itemId);
-	if (!current || current.pid !== process.pid) return;
-	writeAutoRunHandle(agentDir, itemId, { ...current, child_pid: childPid });
-}
-
-export function clearAutoRunHandle(agentDir: string, itemId: string, pid = process.pid): void {
-	const current = readAutoRunHandle(agentDir, itemId);
-	if (!current || current.pid !== pid) return;
-	try {
-		unlinkSync(autoRunPath(agentDir, itemId));
-	} catch {
-		// Already removed by the stop command or cleanup.
-	}
 }
 
 /** Detached entry: `ton assistant auto <item-id>` claims the item and runs the prompt. */

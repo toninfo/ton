@@ -23,6 +23,10 @@ export interface SuppressionRule {
 	keywords?: string[];
 	createdAt: string;
 	note?: string;
+	itemId?: string;
+	hits?: number;
+	lastUsedAt?: string;
+	recent_keys?: string[];
 }
 
 interface SuppressionFile {
@@ -136,8 +140,11 @@ function keywordMatch(rule: SuppressionRule, candidate: Suppressible): boolean {
 	return rule.keywords.some((word) => word.trim() && haystack.includes(word.trim().toLowerCase()));
 }
 
-/** The source layer calls this before triage; matching candidates never reach the inbox. */
-export function candidateSuppressed(rules: readonly SuppressionRule[], candidate: Suppressible): boolean {
+/** The suppression rule a candidate matches, if any. */
+export function matchSuppression(
+	rules: readonly SuppressionRule[],
+	candidate: Suppressible,
+): SuppressionRule | undefined {
 	const payloadRepo = typeof candidate.payload.repo === "string" ? normalizeGitHubRepo(candidate.payload.repo) : "";
 	const payloadWorkflow = typeof candidate.payload.workflow === "string" ? candidate.payload.workflow : "";
 	const refs =
@@ -159,9 +166,37 @@ export function candidateSuppressed(rules: readonly SuppressionRule[], candidate
 		if (rule.repo && rule.repo !== payloadRepo) continue;
 		if (rule.workflow && rule.workflow !== payloadWorkflow) continue;
 		if (rule.peer && rule.peer !== payloadPeer) continue;
-		if (keywordMatch(rule, candidate)) return true;
+		if (keywordMatch(rule, candidate)) return rule;
 	}
-	return false;
+	return undefined;
+}
+
+/** The source layer calls this before triage; matching candidates never reach the inbox. */
+export function candidateSuppressed(rules: readonly SuppressionRule[], candidate: Suppressible): boolean {
+	return matchSuppression(rules, candidate) !== undefined;
+}
+
+/** Record which rules suppressed a candidate; each source key counts once per rule window. */
+export function recordSuppressionUses(
+	agentDir: string,
+	matches: readonly { id: string; key: string }[],
+	now = new Date(),
+): void {
+	if (matches.length === 0) return;
+	const file = read(agentDir);
+	const byId = new Map(file.rules.map((rule) => [rule.id, rule]));
+	let changed = false;
+	for (const match of matches) {
+		const rule = byId.get(match.id);
+		if (!rule) continue;
+		const recent = Array.isArray(rule.recent_keys) ? rule.recent_keys : [];
+		if (recent.includes(match.key)) continue;
+		rule.recent_keys = [...recent, match.key].slice(-50);
+		rule.hits = (rule.hits ?? 0) + 1;
+		rule.lastUsedAt = now.toISOString();
+		changed = true;
+	}
+	if (changed) write(agentDir, file);
 }
 
 /**

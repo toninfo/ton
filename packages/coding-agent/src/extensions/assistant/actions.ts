@@ -13,6 +13,7 @@ import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts"
 import { openBrowser } from "../../utils/open-browser.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { agentInvocation, type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
+import { autoRunPath } from "./auto-run.ts";
 import {
 	assessDraftContext,
 	buildDraftPrompt,
@@ -585,13 +586,18 @@ export async function runAction(
 						.map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
 						.join("")
 				: "";
+			const handlePath = context.agentDir ? autoRunPath(context.agentDir, item.id) : "";
+			const registerHandle = handlePath
+				? `mkdir -p ${shellQuote(handlePath.slice(0, handlePath.lastIndexOf("/")))}; printf '{"item_id":"%s","pid":%d,"started_at":"%s","kind":"terminal"}\n' ${shellQuote(item.id)} $$ ${shellQuote(context.now.toISOString())} > ${shellQuote(handlePath)}; `
+				: "";
+			const removeHandle = handlePath ? `rm -f ${shellQuote(handlePath)}; ` : "";
 			const command =
 				platform === "win32"
 					? [coder, ...coderArgs]
 					: [
 							"bash",
 							"-lc",
-							`${guardExports}trap '' HUP INT TERM; cd ${shellQuote(AGENT_CWD)} || exit 1; ${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}exit $ec`,
+							`${guardExports}trap '' HUP INT TERM; cd ${shellQuote(AGENT_CWD)} || exit 1; ${registerHandle}${beat} >/dev/null 2>&1; ( trap - HUP INT TERM; while sleep 300 && kill -0 $$ 2>/dev/null; do ${beat} >/dev/null 2>&1; done ) >/dev/null 2>&1 & beat_pid=$!; ( trap - HUP INT TERM; exec "$0" "$@" ); ec=$?; kill "$beat_pid" 2>/dev/null; ${writeback}${verify}${removeHandle}exit $ec`,
 							coder,
 							...coderArgs,
 						];

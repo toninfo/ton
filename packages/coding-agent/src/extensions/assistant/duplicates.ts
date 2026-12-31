@@ -28,6 +28,10 @@ export function duplicateTitleKey(title: string): string {
 }
 
 /** Identity for duplicate convergence: meaningful title plus identical content. */
+export function isGenericDuplicateTitle(title: string): boolean {
+	return GENERIC_TITLE.test(title.trim());
+}
+
 export function duplicateContentKey(input: {
 	title: string;
 	context?: string | null;

@@ -28,6 +28,8 @@ export interface ApprovalRule {
 	reason?: string;
 	itemId?: string;
 	createdBy?: string;
+	hits?: number;
+	lastUsedAt?: string;
 }
 
 interface ApprovalRuleFile {
@@ -55,6 +57,9 @@ function sanitizeRule(raw: unknown): ApprovalRule | undefined {
 	const reason = clip(str(raw.reason).trim(), 300);
 	const itemId = clip(str(raw.itemId).trim(), 120);
 	const createdBy = clip(str(raw.createdBy).trim(), 40);
+	const hits =
+		typeof raw.hits === "number" && Number.isFinite(raw.hits) && raw.hits > 0 ? Math.floor(raw.hits) : undefined;
+	const lastUsedAt = clip(str(raw.lastUsedAt).trim(), 80);
 	return {
 		id,
 		createdAt: str(raw.createdAt).trim() || new Date().toISOString(),
@@ -68,6 +73,8 @@ function sanitizeRule(raw: unknown): ApprovalRule | undefined {
 		...(reason ? { reason } : {}),
 		...(itemId ? { itemId } : {}),
 		...(createdBy ? { createdBy } : {}),
+		...(hits ? { hits } : {}),
+		...(lastUsedAt ? { lastUsedAt } : {}),
 	};
 }
 
@@ -139,6 +146,16 @@ export function addApprovalRule(agentDir: string, draft: ApprovalRuleDraft, now 
 		...(draft.createdBy?.trim() ? { createdBy: clip(draft.createdBy.trim(), 40) } : {}),
 	};
 	saveApprovalRules(agentDir, [...rules, rule]);
+	return rule;
+}
+
+export function recordApprovalRuleUse(agentDir: string, id: string, now = new Date()): ApprovalRule | undefined {
+	const rules = loadApprovalRules(agentDir);
+	const rule = rules.find((entry) => entry.id === id);
+	if (!rule) return undefined;
+	rule.hits = (rule.hits ?? 0) + 1;
+	rule.lastUsedAt = now.toISOString();
+	saveApprovalRules(agentDir, rules);
 	return rule;
 }
 

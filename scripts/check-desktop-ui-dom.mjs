@@ -182,6 +182,10 @@ function fixture(command, payload) {
 							needs_approval: false,
 							needs_answer: true,
 							verification_failed: true,
+							verification_checks: [
+								{ item: "P0-1 230 掉卡", status: "passed" },
+								{ item: "P0-5 106 磁盘复核", status: "failed", reason: "未处理" },
+							],
 						},
 						{
 							id: "itm_dup",
@@ -1622,7 +1626,8 @@ async function runTab(tab) {
 
 	if (tab === "inbox") {
 		assert(
-			window.document.body.textContent.includes("验收未通过") &&
+			window.document.body.textContent.includes("验收 1/2") &&
+				window.document.body.textContent.includes("P0-5 106 磁盘复核") &&
 				window.document.body.textContent.includes("继续补缺项") &&
 				window.document.body.textContent.includes("接受已完成部分"),
 			"inbox: verification actions missing",

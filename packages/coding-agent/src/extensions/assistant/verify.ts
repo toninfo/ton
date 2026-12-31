@@ -22,6 +22,13 @@ import { isRecord } from "./util.ts";
 import { parsePayload } from "./view.ts";
 
 export type VerifyVerdict = "done" | "blocked" | "needs_user" | "unknown";
+export type VerifyCheckStatus = "passed" | "failed" | "unknown";
+
+export interface VerifyCheck {
+	item: string;
+	status: VerifyCheckStatus;
+	reason?: string;
+}
 
 export interface VerifyResult {
 	/** False means there was nothing to verify (no launch, no `done` note, or already verified). */
@@ -29,6 +36,32 @@ export interface VerifyResult {
 	verdict?: VerifyVerdict;
 	reason?: string;
 	model?: boolean;
+	checks?: VerifyCheck[];
+}
+
+function normalizeChecks(raw: unknown): VerifyCheck[] {
+	if (!Array.isArray(raw)) return [];
+	const checks: VerifyCheck[] = [];
+	for (const entry of raw) {
+		if (!isRecord(entry)) continue;
+		const item = String(entry.item ?? entry.name ?? entry.label ?? "")
+			.trim()
+			.slice(0, 200);
+		const rawStatus = String(entry.status ?? entry.result ?? "").toLowerCase();
+		const status: VerifyCheckStatus =
+			rawStatus === "passed" || rawStatus === "pass" || rawStatus === "ok" || rawStatus === "done"
+				? "passed"
+				: rawStatus === "failed" || rawStatus === "fail" || rawStatus === "missing" || rawStatus === "blocked"
+					? "failed"
+					: "unknown";
+		const reason = String(entry.reason ?? "")
+			.trim()
+			.slice(0, 300);
+		if (!item && !reason) continue;
+		checks.push({ item: item || "未命名检查项", status, ...(reason ? { reason } : {}) });
+		if (checks.length >= 20) break;
+	}
+	return checks;
 }
 
 const VERIFY_TIMEOUT_SECONDS = 600;
@@ -83,7 +116,13 @@ function deterministic(
 	workAgent = DEFAULT_WORK_AGENT_NAME,
 ): VerifyResult | undefined {
 	if (!evidence.trim()) {
-		return { checked: true, verdict: "blocked", reason: `${workAgent}标记完成但没有提供证据` };
+		const reason = `${workAgent}标记完成但没有提供证据`;
+		return {
+			checked: true,
+			verdict: "blocked",
+			reason,
+			checks: [{ item: "提供可复核证据", status: "failed", reason }],
+		};
 	}
 	if (payload.origin === "github-actions") {
 		const repo = typeof payload.repo === "string" ? payload.repo : "";
@@ -96,12 +135,24 @@ function deterministic(
 				const createdAt = latest.createdAt ? Date.parse(latest.createdAt) : Number.NaN;
 				if (Number.isFinite(createdAt) && createdAt > observed) {
 					if (latest.status !== "completed") {
-						return { checked: true, verdict: "needs_user", reason: `最新 CI 仍在运行：${latest.url ?? ""}` };
+						const reason = `最新 CI 仍在运行：${latest.url ?? ""}`;
+						return {
+							checked: true,
+							verdict: "needs_user",
+							reason,
+							checks: [{ item: "CI 运行结果", status: "unknown", reason }],
+						};
 					}
 					if (latest.conclusion === "success") {
 						return { checked: true, verdict: "done", reason: `最新 CI 已成功：${latest.url ?? ""}` };
 					}
-					return { checked: true, verdict: "blocked", reason: `最新 CI 仍失败：${latest.url ?? ""}` };
+					const reason = `最新 CI 仍失败：${latest.url ?? ""}`;
+					return {
+						checked: true,
+						verdict: "blocked",
+						reason,
+						checks: [{ item: "CI 运行结果", status: "failed", reason }],
+					};
 				}
 			}
 		}
@@ -138,17 +189,21 @@ function jsonObjects(text: string): string[] {
 	return objects;
 }
 
-export function parseVerdict(text: string): { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined {
-	let found: { verdict: VerifyVerdict; reason: string; evidence?: string } | undefined;
+export function parseVerdict(
+	text: string,
+): { verdict: VerifyVerdict; reason: string; evidence?: string; checks?: VerifyCheck[] } | undefined {
+	let found: { verdict: VerifyVerdict; reason: string; evidence?: string; checks?: VerifyCheck[] } | undefined;
 	for (const candidate of jsonObjects(text)) {
 		try {
 			const parsed = JSON.parse(candidate) as Record<string, unknown>;
 			const verdict = parsed.verdict;
 			if (verdict === "done" || verdict === "blocked" || verdict === "needs_user") {
+				const checks = normalizeChecks(parsed.checks);
 				found = {
 					verdict,
 					reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "",
 					evidence: typeof parsed.evidence === "string" ? parsed.evidence.slice(0, 1000) : undefined,
+					...(checks.length > 0 ? { checks } : {}),
 				};
 			}
 		} catch {
@@ -181,7 +236,7 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 		const workAgent = settings.workAgentName?.trim() || DEFAULT_WORK_AGENT_NAME;
 		const quick = deterministic(payload, evidence, workAgent);
 		if (quick?.verdict) {
-			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "", agentDir);
+			await applyVerdict(store, item.id, quick.verdict, quick.reason ?? "", agentDir, quick.checks ?? []);
 			return quick;
 		}
 
@@ -203,8 +258,9 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 			"",
 			"判断是否真的完成：必须有可复核的证据（测试/构建、commit、CI、禅道回写、文件或数据结果）。",
 			"证据缺失、与日志矛盾、或只有口头声明，判 blocked/needs_user，不要勉强 done。",
+			"把任务拆成可核对的小项逐项验收，checks 列出每项 item 和 status（passed/failed/unknown）以及原因。",
 			CIFS_REDLINE,
-			'只输出一个 JSON 对象，不要 Markdown：{"verdict":"done|blocked|needs_user","reason":"...","evidence":"..."}',
+			'只输出一个 JSON 对象，不要 Markdown：{"verdict":"done|blocked|needs_user","reason":"...","evidence":"...","checks":[{"item":"...","status":"passed|failed|unknown","reason":"..."}]}',
 		]
 			.filter(Boolean)
 			.join("\n");
@@ -252,8 +308,14 @@ export async function verifyAgentItem(agentDir: string, itemId: string): Promise
 			});
 			return { checked: true, verdict: "unknown", reason, model: true };
 		}
-		await applyVerdict(store, item.id, parsed.verdict, parsed.reason, agentDir);
-		return { checked: true, verdict: parsed.verdict, reason: parsed.reason, model: true };
+		await applyVerdict(store, item.id, parsed.verdict, parsed.reason, agentDir, parsed.checks ?? []);
+		return {
+			checked: true,
+			verdict: parsed.verdict,
+			reason: parsed.reason,
+			model: true,
+			...(parsed.checks ? { checks: parsed.checks } : {}),
+		};
 	} finally {
 		store.close();
 	}
@@ -283,6 +345,7 @@ async function applyVerdict(
 	verdict: VerifyVerdict,
 	reason: string,
 	agentDir?: string,
+	checks: VerifyCheck[] = [],
 ): Promise<void> {
 	const item = store.getItem(itemId);
 	if (!item || item.state === "deleted") return;
@@ -292,7 +355,7 @@ async function applyVerdict(
 		actor: "system",
 		action: "agent_verified",
 		itemId,
-		detail: { verdict, reason: reason.slice(0, 1000) },
+		detail: { verdict, reason: reason.slice(0, 1000), ...(checks.length ? { checks } : {}) },
 	});
 	if (agentDir && (verdict === "done" || verdict === "blocked" || verdict === "needs_user")) {
 		try {
@@ -315,7 +378,10 @@ async function applyVerdict(
 		return;
 	}
 	const failedAt = new Date();
-	const message = `验收未通过：${reason.slice(0, 500)}`;
+	const passed = checks.filter((check) => check.status === "passed").length;
+	const failedChecks = checks.filter((check) => check.status !== "passed");
+	const progress = checks.length > 0 ? ` ${passed}/${checks.length}` : "";
+	const message = `验收未通过${progress}：${reason.slice(0, 500)}`;
 	store.event({
 		now: failedAt,
 		actor: "system",
@@ -325,6 +391,7 @@ async function applyVerdict(
 			status: verdict === "blocked" ? "blocked" : "waiting_user",
 			message,
 			verified: true,
+			...(checks.length ? { checks } : {}),
 		},
 	});
 	if (item.state !== "reported") {
@@ -337,8 +404,22 @@ async function applyVerdict(
 	});
 	if (agentDir) {
 		try {
+			const checkLines =
+				checks.length > 0
+					? [
+							`通过 ${passed}/${checks.length} 项`,
+							...failedChecks
+								.slice(0, 10)
+								.map((check) => `- ${check.item}${check.reason ? `：${check.reason}` : ""}`),
+						]
+					: [];
 			await postChatQuestion(agentDir, {
-				text: `验收未通过：${reason.slice(0, 1500)}\n\n已完成的部分继续保留。你想怎么继续？`,
+				text: [
+					`验收未通过：${reason.slice(0, 1500)}`,
+					...(checkLines.length ? ["", ...checkLines] : []),
+					"",
+					"已完成的部分继续保留。你想怎么继续？",
+				].join("\n"),
 				itemId,
 				itemTitle: item.title,
 				now: failedAt,

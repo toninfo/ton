@@ -257,7 +257,7 @@ function workGroupCard(ctx, group) {
 			),
 		);
 	}
-	if (item && item.origin !== "zentao" && ["running", "launched", "progress"].includes(latest.status)) {
+	if (item && ["running", "launched", "progress"].includes(latest.status)) {
 		foot.append(
 			confirmIconButton(
 				"stop",

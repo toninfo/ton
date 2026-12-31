@@ -81,20 +81,31 @@ function activityResultMeta(entry) {
 }
 
 function verificationNode(verification) {
-	return el(
+	const checks = Array.isArray(verification.checks) ? verification.checks : [];
+	const passed = checks.filter((check) => check?.status === "passed").length;
+	const label =
+		verification.verdict === "done"
+			? "验收通过"
+			: verification.verdict === "unknown"
+				? "验收未知"
+				: checks.length > 0
+					? `验收未通过 ${passed}/${checks.length}`
+					: "验收未通过";
+	const node = el(
 		"div.act-verification",
 		{},
-		el("span.act-verification-label", {
-			text:
-				verification.verdict === "done"
-					? "验收通过"
-					: verification.verdict === "unknown"
-						? "验收未知"
-						: "验收未通过",
-		}),
+		el("span.act-verification-label", { text: label }),
 		el("span.act-verification-text", { text: verification.reason || "" }),
 		el("span.act-stage-when", { text: shortTime(verification.ts) }),
 	);
+	for (const check of checks.filter((entry) => entry?.status !== "passed").slice(0, 8)) {
+		node.append(
+			el("div.act-verification-check", {
+				text: `未通过：${check.item || ""}${check.reason ? `（${check.reason}）` : ""}`,
+			}),
+		);
+	}
+	return node;
 }
 
 function itemNode(ctx, item, buttons) {
@@ -113,6 +124,10 @@ function itemNode(ctx, item, buttons) {
 	]
 		.filter(Boolean)
 		.join(" · ");
+	const verificationChecks = Array.isArray(item.verification_checks) ? item.verification_checks : [];
+	const verificationPassed = verificationChecks.filter((check) => check?.status === "passed").length;
+	const verificationLabel =
+		verificationChecks.length > 0 ? `验收 ${verificationPassed}/${verificationChecks.length}` : "验收未通过";
 	const body = el(
 		"div.item-body",
 		{},
@@ -129,7 +144,7 @@ function itemNode(ctx, item, buttons) {
 				: null,
 			item.needs_approval ? el("span.badge.warn", { text: "需确认" }) : null,
 			item.verification_failed
-				? el("span.badge.warn", { text: "验收未通过" })
+				? el("span.badge.warn", { text: verificationLabel })
 				: item.needs_answer
 					? el("span.badge.warn", { text: "待回复" })
 					: null,
@@ -139,6 +154,12 @@ function itemNode(ctx, item, buttons) {
 						title: item.duplicate_latest || "",
 					})
 				: null,
+			item.occurrence_count > 1
+				? el("span.badge.muted", {
+						text: `发生 ${item.occurrence_count} 次`,
+						title: item.occurrence_previous_at ? `上次 ${shortTime(item.occurrence_previous_at)}` : "",
+					})
+				: null,
 			item.urgency && urgency !== "p3" ? el(`span.badge.${tone}`, { text: item.urgency }) : null,
 		),
 		item.why ? el("div.item-why", { text: item.why }) : null,
@@ -146,6 +167,11 @@ function itemNode(ctx, item, buttons) {
 			? el("div.item-meta", {
 					text: `合并 ${item.duplicate_count - 1} 条重复${item.duplicate_latest ? ` · 最近：${item.duplicate_latest}` : ""}`,
 					title: item.duplicate_latest || "",
+				})
+			: null,
+		item.occurrence_count > 1
+			? el("div.item-meta", {
+					text: `同类事件第 ${item.occurrence_count} 次${item.occurrence_previous_at ? ` · 上次 ${shortTime(item.occurrence_previous_at)}` : ""}`,
 				})
 			: null,
 		item.excerpt || item.source_path
@@ -158,6 +184,14 @@ function itemNode(ctx, item, buttons) {
 				)
 			: null,
 		el("div.item-meta", { text: meta }),
+		...verificationChecks
+			.filter((check) => check?.status !== "passed")
+			.slice(0, 5)
+			.map((check) =>
+				el("div.item-meta.verification-check", {
+					text: `未通过：${check.item || ""}${check.reason ? `（${check.reason}）` : ""}`,
+				}),
+			),
 	);
 	const node = el(
 		`article.item.${urgency}`,

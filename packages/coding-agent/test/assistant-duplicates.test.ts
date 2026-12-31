@@ -158,6 +158,35 @@ describe("short-window duplicate convergence", () => {
 		});
 	});
 
+	it("counts same-source event streams without merging different content", async () => {
+		const dir = setup();
+		const store = openStore(dir);
+		const now = new Date("2026-12-31T10:00:00Z");
+		const olderAt = new Date(now.getTime() - 24 * 60 * 60_000);
+		const older = store.insertItem(candidate("e1", olderAt, { context: "第一次告警" }), olderAt);
+		store.updateItem(older.id, { why: "第一次告警", reported_at: olderAt.toISOString() });
+		store.setState(older.id, { to: "reported", now: olderAt, actor: "system", reason: "test" });
+		store.setState(older.id, { to: "done", now: olderAt, actor: "system", reason: "resolved" });
+		const current = store.insertItem(candidate("e2", now, { context: "第二次告警" }), now);
+		store.updateItem(current.id, { why: "第二次告警", reported_at: now.toISOString() });
+		store.setState(current.id, { to: "reported", now, actor: "system", reason: "test" });
+		const service = new AssistantService({ agentDir: dir, cwd: dir });
+		services.push(service);
+		const item = service.inbox().items.find((entry) => entry.id === current.id);
+		expect(item?.occurrence_count).toBe(2);
+		expect(Date.parse(item?.occurrence_previous_at ?? "")).toBe(olderAt.getTime());
+		expect(item?.duplicate_count).toBeUndefined();
+		// Date-like archive titles are not an event stream.
+		const day1 = store.insertItem(candidate("day1", now, { title: "2026-12-31", context: "群 A" }), now);
+		const day2 = store.insertItem(candidate("day2", now, { title: "2026-12-31", context: "群 B" }), now);
+		for (const itemRow of [day1, day2]) {
+			store.updateItem(itemRow.id, { why: itemRow.context ?? "", reported_at: now.toISOString() });
+			store.setState(itemRow.id, { to: "reported", now, actor: "system", reason: "test" });
+		}
+		const dayItem = service.inbox().items.find((entry) => entry.id === day1.id);
+		expect(dayItem?.occurrence_count).toBeUndefined();
+	});
+
 	it("does not dispatch a second agent for the same item already in flight", async () => {
 		const dir = setup();
 		const store = openStore(dir);

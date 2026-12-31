@@ -323,7 +323,7 @@ export async function runSelfReview(options: {
 				},
 			}),
 			createShuiRollbackSelfTool(options.agentDir, { now: options.now }),
-			shuiRememberTool(options.agentDir, { now: options.now }),
+			shuiRememberTool(options.agentDir, { now: options.now, source: "复盘" }),
 			createLessonTool(options.agentDir),
 			...createShuiNotesTools(options.agentDir, { now: options.now }),
 			createEpisodeTool(options.agentDir, { now: options.now }),
@@ -397,7 +397,7 @@ export async function runMicroReview(options: {
 					capture.result = result;
 				},
 			}),
-			shuiRememberTool(options.agentDir, { now: options.now }),
+			shuiRememberTool(options.agentDir, { now: options.now, source: "复盘" }),
 			createLessonTool(options.agentDir),
 			...createShuiNotesTools(options.agentDir, { now: options.now }),
 			createEpisodeTool(options.agentDir, { now: options.now }),

@@ -8,7 +8,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { toStored } from "../time.ts";
-import { type ApprovalRule, findExactApprovalRule, loadApprovalRules } from "./approval-rules.ts";
+import {
+	type ApprovalRule,
+	findExactApprovalRule,
+	loadApprovalRules,
+	recordApprovalRuleUse,
+} from "./approval-rules.ts";
 import { enqueueBubble } from "./bubble-queue.ts";
 import { postChatQuestion } from "./chat.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
@@ -549,6 +554,7 @@ export async function createSupportRequest(
 					}
 				}
 				if (matchedRule) {
+					recordApprovalRuleUse(agentDir, matchedRule.id, now);
 					risk = { needsApproval: false };
 					route = "task";
 				}

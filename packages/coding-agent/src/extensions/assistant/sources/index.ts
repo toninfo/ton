@@ -4,7 +4,7 @@
  */
 
 import type { McpCaller } from "../mcp.ts";
-import { candidateSuppressed, listSuppressions } from "../suppress.ts";
+import { listSuppressions, matchSuppression, recordSuppressionUses } from "../suppress.ts";
 import type { AssistantSettings, Candidate, SourceSnapshot } from "../types.ts";
 import type { Discovery } from "./discover.ts";
 import { probeSources } from "./discover.ts";
@@ -50,13 +50,23 @@ export async function runSources(
 			.catch((error) => failed("ton-kb", "mail", error)),
 	]);
 	const rules = listSuppressions(agentDir);
-	return [...snapshots, kb, memory, wechat, mail].map((snapshot) => {
-		if (rules.length === 0 || snapshot.candidates.length === 0) return snapshot;
-		return {
-			...snapshot,
-			candidates: snapshot.candidates.filter((candidate) => !candidateSuppressed(rules, candidate)),
-		};
+	if (rules.length === 0) return [...snapshots, kb, memory, wechat, mail];
+	const hits: { id: string; key: string }[] = [];
+	const filtered = [...snapshots, kb, memory, wechat, mail].map((snapshot) => {
+		if (snapshot.candidates.length === 0) return snapshot;
+		const kept = [];
+		for (const candidate of snapshot.candidates) {
+			const rule = matchSuppression(rules, candidate);
+			if (rule) {
+				hits.push({ id: rule.id, key: `${candidate.server}\u0000${candidate.stream}\u0000${candidate.itemKey}` });
+				continue;
+			}
+			kept.push(candidate);
+		}
+		return kept.length === snapshot.candidates.length ? snapshot : { ...snapshot, candidates: kept };
 	});
+	recordSuppressionUses(agentDir, hits, now);
+	return filtered;
 }
 
 function sortKey(candidate: { urgencyHint: string }): string {

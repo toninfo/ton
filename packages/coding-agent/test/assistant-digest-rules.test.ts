@@ -2,21 +2,28 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addApprovalRule, loadApprovalRules } from "../src/extensions/assistant/approval-rules.ts";
+import {
+	addApprovalRule,
+	loadApprovalRules,
+	recordApprovalRuleUse,
+} from "../src/extensions/assistant/approval-rules.ts";
 import { runSelfCommand } from "../src/extensions/assistant/cli/self.ts";
 import { weeklyEvolutionDigest } from "../src/extensions/assistant/evolution-summary.ts";
 import { listExperience, recordExperience } from "../src/extensions/assistant/experience.ts";
 import { saveSelf, seedSelf } from "../src/extensions/assistant/self.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
-import { appendShuiMemory, loadShuiMemory } from "../src/extensions/assistant/shui-memory.ts";
-import { addSuppression, listSuppressions } from "../src/extensions/assistant/suppress.ts";
+import { appendShuiMemory, loadShuiMemory, renderShuiMemory } from "../src/extensions/assistant/shui-memory.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
+import { addSuppression, listSuppressions, recordSuppressionUses } from "../src/extensions/assistant/suppress.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 
 const dirs: string[] = [];
 const services: AssistantService[] = [];
+const stores: AssistantStore[] = [];
 
 afterEach(async () => {
 	for (const service of services.splice(0)) await service.close();
+	for (const store of stores.splice(0)) store.close();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -33,7 +40,9 @@ function collectorOut() {
 }
 
 function serviceOf(dir: string) {
-	return { agentDir: dir } as never;
+	const store = AssistantStore.open(dir);
+	stores.push(store);
+	return { agentDir: dir, store } as never;
 }
 
 describe("self rules listing and removal", () => {
@@ -51,14 +60,27 @@ describe("self rules listing and removal", () => {
 			now,
 		);
 		const experience = recordExperience(dir, { text: "部署前先看构建日志", source: "manual", now });
+		const usedAt = new Date("2026-12-30T09:00:00Z");
+		recordApprovalRuleUse(dir, approval.id, usedAt);
+		recordSuppressionUses(dir, [{ id: ignore?.id ?? "", key: "demo:key" }], usedAt);
+		const eventStore = AssistantStore.open(dir);
+		stores.push(eventStore);
+		eventStore.event({
+			now: usedAt,
+			actor: "system",
+			action: "auto_context",
+			detail: { experience_ids: [experience.id] },
+		});
 
 		const listed = collectorOut();
 		expect(await runSelfCommand(["rules", "--json"], serviceOf(dir), listed.out)).toBe(0);
 		expect(listed.values[0]?.value).toMatchObject({
 			schema: 1,
-			approval: [{ id: approval.id, label: "同事请求：查看公开数据" }],
-			ignore: [{ id: ignore?.id, label: "微信 · 「群 123」的消息默认忽略" }],
-			experience: [{ id: experience.id, label: "部署前先看构建日志" }],
+			approval: [{ id: approval.id, label: "同事请求：查看公开数据", hits: 1, lastUsedAt: usedAt.toISOString() }],
+			ignore: [{ id: ignore?.id, label: "微信 · 「群 123」的消息默认忽略", hits: 1 }],
+			experience: [
+				{ id: experience.id, label: "部署前先看构建日志", usedCount: 1, lastUsedAt: usedAt.toISOString() },
+			],
 		});
 
 		for (const [kind, id] of [
@@ -111,6 +133,23 @@ describe("weekly evolution digest", () => {
 		const out = collectorOut();
 		expect(await runSelfCommand(["digest", "--json"], serviceOf(dir), out.out)).toBe(0);
 		expect((out.values[0]?.value as { summary?: string })?.summary).toBe(digest.summary);
+	});
+});
+
+describe("long-term memory source and usage", () => {
+	it("keeps source metadata and counts prompt use", () => {
+		const dir = setup();
+		appendShuiMemory(dir, {
+			text: "发布前先跑检查",
+			kind: "preference",
+			now: new Date("2026-12-31T10:00:00Z"),
+			source: "自动任务「发布检查」",
+		});
+		expect(renderShuiMemory(dir)).toContain("发布前先跑检查");
+		const entry = loadShuiMemory(dir)[0];
+		expect(entry?.source).toBe("自动任务「发布检查」");
+		expect(entry?.use_count).toBe(1);
+		expect(Date.parse(entry?.last_used_at ?? "")).toBeGreaterThan(0);
 	});
 });
 

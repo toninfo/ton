@@ -1121,7 +1121,7 @@ function flowActions(card) {
 			},
 			icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
 		),
-		latest.kind === "progress" && card.item?.ref && card.item.origin !== "zentao"
+		latest.kind === "progress" && card.item?.ref
 			? el(
 					"button.act",
 					{
@@ -1436,13 +1436,11 @@ function renderCard(item) {
 									title: "工作代理处理中",
 									"aria-label": "处理中",
 								}, el("span.spinner")),
-								item.origin !== "zentao"
-									? el("button.act", {
-											title: "停止任务",
-											"aria-label": "停止任务",
-											onclick: () => void stopCard(card),
-										}, icon("stop"))
-									: null,
+								el("button.act", {
+									title: "停止任务",
+									"aria-label": "停止任务",
+									onclick: () => void stopCard(card),
+								}, icon("stop")),
 							]
 						: el("button.act.primary", {
 								title: "马上做",

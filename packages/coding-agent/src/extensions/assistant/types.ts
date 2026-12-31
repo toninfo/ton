@@ -197,10 +197,15 @@ export interface ItemView {
 	needs_answer: boolean;
 	/** Newest note is a failed verification; the UI offers continue / accept / close. */
 	verification_failed?: boolean;
+	/** Structured per-item verification results from the newest failed verification. */
+	verification_checks?: Array<{ item: string; status: string; reason?: string }>;
 	/** Number of occurrences merged into this card (self included); omitted when 1. */
 	duplicate_count?: number;
 	/** Latest merged duplicate's context/title, for the inbox card. */
 	duplicate_latest?: string;
+	/** Same-source event stream count and previous occurrence time. */
+	occurrence_count?: number;
+	occurrence_previous_at?: string | null;
 }
 
 export interface ProbeSummary {

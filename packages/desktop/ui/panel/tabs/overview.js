@@ -586,7 +586,7 @@ async function renderOverview(ctx) {
 										AGENT_STATUS_LABEL[entry.status] ?? entry.status,
 									),
 									el("span.spacer"),
-									entry.item?.id && entry.item.origin !== "zentao"
+									entry.item?.id
 										? el("button.link", {
 												type: "button",
 												text: "停止",

@@ -3,13 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runAction } from "../src/extensions/assistant/actions.ts";
 import {
 	autoRunPath,
 	clearAutoRunHandle,
 	readAutoRunHandle,
 	registerAutoRunHandle,
 	updateAutoRunChild,
-} from "../src/extensions/assistant/auto.ts";
+} from "../src/extensions/assistant/auto-run.ts";
 import { chatHistory } from "../src/extensions/assistant/chat.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
@@ -155,6 +156,109 @@ describe("failed verification decisions", () => {
 		const messages = chatHistory(dir).messages;
 		expect(messages.find((message) => message.id === question?.id)?.resolved_at).toBeTruthy();
 		expect(messages.some((message) => message.author === "user" && message.text === "继续补缺项")).toBe(true);
+	});
+
+	it("records a terminal run handle for Zentao launches", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-31T10:00:00Z");
+		const service = new AssistantService({ agentDir: dir, cwd: dir });
+		services.push(service);
+		const item = service.store.insertItem(
+			{
+				id: "z1",
+				server: "zentao",
+				stream: "bug",
+				itemKey: "bug:101",
+				title: "修复登录报错",
+				context: "",
+				urgencyHint: "P1",
+				observedAt: now.toISOString(),
+				suggested: "open",
+				payload: { origin: "zentao", type: "bug", id: 101, title: "登录报错", steps: "复现步骤" },
+			},
+			now,
+		);
+		const launches: Array<{ command: string; args: string[] }> = [];
+		const result = await runAction(item, "open_zentao", {
+			store: service.store,
+			settings: { ...service.settings, terminal: "xfce4-terminal" },
+			now,
+			agentDir: dir,
+			platform: "linux",
+			launch: (command, args) => launches.push({ command, args }),
+			agents: [{ id: "ton", label: "Ton", binary: "ton", available: true, path: "/usr/bin/ton" }],
+		});
+		expect(result.result).toBe("launched");
+		expect(launches[0]?.command).toContain("xfce4-terminal");
+		const script = launches[0]?.args.find((arg) => arg.includes("run.json")) ?? "";
+		expect(script).toContain(autoRunPath(dir, item.id));
+		expect(script).toContain('"kind":"terminal"');
+		expect(script).toContain("rm -f");
+	});
+
+	it("lists passed/failed checks and continues only missing items", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-31T10:00:00Z");
+		const spawns: string[] = [];
+		const service = new AssistantService({
+			agentDir: dir,
+			cwd: dir,
+			spawnAuto: (itemId) => spawns.push(itemId),
+		});
+		services.push(service);
+		const item = service.store.insertItem(candidate("checks", now), now);
+		service.store.event({
+			now,
+			actor: "system",
+			action: "auto_handle",
+			itemId: item.id,
+			detail: { result: "launched" },
+		});
+		service.store.event({
+			now,
+			actor: "system",
+			action: "agent_note",
+			itemId: item.id,
+			detail: {
+				status: "blocked",
+				verified: true,
+				message: "验收未通过 1/2：缺 P0-5",
+				checks: [
+					{ item: "P0-1 230 掉卡", status: "passed" },
+					{ item: "P0-5 106 磁盘复核", status: "failed", reason: "未处理" },
+				],
+			},
+		});
+		service.store.updateItem(item.id, {
+			needs_answer: 1,
+			why: "验收未通过 1/2：缺 P0-5",
+			reported_at: now.toISOString(),
+		});
+		service.store.setState(item.id, {
+			to: "reported",
+			now,
+			actor: "system",
+			reason: "verification_failed",
+		});
+		const inboxItem = service.inbox().items.find((entry) => entry.id === item.id);
+		expect(inboxItem).toMatchObject({
+			verification_failed: true,
+			verification_checks: [
+				{ item: "P0-1 230 掉卡", status: "passed" },
+				{ item: "P0-5 106 磁盘复核", status: "failed", reason: "未处理" },
+			],
+		});
+		const result = await service.resolveVerification(item.id, "continue", new Date(now.getTime() + 60_000));
+		expect(result).toMatchObject({ ok: true, decision: "continue" });
+		expect(spawns).toEqual([item.id]);
+		const answer = service.store
+			.eventsForItem(item.id)
+			.filter((event) => event.action === "answer")
+			.at(-1);
+		const text = JSON.parse(answer?.detail ?? "{}").text as string;
+		expect(text).toContain("已通过 1/2 项");
+		expect(text).toContain("P0-5 106 磁盘复核");
+		expect(text).not.toContain("- P0-1 230 掉卡");
 	});
 
 	it("accepts a partial result and closes the item", async () => {
