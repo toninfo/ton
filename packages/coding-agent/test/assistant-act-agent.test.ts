@@ -64,6 +64,63 @@ describe("memory task actions", () => {
 		}
 	});
 
+	it("does not dispatch while an approval is pending", async () => {
+		const { store, settings } = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		try {
+			const item = memoryTask(store, now);
+			store.updateItem(item.id, { needs_approval: 1 });
+			const spawns: string[] = [];
+			const result = await runAction(store.getItem(item.id)!, undefined, {
+				store,
+				settings,
+				now,
+				spawnAuto: (itemId) => spawns.push(itemId),
+			});
+			expect(result.result).toBe("manual");
+			expect(result.message).toContain("等你确认");
+			expect(spawns).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("does not relaunch a completed item from a stale bubble click", async () => {
+		const { store, settings } = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		try {
+			const item = memoryTask(store, now);
+			const spawns: string[] = [];
+			await runAction(item, undefined, {
+				store,
+				settings,
+				now,
+				spawnAuto: (itemId) => spawns.push(itemId),
+			});
+			const finishedAt = new Date(now.getTime() + 60_000);
+			store.event({
+				now: finishedAt,
+				actor: "agent",
+				action: "agent_note",
+				itemId: item.id,
+				detail: { status: "done", message: "已完成" },
+			});
+			store.setState(item.id, { to: "done", now: finishedAt, actor: "agent", reason: "agent_done" });
+			const result = await runAction(store.getItem(item.id)!, undefined, {
+				store,
+				settings,
+				now: new Date(finishedAt.getTime() + 3_000),
+				spawnAuto: (itemId) => spawns.push(itemId),
+			});
+			expect(result).toMatchObject({ ok: true, action: "agent", result: "skipped" });
+			expect(result.message).toContain("没有重复派发");
+			expect(spawns).toEqual([item.id]);
+			expect(store.getItem(item.id)?.state).toBe("done");
+		} finally {
+			store.close();
+		}
+	});
+
 	it("refuses to relaunch while the agent is waiting for an answer", async () => {
 		const { store, settings } = setup();
 		const now = new Date("2026-12-14T06:00:00.000Z");

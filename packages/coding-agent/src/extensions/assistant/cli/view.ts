@@ -23,6 +23,8 @@ const SKIP_LABEL: Record<string, string> = {
 	deleted: "已删除",
 	duplicate: "重复",
 	unchanged: "没有变化",
+	closed: "已结束",
+	waiting: "等待确认或回复",
 	nothing_to_undo: "没有可撤销的批复",
 	agent_running: "Agent 执行中",
 	not_entry: "不是活动条目",

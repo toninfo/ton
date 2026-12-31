@@ -360,7 +360,25 @@ function doNowButton(ctx, item) {
 				const button = event.currentTarget;
 				button.disabled = true;
 				try {
-					await ton("ack", item.id, "--state", "working");
+					const ack = await ton("ack", item.id, "--state", "working");
+					const skipped = Array.isArray(ack?.skipped) ? ack.skipped[0] : undefined;
+					if (skipped) {
+						const message =
+							skipped.reason === "closed"
+								? "这条事项已经处理过了，没有重复派发。"
+								: skipped.reason === "waiting"
+									? "这条还在等你确认或回复，请先处理。"
+									: "这条事项已经在处理，没有重复派发。";
+						node.querySelector(".item-result")?.remove();
+						node.append(
+							el(
+								"div.item-result",
+								{},
+								el("div.item-result-msg", {}, icon("check", 13), el("span", { text: message })),
+							),
+						);
+						return;
+					}
 					const result = await ton("act", item.id);
 					node.querySelector(".item-result")?.remove();
 					const box = el("div.item-result", {});

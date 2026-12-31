@@ -599,27 +599,61 @@ function workStillRunning(result) {
 	);
 }
 
+function markWorkingButton(card) {
+	const button = card.node.querySelector(".actions .act.primary");
+	if (!button) return;
+	button.disabled = true;
+	button.classList.add("working");
+	button.title = "工作代理处理中";
+	button.setAttribute("aria-label", "处理中");
+	button.replaceChildren(el("span.spinner"));
+}
+
+async function loadInboxItems() {
+	try {
+		const inbox = await ton("inbox");
+		if (!Array.isArray(inbox?.items)) return undefined;
+		return new Map(inbox.items.map((item) => [item.id, item]));
+	} catch {
+		return undefined;
+	}
+}
+
 async function doNow(card) {
-	const retry = () => doNow(card);
-	const result = await run(
-		card,
-		[
-			["ack", card.item.id, "--state", "working"],
-			["act", card.item.id],
-		],
-		retry,
-	);
-	if (!result) return;
-	showResult(card, result);
-	if (workStillRunning(result)) {
-		const button = card.node.querySelector(".actions .act.primary");
-		if (button) {
-			button.disabled = true;
-			button.classList.add("working");
-			button.title = "工作代理处理中";
-			button.setAttribute("aria-label", "处理中");
-			button.replaceChildren(el("span.spinner"));
+	if (card.acting) return;
+	card.acting = true;
+	const primary = card.node.querySelector(".actions .act.primary");
+	if (primary) primary.disabled = true;
+	try {
+		// The shell snapshots the batch when the bubble opens; the item may have been handled by
+		// the assistant since then. Check its current state before reopening it as "working".
+		const inbox = await loadInboxItems();
+		const current = inbox?.get(card.item.id);
+		if (inbox && !current) {
+			closeCard(card, "已处理");
+			return;
 		}
+		if (current?.needs_approval || current?.needs_answer) {
+			closeCard(card, "状态已更新");
+			return;
+		}
+		const retry = () => doNow(card);
+		// An item already at "working" is not acked again: act checks whether the agent is really
+		// alive and refuses a duplicate launch. A fresh item is acked first so a failed act can retry.
+		const steps =
+			current?.state === "working"
+				? [["act", card.item.id]]
+				: [
+						["ack", card.item.id, "--state", "working"],
+						["act", card.item.id],
+					];
+		const result = await run(card, steps, retry);
+		if (!result) return;
+		showResult(card, result);
+		if (workStillRunning(result)) markWorkingButton(card);
+	} finally {
+		card.acting = false;
+		if (primary && !primary.classList.contains("working")) primary.disabled = false;
 	}
 }
 
@@ -1370,6 +1404,21 @@ async function refresh() {
 		if (!wanted.has(key)) {
 			card.node.remove();
 			cards.delete(key);
+		}
+	}
+	const normalCards = [...cards.values()].filter((card) => card.item && !card.item.ref);
+	if (normalCards.length > 0) {
+		const inbox = await loadInboxItems();
+		if (inbox) {
+			for (const card of normalCards) {
+				const current = inbox.get(card.item.id);
+				if (!current) {
+					closeCard(card, "已处理");
+					continue;
+				}
+				card.item = current;
+				if (current.state === "working") markWorkingButton(card);
+			}
 		}
 	}
 	for (const item of state.items) {

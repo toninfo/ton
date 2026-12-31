@@ -27,7 +27,7 @@ import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts
 import { MEMORY_SERVER } from "./sources/memory.ts";
 import { latestLaunchedEvent } from "./store/launch.ts";
 import type { AssistantStore } from "./store.ts";
-import type { ActionKind, AssistantSettings, ItemRow } from "./types.ts";
+import { type ActionKind, type AssistantSettings, CLOSED_STATES, type ItemRow } from "./types.ts";
 import { clip, isRecord, str } from "./util.ts";
 import { parsePayload } from "./view.ts";
 
@@ -313,6 +313,22 @@ export async function runAction(
 
 	switch (action) {
 		case "agent": {
+			if (CLOSED_STATES.includes(item.state) || item.state === "deleted") {
+				return record({
+					ok: true,
+					action,
+					result: "skipped",
+					message: "这条事项已经处理过了，没有重复派发。",
+				});
+			}
+			if (item.needs_approval === 1) {
+				return record({
+					ok: true,
+					action,
+					result: "manual",
+					message: "这条还在等你确认；先确认或拒绝，不会重复派发。",
+				});
+			}
 			if (item.needs_answer === 1) {
 				return record({
 					ok: true,
@@ -459,6 +475,14 @@ export async function runAction(
 			return record({ ok: true, action, result: "draft", message: `草稿已生成，复制后在${where}里发送`, text });
 		}
 		case "open_zentao": {
+			if (CLOSED_STATES.includes(item.state) || item.state === "deleted") {
+				return record({
+					ok: true,
+					action,
+					result: "skipped",
+					message: "这条事项已经处理过了，没有重复派发。",
+				});
+			}
 			if (payload.origin !== "zentao") {
 				return record({ ok: false, action, result: "failed", message: "不是禅道事项" });
 			}

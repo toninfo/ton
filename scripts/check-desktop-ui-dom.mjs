@@ -1582,6 +1582,18 @@ async function runTab(tab) {
 
 async function runBubble() {
 	const calls = [];
+	const baseItem = {
+		server: "ton-spc",
+		stream: "chat",
+		source_label: "微信",
+		notify_by: "notify",
+		urgency: "P2",
+		why: "验证陈旧气泡不会重复派发",
+		context: "测试",
+		simple: false,
+		primary: "act",
+		observed_at: "2026-12-21T18:00:00+08:00",
+	};
 	const state = {
 		items: [
 			{
@@ -1599,6 +1611,8 @@ async function runBubble() {
 				primary: "done",
 				observed_at: "2026-12-21T18:00:00+08:00",
 			},
+			{ ...baseItem, id: "itm_stale_done", state: "reported", title: "已经完成的任务" },
+			{ ...baseItem, id: "itm_stale_working", state: "reported", title: "正在处理的任务" },
 		],
 		mode: "edge",
 		edge: "top",
@@ -1608,10 +1622,20 @@ async function runBubble() {
 		collapseMinutes: 10,
 		p0MaxMinutes: 30,
 	};
+	const workingItem = { ...baseItem, id: "itm_stale_working", state: "working", title: "正在处理的任务" };
 	const bubbleFixture = (command, payload) => {
 		if (command === "ton") {
 			const args = payload?.args ?? [];
 			calls.push({ args });
+			if (args[0] === "inbox") return { items: [workingItem] };
+			if (args[0] === "act") {
+				return {
+					ok: true,
+					action: "agent",
+					result: "manual",
+					message: "这个任务已经交给工作代理在跑（1 分钟前启动），没有重复派发。",
+				};
+			}
 			return {};
 		}
 		if (command === "bubble_state") return state;
@@ -1619,8 +1643,36 @@ async function runBubble() {
 		return {};
 	};
 	const { window, intervals } = await bootPage("bubble.html", "http://localhost/bubble.html", bubbleFixture);
-	assert(window.document.querySelectorAll("#cards .card").length === 1, "bubble: expected one card");
+	assert(window.document.querySelectorAll("#cards .card").length === 3, "bubble: expected three cards");
 	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
+	// A stale card whose item is already gone from the inbox closes without ack/act.
+	const doneCard = window.document.querySelector('#cards .card[data-id="itm_stale_done"]');
+	doneCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	// A stale card whose item is working turns into the working state instead of dispatching again.
+	const workingCard = window.document.querySelector('#cards .card[data-id="itm_stale_working"]');
+	workingCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	await sleep(250);
+	assert(
+		!calls.some((call) => call.args?.[0] === "ack"),
+		"bubble: stale 马上做 must not ack a completed or working item",
+	);
+	assert(
+		calls.filter((call) => call.args?.[0] === "act").length === 1 &&
+			calls.find((call) => call.args?.[0] === "act")?.args?.[1] === "itm_stale_working",
+		"bubble: only the working item rechecks act; the completed item does not act",
+	);
+	assert(
+		!window.document.querySelector('#cards .card[data-id="itm_stale_done"]'),
+		"bubble: already-handled card should close",
+	);
+	assert(
+		window.document.querySelector('#cards .card[data-id="itm_stale_working"] .actions .act.primary.working'),
+		"bubble: working item should show the working button",
+	);
+	assert(
+		window.document.body.textContent.includes("没有重复派发"),
+		"bubble: working item should explain it is still running",
+	);
 	const timers = [...intervals.values()];
 	assert(timers.length > 0, "bubble: idle-close timer missing");
 	// Fast-forward past the 60s idle close. It must hide without `ton assistant skip`: skip clears

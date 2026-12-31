@@ -1165,6 +1165,29 @@ describe("assistant service", () => {
 		expect(result.skipped.map((row) => row.reason).sort()).toEqual(["duplicate", "unknown"]);
 		expect(result.notes).toEqual(["已回写来源"]);
 		expect(mcp.calls.filter((call) => call.tool === RESOLVE_TOOL)).toHaveLength(2);
+		const stale = await service.ackMany([ids[0]], {
+			state: "working",
+			actor: "user",
+			now: at(2 / 60),
+		});
+		expect(stale.acked).toHaveLength(0);
+		expect(stale.skipped).toEqual([{ id: ids[0], reason: "closed" }]);
+		expect(service.store.getItem(ids[0])?.state).toBe("done");
+	});
+
+	it("refuses to reopen a waiting item as working", async () => {
+		const agentDir = tempAgentDir();
+		const service = newService(agentDir, fakeMcp({ servers: [] }), acceptAll);
+		const item = service.store.insertItem(cand("waiting"), NOW);
+		service.store.updateItem(item.id, { needs_approval: 1 });
+		const result = await service.ackMany([item.id], {
+			state: "working",
+			actor: "user",
+			now: at(1 / 60),
+		});
+		expect(result.acked).toHaveLength(0);
+		expect(result.skipped).toEqual([{ id: item.id, reason: "waiting" }]);
+		expect(service.store.getItem(item.id)?.needs_approval).toBe(1);
 	});
 
 	it("dispatches Zentao items to the coding agent exactly once", async () => {

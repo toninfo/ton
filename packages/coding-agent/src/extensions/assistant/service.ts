@@ -792,7 +792,7 @@ export class AssistantService {
 			seen.add(item.id);
 			const applied = this.applyAck(item, options);
 			if (!applied.changed) {
-				skipped.push({ id: item.id, reason: "unchanged" });
+				skipped.push({ id: item.id, reason: applied.reason ?? "unchanged" });
 				continue;
 			}
 			acked.push(toView(applied.item));
@@ -858,7 +858,10 @@ export class AssistantService {
 	 * change. `ack` and `ackMany` share it; write-back stays with the callers because a batch scans
 	 * the sources once for all items.
 	 */
-	private applyAck(item: ItemRow, options: AckOptions): { item: ItemRow; changed: boolean; note?: string } {
+	private applyAck(
+		item: ItemRow,
+		options: AckOptions,
+	): { item: ItemRow; changed: boolean; note?: string; reason?: "closed" | "waiting" } {
 		const { now } = options;
 		let until: Date | undefined;
 		if (options.state === "later" || options.state === "muted") {
@@ -869,6 +872,12 @@ export class AssistantService {
 		}
 		// Idempotent: repeating an ack without a new duration changes nothing.
 		if (item.state === options.state && options.for === undefined) return { item, changed: false };
+		// A stale card may still carry a 马上做 button after the item closed. Closed items are not
+		// reopened by an ack; a new occurrence comes from the source and reopens them.
+		if (CLOSED_STATES.includes(item.state)) return { item, changed: false, reason: "closed" };
+		if (options.state === "working" && (item.needs_approval === 1 || item.needs_answer === 1)) {
+			return { item, changed: false, reason: "waiting" };
+		}
 		const reason = options.reason ?? (options.state === "done" ? "user" : undefined);
 		const updated = this.store.setState(item.id, {
 			to: options.state,
