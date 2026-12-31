@@ -413,6 +413,36 @@ button.danger.armed {
 
 /* List selection -------------------------------------------------------- */
 
+.inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.inbox-filter {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.inbox-filter:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.inbox-filter.active {
+  border-color: rgba(96, 165, 250, 0.28);
+  background: rgba(96, 165, 250, 0.1);
+  color: var(--accent-soft);
+}
+
 .list-toolbar {
 display: flex;
 	align-items: center;
@@ -4046,6 +4076,18 @@ gap: 12px;
 
 .integration-card .card-more + .card-more {
 	margin-top: 8px;
+}
+
+.integration-summary {
+	margin-left: auto;
+	color: var(--muted);
+	font-size: 11.5px;
+	font-weight: 400;
+	white-space: nowrap;
+}
+
+.integration-summary .bad {
+	color: var(--bad-text);
 }
 
 /* Model list editor: one collapsible row per model, two compact columns. */

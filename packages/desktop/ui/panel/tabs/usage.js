@@ -5,11 +5,42 @@ import { icon } from "../../icons.js";
 
 // Usage: date range, per-model aggregation and today's caps -------------------
 
-let usageRangeMode = "7d";
-let usageCustomFrom = "";
-let usageCustomTo = "";
-let usageView = "model";
-let usageDetailsOpen = false;
+const USAGE_PREFS_KEY = "ton-usage-prefs";
+
+function loadUsagePrefs() {
+	try {
+		if (typeof localStorage === "undefined") return {};
+		const parsed = JSON.parse(localStorage.getItem(USAGE_PREFS_KEY) || "{}");
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+const usagePrefs = loadUsagePrefs();
+let usageRangeMode = ["today", "7d", "30d", "custom"].includes(usagePrefs.rangeMode) ? usagePrefs.rangeMode : "7d";
+let usageCustomFrom = typeof usagePrefs.customFrom === "string" ? usagePrefs.customFrom : "";
+let usageCustomTo = typeof usagePrefs.customTo === "string" ? usagePrefs.customTo : "";
+let usageView = usagePrefs.view === "day" ? "day" : "model";
+let usageDetailsOpen = usagePrefs.detailsOpen === true;
+
+function saveUsagePrefs() {
+	try {
+		if (typeof localStorage === "undefined") return;
+		localStorage.setItem(
+			USAGE_PREFS_KEY,
+			JSON.stringify({
+				rangeMode: usageRangeMode,
+				customFrom: usageCustomFrom,
+				customTo: usageCustomTo,
+				view: usageView,
+				detailsOpen: usageDetailsOpen,
+			}),
+		);
+	} catch {
+		// Preferences are optional.
+	}
+}
 
 function localDayKey(date) {
 	const pad = (value) => String(value).padStart(2, "0");
@@ -190,6 +221,7 @@ function usageBodyNodes(report, ctx) {
 		details.open = usageDetailsOpen;
 		details.addEventListener("toggle", () => {
 			usageDetailsOpen = details.open;
+			saveUsagePrefs();
 		});
 		nodes.push(details);
 	}
@@ -244,6 +276,7 @@ function usageSection(ctx) {
 		const button = el("button", { type: "button", text: label });
 		button.addEventListener("click", () => {
 			usageRangeMode = mode;
+			saveUsagePrefs();
 			syncControls();
 			void load();
 		});
@@ -257,6 +290,7 @@ function usageSection(ctx) {
 		button.addEventListener("click", () => {
 			usageView = mode;
 			usageDetailsOpen = true;
+			saveUsagePrefs();
 			syncControls();
 			render();
 		});
@@ -282,6 +316,7 @@ function usageSection(ctx) {
 				ctx.toast("起始日期不能晚于结束日期");
 				return;
 			}
+			saveUsagePrefs();
 			void load();
 		},
 	});

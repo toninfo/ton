@@ -461,7 +461,7 @@ function addChatFiles(view, files) {
 		}
 		const item = {
 			key: `up-${Date.now()}-${(view.uploadCounter = (view.uploadCounter || 0) + 1)}`,
-			name: file.name || "文件",
+			name: file.name || (file.type?.startsWith("image/") ? "粘贴图片.png" : "文件"),
 			mime: file.type || "",
 			size: Number(file.size) || 0,
 			file,
@@ -2083,7 +2083,15 @@ async function renderChat(ctx) {
 		}
 	});
 	input.addEventListener("paste", (event) => {
-		const files = [...(event.clipboardData?.files ?? [])];
+		const clipboard = event.clipboardData;
+		const files = [...(clipboard?.files ?? [])];
+		if (files.length === 0) {
+			for (const item of clipboard?.items ?? []) {
+				if (item.kind !== "file") continue;
+				const file = item.getAsFile?.();
+				if (file) files.push(file);
+			}
+		}
 		if (files.length === 0) return;
 		event.preventDefault();
 		addChatFiles(view, files);

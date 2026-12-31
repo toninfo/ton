@@ -19,6 +19,13 @@ let ignoredOpen = false;
 /** Current inbox DOM handles for in-place data refresh (search box stays untouched). */
 let inboxView = null;
 let inboxFocusBound = false;
+/** Lightweight client-side filter for the inbox list. */
+let inboxFilter = "";
+const INBOX_FILTERS = [
+	{ id: "approval", label: "需确认", test: (item) => item.needs_approval === true },
+	{ id: "answer", label: "需回复", test: (item) => item.needs_answer === true },
+	{ id: "urgent", label: "P0/P1", test: (item) => item.urgency === "P0" || item.urgency === "P1" },
+];
 
 function inboxViewing(ctx) {
 	if (!ctx || ctx.current !== "inbox") return false;
@@ -27,9 +34,46 @@ function inboxViewing(ctx) {
 	return true;
 }
 
+function inboxFilterBar(ctx, inbox) {
+	let active = INBOX_FILTERS.find((filter) => filter.id === inboxFilter);
+	if (inboxFilter && !active) {
+		inboxFilter = "";
+		active = undefined;
+	}
+	const chips = INBOX_FILTERS.map((filter) => ({
+		filter,
+		count: inbox.items.filter(filter.test).length,
+	})).filter(({ filter, count }) => count > 0 || active?.id === filter.id);
+	if (chips.length === 0) return null;
+	return el(
+		"div.inbox-filters",
+		{},
+		...chips.map(({ filter, count }) =>
+			el(
+				`button.inbox-filter${active?.id === filter.id ? ".active" : ""}`,
+				{
+					type: "button",
+					"aria-pressed": active?.id === filter.id ? "true" : "false",
+					onclick: async () => {
+						inboxFilter = inboxFilter === filter.id ? "" : filter.id;
+						await refreshInbox(ctx);
+					},
+				},
+				`${filter.label} ${count}`,
+			),
+		),
+	);
+}
+
 function inboxNodes(ctx, inbox, query) {
 	if (inbox.items.length === 0) {
 		return [emptyState("inbox", query ? "没有匹配的待办" : "没有待办")];
+	}
+	const filterBar = inboxFilterBar(ctx, inbox);
+	const activeFilter = INBOX_FILTERS.find((filter) => filter.id === inboxFilter);
+	const filtered = activeFilter ? inbox.items.filter(activeFilter.test) : inbox.items;
+	if (filtered.length === 0) {
+		return [...(filterBar ? [filterBar] : []), emptyState("inbox", "没有匹配的待办")];
 	}
 	const bulk = { text: "已处理所选", confirm: "处理", run: (ids) => ackMany(ctx, ids) };
 	const list = selectableList(ctx, "item", bulk);
@@ -148,8 +192,8 @@ function inboxNodes(ctx, inbox, query) {
 		buttons.push(() => deleteButton(ctx, "item", item.id));
 		return list.add(itemNode(ctx, item, buttons), item.id);
 	};
-	const active = inbox.items.filter((item) => item.state !== "ignored");
-	const ignored = inbox.items.filter((item) => item.state === "ignored");
+	const active = filtered.filter((item) => item.state !== "ignored");
+	const ignored = filtered.filter((item) => item.state === "ignored");
 	const nodes = active.map(card);
 	if (ignored.length > 0) {
 		const summary = el("summary", {}, el("span", { text: `低优先 · 已忽略 ${ignored.length}` }));
@@ -164,7 +208,7 @@ function inboxNodes(ctx, inbox, query) {
 		nodes.push(group);
 	}
 	list.refresh();
-	return [list.toolbar, ...nodes];
+	return [...(filterBar ? [filterBar] : []), list.toolbar, ...nodes];
 }
 
 async function renderInbox(ctx) {

@@ -769,7 +769,18 @@ async function renderSettings(ctx) {
 	if (settings.workAgentName) setWorkAgentName(settings.workAgentName);
 
 	const sourceList = el("div", {});
+	const sourceSummary = el("span", { text: "数据源检测中…" });
+	const mcpSummary = el("span", { text: "MCP 检测中…" });
+	const updateSourceSummary = (checks, failed) => {
+		const active = checks.filter((entry) => !entry.skipped);
+		const total = active.length + failed.length;
+		const ok = active.filter((entry) => entry.ok).length;
+		sourceSummary.textContent =
+			total === 0 ? "数据源未检测到" : `数据源 ${ok}/${total} 正常${total > ok ? `（${total - ok} 异常）` : ""}`;
+		sourceSummary.classList.toggle("bad", total > 0 && ok < total);
+	};
 	const renderSources = (checks, failed) => {
+		updateSourceSummary(checks, failed);
 		if (checks.length === 0 && failed.length === 0) {
 			sourceList.replaceChildren(el("div.card-hint", { text: "没有启用数据源" }));
 			return;
@@ -1156,10 +1167,18 @@ async function renderSettings(ctx) {
 				)
 			: null,
 	);
+	const presentClients = (mcpClients?.clients ?? []).filter((client) => client.present);
+	const connectedClients = presentClients.filter((client) => client.configured).length;
+	mcpSummary.textContent = presentClients.length
+		? `MCP 客户端 ${connectedClients}/${presentClients.length} 已接入`
+		: "MCP 未检测到客户端";
+	mcpSummary.classList.toggle("bad", presentClients.length > 0 && connectedClients < presentClients.length);
+	const integrationHead = cardHead("book", "接入与调试");
+	integrationHead.append(el("span.spacer"), el("span.integration-summary", {}, sourceSummary, " · ", mcpSummary));
 	const integrationCard = el(
 		"section.card.card-wide.integration-card",
 		{},
-		cardHead("book", "接入与调试"),
+		integrationHead,
 		contractDetails,
 		mcpDetails,
 	);

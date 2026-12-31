@@ -39,6 +39,77 @@ const toastEl = document.getElementById("toast");
 const silhouetteEl = document.getElementById("silhouette");
 const edgeEl = document.getElementById("edge");
 
+// Instant bubble tooltips: convert button title attributes into data-tip and show a panel-like
+// tooltip inside the sheet instead of waiting for a native browser tooltip.
+const tipEl = document.createElement("div");
+tipEl.className = "bubble-tooltip";
+tipEl.hidden = true;
+document.body.append(tipEl);
+
+function adoptTip(node) {
+	if (!(node instanceof HTMLElement) || node.tagName !== "BUTTON") return;
+	const title = node.getAttribute("title");
+	if (!title) return;
+	node.dataset.tip = title;
+	node.removeAttribute("title");
+}
+
+function adoptTips(root) {
+	if (root instanceof HTMLElement) adoptTip(root);
+	if (root?.querySelectorAll) {
+		for (const button of root.querySelectorAll("button[title]")) adoptTip(button);
+	}
+}
+
+function positionTip(target) {
+	const text = target.getAttribute("data-tip");
+	if (!text) return;
+	tipEl.textContent = text;
+	tipEl.hidden = false;
+	const rect = target.getBoundingClientRect();
+	const width = tipEl.offsetWidth || 80;
+	const height = tipEl.offsetHeight || 24;
+	let left = rect.left + rect.width / 2 - width / 2;
+	left = Math.max(4, Math.min(left, window.innerWidth - width - 4));
+	let top = rect.top - height - 8;
+	if (top < 4) top = Math.min(window.innerHeight - height - 4, rect.bottom + 8);
+	tipEl.style.left = `${Math.round(left)}px`;
+	tipEl.style.top = `${Math.round(Math.max(4, top))}px`;
+}
+
+function hideTip() {
+	tipEl.hidden = true;
+}
+
+document.addEventListener("pointerover", (event) => {
+	const target = event.target?.closest?.("[data-tip]");
+	if (target) positionTip(target);
+});
+document.addEventListener("pointerout", (event) => {
+	const target = event.target?.closest?.("[data-tip]");
+	if (!target) return;
+	if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return;
+	hideTip();
+});
+document.addEventListener("pointerdown", hideTip, true);
+document.addEventListener("click", hideTip, true);
+window.addEventListener("scroll", hideTip, true);
+const tipObserver = new MutationObserver((mutations) => {
+	for (const mutation of mutations) {
+		if (mutation.type === "attributes" && mutation.attributeName === "title") adoptTip(mutation.target);
+		else if (mutation.type === "childList") {
+			for (const node of mutation.addedNodes) adoptTips(node);
+		}
+	}
+});
+tipObserver.observe(document.body, {
+	subtree: true,
+	childList: true,
+	attributes: true,
+	attributeFilter: ["title"],
+});
+adoptTips(document.body);
+
 // The bubble outline: a rounded body with a small curved tail on the side that faces the screen
 // edge. The X11 window is cut to the same outline (position.rs / platform.rs), so these constants
 // and the curve must match the Rust side, which also means every pixel inside the cut is painted:

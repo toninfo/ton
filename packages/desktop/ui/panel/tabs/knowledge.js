@@ -426,7 +426,99 @@ function kbSourceConfig(ctx, c, cfg, meta) {
 	return { details, body, collect };
 }
 
-function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last) {
+function kbSourceMain(c, cfg, meta, owner, node, hasArchive, last) {
+	const ownerOther = Boolean(owner && owner !== node);
+	const enabled = Boolean(c.enabled) && !ownerOther;
+	const badges = [];
+	if (c.indexedDocs > 0) badges.push(kbBadge(`${c.indexedDocs} 条`, "ok"));
+	if (enabled && c.status !== "ready" && c.status !== "idle") {
+		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
+	}
+	if (ownerOther) badges.push(kbBadge(`节点 ${owner}`, "muted"));
+	return el(
+		"div.kb-source-main",
+		{},
+		el("div.kb-source-title", {}, el("strong", { text: c.label }), ...badges),
+		el("div.kb-source-hint", { text: kbSourceHint(c, enabled, ownerOther, owner) || "" }),
+		last
+			? el("div.kb-source-meta", {
+					text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
+				})
+			: null,
+	);
+}
+
+function kbAgentMain(c, hasArchive, last) {
+	const enabled = Boolean(c.enabled);
+	const badges = [];
+	if (c.docs > 0) badges.push(kbBadge(`${c.docs} 条`, "ok"));
+	if (enabled && c.status !== "ready") {
+		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
+	}
+	return el(
+		"div.kb-source-main",
+		{},
+		el("div.kb-source-title", {}, el("strong", { text: c.label }), ...badges),
+		...(hasArchive
+			? c.hint
+				? [el("div.kb-source-hint", { text: c.hint })]
+				: []
+			: [el("div.kb-source-hint", { text: "先设置归档文件夹，再启用这个 Agent 来源。" })]),
+		last
+			? el("div.kb-source-meta", {
+					text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
+				})
+			: null,
+	);
+}
+
+function knowledgeSummary(status, node, coverage, coveredChunks, totalChunks, ocrPending) {
+	return `${node ? `本机 ${node} · ` : ""}${status.totalDocs ?? 0} 条文档 · ${status.mode ?? "fts"}${
+		coverage === null ? "" : ` · 向量 ${coverage}%（${coveredChunks}/${totalChunks} 块）`
+	}${Number.isFinite(ocrPending) ? ` · OCR 待处理 ${ocrPending}` : ""}`;
+}
+
+function knowledgeMetrics(data) {
+	const status = data.status || {};
+	const archive = data.archive || {};
+	const root = archive.root || "";
+	const node = data.node || "";
+	const hasArchive = Boolean(root.trim());
+	const collector = data.collectorStatus || null;
+	const totalChunks = Number(status.totalChunks) || 0;
+	const vectorChunks = Number(status.vectorDocs) || 0;
+	const coveredChunks = Math.min(vectorChunks, totalChunks);
+	const coverage =
+		status.mode === "hybrid" && totalChunks > 0 ? Math.round((coveredChunks / totalChunks) * 100) : null;
+	const ocrRaw = Number(collector?.lastQueues?.ocrPending);
+	const ocrPending = Number.isFinite(ocrRaw) ? ocrRaw : undefined;
+	return {
+		status,
+		root,
+		node,
+		hasArchive,
+		totalChunks,
+		coveredChunks,
+		coverage,
+		ocrPending,
+		lastSources: Array.isArray(collector?.lastSources) ? collector.lastSources : [],
+	};
+}
+
+function applyArchiveWarn(node, coverage) {
+	const show = coverage !== null && coverage < 95;
+	node.hidden = !show;
+	if (show) {
+		node.replaceChildren(
+			kbBadge("向量未补齐", "warn"),
+			el("span", { text: "后台会按轮补；也可点右侧重建索引。" }),
+		);
+	} else {
+		node.replaceChildren();
+	}
+}
+
+function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last, view) {
 	const ownerOther = Boolean(owner && owner !== node);
 	const enabled = Boolean(c.enabled) && !ownerOther;
 	const toggle = el("input", { type: "checkbox" });
@@ -450,12 +542,9 @@ function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last) {
 		}
 	});
 
-	const badges = [];
-	if (c.indexedDocs > 0) badges.push(kbBadge(`${c.indexedDocs} 条`, "ok"));
-	if (enabled && c.status !== "ready" && c.status !== "idle") {
-		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
-	}
-	if (ownerOther) badges.push(kbBadge(`节点 ${owner}`, "muted"));
+	const main = kbSourceMain(c, cfg, meta, owner, node, hasArchive, last);
+	view?.sourceMains.set(c.id, main);
+	view?.sourceToggles.set(c.id, toggle);
 
 	const actions = [];
 	if (enabled && c.runnable) {
@@ -483,24 +572,7 @@ function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last) {
 				"div.kb-source-head",
 				{},
 				el("label.switch", {}, toggle, el("span.switch-track")),
-				el(
-					"div.kb-source-main",
-					{},
-					el(
-						"div.kb-source-title",
-						{},
-						el("strong", { text: c.label }),
-						...badges,
-					),
-					el("div.kb-source-hint", {
-						text: kbSourceHint(c, enabled, ownerOther, owner) || "",
-					}),
-					last
-						? el("div.kb-source-meta", {
-								text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
-							})
-						: null,
-				),
+				main,
 				el("div.kb-source-actions", {}, ...actions),
 			),
 		),
@@ -538,7 +610,7 @@ function kbSourceCard(ctx, c, cfg, meta, owner, node, hasArchive, last) {
 	return el("div.kb-source-card", {}, ...children);
 }
 
-function kbAgentCard(ctx, c, hasArchive, last) {
+function kbAgentCard(ctx, c, hasArchive, last, view) {
 	const enabled = Boolean(c.enabled);
 	const toggle = el("input", { type: "checkbox" });
 	toggle.checked = enabled;
@@ -561,11 +633,9 @@ function kbAgentCard(ctx, c, hasArchive, last) {
 		}
 	});
 
-	const badges = [];
-	if (c.docs > 0) badges.push(kbBadge(`${c.docs} 条`, "ok"));
-	if (enabled && c.status !== "ready") {
-		badges.push(kbBadge(c.statusLabel || c.status, KB_SOURCE_TONE[c.status] || "warn"));
-	}
+	const main = kbAgentMain(c, hasArchive, last);
+	view?.agentMains.set(c.id, main);
+	view?.agentToggles.set(c.id, toggle);
 
 	const actions = [];
 	if (enabled && hasArchive) {
@@ -596,17 +666,7 @@ function kbAgentCard(ctx, c, hasArchive, last) {
 				"div.kb-source-head",
 				{},
 				el("label.switch", {}, toggle, el("span.switch-track")),
-				el(
-					"div.kb-source-main",
-					{},
-					el("div.kb-source-title", {}, el("strong", { text: c.label }), ...badges),
-					...(hasArchive ? (c.hint ? [el("div.kb-source-hint", { text: c.hint })] : []) : [el("div.kb-source-hint", { text: "先设置归档文件夹，再启用这个 Agent 来源。" })]),
-					last
-						? el("div.kb-source-meta", {
-								text: `上次 ${relativeTime(last.at) || "刚刚"}${last.ok ? "" : " · 失败"}${last.ok ? "" : last.note ? ` · ${last.note}` : ""}`,
-							})
-						: null,
-				),
+				main,
 				el("div.kb-source-actions", {}, ...actions),
 			),
 		),
@@ -629,13 +689,12 @@ async function renderKnowledge(ctx) {
 	const defaults = data.defaults?.embedding || {};
 	const collector = data.collectorStatus || null;
 	const lastSources = Array.isArray(collector?.lastSources) ? collector.lastSources : [];
-	const lastBySource = new Map(lastSources.map((entry) => [entry.id, entry]));
-	const totalChunks = Number(status.totalChunks) || 0;
-	const vectorChunks = Number(status.vectorDocs) || 0;
-	const coveredChunks = Math.min(vectorChunks, totalChunks);
-	const coverage =
-		status.mode === "hybrid" && totalChunks > 0 ? Math.round((coveredChunks / totalChunks) * 100) : null;
-	const ocrPending = Number(collector?.lastQueues?.ocrPending);
+	const metrics = knowledgeMetrics(data);
+	const lastBySource = new Map(metrics.lastSources.map((entry) => [entry.id, entry]));
+	const totalChunks = metrics.totalChunks;
+	const coveredChunks = metrics.coveredChunks;
+	const coverage = metrics.coverage;
+	const ocrPending = metrics.ocrPending;
 
 	const archiveInput = el("input", { type: "text", value: root, placeholder: "例如 ~/Documents/ton-archive" });
 	const persistRoot = async () => {
@@ -667,25 +726,37 @@ async function renderKnowledge(ctx) {
 			reindex.disabled = false;
 		}
 	});
+	const archiveSummary = el("div.card-hint", {
+		text: knowledgeSummary(status, metrics.node, coverage, coveredChunks, totalChunks, ocrPending),
+	});
+	const archiveWarn = el("div.kb-warn", { hidden: true });
+	applyArchiveWarn(archiveWarn, coverage);
+	const view = {
+		ctx,
+		node: metrics.node,
+		hasArchive: metrics.hasArchive,
+		sourceMains: new Map(),
+		agentMains: new Map(),
+		sourceToggles: new Map(),
+		agentToggles: new Map(),
+		archiveSummary,
+		archiveWarn,
+		idsKey: `${collectors.map((c) => c.id).join(",")}|${agentSources.map((c) => c.id).join(",")}`,
+	};
+	knowledgeView = view;
 	const archiveCard = el(
 		"section.card",
 		{},
 		cardHead("book", "知识库"),
-		el("div.card-hint", {
-			text: `${node ? `本机 ${node} · ` : ""}${status.totalDocs ?? 0} 条文档 · ${status.mode ?? "fts"}${
-				coverage === null ? "" : ` · 向量 ${coverage}%（${coveredChunks}/${totalChunks} 块）`
-			}${Number.isFinite(ocrPending) ? ` · OCR 待处理 ${ocrPending}` : ""}`,
-		}),
-		coverage !== null && coverage < 95
-			? el("div.kb-warn", {}, kbBadge("向量未补齐", "warn"), el("span", { text: "后台会按轮补；也可点右侧重建索引。" }))
-			: null,
+		archiveSummary,
+		archiveWarn,
 		el("div.kb-path-row", {}, archiveInput, saveRoot, reindex),
 	);
 
 	const sourceList = collectors.map((c) =>
-		kbSourceCard(ctx, c, cfg, meta, owners[c.id], node, hasArchive, lastBySource.get(c.id)),
+		kbSourceCard(ctx, c, cfg, meta, owners[c.id], node, hasArchive, lastBySource.get(c.id), view),
 	);
-	const agentList = agentSources.map((c) => kbAgentCard(ctx, c, hasArchive, lastBySource.get(c.id)));
+	const agentList = agentSources.map((c) => kbAgentCard(ctx, c, hasArchive, lastBySource.get(c.id), view));
 
 	const extraRoots = (status.roots || []).filter((item) => !String(item.id).startsWith("archive-"));
 	const rootsCard = el(
@@ -826,22 +897,81 @@ async function renderKnowledge(ctx) {
 	return pages;
 }
 
+let knowledgeView = null;
 let knowledgeRefreshBusy = false;
 
-function knowledgeEditing(ctx) {
+function knowledgeEditing() {
 	const active = document.activeElement;
-	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+	if (active instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit"].includes(active.type)) {
 		return true;
 	}
-	return Boolean(ctx.content.querySelector("details[open]"));
+	return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement;
 }
 
 async function refreshKnowledge(ctx) {
 	if (ctx.current !== "knowledge" || knowledgeRefreshBusy) return true;
-	if (knowledgeEditing(ctx)) return true;
+	if (knowledgeEditing()) return true;
+	if (!knowledgeView || !knowledgeView.archiveSummary.isConnected) return true;
 	knowledgeRefreshBusy = true;
 	try {
-		await ctx.navigate("knowledge");
+		const data = await invoke("knowledge", { args: ["state"] });
+		const view = knowledgeView;
+		if (ctx.current !== "knowledge" || !view.archiveSummary.isConnected) return true;
+		const collectors = Array.isArray(data.collectors) ? data.collectors : [];
+		const agentSources = Array.isArray(data.agentSources) ? data.agentSources : [];
+		const idsKey = `${collectors.map((c) => c.id).join(",")}|${agentSources.map((c) => c.id).join(",")}`;
+		if (idsKey !== view.idsKey) {
+			await ctx.navigate("knowledge");
+			return true;
+		}
+		const cfg = data.collectorsConfig || {};
+		const meta = data.collectorsMeta || {};
+		const owners = data.sourceOwners || {};
+		const node = data.node || view.node;
+		const hasArchive = Boolean((data.archive?.root || "").trim());
+		const metrics = knowledgeMetrics(data);
+		const lastBySource = new Map(metrics.lastSources.map((entry) => [entry.id, entry]));
+		const summary = knowledgeSummary(
+			metrics.status,
+			metrics.node,
+			metrics.coverage,
+			metrics.coveredChunks,
+			metrics.totalChunks,
+			metrics.ocrPending,
+		);
+		if (view.archiveSummary.textContent !== summary) view.archiveSummary.textContent = summary;
+		applyArchiveWarn(view.archiveWarn, metrics.coverage);
+		for (const c of collectors) {
+			const toggle = view.sourceToggles.get(c.id);
+			if (toggle) {
+				const ownerOther = Boolean(owners[c.id] && owners[c.id] !== node);
+				toggle.checked = Boolean(c.enabled) && !ownerOther;
+				toggle.disabled = !hasArchive;
+			}
+			const current = view.sourceMains.get(c.id);
+			if (!current) continue;
+			const next = kbSourceMain(c, cfg, meta, owners[c.id], node, hasArchive, lastBySource.get(c.id));
+			if (next.outerHTML !== current.outerHTML) {
+				current.replaceWith(next);
+				view.sourceMains.set(c.id, next);
+			}
+		}
+		for (const c of agentSources) {
+			const toggle = view.agentToggles.get(c.id);
+			if (toggle) {
+				toggle.checked = Boolean(c.enabled);
+				toggle.disabled = !hasArchive;
+			}
+			const current = view.agentMains.get(c.id);
+			if (!current) continue;
+			const next = kbAgentMain(c, hasArchive, lastBySource.get(c.id));
+			if (next.outerHTML !== current.outerHTML) {
+				current.replaceWith(next);
+				view.agentMains.set(c.id, next);
+			}
+		}
+	} catch {
+		// Keep current content; the next poll retries.
 	} finally {
 		knowledgeRefreshBusy = false;
 	}

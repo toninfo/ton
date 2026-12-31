@@ -990,6 +990,11 @@ async function runTab(tab) {
 			"settings: integration card missing",
 		);
 		assert(
+			window.document.querySelector(".integration-summary")?.textContent?.includes("数据源") &&
+				window.document.querySelector(".integration-summary")?.textContent?.includes("MCP"),
+			"settings: integration summary missing",
+		);
+		assert(
 			!window.document.querySelector(".mcp-technical")?.hasAttribute("open"),
 			"settings: MCP technical details should be folded by default",
 		);
@@ -1536,6 +1541,23 @@ async function runTab(tab) {
 			"chat: load-earlier should prepend archived messages",
 		);
 		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide once history is complete");
+		// Pasting an image from the clipboard (items fallback, no filename) attaches it directly.
+		const pasteInput = window.document.querySelector(".chat-input");
+		const pasteFile = new window.File(["PASTED"], "", { type: "image/png" });
+		const pasteEvent = new window.Event("paste", { bubbles: true, cancelable: true });
+		Object.defineProperty(pasteEvent, "clipboardData", {
+			value: { files: [], items: [{ kind: "file", getAsFile: () => pasteFile }] },
+		});
+		pasteInput.dispatchEvent(pasteEvent);
+		const pasteDeadline = Date.now() + 3000;
+		while (Date.now() < pasteDeadline && window.document.querySelectorAll(".chat-upload-chip.ready").length < 1) {
+			await sleep(10);
+		}
+		assert(
+			fixtureState.chatUploads.some((upload) => upload.name === "粘贴图片.png"),
+			"chat: pasting an image should upload it as an attachment",
+		);
+		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
 		// Attach files: picker upload goes through `chat upload`, chips show status, send passes --attach.
 		const fileInput = window.document.querySelector(".chat-file-input");
 		assert(fileInput, "chat: attachment file input missing");
@@ -1690,6 +1712,26 @@ async function runTab(tab) {
 				Boolean(window.document.querySelector('.item .badge[title*="第二封重复邮件"]')),
 			"inbox: duplicate convergence summary missing",
 		);
+		const replyFilter = [...window.document.querySelectorAll(".inbox-filter")].find((node) =>
+			node.textContent?.startsWith("需回复"),
+		);
+		assert(replyFilter, "inbox: reply filter chip missing");
+		replyFilter.click();
+		const filterDeadline = Date.now() + 2000;
+		while (Date.now() < filterDeadline && window.document.querySelectorAll("#content .item").length !== 1) {
+			await sleep(10);
+		}
+		assert(
+			window.document.querySelectorAll("#content .item").length === 1 &&
+				window.document.getElementById("content")?.textContent?.includes("节前巡检验收"),
+			"inbox: reply filter should narrow to the waiting item",
+		);
+		[...window.document.querySelectorAll(".inbox-filter")].find((node) => node.textContent?.startsWith("需回复"))?.click();
+		const unfilterDeadline = Date.now() + 2000;
+		while (Date.now() < unfilterDeadline && window.document.querySelectorAll("#content .item").length !== 2) {
+			await sleep(10);
+		}
+		assert(window.document.querySelectorAll("#content .item").length === 2, "inbox: clearing the filter should show all items");
 		const continueVerification = [...window.document.querySelectorAll("button")].find(
 			(node) => node.textContent === "继续补缺项",
 		);
@@ -1916,7 +1958,21 @@ async function runBubble() {
 	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
 	const flowCard = window.document.querySelector('.card-flow[data-id="itm_flow_progress"]');
 	assert(flowCard && !flowCard.textContent?.includes("null"), "bubble: flow card should not render null actions");
-	assert(flowCard?.querySelector('.actions button[aria-label="停止任务"]'), "bubble: flow stop action missing");
+	const stopAction = flowCard?.querySelector('.actions button[aria-label="停止任务"]');
+	assert(stopAction, "bubble: flow stop action missing");
+	await sleep(20);
+	assert(
+		stopAction?.getAttribute("data-tip") === "停止任务" && !stopAction?.hasAttribute("title"),
+		"bubble: button tooltip should use data-tip instead of native title",
+	);
+	stopAction?.dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }));
+	const bubbleTip = window.document.querySelector(".bubble-tooltip");
+	assert(
+		bubbleTip && !bubbleTip.hidden && bubbleTip.textContent === "停止任务",
+		"bubble: custom tooltip should appear on hover",
+	);
+	stopAction?.dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true }));
+	assert(bubbleTip?.hidden, "bubble: custom tooltip should hide on pointerout");
 	// A stale card whose item is already gone from the inbox closes without ack/act.
 	const doneCard = window.document.querySelector('#cards .card[data-id="itm_stale_done"]');
 	doneCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

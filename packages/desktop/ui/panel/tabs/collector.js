@@ -3,49 +3,40 @@
 import { el, errorText, invoke, relativeTime, shortTime } from "../../common.js";
 import { cardHead, field, iconButton } from "../../ui-kit.js";
 
-/** Collector daemon: start/stop/restart and the tail of its log. */
-async function renderCollector(ctx) {
-	const [state, collector, fleetStatus] = await Promise.all([
-		invoke("daemon_state"),
-		invoke("collector", { args: ["status"] }).catch(() => null),
-		invoke("fleet", { args: ["status"] }).catch(() => null),
-	]);
+function collectorStatusActions(ctx, running) {
+	if (running) {
+		return [
+			iconButton("power", "停止", async () => {
+				await invoke("daemon_stop");
+				await ctx.navigate("collector");
+			}, "small danger"),
+			iconButton("refresh", "重启", async () => {
+				await invoke("daemon_restart");
+				await ctx.navigate("collector");
+			}),
+		];
+	}
+	return [
+		iconButton("play", "启动", async () => {
+			await invoke("daemon_start");
+			await ctx.navigate("collector");
+		}, "small primary"),
+	];
+}
+
+function collectorStatusBody(state, collector) {
 	const running = Boolean(state.running);
 	const statusText = running ? "运行中" : state.enabled ? "等待启动…" : "已停止";
-	const actions = running
-		? [
-				iconButton("power", "停止", async () => {
-					await invoke("daemon_stop");
-					await ctx.navigate("collector");
-				}, "small danger"),
-				iconButton("refresh", "重启", async () => {
-					await invoke("daemon_restart");
-					await ctx.navigate("collector");
-				}),
-			]
-		: [
-				iconButton("play", "启动", async () => {
-					await invoke("daemon_start");
-					await ctx.navigate("collector");
-				}, "small primary"),
-			];
 	const lastRun = collector?.lastRunAt ? `上次 ${relativeTime(collector.lastRunAt)}` : "还没有完成过一轮";
 	const duration = typeof collector?.lastDurationMs === "number" ? ` · 耗时 ${(collector.lastDurationMs / 1000).toFixed(1)}s` : "";
-	const nextRun = collector?.nextRunAt ? ` · 下次 ${shortTime(collector.nextRunAt)}` : "";
+	const nextRun = collector?.nextRunAt ? `下次 ${shortTime(collector.nextRunAt)}` : "";
 	const queues = collector?.queues;
 	const queueBits = [];
 	if (queues?.ocr) queueBits.push(`OCR ${queues.ocr}`);
 	if (queues?.judge) queueBits.push(`判官 ${queues.judge}`);
 	if (queues?.media) queueBits.push(`媒体 ${queues.media}`);
-	const statusCard = el(
-		"section.card",
-		{},
-		el(
-			"div.collector-head",
-			{},
-			cardHead("pulse", "采集服务"),
-			el("div.collector-head-actions", {}, ...actions),
-		),
+	const lastError = state.lastError ? String(state.lastError) : "";
+	return [
 		el(
 			"div.collector-status-line",
 			{},
@@ -57,13 +48,14 @@ async function renderCollector(ctx) {
 			"div.collector-metrics",
 			{},
 			el("span.metric", { text: lastRun + duration }),
-			nextRun ? el("span.metric", { text: nextRun.replace(/^ · /, "") }) : null,
+			nextRun ? el("span.metric", { text: nextRun }) : null,
 			...queueBits.map((text) => el("span.metric.warn", { text })),
 		),
-		state.lastError
-			? el("div.collector-error", { text: String(state.lastError), title: String(state.lastError) })
-			: null,
-	);
+		el("div.collector-error", { hidden: !lastError, text: lastError, title: lastError || undefined }),
+	];
+}
+
+function collectorHealthRows(ctx, collector) {
 	const paused = new Set(collector?.config?.pausedSources ?? []);
 	const healthItems = (collector?.lastSources ?? []).slice();
 	for (const source of paused) {
@@ -71,36 +63,54 @@ async function renderCollector(ctx) {
 			healthItems.push({ id: source, kind: "source", ok: true, note: "已暂停（本机）", at: null });
 		}
 	}
-	const collectorRows = healthItems.length
-		? healthItems.map((item) =>
-				el(
-					"div.collector-row",
-					{ "data-ok": item.ok ? "1" : "0" },
-					el(`span.health-dot.${item.ok ? "ok" : "bad"}`),
-					el("span.collector-id", { text: item.id }),
-					el("span.collector-note", { text: item.note, title: item.note }),
-					item.kind === "source"
-						? iconButton(
-								paused.has(item.id) ? "play" : "power",
-								paused.has(item.id) ? "恢复" : "暂停",
-								async () => {
-									await invoke("collector", { args: [paused.has(item.id) ? "resume" : "pause", item.id] });
-									await ctx.navigate("collector");
-								},
-							)
-						: el("span"),
-				),
-			)
-		: [el("div.card-hint", { text: "还没有采集结果；等待第一轮或查看日志。" })];
-	const rowsWrap = el("div.collector-table", {}, ...collectorRows);
-	const onlyErrors = el("input", {
-		type: "checkbox",
-		onchange: () => {
-			for (const row of rowsWrap.querySelectorAll(".collector-row")) {
-				row.hidden = onlyErrors.checked && row.dataset.ok === "1";
-			}
-		},
-	});
+	if (healthItems.length === 0) {
+		return [el("div.card-hint", { text: "还没有采集结果；等待第一轮或查看日志。" })];
+	}
+	return healthItems.map((item) =>
+		el(
+			"div.collector-row",
+			{ "data-ok": item.ok ? "1" : "0" },
+			el(`span.health-dot.${item.ok ? "ok" : "bad"}`),
+			el("span.collector-id", { text: item.id }),
+			el("span.collector-note", { text: item.note, title: item.note }),
+			item.kind === "source"
+				? iconButton(
+						paused.has(item.id) ? "play" : "power",
+						paused.has(item.id) ? "恢复" : "暂停",
+						async () => {
+							await invoke("collector", { args: [paused.has(item.id) ? "resume" : "pause", item.id] });
+							await ctx.navigate("collector");
+						},
+					)
+				: el("span"),
+		),
+	);
+}
+
+/** Collector daemon: start/stop/restart and the tail of its log. */
+async function renderCollector(ctx) {
+	const [state, collector, fleetStatus] = await Promise.all([
+		invoke("daemon_state"),
+		invoke("collector", { args: ["status"] }).catch(() => null),
+		invoke("fleet", { args: ["status"] }).catch(() => null),
+	]);
+	const running = Boolean(state.running);
+	const statusActions = el("div.collector-head-actions", {}, ...collectorStatusActions(ctx, running));
+	const statusBody = el("div", {}, ...collectorStatusBody(state, collector));
+	const statusCard = el(
+		"section.card",
+		{},
+		el("div.collector-head", {}, cardHead("pulse", "采集服务"), statusActions),
+		statusBody,
+	);
+	const rowsWrap = el("div.collector-table", {}, ...collectorHealthRows(ctx, collector));
+	const onlyErrors = el("input", { type: "checkbox" });
+	const applyRowFilter = () => {
+		for (const row of rowsWrap.querySelectorAll(".collector-row")) {
+			row.hidden = onlyErrors.checked && row.dataset.ok === "1";
+		}
+	};
+	onlyErrors.addEventListener("change", applyRowFilter);
 	const collectorCard = el(
 		"section.card",
 		{},
@@ -304,25 +314,39 @@ async function renderCollector(ctx) {
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}
+	collectorView = { ctx, statusActions, statusBody, rowsWrap, applyRowFilter };
 	return [el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard)];
 }
 
+let collectorView = null;
 let collectorRefreshBusy = false;
 
-function collectorEditing(ctx) {
+function collectorEditing() {
 	const active = document.activeElement;
-	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+	if (active instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit"].includes(active.type)) {
 		return true;
 	}
-	return Boolean(ctx.content.querySelector("details[open]"));
+	return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement;
 }
 
 async function refreshCollector(ctx) {
 	if (ctx.current !== "collector" || collectorRefreshBusy) return true;
-	if (collectorEditing(ctx)) return true;
+	if (collectorEditing()) return true;
+	if (!collectorView || !collectorView.statusBody.isConnected) return true;
 	collectorRefreshBusy = true;
 	try {
-		await ctx.navigate("collector");
+		const [state, collector] = await Promise.all([
+			invoke("daemon_state"),
+			invoke("collector", { args: ["status"] }).catch(() => null),
+		]);
+		const view = collectorView;
+		if (ctx.current !== "collector" || !view.statusBody.isConnected) return true;
+		view.statusActions.replaceChildren(...collectorStatusActions(ctx, Boolean(state.running)));
+		view.statusBody.replaceChildren(...collectorStatusBody(state, collector));
+		view.rowsWrap.replaceChildren(...collectorHealthRows(ctx, collector));
+		view.applyRowFilter();
+	} catch {
+		// Keep current content; the next poll retries.
 	} finally {
 		collectorRefreshBusy = false;
 	}
