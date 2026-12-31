@@ -784,7 +784,7 @@ async function loadEarlierMessages(view, ctx) {
 	}
 }
 
-function selfBarNodes(name) {
+function selfBarNodes(name, fullAuto = false) {
 	const avatar = bindAvatarZoom(
 		el("img.chat-self-avatar.assistant-self-avatar", {
 			src: assistantSelfAvatarSrc("assistant-avatar.png"),
@@ -800,11 +800,17 @@ function selfBarNodes(name) {
 		icon("search", 14),
 	);
 	const link = el("button.link.chat-self-link", { type: "button", text: "查看自述" });
+	const autoBadge = fullAuto
+		? el("span.chat-self-auto", {
+				text: "全自主",
+				title: "全自主模式已开启：常规操作不再询问确认",
+			})
+		: null;
 	const bar = el(
 		"header.chat-self-bar",
 		{},
 		avatar,
-		el("div.chat-self-info", {}, el("div.chat-self-title", {}, el("strong", { text: name }), mood), line),
+		el("div.chat-self-info", {}, el("div.chat-self-title", {}, el("strong", { text: name }), mood, autoBadge), line),
 		searchButton,
 		link,
 	);
@@ -1846,8 +1852,9 @@ async function submitChatMessage(view, ctx, overrideText, questionId) {
 }
 
 async function renderChat(ctx) {
-	const [data] = await Promise.all([
+	const [data, settingsData] = await Promise.all([
 		ton("chat", "history", "--limit", String(CHAT_PAGE_SIZE), "--json"),
+		ton("settings").catch(() => null),
 		refreshSelfAvatar(),
 		refreshIdentityProfile(true),
 	]);
@@ -1857,7 +1864,7 @@ async function renderChat(ctx) {
 	const totalRaw = Number(data?.total);
 	const total = Number.isFinite(totalRaw) ? totalRaw : messages.length;
 	const name = assistantName();
-	const selfBar = selfBarNodes(name);
+	const selfBar = selfBarNodes(name, settingsData?.settings?.fullAuto === true);
 	selfBar.link.addEventListener("click", () => void ctx.navigate("overview"));
 	const searchInput = el("input.chat-search-input", {
 		type: "search",

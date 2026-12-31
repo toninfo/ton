@@ -4030,10 +4030,22 @@ gap: 12px;
 	border-color: #ef4444;
 }
 
+.usage-details {
+	margin-top: 12px;
+}
+
 .model-limit-row {
 	margin-top: 14px;
 	padding-top: 12px;
 	border-top: 1px solid var(--border);
+}
+
+.integration-card .card-head {
+	margin-bottom: 6px;
+}
+
+.integration-card .card-more + .card-more {
+	margin-top: 8px;
 }
 
 /* Model list editor: one collapsible row per model, two compact columns. */
@@ -5031,6 +5043,17 @@ textarea:focus {
 
 .chat-self-mood[hidden] {
   display: none;
+}
+
+.chat-self-auto {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.12);
+  color: var(--accent-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .chat-self-line {

@@ -826,9 +826,39 @@ async function renderKnowledge(ctx) {
 	return pages;
 }
 
+let knowledgeRefreshBusy = false;
+
+function knowledgeEditing(ctx) {
+	const active = document.activeElement;
+	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+		return true;
+	}
+	return Boolean(ctx.content.querySelector("details[open]"));
+}
+
+async function refreshKnowledge(ctx) {
+	if (ctx.current !== "knowledge" || knowledgeRefreshBusy) return true;
+	if (knowledgeEditing(ctx)) return true;
+	knowledgeRefreshBusy = true;
+	try {
+		await ctx.navigate("knowledge");
+	} finally {
+		knowledgeRefreshBusy = false;
+	}
+	return true;
+}
+
 export const knowledgeTab = {
 	label: "知识库",
 	title: "归档与内容来源",
 	icon: "book",
 	render: renderKnowledge,
+	live: true,
+	pollEvery: 30000,
+	poll(ctx) {
+		return refreshKnowledge(ctx);
+	},
+	refresh(ctx) {
+		return refreshKnowledge(ctx);
+	},
 };

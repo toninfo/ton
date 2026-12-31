@@ -29,6 +29,24 @@ function scheduleModeOf(cron) {
 	return { mode: "cron", cron };
 }
 
+function nextRunLabel(value) {
+	if (!value) return "—";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return String(value);
+	const now = new Date();
+	const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	const startTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+	const dayDiff = Math.round((startTarget - startToday) / 86400000);
+	const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	const dayPart =
+		dayDiff === 0 ? `今天 ${clock}` : dayDiff === 1 ? `明天 ${clock}` : dayDiff === -1 ? `昨天 ${clock}` : shortTime(value);
+	const minutes = Math.round((date.getTime() - now.getTime()) / 60000);
+	if (minutes < 1) return `${dayPart}（即将）`;
+	if (minutes < 60) return `${dayPart}（${minutes} 分钟后）`;
+	if (minutes < 48 * 60) return `${dayPart}（${Math.round(minutes / 60)} 小时后）`;
+	return dayPart;
+}
+
 async function renderSchedule(ctx) {
 	const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
 	const jobs = (data.jobs ?? []).filter((job) => !(job.one_shot && !job.enabled));
@@ -196,7 +214,10 @@ async function renderSchedule(ctx) {
 			: "";
 		const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
 		const frequencyVal = el("span.schedule-val", { text: job.summary ?? job.cron });
-		const nextVal = el("span.schedule-val", { text: shortTime(job.next_run_at) || "—" });
+		const nextVal = el("span.schedule-val", {
+			text: nextRunLabel(job.next_run_at),
+			title: shortTime(job.next_run_at),
+		});
 		const lastVal = el("span.schedule-val", { text: runState });
 		const checkedVal = el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") });
 		const enabledBadge = el(
@@ -328,7 +349,8 @@ async function refreshScheduleData(ctx) {
 			const refs = view.cards.get(job.id);
 			if (!refs) continue;
 			refs.frequencyVal.textContent = job.summary ?? job.cron;
-			refs.nextVal.textContent = shortTime(job.next_run_at) || "—";
+			refs.nextVal.textContent = nextRunLabel(job.next_run_at);
+			refs.nextVal.title = shortTime(job.next_run_at);
 			refs.lastVal.textContent = job.last_status
 				? `${job.last_status} · ${shortTime(job.last_run_at)}`
 				: "从未运行";

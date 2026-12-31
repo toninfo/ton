@@ -307,9 +307,39 @@ async function renderCollector(ctx) {
 	return [el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard)];
 }
 
+let collectorRefreshBusy = false;
+
+function collectorEditing(ctx) {
+	const active = document.activeElement;
+	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+		return true;
+	}
+	return Boolean(ctx.content.querySelector("details[open]"));
+}
+
+async function refreshCollector(ctx) {
+	if (ctx.current !== "collector" || collectorRefreshBusy) return true;
+	if (collectorEditing(ctx)) return true;
+	collectorRefreshBusy = true;
+	try {
+		await ctx.navigate("collector");
+	} finally {
+		collectorRefreshBusy = false;
+	}
+	return true;
+}
+
 export const collectorTab = {
 	label: "采集器",
 	title: "归档采集服务",
 	icon: "pulse",
 	render: renderCollector,
+	live: true,
+	pollEvery: 30000,
+	poll(ctx) {
+		return refreshCollector(ctx);
+	},
+	refresh(ctx) {
+		return refreshCollector(ctx);
+	},
 };

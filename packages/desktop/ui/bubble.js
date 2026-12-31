@@ -1111,16 +1111,16 @@ function flowActions(card) {
 		);
 		return actions;
 	}
-	actions.append(
-		el(
-			"button.act",
-			{
-				title: "看详情",
-				"aria-label": "看详情",
-				onclick: () => void invoke("open_panel", { tab: "activity" }),
-			},
-			icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
-		),
+	const detail = el(
+		"button.act",
+		{
+			title: "看详情",
+			"aria-label": "看详情",
+			onclick: () => void invoke("open_panel", { tab: "activity" }),
+		},
+		icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
+	);
+	const stop =
 		latest.kind === "progress" && card.item?.ref
 			? el(
 					"button.act",
@@ -1131,15 +1131,15 @@ function flowActions(card) {
 					},
 					icon("stop"),
 				)
-			: null,
-		el(
-			"button.act.primary",
-			{ title: "收到", "aria-label": "收到", onclick: () => void ack(card, "收到", "--state", "done") },
-			icon("M5 12.5 9.5 17 19 7"),
-		),
-		el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
-			icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"])),
+			: undefined;
+	const acked = el(
+		"button.act.primary",
+		{ title: "收到", "aria-label": "收到", onclick: () => void ack(card, "收到", "--state", "done") },
+		icon("M5 12.5 9.5 17 19 7"),
 	);
+	const remove = el("button.act", { title: "删除", "aria-label": "删除", onclick: () => void removeCard(card) },
+		icon(["M4 7h16", "M9 7V5h6v2", "M7 7l1 13h8l1-13"]));
+	actions.append(...[detail, stop, acked, remove].filter(Boolean));
 	return actions;
 }
 

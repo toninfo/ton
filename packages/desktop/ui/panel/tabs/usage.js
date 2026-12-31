@@ -9,6 +9,7 @@ let usageRangeMode = "7d";
 let usageCustomFrom = "";
 let usageCustomTo = "";
 let usageView = "model";
+let usageDetailsOpen = false;
 
 function localDayKey(date) {
 	const pad = (value) => String(value).padStart(2, "0");
@@ -180,7 +181,17 @@ function usageBodyNodes(report, ctx) {
 			),
 		);
 	} else {
-		nodes.push(usageTable(report, usageView === "day"));
+		const details = el(
+			"details.card-more.usage-details",
+			{},
+			el("summary", { text: `用量明细（${usageView === "day" ? "按日" : "按模型"}）` }),
+			usageTable(report, usageView === "day"),
+		);
+		details.open = usageDetailsOpen;
+		details.addEventListener("toggle", () => {
+			usageDetailsOpen = details.open;
+		});
+		nodes.push(details);
 	}
 	nodes.push(usageLimitProgress(report, ctx));
 	return nodes;
@@ -245,6 +256,7 @@ function usageSection(ctx) {
 		const button = el("button", { type: "button", text: label });
 		button.addEventListener("click", () => {
 			usageView = mode;
+			usageDetailsOpen = true;
 			syncControls();
 			render();
 		});

@@ -111,7 +111,7 @@ function fixture(command, payload) {
 					fixtureState.settingsSet.push(...args.slice(2));
 					return { schema: 1, ok: true };
 				}
-				return { schema: 1, settings: {} };
+				return { schema: 1, settings: { fullAuto: true } };
 			case "status":
 				return {
 					enabled: true,
@@ -927,6 +927,10 @@ async function waitForRender(window, tab) {
 async function runTab(tab) {
 	const { window, module, intervals } = await boot(tab);
 	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
+	assert(
+		module.TABS.collector?.pollEvery === 30000 && module.TABS.knowledge?.pollEvery === 30000,
+		"collector/knowledge should poll every 30s",
+	);
 	const navButtons = [...window.document.querySelectorAll("#tabs button")];
 	assert(
 		navButtons.length === TOP_TABS.length,
@@ -981,6 +985,10 @@ async function runTab(tab) {
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
 		assert(window.document.querySelector(".model-limit-row"), "settings: daily cost limit should sit in the model card");
+		assert(
+			window.document.querySelector(".integration-card")?.textContent?.includes("接入与调试"),
+			"settings: integration card missing",
+		);
 		assert(
 			!window.document.querySelector(".mcp-technical")?.hasAttribute("open"),
 			"settings: MCP technical details should be folded by default",
@@ -1216,6 +1224,10 @@ async function runTab(tab) {
 	if (tab === "chat") {
 		await sleep(40);
 		assert(window.document.querySelector(".chat-input"), "chat: composer input missing");
+		assert(
+			window.document.querySelector(".chat-self-auto")?.textContent === "全自主",
+			"chat: full-auto indicator missing",
+		);
 		if (process.env.TON_DOM_CHAT_EMPTY === "1") {
 			const emptyAvatar = window.document.querySelector(".chat-empty-avatar");
 			assert(emptyAvatar, "chat: empty state avatar missing");
@@ -1853,6 +1865,23 @@ async function runBubble() {
 			},
 			{ ...baseItem, id: "itm_stale_done", state: "reported", title: "已经完成的任务" },
 			{ ...baseItem, id: "itm_stale_working", state: "reported", title: "正在处理的任务" },
+			{
+				id: "itm_flow_progress",
+				server: "ton",
+				stream: "notify",
+				source_label: "ton助理",
+				notify_by: "notify",
+				notify_kind: "progress",
+				ref: "itm_parent_flow",
+				flow_title: "流程进度测试",
+				title: "流程进度测试",
+				why: "正在处理中",
+				urgency: "P3",
+				state: "reported",
+				simple: false,
+				primary: "act",
+				observed_at: "2026-12-21T18:00:00+08:00",
+			},
 		],
 		mode: "edge",
 		edge: "top",
@@ -1883,8 +1912,11 @@ async function runBubble() {
 		return {};
 	};
 	const { window, intervals } = await bootPage("bubble.html", "http://localhost/bubble.html", bubbleFixture);
-	assert(window.document.querySelectorAll("#cards .card").length === 3, "bubble: expected three cards");
+	assert(window.document.querySelectorAll("#cards .card").length === 4, "bubble: expected four cards");
 	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
+	const flowCard = window.document.querySelector('.card-flow[data-id="itm_flow_progress"]');
+	assert(flowCard && !flowCard.textContent?.includes("null"), "bubble: flow card should not render null actions");
+	assert(flowCard?.querySelector('.actions button[aria-label="停止任务"]'), "bubble: flow stop action missing");
 	// A stale card whose item is already gone from the inbox closes without ack/act.
 	const doneCard = window.document.querySelector('#cards .card[data-id="itm_stale_done"]');
 	doneCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

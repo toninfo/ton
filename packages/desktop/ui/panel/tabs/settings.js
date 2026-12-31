@@ -1050,21 +1050,16 @@ async function renderSettings(ctx) {
 		assistantCardHead(renameIdentity),
 		el("div.assistant-panel", {}, badgeWrap, assistantSettingsGrid),
 	);
-	const contractCard = el(
-		"section.card.card-wide",
+	const contractDetails = el(
+		"details.card-more",
 		{},
-		cardHead("book", "数据源与契约"),
-		el(
-			"details.card-more",
-			{},
-			el("summary", { text: "状态与契约" }),
-			el("div.card-hint", {
-				text: "自动检测已启用的 MCP；实现契约的标为「契约源」，禅道走内置适配器，知识库是内置源。",
-			}),
-			sourceList,
-			schemaDetails,
-			el("div.card-foot", {}, checkButton),
-		),
+		el("summary", { text: "数据源与契约" }),
+		el("div.card-hint", {
+			text: "自动检测已启用的 MCP；实现契约的标为「契约源」，禅道走内置适配器，知识库是内置源。",
+		}),
+		sourceList,
+		schemaDetails,
+		el("div.card-foot", {}, checkButton),
 	);
 	const quoteArg = (value) => (/[\s"]/u.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value);
 	const mcpCommand = [mcp?.command ?? "ton", ...(mcp?.args ?? ["mcp", "serve"])].map(quoteArg).join(" ");
@@ -1118,53 +1113,55 @@ async function renderSettings(ctx) {
 		selector,
 		el("div.mcp-code", {}, code, copyIconButton(() => code.textContent)),
 	);
-	const mcpCard = el(
-		"section.card.card-wide",
+	const mcpDetails = el(
+		"details.card-more.mcp-technical",
 		{},
-		cardHead("book", "MCP 接入"),
+		el("summary", {
+			text: mcpInfo ? `MCP 接入与工具（${mcpTools.length}）` : "MCP 接入与工具",
+		}),
 		el(
-			"details.card-more.mcp-technical",
+			"div.mcp-status",
 			{},
-			el("summary", {
-				text: mcpInfo ? `客户端接入与工具（${mcpTools.length}）` : "客户端接入与工具",
+			el("span", {
+				text: mcpInfo
+					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
+					: "工具信息读取失败",
+				title: mcpInfo?.protocols?.join(", ") ?? "",
 			}),
-			el(
-				"div.mcp-status",
-				{},
-				el("span", {
-					text: mcpInfo
-						? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
-						: "工具信息读取失败",
-					title: mcpInfo?.protocols?.join(", ") ?? "",
-				}),
-				mcpTest,
-			),
-			clientRows.length > 0
-				? el("div.mcp-clients", {}, ...clientRows)
-				: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
-			mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
-			mcpConfig,
-			mcpTools.length
-				? el(
-						"details.card-more",
+			mcpTest,
+		),
+		clientRows.length > 0
+			? el("div.mcp-clients", {}, ...clientRows)
+			: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
+		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
+		mcpConfig,
+		mcpTools.length
+			? el(
+					"details.card-more",
+					{},
+					el("summary", { text: `工具清单（${mcpTools.length}）` }),
+					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
+					el(
+						"div.mcp-tools",
 						{},
-						el("summary", { text: `工具清单（${mcpTools.length}）` }),
-						el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
-						el(
-							"div.mcp-tools",
-							{},
-							...mcpTools.map((tool) =>
-								el(
-									"div.mcp-tool",
-									{},
-									el("code", { text: tool.name }),
-									el("span", { text: tool.description }),
-								),
+						...mcpTools.map((tool) =>
+							el(
+								"div.mcp-tool",
+								{},
+								el("code", { text: tool.name }),
+								el("span", { text: tool.description }),
 							),
 						),
-					)
-				: null,
-		),
+					),
+				)
+			: null,
+	);
+	const integrationCard = el(
+		"section.card.card-wide.integration-card",
+		{},
+		cardHead("book", "接入与调试"),
+		contractDetails,
+		mcpDetails,
 	);
 	const costLimitInput = el("input.cost-limit-input", {
 		type: "number",
@@ -1414,8 +1411,7 @@ async function renderSettings(ctx) {
 			{},
 			assistantCard,
 			modelCard,
-			contractCard,
-			mcpCard,
+			integrationCard,
 		),
 	].filter(Boolean);
 }
