@@ -211,6 +211,8 @@ export class WechatArchiveIndex {
 			);
 			CREATE INDEX IF NOT EXISTS lines_path ON lines(path);
 			CREATE INDEX IF NOT EXISTS lines_day ON lines(day);
+			CREATE INDEX IF NOT EXISTS lines_session_ts ON lines(session, ts);
+			CREATE INDEX IF NOT EXISTS lines_session_id ON lines(session, id);
 			CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts USING fts5(
 				text,
 				body_q,
