@@ -40,6 +40,7 @@ const state = {
   uploads: [],
   uploadCounter: 0,
   search: { open: false, query: "", results: [], total: 0, loading: false, error: "" },
+  searchHistory: loadSearchHistory(),
   presenceSent: null,
   presenceTimer: null,
   chatPollTimer: null,
@@ -1759,6 +1760,103 @@ function buildMessageRow(message, previousAt) {
   return row;
 }
 
+const SEARCH_HISTORY_KEY = "ton-web-search-history";
+const SEARCH_HISTORY_LIMIT = 8;
+
+function loadSearchHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const list = [];
+    for (const entry of raw) {
+      const value = typeof entry === "string" ? entry.trim() : "";
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      list.push(value);
+      if (list.length >= SEARCH_HISTORY_LIMIT) break;
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function rememberSearch(query) {
+  const value = String(query || "").trim();
+  if (!value) return;
+  state.searchHistory = [value, ...state.searchHistory.filter((entry) => entry !== value)].slice(
+    0,
+    SEARCH_HISTORY_LIMIT,
+  );
+  try {
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(state.searchHistory));
+  } catch {
+    // Search history is best-effort.
+  }
+}
+
+function renderSearchHistory() {
+  const box = $("search-history");
+  if (!box) return;
+  const input = $("search-input");
+  const show =
+    state.search.open &&
+    state.searchHistory.length > 0 &&
+    !state.search.query &&
+    !(input && input.value.trim());
+  box.hidden = !show;
+  if (!show) {
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren(
+    ...state.searchHistory.map((query) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "search-history-chip";
+      chip.textContent = query;
+      chip.addEventListener("click", () => {
+        if (input) input.value = query;
+        void runSearch(query);
+      });
+      return chip;
+    }),
+  );
+}
+
+function highlightSearchHits(root, rawQuery) {
+  const needle = String(rawQuery || "").trim().toLowerCase();
+  if (!root || !needle) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const parent = node.parentElement;
+    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+    if (parent && parent.closest("mark.search-hit, script, style")) continue;
+    if (node.nodeValue.toLowerCase().includes(needle)) nodes.push(node);
+  }
+  for (const node of nodes) {
+    const text = node.nodeValue || "";
+    const lower = text.toLowerCase();
+    let index = lower.indexOf(needle);
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    while (index >= 0) {
+      if (index > cursor) fragment.append(document.createTextNode(text.slice(cursor, index)));
+      const mark = document.createElement("mark");
+      mark.className = "search-hit";
+      mark.textContent = text.slice(index, index + needle.length);
+      fragment.append(mark);
+      cursor = index + needle.length;
+      index = lower.indexOf(needle, cursor);
+    }
+    if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)));
+    node.replaceWith(fragment);
+  }
+}
+
 function renderSearchResults(container) {
   container.replaceChildren();
   const search = state.search;
@@ -1808,6 +1906,7 @@ function renderSearchResults(container) {
       previousAt = "";
     }
     const row = buildMessageRow(message, previousAt);
+    highlightSearchHits(row.querySelector(".bubble"), query);
     row.classList.add("search-result");
     row.addEventListener("click", (event) => {
       if (Date.now() - lastLongPressAt < 500) return;
@@ -1822,6 +1921,7 @@ function renderSearchResults(container) {
 async function jumpToSearchMessage(message) {
   const id = typeof message?.id === "string" ? message.id : "";
   if (!id) return;
+  const query = state.search.query.trim();
   if (!state.messages.some((entry) => entry.id === id)) {
     try {
       const data = await api(`/api/history?limit=100&around=${encodeURIComponent(id)}`);
@@ -1849,6 +1949,8 @@ async function jumpToSearchMessage(message) {
     }
   }
   closeSearch({ keepPosition: true });
+  const targetRow = [...$("messages").querySelectorAll(".msg-row")].find((node) => node.dataset.id === id);
+  if (targetRow && query) highlightSearchHits(targetRow.querySelector(".bubble"), query);
   requestAnimationFrame(() => {
     if (!scrollToMessage(id)) requestAnimationFrame(() => scrollToMessage(id));
   });
@@ -1944,6 +2046,7 @@ function openSearch() {
     input.value = "";
     input.focus();
   }
+  renderSearchHistory();
   renderMessages();
   const container = $("messages");
   if (container) container.scrollTop = 0;
@@ -1964,6 +2067,7 @@ function closeSearch(options = {}) {
     input.value = "";
     input.blur();
   }
+  renderSearchHistory();
   renderMessages();
   if (options.keepPosition) {
     state.followBottom = false;
@@ -1978,6 +2082,7 @@ async function runSearch(rawQuery) {
   const query = String(rawQuery || "").trim();
   state.search.query = query;
   state.search.error = "";
+  renderSearchHistory();
   if (!query) {
     state.search.results = [];
     state.search.total = 0;
@@ -1992,6 +2097,7 @@ async function runSearch(rawQuery) {
   try {
     const data = await api(`/api/search?query=${encodeURIComponent(query)}&limit=100`);
     if (state.search.query !== query) return;
+    rememberSearch(query);
     state.search.results = Array.isArray(data.messages) ? data.messages : [];
     state.search.total = Number.isFinite(Number(data.total)) ? Number(data.total) : state.search.results.length;
   } catch (error) {
@@ -2217,60 +2323,105 @@ function resizeInput() {
   updateSendState();
 }
 
+const PENDING_MOVE_ICON = {
+  left: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+  right:
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+};
+
+function pendingMoveButton(direction, disabled, onclick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pending-move";
+  button.disabled = disabled;
+  button.setAttribute("aria-label", direction === "left" ? "前移附件" : "后移附件");
+  button.innerHTML = PENDING_MOVE_ICON[direction];
+  button.addEventListener("click", onclick);
+  return button;
+}
+
+function movePendingFile(item, delta) {
+  const from = state.uploads.indexOf(item);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= state.uploads.length) return;
+  state.uploads.splice(from, 1);
+  state.uploads.splice(to, 0, item);
+  renderPendingFiles();
+}
+
 function renderPendingFiles() {
   const box = $("pending-files");
   if (!box) return;
   box.hidden = state.uploads.length === 0;
-  box.replaceChildren(
-    ...state.uploads.map((item) => {
-      const chip = document.createElement("div");
-      chip.className = `pending-file${item.status === "error" ? " error" : item.status === "ready" ? " ready" : ""}`;
-      if (item.previewUrl) {
-        const image = document.createElement("img");
-        image.className = "pending-thumb";
-        image.src = item.previewUrl;
-        image.alt = item.name || "图片";
-        image.addEventListener("click", () => openImageViewer(item.previewUrl, item.name || "图片"));
-        chip.append(image);
-      } else {
-        const icon = document.createElement("span");
-        icon.className = "pending-icon";
-        icon.textContent = "附件";
-        chip.append(icon);
-      }
-      const name = document.createElement("span");
-      name.className = "pending-name";
-      name.textContent = item.name;
-      chip.append(name);
-      if (item.status === "uploading") {
-        const status = document.createElement("span");
-        status.className = "pending-status";
-        status.textContent = "上传中…";
-        chip.append(status);
-      } else if (item.status === "error") {
-        const retry = document.createElement("button");
-        retry.type = "button";
-        retry.className = "pending-retry";
-        retry.textContent = "重试";
-        retry.addEventListener("click", () => {
-          if (!item.file) return;
-          item.status = "uploading";
-          item.error = "";
-          renderPendingFiles();
-          void uploadAttachment(item, item.file);
-        });
-        chip.append(retry);
-      }
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "pending-remove";
-      remove.setAttribute("aria-label", "移除附件");
-      remove.textContent = "×";
-      remove.addEventListener("click", () => removeUpload(item));
-      chip.append(remove);
-      return chip;
-    }),
-  );
+  const chips = state.uploads.map((item, index) => {
+    const chip = document.createElement("div");
+    chip.className = `pending-file${item.status === "error" ? " error" : item.status === "ready" ? " ready" : ""}`;
+    chip.dataset.localId = item.localId || "";
+    if (item.previewUrl) {
+      const image = document.createElement("img");
+      image.className = "pending-thumb";
+      image.src = item.previewUrl;
+      image.alt = item.name || "图片";
+      image.addEventListener("click", () => openImageViewer(item.previewUrl, item.name || "图片"));
+      chip.append(image);
+    } else {
+      const icon = document.createElement("span");
+      icon.className = "pending-icon";
+      icon.textContent = "附件";
+      chip.append(icon);
+    }
+    const name = document.createElement("span");
+    name.className = "pending-name";
+    name.textContent = item.name;
+    chip.append(name);
+    if (item.status === "uploading") {
+      const status = document.createElement("span");
+      status.className = "pending-status";
+      status.textContent = item.stage === "compress" ? "压缩中…" : "上传中…";
+      chip.append(status);
+    } else if (item.status === "error") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "pending-retry";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => {
+        if (!item.file) return;
+        item.status = "uploading";
+        item.error = "";
+        item.stage = canCompressImage(item.file) && !item.compressed ? "compress" : "upload";
+        renderPendingFiles();
+        void uploadAttachment(item, item.file);
+      });
+      chip.append(retry);
+    }
+    const actions = document.createElement("span");
+    actions.className = "pending-actions";
+    if (state.uploads.length > 1) {
+      actions.append(
+        pendingMoveButton("left", index === 0, () => movePendingFile(item, -1)),
+        pendingMoveButton("right", index === state.uploads.length - 1, () => movePendingFile(item, 1)),
+      );
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "pending-remove";
+    remove.setAttribute("aria-label", "移除附件");
+    remove.textContent = "×";
+    remove.addEventListener("click", () => removeUpload(item));
+    actions.append(remove);
+    chip.append(actions);
+    return chip;
+  });
+  if (state.uploads.length > 1) {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "pending-clear";
+    clear.textContent = "清空";
+    clear.setAttribute("aria-label", "清空附件");
+    clear.addEventListener("click", clearUploads);
+    chips.push(clear);
+  }
+  box.replaceChildren(...chips);
   updateSendState();
 }
 
@@ -2293,6 +2444,15 @@ const IMAGE_COMPRESS_MAX_EDGE = 2048;
 const IMAGE_COMPRESS_MIN_BYTES = 1024 * 1024;
 const IMAGE_COMPRESS_QUALITY = 0.86;
 
+function canCompressImage(file) {
+  return Boolean(
+    file &&
+      (file.type || "").startsWith("image/") &&
+      !/^image\/(?:gif|svg\+xml)$/i.test(file.type) &&
+      Number(file.size) > IMAGE_COMPRESS_MIN_BYTES,
+  );
+}
+
 function loadImageForCompression(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -2311,9 +2471,7 @@ function canvasToBlob(canvas, type, quality) {
 }
 
 async function compressImageFile(file) {
-  if (!file || !(file.type || "").startsWith("image/")) return file;
-  if (/^image\/(?:gif|svg\+xml)$/i.test(file.type)) return file;
-  if (file.size <= IMAGE_COMPRESS_MIN_BYTES) return file;
+  if (!canCompressImage(file)) return file;
   let source = null;
   let release = () => {};
   let width = 0;
@@ -2367,7 +2525,12 @@ async function uploadAttachment(item, file) {
   const original = file || item.file;
   if (!original) return;
   try {
-    const uploadFile = item.compressed ? original : await compressImageFile(original);
+    const needsCompress = !item.compressed && canCompressImage(original);
+    if (needsCompress && item.stage !== "compress") {
+      item.stage = "compress";
+      if (state.uploads.includes(item)) renderPendingFiles();
+    }
+    const uploadFile = needsCompress ? await compressImageFile(original) : original;
     if (!state.uploads.includes(item)) return;
     if (uploadFile !== original) {
       item.file = uploadFile;
@@ -2375,6 +2538,17 @@ async function uploadAttachment(item, file) {
       item.size = uploadFile.size;
       item.type = uploadFile.type;
       item.compressed = true;
+      if (item.previewUrl) {
+        try {
+          URL.revokeObjectURL(item.previewUrl);
+        } catch {
+          // Object URLs are best-effort.
+        }
+      }
+      item.previewUrl = (uploadFile.type || "").startsWith("image/") ? URL.createObjectURL(uploadFile) : "";
+    }
+    if (item.stage !== "upload") {
+      item.stage = "upload";
       renderPendingFiles();
     }
     const response = await fetch(
@@ -2435,6 +2609,7 @@ function addFiles(fileList) {
       type: file.type || "",
       kind: isImage ? "image" : "file",
       status: "uploading",
+      stage: canCompressImage(file) ? "compress" : "upload",
       attachment: null,
       file,
       compressed: false,
@@ -2926,14 +3101,10 @@ function wireEvents() {
       state.search.error = "";
       renderMessages();
     }
+    renderSearchHistory();
   });
   $("attach-btn")?.addEventListener("click", () => $("file-input")?.click());
   $("file-input")?.addEventListener("change", (event) => {
-    addFiles(event.target.files);
-    event.target.value = "";
-  });
-  $("camera-btn")?.addEventListener("click", () => $("camera-input")?.click());
-  $("camera-input")?.addEventListener("change", (event) => {
     addFiles(event.target.files);
     event.target.value = "";
   });

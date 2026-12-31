@@ -617,16 +617,30 @@ function scrollToCard(node) {
 function scrollCardsBy(delta) {
 	const nodes = cardNodes();
 	if (nodes.length === 0) return;
+	const containerRect = cardsEl.getBoundingClientRect();
+	const page = Math.max(80, cardsEl.clientHeight - 48);
 	const atBottom =
 		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
 	if (delta < 0) {
 		if (cardsEl.scrollTop <= 4) return;
 		const current = currentCardIndex(nodes);
+		const rect = nodes[current].getBoundingClientRect();
+		const hiddenAbove = containerRect.top - rect.top;
+		if (hiddenAbove > 8) {
+			scrollCardsTo(cardsEl.scrollTop - Math.min(hiddenAbove + 8, page));
+			return;
+		}
 		scrollToCard(nodes[Math.max(0, current - 1)]);
 		return;
 	}
 	if (atBottom) return;
 	const current = currentCardIndex(nodes);
+	const rect = nodes[current].getBoundingClientRect();
+	const hiddenBelow = rect.bottom - containerRect.bottom;
+	if (hiddenBelow > 8) {
+		scrollCardsTo(cardsEl.scrollTop + Math.min(hiddenBelow + 8, page));
+		return;
+	}
 	const next = nodes[current + 1];
 	if (next) scrollToCard(next);
 	else scrollCardsTo(cardsEl.scrollHeight);
@@ -1927,16 +1941,18 @@ document.addEventListener("dblclick", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-	if (event.key === "PageUp" || event.key === "PageDown") {
+	const key = event.key;
+	if (key === "PageUp" || key === "PageDown" || key === "Home" || key === "End") {
 		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 		const tag = event.target?.tagName;
 		if (tag === "INPUT" || tag === "TEXTAREA" || event.target?.isContentEditable) return;
 		if (!cardsEl.classList.contains("scrollable")) return;
 		event.preventDefault();
-		scrollCardsBy(event.key === "PageDown" ? 1 : -1);
+		if (key === "Home" || key === "End") scrollCardsTo(key === "Home" ? 0 : cardsEl.scrollHeight);
+		else scrollCardsBy(key === "PageDown" ? 1 : -1);
 		return;
 	}
-	if (event.key !== "Escape") return;
+	if (key !== "Escape") return;
 	if (!moreMenuEl.hidden) setMoreMenu(false);
 	else void ackAllLater();
 });

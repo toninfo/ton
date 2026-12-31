@@ -364,6 +364,106 @@ function uploadIsImage(item) {
 	return mime.startsWith("image/") || item.attachment?.kind === "image";
 }
 
+const CHAT_IMAGE_COMPRESS_MAX_EDGE = 2048;
+const CHAT_IMAGE_COMPRESS_MIN_BYTES = 1024 * 1024;
+const CHAT_IMAGE_COMPRESS_QUALITY = 0.86;
+
+function canCompressChatImage(file) {
+	const type = String(file?.type || "");
+	return (
+		type.startsWith("image/") &&
+		!/^image\/(?:gif|svg\+xml)$/i.test(type) &&
+		Number(file.size) > CHAT_IMAGE_COMPRESS_MIN_BYTES
+	);
+}
+
+function loadChatImageForCompression(file) {
+	return new Promise((resolve, reject) => {
+		const api = uploadUrlApi();
+		const url = api?.createObjectURL?.(file);
+		if (!url) {
+			reject(new Error("image decode unavailable"));
+			return;
+		}
+		const image = new Image();
+		image.onload = () => resolve({ image, url });
+		image.onerror = () => {
+			try {
+				api.revokeObjectURL?.(url);
+			} catch {
+				// Object URLs are best-effort.
+			}
+			reject(new Error("decode failed"));
+		};
+		image.src = url;
+	});
+}
+
+function chatCanvasToBlob(canvas, type, quality) {
+	return new Promise((resolve) => {
+		if (typeof canvas.toBlob !== "function") {
+			resolve(null);
+			return;
+		}
+		canvas.toBlob((blob) => resolve(blob), type, quality);
+	});
+}
+
+async function compressChatImageFile(file) {
+	if (!canCompressChatImage(file)) return file;
+	let source = null;
+	let release = () => {};
+	let width = 0;
+	let height = 0;
+	try {
+		if (typeof createImageBitmap === "function") {
+			try {
+				source = await createImageBitmap(file);
+				release = () => source?.close?.();
+				width = source.width;
+				height = source.height;
+			} catch {
+				source = null;
+			}
+		}
+		if (!source) {
+			const loaded = await loadChatImageForCompression(file);
+			source = loaded.image;
+			width = loaded.image.naturalWidth || loaded.image.width;
+			height = loaded.image.naturalHeight || loaded.image.height;
+			release = () => {
+				try {
+					uploadUrlApi()?.revokeObjectURL?.(loaded.url);
+				} catch {
+					// Object URLs are best-effort.
+				}
+			};
+		}
+		if (!width || !height) return file;
+		const scale = Math.min(1, CHAT_IMAGE_COMPRESS_MAX_EDGE / Math.max(width, height));
+		if (scale >= 1) return file;
+		const canvas = document.createElement("canvas");
+		canvas.width = Math.max(1, Math.round(width * scale));
+		canvas.height = Math.max(1, Math.round(height * scale));
+		const context = canvas.getContext("2d");
+		if (!context) return file;
+		context.imageSmoothingEnabled = true;
+		context.imageSmoothingQuality = "high";
+		context.drawImage(source, 0, 0, canvas.width, canvas.height);
+		const outputType = file.type === "image/png" ? "image/png" : "image/jpeg";
+		const blob = await chatCanvasToBlob(canvas, outputType, CHAT_IMAGE_COMPRESS_QUALITY);
+		if (!blob || blob.size >= file.size) return file;
+		const base = file.name.replace(/\.[^./\\]+$/, "");
+		const name =
+			outputType === file.type ? file.name : `${base || "图片"}${outputType === "image/png" ? ".png" : ".jpg"}`;
+		return new File([blob], name, { type: outputType, lastModified: file.lastModified });
+	} catch {
+		return file;
+	} finally {
+		release();
+	}
+}
+
 function uploadUrlApi() {
 	try {
 		if (typeof window !== "undefined" && window.URL) return window.URL;
@@ -418,7 +518,9 @@ function renderChatUploads(view) {
 	const chips = uploads.map((item, index) => {
 		const statusText =
 			item.status === "uploading"
-				? "上传中…"
+				? item.stage === "compress"
+					? "压缩中…"
+					: "上传中…"
 				: item.status === "error"
 					? "上传失败，点击重试"
 					: formatBytes(item.attachment?.size ?? item.size ?? 0);
@@ -438,10 +540,16 @@ function renderChatUploads(view) {
 					el("img.chat-upload-thumb", { src: preview, alt: "" }),
 				)
 			: icon("paperclip", 12);
+		const chipTitle =
+			item.status === "error"
+				? `${item.error || "上传失败"}，点击重试`
+				: item.compressed && item.originalSize
+					? `${item.name} · ${formatBytes(item.originalSize)} → ${formatBytes(item.size)}`
+					: item.name;
 		const chip = el(
 			`div.chat-upload-chip.${item.status}`,
 			{
-				title: item.status === "error" ? `${item.error || "上传失败"}，点击重试` : item.name,
+				title: chipTitle,
 				dataset: { uploadKey: item.key },
 			},
 			lead,
@@ -594,8 +702,24 @@ async function uploadChatFile(view, item) {
 	if (!item?.file) return;
 	item.status = "uploading";
 	item.error = "";
+	item.stage = canCompressChatImage(item.file) && !item.compressed ? "compress" : "upload";
 	renderChatUploads(view);
 	try {
+		if (item.stage === "compress") {
+			const prepared = await compressChatImageFile(item.file);
+			if (!view.uploads.includes(item)) return;
+			if (prepared && prepared !== item.file) {
+				item.file = prepared;
+				item.name = prepared.name || item.name;
+				item.mime = prepared.type || item.mime;
+				item.size = prepared.size;
+				item.compressed = true;
+				revokeUploadPreview(item);
+			}
+		}
+		if (!view.uploads.includes(item)) return;
+		item.stage = "upload";
+		renderChatUploads(view);
 		const base64 = await readChatFileBase64(item.file);
 		const data = await tonStdin(
 			[
@@ -641,8 +765,11 @@ function addChatFiles(view, files) {
 			name: file.name || (file.type?.startsWith("image/") ? "粘贴图片.png" : "文件"),
 			mime: file.type || "",
 			size: Number(file.size) || 0,
+			originalSize: Number(file.size) || 0,
 			file,
 			status: "uploading",
+			stage: canCompressChatImage(file) ? "compress" : "upload",
+			compressed: false,
 			attachment: null,
 			error: "",
 		};

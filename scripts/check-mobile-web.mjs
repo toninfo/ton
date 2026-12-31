@@ -331,6 +331,7 @@ function createMock() {
           state.failNextUpload = false;
           return json(500, { ok: false, error: "模拟上传失败" });
         }
+        await delay("upload");
         const name = url.searchParams.get("name") || "file";
         const type = url.searchParams.get("type") || "application/octet-stream";
         const id = `att-${String(++seq).padStart(16, "0")}`;
@@ -1034,35 +1035,17 @@ try {
     await cdp.waitFor("document.getElementById('image-viewer').hidden", "viewer closed");
   });
 
-  await test("拍照入口使用后置相机并可直接上传", async () => {
-    await bootScenario();
-    eq(await cdp.eval("document.getElementById('camera-input').getAttribute('accept')"), "image/*", "camera accepts images");
-    eq(await cdp.eval("document.getElementById('camera-input').getAttribute('capture')"), "environment", "rear camera capture");
-    eq(await cdp.eval("getComputedStyle(document.getElementById('camera-btn')).display"), "grid", "camera button visible on touch devices");
-    await cdp.eval(`(() => {
-      const btn = document.getElementById('camera-btn');
-      let clicked = false;
-      const input = document.getElementById('camera-input');
-      const original = input.click.bind(input);
-      input.click = () => { clicked = true; };
-      btn.click();
-      input.click = original;
-      window.__cameraClicked = clicked;
-      const bytes = Uint8Array.from(atob(${JSON.stringify(PNG_1X1.toString("base64"))}), (c) => c.charCodeAt(0));
-      const dt = new DataTransfer();
-      dt.items.add(new File([bytes], "照片.jpg", { type: "image/jpeg" }));
-      input.files = dt.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      input.click = original;
-    })()`);
-    await cdp.waitFor("window.__cameraClicked === true", "camera button opens camera input");
-    await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "camera photo uploaded");
-    check((await cdp.eval("document.querySelector('.pending-name')?.textContent")) === "照片.jpg", "camera file name shown");
-  });
-
   await test("手机原图上传前按长边压缩", async () => {
     await bootScenario();
+    mock.state.delays.upload = 300;
     const originalSize = await cdp.eval(`(async () => {
+      window.__originalCreateImageBitmap = window.createImageBitmap;
+      if (window.__originalCreateImageBitmap) {
+        window.createImageBitmap = async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          return window.__originalCreateImageBitmap(...args);
+        };
+      }
       const canvas = document.createElement('canvas');
       canvas.width = 3200;
       canvas.height = 2400;
@@ -1080,7 +1063,7 @@ try {
       context.putImageData(image, 0, 0);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
       const file = new File([blob], '原图.jpg', { type: 'image/jpeg' });
-      const input = document.getElementById('camera-input');
+      const input = document.getElementById('file-input');
       const dt = new DataTransfer();
       dt.items.add(file);
       input.files = dt.files;
@@ -1088,7 +1071,18 @@ try {
       return file.size;
     })()`);
     check(originalSize > 1024 * 1024, `compression fixture should exceed 1MB (got ${originalSize})`);
+    await cdp.waitFor(
+      "document.querySelector('.pending-status')?.textContent === '压缩中…'",
+      "compression stage shown",
+      3000,
+    );
+    await cdp.waitFor(
+      "document.querySelector('.pending-status')?.textContent === '上传中…'",
+      "upload stage shown",
+      5000,
+    );
     await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "compressed photo uploaded", 10000);
+    await cdp.eval("window.createImageBitmap = window.__originalCreateImageBitmap");
     const uploaded = [...mock.state.uploadData.values()].at(-1);
     check(uploaded && uploaded.mime === "image/jpeg", "compressed image keeps image/jpeg");
     check(uploaded.size < originalSize, `compressed size ${uploaded.size} should be below original ${originalSize}`);
@@ -1099,6 +1093,46 @@ try {
       return [image.naturalWidth, image.naturalHeight];
     })()`);
     eq(dims.join("x"), "2048x1536", "long edge compressed to 2048");
+  });
+
+  await test("手机附件支持调序与一键清空", async () => {
+    await bootScenario();
+    await cdp.eval(`(() => {
+      const input = document.getElementById('file-input');
+      const dt = new DataTransfer();
+      for (const name of ['a.txt', 'b.txt', 'c.txt']) {
+        dt.items.add(new File([name], name, { type: 'text/plain' }));
+      }
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor("document.querySelectorAll('.pending-file.ready').length === 3", "three pending files ready");
+    eq(
+      await cdp.eval("[...document.querySelectorAll('.pending-file .pending-name')].map((n) => n.textContent).join(',')"),
+      "a.txt,b.txt,c.txt",
+      "initial pending order",
+    );
+    await cdp.eval("document.querySelector('.pending-file:first-child .pending-actions button:nth-child(2)').click()");
+    eq(
+      await cdp.eval("[...document.querySelectorAll('.pending-file .pending-name')].map((n) => n.textContent).join(',')"),
+      "b.txt,a.txt,c.txt",
+      "move right reorders pending file",
+    );
+    eq(
+      await cdp.eval("document.querySelector('.pending-file:first-child .pending-actions button:nth-child(1)').disabled"),
+      true,
+      "first move-left disabled",
+    );
+    await cdp.eval("document.querySelector('.pending-file:nth-child(2) .pending-actions button:nth-child(1)').click()");
+    eq(
+      await cdp.eval("[...document.querySelectorAll('.pending-file .pending-name')].map((n) => n.textContent).join(',')"),
+      "a.txt,b.txt,c.txt",
+      "move left restores pending order",
+    );
+    eq(await cdp.eval("document.querySelector('.pending-clear')?.textContent"), "清空", "clear action present");
+    await cdp.click(".pending-clear");
+    await cdp.waitFor("document.getElementById('pending-files').hidden", "pending files cleared");
+    eq(await cdp.eval("document.querySelectorAll('.pending-file').length"), 0, "no pending chips after clear");
   });
 
   await test("上传 401 后可恢复并保留重试按钮", async () => {
@@ -1164,12 +1198,22 @@ try {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     })()`);
     await cdp.waitFor("document.querySelector('.msg-row.search-result[data-id=\"search-jump-1\"]') !== null", "search result rendered");
+    eq(
+      await cdp.eval("document.querySelector('.msg-row.search-result[data-id=\"search-jump-1\"] .search-hit')?.textContent"),
+      "部署",
+      "search hit highlighted in results",
+    );
     await cdp.click(".msg-row.search-result[data-id='search-jump-1'] .bubble");
     await cdp.waitFor("document.getElementById('search-bar').hidden", "search closed after jump");
     await cdp.waitFor("document.querySelector('.msg-row[data-id=\"search-jump-1\"]') !== null", "old message loaded around target");
     check(
       await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"]')?.classList.contains('row-focus') === true"),
       "jumped message highlighted",
+    );
+    eq(
+      await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"] .search-hit')?.textContent"),
+      "部署",
+      "search hit highlighted after jump",
     );
     await cdp.waitFor("!document.getElementById('jump-latest').hidden", "jump latest button visible after jump");
     const historyCallsBefore = mock.state.historyCalls.length;
@@ -1185,6 +1229,38 @@ try {
       "jump latest should load the latest window",
     );
     await cdp.waitFor("document.getElementById('jump-latest').hidden", "jump latest button hidden");
+  });
+
+  await test("搜索历史可一键复用", async () => {
+    await bootScenario({
+      messages: [
+        { id: "sh1", at: "2026-12-25T04:00:00.000Z", author: "user", text: "部署脚本" },
+        { id: "sh2", at: "2026-12-25T04:01:00.000Z", author: "shui", text: "其他内容" },
+      ],
+    });
+    await cdp.click("#search-btn");
+    await cdp.waitFor("!document.getElementById('search-bar').hidden", "search bar");
+    await cdp.eval(`(() => {
+      const input = document.getElementById('search-input');
+      input.value = '部署';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await cdp.waitFor("document.querySelectorAll('.msg-row.search-result').length === 1", "search result");
+    check(
+      (await cdp.eval("localStorage.getItem('ton-web-search-history') || ''")).includes("部署"),
+      "search query persisted",
+    );
+    await cdp.click("#search-close");
+    await cdp.waitFor("document.getElementById('search-bar').hidden", "search closed");
+    await cdp.click("#search-btn");
+    await cdp.waitFor("!document.getElementById('search-history').hidden", "search history visible");
+    eq(await cdp.eval("document.querySelector('.search-history-chip')?.textContent"), "部署", "recent query shown");
+    const callsBefore = mock.state.searchCalls.length;
+    await cdp.click(".search-history-chip");
+    await cdp.waitFor("document.querySelectorAll('.msg-row.search-result').length === 1", "reused search results");
+    check(mock.state.searchCalls.length > callsBefore, "history chip should rerun search");
+    check(await cdp.eval("document.getElementById('search-history').hidden"), "history hides while results show");
   });
 
   await test("加载更早与并发刷新合并且不丢历史", async () => {

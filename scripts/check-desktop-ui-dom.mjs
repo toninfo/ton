@@ -49,6 +49,7 @@ const fixtureState = {
 	verifyDecisions: [],
 	settingsSet: [],
 	scheduleShows: 0,
+	scheduleRunCalls: [],
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
 
@@ -785,6 +786,10 @@ function fixture(command, payload) {
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
 		case "schedule": {
 			const args = payload?.args ?? [];
+			if (args[0] === "run") {
+				fixtureState.scheduleRunCalls.push(String(args[1] ?? ""));
+				return { ok: true };
+			}
 			if (args[0] === "list") {
 				return {
 					jobs: [
@@ -1758,6 +1763,54 @@ async function runTab(tab) {
 			"chat: sending with attachments should pass one --attach id",
 		);
 		assert(window.document.querySelector(".chat-upload-bar")?.hidden, "chat: upload bar should hide after sending");
+		const canvasProto = window.document.createElement("canvas").constructor.prototype;
+		const nativeGetContext = canvasProto.getContext;
+		const nativeToBlob = canvasProto.toBlob;
+		const nativeCreateImageBitmap = globalThis.createImageBitmap;
+		const createBitmapStub = async () => ({ width: 3000, height: 2000, close() {} });
+		window.createImageBitmap = createBitmapStub;
+		globalThis.createImageBitmap = createBitmapStub;
+		canvasProto.getContext = () => ({ imageSmoothingEnabled: false, imageSmoothingQuality: "low", drawImage() {} });
+		canvasProto.toBlob = function (callback, type) {
+			callback(new window.File(["SMALL"], "压缩后.jpg", { type }));
+		};
+		try {
+			const bigInput = window.document.querySelector(".chat-file-input");
+			const bigJpeg = new window.File([new Uint8Array(1_100_000)], "大图.jpg", { type: "image/jpeg" });
+			Object.defineProperty(bigInput, "files", { value: [bigJpeg], configurable: true });
+			bigInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+			const compressDeadline = Date.now() + 3000;
+			while (Date.now() < compressDeadline && !window.document.querySelector(".chat-upload-chip.ready")) {
+				await sleep(10);
+			}
+			assert(
+				window.document.querySelector(".chat-upload-chip.ready"),
+				`chat: compressed attachment should be ready (${window.document.querySelector(".chat-upload-chip")?.textContent ?? "missing"})`,
+			);
+			const compressedUpload = fixtureState.chatUploads.at(-1);
+			assert(
+				compressedUpload?.name === "大图.jpg" && compressedUpload?.base64 === "U01BTEw=",
+				`chat: large image should upload compressed bytes (got ${JSON.stringify(compressedUpload)})`,
+			);
+			const compressedChip = window.document.querySelector(".chat-upload-chip");
+			assert(
+				compressedChip?.getAttribute("title")?.includes("→"),
+				"chat: compressed attachment should show before/after sizes",
+			);
+			compressedChip?.querySelector(".chat-upload-remove")?.click();
+		} finally {
+			if (nativeCreateImageBitmap) {
+				window.createImageBitmap = nativeCreateImageBitmap;
+				globalThis.createImageBitmap = nativeCreateImageBitmap;
+			} else {
+				delete window.createImageBitmap;
+				delete globalThis.createImageBitmap;
+			}
+			if (nativeGetContext) canvasProto.getContext = nativeGetContext;
+			else delete canvasProto.getContext;
+			if (nativeToBlob) canvasProto.toBlob = nativeToBlob;
+			else delete canvasProto.toBlob;
+		}
 		// While a reply is in flight, later messages go to the server-side queue instead of interrupting it.
 		let releaseSend;
 		fixtureState.chatSendGate = new Promise((resolve) => {
@@ -1940,6 +1993,27 @@ async function runTab(tab) {
 				assert(
 					refreshedOutput?.querySelector(".schedule-run.is-new .schedule-run-new")?.textContent === "新失败",
 					"schedule: newly failed run should be marked",
+				);
+				assert(
+					Boolean(window.document.querySelector(".wb-schedule-dot:not([hidden])")),
+					"schedule: new failure should show a workbench hint",
+				);
+				refreshedOutput?.querySelector(".schedule-run-new")?.click();
+				const runActionDeadline = Date.now() + 2000;
+				while (Date.now() < runActionDeadline && !fixtureState.scheduleRunCalls.includes("job_1")) {
+					await sleep(10);
+				}
+				assert(fixtureState.scheduleRunCalls.includes("job_1"), "schedule: new failure marker should rerun the job");
+				const dotDeadline = Date.now() + 2000;
+				while (
+					Date.now() < dotDeadline &&
+					window.document.querySelector(".wb-schedule-dot:not([hidden])")
+				) {
+					await sleep(10);
+				}
+				assert(
+					!window.document.querySelector(".wb-schedule-dot:not([hidden])"),
+					"schedule: processing the failure should clear the workbench hint",
 				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
@@ -2214,6 +2288,37 @@ async function runBubble() {
 		new window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }),
 	);
 	assert(hintScrollTop === 0, `bubble: PageUp should target the previous card (got ${hintScrollTop})`);
+	let tallOffset = 0;
+	const tallHeights = [520, 200, 200, 200];
+	const tallOffsets = tallHeights.map((height) => {
+		const current = tallOffset;
+		tallOffset += height;
+		return current;
+	});
+	Object.defineProperty(bubbleCards, "scrollHeight", { configurable: true, get: () => 16 + tallOffset + 16 });
+	for (const [index, card] of hintCards.entries()) {
+		card.getBoundingClientRect = () => {
+			const top = 16 + tallOffsets[index] - bubbleCards.scrollTop;
+			return { top, bottom: top + tallHeights[index], left: 0, right: 320, width: 320, height: tallHeights[index] };
+		};
+	}
+	bubbleCards.scrollTop = 0;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	cardsNext.click();
+	assert(hintScrollTop === 244, `bubble: tall card should page within the card first (got ${hintScrollTop})`);
+	bubbleCards.scrollTop = hintScrollTop;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	assert(cardsNavLabel.textContent === "第 1 / 4 条", "bubble: tall card should stay current while paging within it");
+	cardsNext.click();
+	assert(hintScrollTop === 528, `bubble: next press should move to the next card (got ${hintScrollTop})`);
+	bubbleDoc.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+	);
+	assert(hintScrollTop === 1152, `bubble: End should jump to the last card (got ${hintScrollTop})`);
+	bubbleDoc.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }),
+	);
+	assert(hintScrollTop === 0, `bubble: Home should jump to the first card (got ${hintScrollTop})`);
 	bubbleCards.scrollTop = 0;
 	bubbleCards.dispatchEvent(new window.Event("scroll"));
 	const flowCard = window.document.querySelector('.card-flow[data-id="itm_flow_progress"]');

@@ -156,6 +156,11 @@ function workbenchNav() {
 		);
 		if (ctx.current === tab) button.classList.add("active");
 		if (tab === "inbox") button.append(unreadDot("有未读待办", "wb-unread-dot"));
+		if (tab === "schedule") {
+			const dot = unreadDot("有新的定时失败", "wb-schedule-dot");
+			dot.hidden = !(Number(TABS.schedule?.unseenCount?.() ?? 0) > 0);
+			button.append(dot);
+		}
 		button.addEventListener("click", () => {
 			if (ctx.current === tab) return;
 			location.hash = tab;
@@ -414,7 +419,9 @@ for (const item of topNav) {
 		chatUnreadDot = unreadDot("有未读对话消息");
 		button.append(chatUnreadDot);
 	}
-	if (item.tab === "workbench") button.append(unreadDot("有未读待办", "wb-unread-dot"));
+	if (item.tab === "workbench") {
+		button.append(unreadDot("有未读待办", "wb-unread-dot"), unreadDot("有新的定时失败", "wb-schedule-dot"));
+	}
 	button.addEventListener("click", () => {
 		if (item.tab === "workbench") {
 			if (WORKBENCH_TABS.includes(ctx.current)) return;
@@ -434,6 +441,10 @@ function setInboxUnreadDots(unread) {
 	for (const dot of document.querySelectorAll(".wb-unread-dot")) dot.hidden = !unread;
 }
 
+function setScheduleUnseenDots(count) {
+	for (const dot of document.querySelectorAll(".wb-schedule-dot")) dot.hidden = !(Number(count) > 0);
+}
+
 async function refreshUnreadDots() {
 	const [chat, inbox] = await Promise.all([
 		invoke("chat_unread").catch(() => null),
@@ -450,6 +461,10 @@ async function refreshUnreadDots() {
 	}
 }
 if (typeof window !== "undefined") {
+	setScheduleUnseenDots(Number(TABS.schedule?.unseenCount?.() ?? 0));
+	window.addEventListener("ton-schedule-unseen", (event) => {
+		setScheduleUnseenDots(Number(event.detail?.count ?? 0));
+	});
 	window.addEventListener("ton-chat-read", () => void refreshUnreadDots());
 	window.addEventListener("ton-inbox-read", (event) => {
 		setInboxUnreadDots(Number(event.detail?.unread ?? 0) > 0);

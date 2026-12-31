@@ -10,6 +10,76 @@ let scheduleDirty = false;
 const openRunDetails = new Set();
 /** Current schedule DOM handles, so polling updates data in place instead of rebuilding the page. */
 let scheduleView = null;
+const UNSEEN_KEY = "ton-schedule-unseen";
+const unseenFailures = new Map();
+
+function loadUnseenFailures() {
+	unseenFailures.clear();
+	try {
+		const raw = JSON.parse(localStorage.getItem(UNSEEN_KEY) || "{}");
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+		for (const [jobId, value] of Object.entries(raw)) {
+			if (!jobId || !Array.isArray(value)) continue;
+			const ids = new Set(
+				value.map((entry) => Number(entry)).filter((entry) => Number.isFinite(entry)),
+			);
+			if (ids.size > 0) unseenFailures.set(jobId, ids);
+		}
+	} catch {
+		// Unseen state is best-effort.
+	}
+}
+
+function persistUnseenFailures() {
+	try {
+		const data = {};
+		for (const [jobId, ids] of unseenFailures) {
+			if (ids.size > 0) data[jobId] = [...ids];
+		}
+		if (Object.keys(data).length === 0) localStorage.removeItem(UNSEEN_KEY);
+		else localStorage.setItem(UNSEEN_KEY, JSON.stringify(data));
+	} catch {
+		// Unseen state is best-effort.
+	}
+}
+
+function scheduleUnseenCount() {
+	let count = 0;
+	for (const ids of unseenFailures.values()) count += ids.size;
+	return count;
+}
+
+function emitScheduleUnseen() {
+	try {
+		window.dispatchEvent(new CustomEvent("ton-schedule-unseen", { detail: { count: scheduleUnseenCount() } }));
+	} catch {
+		// Navigation indicators are optional.
+	}
+}
+
+function addUnseenFailure(jobId, runId) {
+	let ids = unseenFailures.get(jobId);
+	if (!ids) {
+		ids = new Set();
+		unseenFailures.set(jobId, ids);
+	}
+	if (ids.has(runId)) return;
+	ids.add(runId);
+	persistUnseenFailures();
+	emitScheduleUnseen();
+}
+
+function clearUnseenFailures(jobId) {
+	if (!unseenFailures.delete(jobId)) return;
+	persistUnseenFailures();
+	emitScheduleUnseen();
+}
+
+function unseenRunIdsFor(jobId) {
+	return unseenFailures.get(jobId) || new Set();
+}
+
+loadUnseenFailures();
 
 function scheduleStatusText(info) {
 	return info
@@ -246,9 +316,9 @@ async function renderSchedule(ctx) {
 			text: nextRunLabel(job.next_run_at),
 			title: shortTime(job.next_run_at),
 		});
+		if (unseenRunIdsFor(job.id).size > 0) openRunDetails.add(job.id);
 		const output = el("div.schedule-output", { hidden: !openRunDetails.has(job.id) });
 		const runStatusById = new Map();
-		const markedRunIds = new Set();
 		let lastRunsSignature = "";
 		let refreshingRuns = false;
 		let runsLoaded = false;
@@ -257,8 +327,11 @@ async function renderSchedule(ctx) {
 			if (button) button.disabled = true;
 			try {
 				await schedule(["run", job.id]);
+				clearUnseenFailures(job.id);
 				ctx.toast("已启动");
-				setTimeout(() => void ctx.navigate("schedule"), 800);
+				setTimeout(() => {
+					if (ctx.current === "schedule") void ctx.navigate("schedule");
+				}, 800);
 			} catch (error) {
 				ctx.toast(`启动失败：${errorText(error)}`);
 				if (button) button.disabled = false;
@@ -310,7 +383,7 @@ async function renderSchedule(ctx) {
 						onclick: (event) => void runJobNow(event.currentTarget),
 					}),
 				);
-				const marked = markedRunIds.has(run.id);
+				const marked = unseenRunIdsFor(job.id).has(run.id);
 				return el(
 					`div.schedule-run${marked ? ".is-new" : ""}`,
 					{},
@@ -318,7 +391,15 @@ async function renderSchedule(ctx) {
 						"div.schedule-run-head",
 						{},
 						el("span", { text: meta }),
-						marked ? el("span.schedule-run-new", { text: "新失败" }) : null,
+						marked
+							? el("button.schedule-run-new", {
+									type: "button",
+									text: "新失败",
+									title: "点击重跑这次运行",
+									"aria-label": "重跑这次失败的运行",
+									onclick: (event) => void runJobNow(event.currentTarget),
+								})
+							: null,
 					),
 					tail ? el("pre", { text: tail }) : null,
 					actions,
@@ -330,11 +411,10 @@ async function renderSchedule(ctx) {
 				for (const run of runs) {
 					const failed = run.status === "failed" || run.status === "error";
 					const previous = runStatusById.get(run.id);
-					if (failed && previous !== "failed" && previous !== "error") markedRunIds.add(run.id);
+					if (failed && previous !== "failed" && previous !== "error") addUnseenFailure(job.id, run.id);
 				}
 			}
 			for (const run of runs) runStatusById.set(run.id, run.status);
-			if (force) markedRunIds.clear();
 			const signature = JSON.stringify(
 				runs.map((run) => [run.id, run.status, run.duration_ms, run.output_tail, run.error_tail, run.error]),
 			);
@@ -411,6 +491,7 @@ async function renderSchedule(ctx) {
 				event.currentTarget.disabled = true;
 				try {
 					await schedule([job.enabled ? "disable" : "enable", job.id]);
+					if (job.enabled) clearUnseenFailures(job.id);
 					await ctx.navigate("schedule");
 				} catch (error) {
 					ctx.toast(`失败：${errorText(error)}`);
@@ -420,6 +501,7 @@ async function renderSchedule(ctx) {
 		const remove = confirmIconButton("trash", "删除", async () => {
 			try {
 				await schedule(["remove", job.id]);
+				clearUnseenFailures(job.id);
 				await ctx.navigate("schedule");
 			} catch (error) {
 				ctx.toast(`删除失败：${errorText(error)}`);
@@ -515,6 +597,7 @@ export const scheduleTab = {
 	icon: "clock",
 	render: renderSchedule,
 	pollEvery: 15000,
+	unseenCount: scheduleUnseenCount,
 	poll(ctx) {
 		void refreshScheduleData(ctx);
 	},
