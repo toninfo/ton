@@ -24,7 +24,7 @@ mod watch;
 
 use state::{log, Mode, Shared};
 use tauri::{Manager, RunEvent};
-use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 struct Options {
     hidden: bool,
@@ -70,6 +70,16 @@ fn main() {
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
         ))
+        .setup(|app| {
+            // Startup is automatic: keep the OS autostart entry enabled without a settings toggle.
+            let launcher = app.autolaunch();
+            if !launcher.is_enabled().unwrap_or(false) {
+                if let Err(error) = launcher.enable() {
+                    eprintln!("[ton-desktop] autostart enable failed: {error}");
+                }
+            }
+            Ok(())
+        })
         .manage(Shared::new(ton, options.mode))
         .invoke_handler(tauri::generate_handler![
             ipc::bubble_state,

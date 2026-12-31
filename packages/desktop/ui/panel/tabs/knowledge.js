@@ -41,13 +41,6 @@ function kbSourceConfig(ctx, c, cfg, meta) {
 			placeholder: "每行一个 wxid / roomid；改名也生效",
 		});
 		ids.value = (current.blacklistIds ?? []).join("\n");
-		const mode = el(
-			"select",
-			{},
-			el("option", { value: "contains" }, "子串匹配（默认）"),
-			el("option", { value: "exact" }, "完全匹配"),
-		);
-		mode.value = current.blacklistNameMode === "exact" ? "exact" : "contains";
 		const lookup = el("input", { type: "text", placeholder: "名称关键词" });
 		const popup = el("div.kb-contact-pop");
 		popup.hidden = true;
@@ -167,8 +160,7 @@ function kbSourceConfig(ctx, c, cfg, meta) {
 				el(
 					"div.kb-blacklist-col",
 					{},
-					field("黑名单名称", "每行一个，按显示名匹配（忽略空白、大小写）", names),
-					el("div.field.kb-mode-row", {}, mode),
+					field("黑名单名称", "每行一个，按显示名子串匹配（忽略空白、大小写）", names),
 				),
 				el(
 					"div.kb-blacklist-col",
@@ -184,7 +176,6 @@ function kbSourceConfig(ctx, c, cfg, meta) {
 				wechat: {
 					blacklist: names.value.split("\n").map((line) => line.trim()).filter(Boolean),
 					blacklistIds: ids.value.split("\n").map((line) => line.trim()).filter(Boolean),
-					blacklistNameMode: mode.value,
 				},
 			},
 		});

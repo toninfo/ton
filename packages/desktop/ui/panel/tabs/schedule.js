@@ -1,6 +1,6 @@
 // Schedule tab: cron jobs backed by the desktop schedule command.
 
-import { el, errorText, schedule, shortTime, workAgentName } from "../../common.js";
+import { el, errorText, schedule, shortTime } from "../../common.js";
 import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../../ui-kit.js";
 
@@ -15,10 +15,6 @@ function scheduleStatusText(info) {
 	return info
 		? `共 ${info.jobs} 个任务，启用 ${info.enabled}，运行中 ${info.running} · 本小时模型调用 ${info.callsLastHour ?? 0}/${info.callCap ?? 20}`
 		: "定时任务";
-}
-
-function executorLabel(executor) {
-	return { auto: "自动", ton: "Ton Agent", work: workAgentName() }[executor] ?? "自动";
 }
 
 function scheduleModeOf(cron) {
@@ -39,15 +35,6 @@ async function renderSchedule(ctx) {
 	let editing = null;
 
 	const name = el("input", { type: "text", placeholder: "例如：每日早报" });
-	const kind = el("select", {},
-		el("option", { value: "prompt", text: "直发 prompt（最少 1 小时）" }),
-		el("option", { value: "gated", text: "脚本前置（最少 1 分钟）" }),
-	);
-	const executor = el("select", {},
-		el("option", { value: "auto", text: "自动" }),
-		el("option", { value: "ton", text: "Ton Agent" }),
-		el("option", { value: "work", text: workAgentName() }),
-	);
 	const mode = el("select", {},
 		el("option", { value: "daily", text: "每天" }),
 		el("option", { value: "weekly", text: "每周" }),
@@ -67,29 +54,26 @@ async function renderSchedule(ctx) {
 	const submit = el("button.primary.icon-button", { type: "submit", title: "保存", "aria-label": "保存" }, icon("save", 14));
 
 	const nameField = field("名称", null, name);
-	const kindField = field("类型", null, kind);
-	const executorField = field("执行者", null, executor);
 	const modeField = field("频率", null, mode);
 	const dailyField = field("时间", null, time);
 	const weeklyField = field("星期与时间", "例如 mon-fri 09:00", el("div.schedule-row", {}, days, weekTime));
 	const everyField = field("间隔", "分钟需整除 60，小时需整除 24", every);
 	const cronField = field("cron", "分 时 日 月 周；本地时区", cron);
-	const promptField = field("prompt", "直发必填；脚本可覆盖", prompt);
+	const promptField = field("prompt", "有前置脚本时可留空", prompt);
 	const cwdField = field("工作目录", "~ 会展开", cwd);
-	const scriptField = field("前置脚本", "可执行文件；stdin JSON → stdout {send, prompt|reason}", script);
+	const scriptField = field("前置脚本（可选）", "填了就按脚本前置运行；stdin JSON → stdout {send, prompt|reason}", script);
 	const scriptArgsField = field("脚本参数（可选）", "每行一个参数，不经过 shell", scriptArgs);
 	const scriptBlock = el("div.settings-grid", {}, scriptField, scriptArgsField);
 	scriptArgsField.classList.add("wide");
 	nameField.classList.add("wide");
 	cwdField.classList.add("wide");
 	cronField.classList.add("wide");
-	const syncKind = () => {
-		scriptBlock.hidden = kind.value !== "gated";
-		if (kind.value === "gated" && mode.value === "every" && every.value === "2h") every.value = "1m";
-		if (kind.value === "prompt" && mode.value === "every" && every.value === "1m") every.value = "2h";
+	const syncScriptInterval = () => {
+		if (mode.value !== "every") return;
+		if (script.value.trim() && every.value === "2h") every.value = "1m";
+		else if (!script.value.trim() && every.value === "1m") every.value = "2h";
 	};
-	kind.addEventListener("change", syncKind);
-	syncKind();
+	script.addEventListener("input", syncScriptInterval);
 	const syncMode = () => {
 		for (const node of [dailyField, weeklyField, everyField, cronField]) node.hidden = true;
 		const selected = mode.value;
@@ -100,7 +84,7 @@ async function renderSchedule(ctx) {
 	};
 	mode.addEventListener("change", syncMode);
 	syncMode();
-	for (const input of [name, kind, executor, mode, time, weekTime, days, every, cron, prompt, cwd, script, scriptArgs]) {
+	for (const input of [name, mode, time, weekTime, days, every, cron, prompt, cwd, script, scriptArgs]) {
 		input.addEventListener("input", () => {
 			scheduleDirty = true;
 		});
@@ -114,8 +98,6 @@ async function renderSchedule(ctx) {
 			"div.settings-grid",
 			{},
 			nameField,
-			kindField,
-			executorField,
 			modeField,
 			dailyField,
 			weeklyField,
@@ -145,12 +127,10 @@ async function renderSchedule(ctx) {
 			status.textContent = "名称不能为空";
 			return;
 		}
-		if (kind.value === "prompt" && !prompt.value.trim()) {
+		const scriptPath = script.value.trim();
+		const gated = Boolean(scriptPath);
+		if (!gated && !prompt.value.trim()) {
 			status.textContent = "直发任务的 prompt 不能为空";
-			return;
-		}
-		if (kind.value === "gated" && !script.value.trim()) {
-			status.textContent = "脚本前置任务需要脚本路径";
 			return;
 		}
 		const args = [editing ? "update" : "add", who];
@@ -159,10 +139,8 @@ async function renderSchedule(ctx) {
 		else if (mode.value === "weekly") args.push("--weekly", `${days.value.trim()} ${weekTime.value}`);
 		else if (mode.value === "every") args.push("--every", every.value.trim());
 		else args.push("--cron", cron.value.trim());
-		args.push("--kind", kind.value);
-		args.push("--executor", executor.value);
-		if (kind.value === "gated") {
-			args.push("--script", script.value.trim());
+		args.push("--kind", gated ? "gated" : "prompt", "--executor", "auto", "--script", scriptPath);
+		if (gated) {
 			for (const arg of scriptArgs.value.split("\n").map((line) => line.trim()).filter(Boolean)) {
 				args.push("--script-arg", arg);
 			}
@@ -189,8 +167,6 @@ async function renderSchedule(ctx) {
 		name.value = job.name;
 		prompt.value = job.prompt ?? "";
 		cwd.value = job.cwd ?? "~";
-		kind.value = job.kind === "gated" ? "gated" : "prompt";
-		executor.value = job.executor ?? (job.work_agent ? "work" : "auto");
 		script.value = job.script ?? "";
 		scriptArgs.value = (job.script_args ?? []).join("\n");
 		const parsed = scheduleModeOf(job.cron ?? "* * * * *");
@@ -200,7 +176,6 @@ async function renderSchedule(ctx) {
 		days.value = parsed.days ?? "mon-fri";
 		every.value = parsed.cron ?? "30m";
 		cron.value = parsed.cron ?? job.cron ?? "";
-		syncKind();
 		syncMode();
 		form.scrollIntoView({ behavior: "smooth", block: "start" });
 	};
@@ -214,7 +189,6 @@ async function renderSchedule(ctx) {
 			: "";
 		const checkedTone = /error|fail|失败/i.test(job.last_gate ?? "") ? ".bad" : "";
 		const frequencyVal = el("span.schedule-val", { text: job.summary ?? job.cron });
-		const executorVal = el("span.schedule-val", { text: executorLabel(job.executor) });
 		const nextVal = el("span.schedule-val", { text: shortTime(job.next_run_at) || "—" });
 		const lastVal = el("span.schedule-val", { text: runState });
 		const checkedVal = el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") });
@@ -232,7 +206,6 @@ async function renderSchedule(ctx) {
 		);
 		view.cards.set(job.id, {
 			frequencyVal,
-			executorVal,
 			nextVal,
 			lastVal,
 			checkedVal,
@@ -297,7 +270,6 @@ async function renderSchedule(ctx) {
 			"div.schedule-fields",
 			{},
 			el("div.schedule-field", {}, el("span.schedule-key", { text: "频率" }), frequencyVal),
-			el("div.schedule-field", {}, el("span.schedule-key", { text: "执行者" }), executorVal),
 			el("div.schedule-field", {}, el("span.schedule-key", { text: "下次运行" }), nextVal),
 			el("div.schedule-field", {}, el("span.schedule-key", { text: "上次运行" }), lastVal),
 			checkedRow,
@@ -348,7 +320,6 @@ async function refreshScheduleData(ctx) {
 			const refs = view.cards.get(job.id);
 			if (!refs) continue;
 			refs.frequencyVal.textContent = job.summary ?? job.cron;
-			refs.executorVal.textContent = executorLabel(job.executor);
 			refs.nextVal.textContent = shortTime(job.next_run_at) || "—";
 			refs.lastVal.textContent = job.last_status
 				? `${job.last_status} · ${shortTime(job.last_run_at)}`

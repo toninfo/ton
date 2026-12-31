@@ -14,7 +14,6 @@ import { loadCollectorsConfig } from "./collectors-config.ts";
 export interface WechatBlacklist {
 	names: string[];
 	ids: Set<string>;
-	mode: "contains" | "exact";
 	match(labels: readonly string[], peerId: string): string | undefined;
 }
 
@@ -33,7 +32,6 @@ export function loadWechatBlacklist(agentDir: string): WechatBlacklist {
 	const config = loadCollectorsConfig(agentDir).wechat ?? {};
 	let names = strings(config.blacklist);
 	let ids = strings(config.blacklistIds);
-	let mode: "contains" | "exact" = config.blacklistNameMode === "exact" ? "exact" : "contains";
 	// Older configs kept these keys in kb/wechat.json; merge them so a migration does not
 	// silently drop a blacklist that was already working.
 	const legacyPath = join(getKbDir(agentDir), "wechat.json");
@@ -42,7 +40,6 @@ export function loadWechatBlacklist(agentDir: string): WechatBlacklist {
 			const raw = JSON.parse(readFileSync(legacyPath, "utf8")) as Record<string, unknown>;
 			names = [...names, ...strings(raw.blacklist)];
 			ids = [...ids, ...strings(raw.blacklistIds)];
-			if (raw.blacklistNameMode === "exact") mode = "exact";
 		} catch {
 			// Broken legacy file: keep the collectors.json settings.
 		}
@@ -52,7 +49,6 @@ export function loadWechatBlacklist(agentDir: string): WechatBlacklist {
 	return {
 		names,
 		ids: idSet,
-		mode,
 		match(labels, peerId) {
 			const peer = (peerId ?? "").trim();
 			if (peer && idSet.has(peer)) return `id:${peer}`;
@@ -60,7 +56,7 @@ export function loadWechatBlacklist(agentDir: string): WechatBlacklist {
 			for (let index = 0; index < normalizedNames.length; index += 1) {
 				const rule = normalizedNames[index]!;
 				for (const label of normalized) {
-					if (mode === "exact" ? label === rule : label.includes(rule) || rule.includes(label)) {
+					if (label.includes(rule) || rule.includes(label)) {
 						return `name:${names[index]}`;
 					}
 				}

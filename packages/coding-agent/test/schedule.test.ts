@@ -243,4 +243,54 @@ describe("schedule CLI", () => {
 		expect(await runScheduleCommand(["disable", "早报", "--json"], options)).toBe(0);
 		expect(await runScheduleCommand(["update", "早报", "--cron", "0 * * * *", "--json"], options)).toBe(0);
 	});
+
+	it("infers prompt kind and auto executor from the simplified UI arguments", async () => {
+		const { store, dir } = storeFor();
+		store.close();
+		const { runScheduleCommand } = await import("../src/extensions/schedule/cli.ts");
+		const lines: string[] = [];
+		const options = { agentDir: dir, cwd: dir, now: NOW, log: (line: string) => lines.push(line) };
+		expect(
+			await runScheduleCommand(
+				[
+					"add",
+					"直发",
+					"--daily",
+					"09:00",
+					"--prompt",
+					"hello",
+					"--kind",
+					"prompt",
+					"--executor",
+					"auto",
+					"--script",
+					"",
+					"--json",
+				],
+				options,
+			),
+		).toBe(0);
+		const promptJob = JSON.parse(lines.pop() ?? "{}") as { job?: { kind?: string; executor?: string } };
+		expect(promptJob.job).toMatchObject({ kind: "prompt", executor: "auto" });
+		expect(
+			await runScheduleCommand(
+				[
+					"add",
+					"脚本",
+					"--every",
+					"1m",
+					"--kind",
+					"gated",
+					"--executor",
+					"auto",
+					"--script",
+					"/bin/true",
+					"--json",
+				],
+				options,
+			),
+		).toBe(0);
+		const gatedJob = JSON.parse(lines.pop() ?? "{}") as { job?: { kind?: string; executor?: string } };
+		expect(gatedJob.job).toMatchObject({ kind: "gated", executor: "auto" });
+	});
 });

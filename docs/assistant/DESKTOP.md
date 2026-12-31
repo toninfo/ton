@@ -44,7 +44,7 @@ packages/desktop/
     Cargo.toml
     tauri.conf.json
     src/main.rs                入口、托盘、插件
-    src/scheduler.rs           按 tickMinutes 循环（默认 15 分钟）+ 抖动 + 子进程 + 超时
+    src/scheduler.rs           按自适应周期循环（空闲 15 分钟 / 运行中 5 分钟）+ 抖动 + 子进程 + 超时
     src/bubble.rs              气泡窗口创建/定位/收起
     src/panel.rs               待办面板窗口
     src/position.rs            多屏与 workarea
@@ -61,7 +61,7 @@ packages/desktop/
 ```text
 main (tokio)
  ├─ tray
- ├─ scheduler loop: every tickMinutes (default 15) + 0–5min jitter
+ ├─ scheduler loop: adaptive (15min idle / 5min while work runs) + 0–5min jitter
  │    └─ Command::new(ton).args(["assistant","tick","--json"])
  │         timeout 120s → parse stdout → emit event to webview
  ├─ schedule loop: every ≤60s or schedule_wake
@@ -71,7 +71,7 @@ main (tokio)
 
 要点：
 
-- **周期**：`tickMinutes` 来自 `ton assistant status --json` 的 `desktop.tickMinutes`（默认 15）；status 尚未回来或字段缺失时才退回 30。改 `settings.tickMinutes` 不需要重启桌面端，下一轮 `status` 刷新后生效。
+- **周期**：自动适应，空闲 15 分钟、有任务运行时 5 分钟；`ton assistant status --json` 的 `desktop.tickMinutes` 会返回当前值，status 尚未回来或字段缺失时才退回 30。
 - **抖动**：`tickMinutes + rand(0..5min)`，避免整点与系统任务撞车。
 - **单实例**：`tauri-plugin-single-instance`，第二个实例启动时唤起面板而不是再开一个定时器。
 - **超时**：`tokio::time::timeout`；超时视为失败，不弹窗，托盘变红。

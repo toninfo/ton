@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
-import { toStored } from "../time.ts";
+import { inQuietHours, toStored } from "../time.ts";
 import { acquireNamedLock } from "./locks.ts";
 import { getAssistantDir } from "./paths.ts";
 import { resolveWorkspace } from "./repo-match.ts";
@@ -50,7 +50,7 @@ export interface ReviewResult {
 }
 
 export interface ReviewOptions {
-	/** Tick-spawned run: respects `review.enabled` and the daily hour. */
+	/** Tick-spawned run: deduped by the daily cursor and lock. */
 	auto?: boolean;
 	limit?: number;
 	dryRun?: boolean;
@@ -252,9 +252,6 @@ export function reviewCandidates(store: AssistantStore, recent: ReadonlySet<stri
 /** Run the daily review synchronously; the tick only spawns a detached child. */
 export async function runReview(agentDir: string, options: ReviewOptions = {}): Promise<ReviewResult> {
 	const settings = loadSettings(agentDir).settings;
-	if (options.auto && !settings.review.enabled) {
-		return { ok: true, checked: 0, done: 0, obsolete: 0, keep: 0, needs_user: 0, failed: 0, items: [] };
-	}
 	const now = options.now ?? new Date();
 	const lock = await acquireNamedLock(
 		agentDir,
@@ -316,7 +313,8 @@ export function maybeRequestReview(options: {
 	now: Date;
 }): boolean {
 	const { agentDir, settings, store, now } = options;
-	if (!settings.review.enabled || now.getHours() < settings.review.hour) return false;
+	// Automatic morning review: first tick after quiet hours end, once per local day.
+	if (inQuietHours(now, settings.quietHours)) return false;
 	const today = localDay(now);
 	if (store.getCursor("review_date") === today) return false;
 	if (!store.listByStates(["new", "reported", "later", "ignored"]).some((item) => !isFlowUpdateItem(item)))

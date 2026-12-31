@@ -13,6 +13,7 @@ import { AssistantError, type AssistantService } from "../service.ts";
 import { writeUsageLimits } from "../settings.ts";
 import { checkSources } from "../sources/discover.ts";
 import { KB_SERVER, probeKb } from "../sources/kb.ts";
+import { adaptiveTickMinutesForStore } from "../tick-cadence.ts";
 import type { ItemView } from "../types.ts";
 import { isRecord } from "../util.ts";
 import { parse, parseOffset, parsePositiveInt, text } from "./parse.ts";
@@ -136,7 +137,7 @@ async function doctorReport(service: AssistantService): Promise<Record<string, u
 		settings: {
 			enabled: settings.enabled,
 			auto_handle: settings.autoHandle,
-			tick_minutes: settings.tickMinutes,
+			tick_minutes: adaptiveTickMinutesForStore(service.store),
 			coding_agent: settings.codingAgent,
 			coding_agent_label: resolveCodingAgent(settings.codingAgent).label,
 			paused_until: pausedUntil ?? null,

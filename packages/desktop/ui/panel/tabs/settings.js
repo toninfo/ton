@@ -749,7 +749,6 @@ async function renderSettings(ctx) {
 		mcp,
 		mcpInfo,
 		mcpClients,
-		autostartOn,
 		usageStats,
 		modelInfo,
 		supportMcp,
@@ -760,7 +759,6 @@ async function renderSettings(ctx) {
 			invoke("mcp_config").catch(() => null),
 			invoke("mcp_info", { args: ["info"] }).catch(() => null),
 			invoke("mcp_clients").catch(() => null),
-			invoke("autostart_state").catch(() => false),
 			ton("usage", "--days", "30").catch(() => null),
 			ton("models").catch(() => null),
 			ton("support-mcp", "show").catch(() => null),
@@ -769,28 +767,6 @@ async function renderSettings(ctx) {
 	const settings = loaded.settings ?? {};
 	if (settings.assistantName) setAssistantName(settings.assistantName);
 	if (settings.workAgentName) setWorkAgentName(settings.workAgentName);
-
-	const reviewOn = el("input", { type: "checkbox" });
-	reviewOn.checked = settings.review?.enabled === true;
-	reviewOn.title = "每天逐条复查现有待办，关闭已完成或已经不需要处理的事项";
-	const reviewHour = el("input", {
-		type: "number",
-		min: "0",
-		max: "23",
-		value: String(settings.review?.hour ?? 9),
-	});
-	reviewHour.title = "每天几点开始待办复查（0–23 点）";
-	const persistReview = () =>
-		void ctx.save(
-			null,
-			"待办复查设置已更新",
-			"settings",
-			"set",
-			`review.enabled=${reviewOn.checked}`,
-			`review.hour=${Math.min(23, Math.max(0, Number(reviewHour.value) || 9))}`,
-		);
-	reviewOn.addEventListener("change", persistReview);
-	reviewHour.addEventListener("change", persistReview);
 
 	const sourceList = el("div", {});
 	const renderSources = (checks, failed) => {
@@ -895,11 +871,7 @@ async function renderSettings(ctx) {
 			webEnabledInput.disabled = !assistantOn.checked;
 		}
 	});
-	const assistantTick = el("input", { type: "number", min: "5", max: "240" });
-	assistantTick.value = String(settings.tickMinutes ?? 15);
-	let assistantTimer;
 	const persistAssistant = async () => {
-		const minutes = Math.min(240, Math.max(5, Number(assistantTick.value) || 15));
 		const working = assistantOn.checked;
 		supportEnabledInput.disabled = !working;
 		supportEnabledInput.title = working ? "启用助理 MCP" : "先开启上班";
@@ -907,14 +879,7 @@ async function renderSettings(ctx) {
 		webEnabledInput.disabled = !working;
 		webEnabledInput.title = working ? "启用手机访问" : "先开启上班";
 		if (!working) webEnabledInput.checked = false;
-		await ctx.save(
-			null,
-			`${assistantName()} 设置已保存`,
-			"settings",
-			"set",
-			`enabled=${working}`,
-			`tickMinutes=${minutes}`,
-		);
+		await ctx.save(null, `${assistantName()} 设置已保存`, "settings", "set", `enabled=${working}`);
 		if (!working) {
 			await ton("support-mcp", "set", "--enabled", "false").catch(() => null);
 			await ton("support-mcp", "stop").catch(() => null);
@@ -923,12 +888,7 @@ async function renderSettings(ctx) {
 			await ctx.navigate("settings");
 		}
 	};
-	const queueAssistant = () => {
-		clearTimeout(assistantTimer);
-		assistantTimer = setTimeout(() => void persistAssistant(), 150);
-	};
-	assistantOn.addEventListener("change", queueAssistant);
-	assistantTick.addEventListener("change", queueAssistant);
+	assistantOn.addEventListener("change", () => void persistAssistant());
 	const agentSelect = el("select", { title: "自主工作使用哪个 Agent" });
 	agentSelect.append(el("option", { value: "auto" }, "自动（按优先级）"));
 	const detectedAgents = agentInfo?.agents ?? [];
@@ -1083,22 +1043,6 @@ async function renderSettings(ctx) {
 		field("手机", null, webControl),
 		workAgentField,
 		field(
-			"待办复查",
-			null,
-			el(
-				"div.assistant-inline-control",
-				{},
-				reviewHour,
-				el("span", { text: "点" }),
-				el("label.switch", {}, reviewOn, el("span.switch-track")),
-			),
-		),
-		field(
-			"汇报频率",
-			null,
-			el("div.assistant-inline-control", {}, assistantTick, el("span", { text: "分钟" })),
-		),
-		field(
 			"Full Auto",
 			"常规操作直接执行；rm -rf 等极危险命令仍会确认",
 			el("label.switch", {}, fullAutoInput, el("span.switch-track")),
@@ -1109,35 +1053,6 @@ async function renderSettings(ctx) {
 		{},
 		assistantCardHead(renameIdentity),
 		el("div.assistant-panel", {}, badgeWrap, assistantSettingsGrid),
-	);
-	const autostartBox = el("input", { type: "checkbox" });
-	autostartBox.checked = autostartOn === true;
-	const autostartSwitch = el("label.switch", {}, autostartBox, el("span.switch-track"));
-	autostartBox.addEventListener("change", async (event) => {
-		const box = event.currentTarget;
-		box.disabled = true;
-		try {
-			const enabled = await invoke("set_autostart", { enabled: box.checked });
-			box.checked = enabled === true;
-			ctx.toast(enabled ? "已开启开机自启" : "已关闭开机自启");
-		} catch (error) {
-			box.checked = !box.checked;
-			ctx.toast(`失败：${errorText(error)}`);
-		} finally {
-			box.disabled = false;
-		}
-	});
-	const desktopCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("power", "Ton Desk"),
-		el(
-			"div.settings-inline",
-			{},
-			el("span.field-label", { text: "开机自启" }),
-			autostartSwitch,
-			el("span.field-hint", { text: "登录后自动在托盘运行；关闭则只在你手动打开时运行。" }),
-		),
 	);
 	const contractCard = el(
 		"section.card.card-wide",
@@ -1503,7 +1418,6 @@ async function renderSettings(ctx) {
 			assistantCard,
 			modelCard,
 			usageLimitCard,
-			desktopCard,
 			contractCard,
 			mcpCard,
 		),

@@ -81,6 +81,7 @@ import { ackStatesSince, mutedKindsSince, notificationsPerDay } from "./store/st
 import type { Actor, AssistantStore, EventRow, RunRow } from "./store.ts";
 import { addSuppression, ruleFromDismissal } from "./suppress.ts";
 import { EXIT_DEGRADED, EXIT_SKIPPED, type MockTriage, pausedUntil, runTick, setPause } from "./tick.ts";
+import { adaptiveTickMinutesForStore } from "./tick-cadence.ts";
 import { buildWorkTrace } from "./trace-work.ts";
 import {
 	type AckState,
@@ -1939,7 +1940,7 @@ export class AssistantService {
 				historyLimit: 0,
 			}),
 			desktop: {
-				tickMinutes: this.settings.tickMinutes,
+				tickMinutes: adaptiveTickMinutesForStore(this.store),
 				maxCardsPerWindow: this.settings.maxCardsPerWindow,
 				...this.settings.desktop,
 			},
@@ -2039,7 +2040,7 @@ export class AssistantService {
 				coding_agent: this.settings.codingAgent,
 				coding_agent_label: resolveCodingAgent(this.settings.codingAgent).label,
 				agent_timeout_hours: this.settings.agentTimeoutHours,
-				tick_minutes: this.settings.tickMinutes,
+				tick_minutes: adaptiveTickMinutesForStore(this.store),
 				paused_until: paused ? formatLocalIso(paused) : null,
 			},
 			last_run: last ? runView(last) : null,

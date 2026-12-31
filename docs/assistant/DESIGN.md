@@ -73,7 +73,7 @@ packages/coding-agent/src/extensions/assistant/
 
 packages/desktop/
   src-tauri/src/main.rs       tray / 插件 / 启动参数
-  src-tauri/src/scheduler.rs  按 tickMinutes（默认 15 分钟）循环、子进程、超时
+  src-tauri/src/scheduler.rs  按自适应周期（空闲 15 分钟 / 运行中 5 分钟）循环、子进程、超时
   src-tauri/src/bubble.rs / panel.rs / position.rs / platform.rs
   ui/                         Bubble + Panel 前端（无构建步骤）
 
@@ -221,7 +221,7 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `tickMinutes` | 15 | 桌面端定时周期，实际加 0–5 分钟抖动 |
+| 自适应周期 | 15 / 5 分钟 | 空闲 15 分钟、有任务运行时自动缩短到 5 分钟；实际加 0–5 分钟抖动 |
 | `quietHours` | 23:00–07:30 | 静默时段，P0 例外 |
 | `dailyCap` | 200 | 每天最多推送的事项数，0 表示不封顶，P0 不计入 |
 | `cooldownHours` | 24 | 同一 item 已报未处置，24h 内不再重复弹（`ton/notify` 一次性通知不受此规则重复提醒） |

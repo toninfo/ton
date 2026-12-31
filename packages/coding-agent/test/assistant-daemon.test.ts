@@ -28,7 +28,7 @@ function setup() {
 function fakeService(dir: string, tick: (trigger: string, now: Date) => Promise<unknown>): AssistantService {
 	return {
 		cwd: dir,
-		settings: { tickMinutes: 1, enabled: false },
+		settings: { enabled: false },
 		store: { getCursor: () => undefined, setCursor: () => {}, deleteCursor: () => {} },
 		tick,
 		close: async () => {},
@@ -121,7 +121,6 @@ describe("assistant daemon", () => {
 			degraded: ["triage"],
 			decision: "silent",
 		}));
-		service.settings.tickMinutes = 5;
 		const sleeps: number[] = [];
 		await runAssistantDaemon(dir, dir, {
 			service,
@@ -133,7 +132,35 @@ describe("assistant daemon", () => {
 			},
 			now: () => now,
 		});
-		expect(sleeps).toEqual([60_000, 60_000, 300_000, 300_000]);
+		expect(sleeps).toEqual([60_000, 60_000, 900_000, 900_000]);
+	});
+
+	it("shortens the tick interval automatically while work agents are running", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-14T06:00:00.000Z");
+		writeFreshMoment(dir, now);
+		const controller = new AbortController();
+		const service = fakeService(dir, async (_trigger, tickNow) => ({
+			finished_at: tickNow.toISOString(),
+			exit_code: 0,
+			reason: "没有新候选",
+			degraded: [],
+			decision: "silent",
+		}));
+		(service.store as unknown as { listByStates: () => unknown[] }).listByStates = () => [{ id: "itm_working" }];
+		const sleeps: number[] = [];
+		const status = await runAssistantDaemon(dir, dir, {
+			service,
+			immediate: true,
+			signal: controller.signal,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+				if (sleeps.length >= 2) controller.abort();
+			},
+			now: () => now,
+		});
+		expect(status.tickMinutes).toBe(5);
+		expect(sleeps.slice(0, 2)).toEqual([300_000, 300_000]);
 	});
 
 	it("does not refresh moments automatically while the assistant is off duty", async () => {

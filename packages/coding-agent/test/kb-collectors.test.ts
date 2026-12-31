@@ -11,6 +11,7 @@ import { encodeImapMailbox, messageToMarkdown, syncEmailArchive } from "../src/e
 import { syncGitArchive } from "../src/extensions/kb/archive/git-sync.ts";
 import { ARCHIVE_SLOTS, ensureArchiveLayout, mountArchiveSlotKbRoot } from "../src/extensions/kb/archive/layout.ts";
 import { syncObsidianArchive } from "../src/extensions/kb/archive/obsidian-sync.ts";
+import { loadWechatBlacklist } from "../src/extensions/kb/archive/wechat-blacklist.ts";
 import { loadKbConfig } from "../src/extensions/kb/config.ts";
 
 describe("kb collectors", () => {
@@ -257,6 +258,26 @@ describe("kb collectors", () => {
 		expect(result.written).toBe(2);
 		expect(readFileSync(join(root, "obsidian", basename(primary), "note.md"), "utf8")).toContain("# primary");
 		expect(readFileSync(join(root, "obsidian", "work", "work.md"), "utf8")).toContain("# work");
+	});
+
+	it("matches blacklisted names as substrings and IDs exactly, ignoring old mode flags", () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "ton-col-blacklist-"));
+		dirs.push(agentDir);
+		mkdirSync(join(agentDir, "kb"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "kb", "collectors.json"),
+			JSON.stringify({
+				wechat: {
+					blacklist: ["特斯拉"],
+					blacklistIds: ["room_1@chatroom"],
+					blacklistNameMode: "exact",
+				},
+			}),
+		);
+		const blacklist = loadWechatBlacklist(agentDir);
+		expect(blacklist.match(["特斯拉车主群"], "peer_other")).toBe("name:特斯拉");
+		expect(blacklist.match(["别的群"], "room_1@chatroom")).toBe("id:room_1@chatroom");
+		expect(blacklist.match(["别的群"], "peer_other")).toBeUndefined();
 	});
 
 	it("merges enabled flags instead of replacing the map", () => {

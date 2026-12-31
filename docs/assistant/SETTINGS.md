@@ -6,7 +6,6 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | Key | Default |
 | --- | --- |
 | `enabled` | `true` |
-| `tickMinutes` | `15` |
 | `quietHours.start` | `"23:00"` |
 | `quietHours.end` | `"07:30"` |
 | `dailyCap` | `200` |
@@ -55,8 +54,6 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `profile.historyLimit` | `10` |
 | `profile.decayDays` | `45` |
 | `profile.minConfidence` | `0.5` |
-| `review.enabled` | `false` |
-| `review.hour` | `9` |
 | `review.maxItems` | `20` |
 | `review.timeoutSeconds` | `180` |
 | `review.autoClose` | `true` |

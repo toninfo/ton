@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { loadCollectorConfig } from "../../collector/config.ts";
+import { resolveCollectorProxy } from "../../collector/proxy.ts";
 import { loadMemoryConfig, resolveMemoryToken } from "../../memory/config.ts";
 import { type GitRepoEntry, loadCollectorsConfig } from "./collectors-config.ts";
 import { ensureArchiveLayout } from "./layout.ts";
@@ -194,7 +194,7 @@ export async function syncGitArchive(agentDir: string, rawRoot?: string): Promis
 	const names: string[] = [];
 	const errors: string[] = [];
 	const used = new Set<string>();
-	const proxy = loadCollectorConfig(agentDir).proxy;
+	const proxy = resolveCollectorProxy();
 	for (const entry of repos) {
 		const result = syncOneRepo(gitDir, entry, used, agentDir, proxy);
 		names.push(result.name);

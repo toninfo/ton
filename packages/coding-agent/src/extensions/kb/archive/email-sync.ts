@@ -9,7 +9,7 @@ import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { simpleParser } from "mailparser";
-import { loadCollectorConfig } from "../../collector/config.ts";
+import { resolveCollectorProxy } from "../../collector/proxy.ts";
 import { resolveEmailPassword } from "./collector-secrets.ts";
 import {
 	type EmailAccountConfig,
@@ -432,7 +432,7 @@ async function syncEmailAccount(
 	let skipped = 0;
 	let mapChanged = false;
 	try {
-		await session.connect(host, port, account.tls !== false, loadCollectorConfig(agentDir).proxy);
+		await session.connect(host, port, account.tls !== false, resolveCollectorProxy());
 		await session.login(user, password);
 		for (const folder of folders) {
 			await session.select(folder);

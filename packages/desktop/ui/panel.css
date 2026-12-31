@@ -6237,12 +6237,16 @@ button.load-more:hover {
 
 /* Workbench secondary tabs + settings action */
 .wb-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 4px;
   margin: -2px 0 16px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
   overflow-x: auto;
   scrollbar-width: none;
 }

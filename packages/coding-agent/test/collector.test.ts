@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveCollectorProxy } from "../src/extensions/collector/proxy.ts";
 import {
 	mirrorSyncNote,
 	readCollectorStatus,
@@ -58,6 +59,19 @@ describe("collector daemon", () => {
 		expect(saved?.runs).toBe(1);
 		expect(existsSync(join(agentDir, "collector", "daemon.log"))).toBe(true);
 		expect(readFileSync(join(agentDir, "collector", "daemon.log"), "utf8")).toContain("daemon start");
+	});
+});
+
+describe("collector proxy", () => {
+	it("reads the proxy automatically from the environment", () => {
+		const previous = process.env.HTTPS_PROXY;
+		process.env.HTTPS_PROXY = "127.0.0.1:7890";
+		try {
+			expect(resolveCollectorProxy()).toBe("http://127.0.0.1:7890");
+		} finally {
+			if (previous === undefined) delete process.env.HTTPS_PROXY;
+			else process.env.HTTPS_PROXY = previous;
+		}
 	});
 });
 

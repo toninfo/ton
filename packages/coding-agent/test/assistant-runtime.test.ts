@@ -23,17 +23,17 @@ describe("assistant runtime", () => {
 	it("reloads settings when settings.json changes", () => {
 		const { dir, runtime } = setup();
 		// The constructor creates the default file.
-		expect(runtime.settings.tickMinutes).toBe(15);
-		writeFileSync(getSettingsPath(dir), JSON.stringify({ tickMinutes: 9 }));
-		expect(runtime.settings.tickMinutes).toBe(9);
+		expect(runtime.settings.snoozeHours).toBe(2);
+		writeFileSync(getSettingsPath(dir), JSON.stringify({ snoozeHours: 9 }));
+		expect(runtime.settings.snoozeHours).toBe(9);
 		runtime.close();
 	});
 
 	it("keeps the last good settings when an edit is invalid", () => {
 		const { dir, runtime } = setup();
-		expect(runtime.settings.tickMinutes).toBe(15);
+		expect(runtime.settings.snoozeHours).toBe(2);
 		writeFileSync(getSettingsPath(dir), "{ broken");
-		expect(runtime.settings.tickMinutes).toBe(15);
+		expect(runtime.settings.snoozeHours).toBe(2);
 		expect(runtime.settingsErrors.join("\n")).toContain("settings.json");
 		runtime.close();
 	});

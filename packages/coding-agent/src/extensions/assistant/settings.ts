@@ -12,7 +12,6 @@ export const PREFS_MAX_BYTES = 2048;
 export function defaultSettings(): AssistantSettings {
 	return {
 		enabled: true,
-		tickMinutes: 15,
 		quietHours: { start: "23:00", end: "07:30" },
 		dailyCap: 200,
 		minGapMinutes: 15,
@@ -60,8 +59,6 @@ export function defaultSettings(): AssistantSettings {
 			minConfidence: 0.5,
 		},
 		review: {
-			enabled: false,
-			hour: 9,
 			maxItems: 20,
 			timeoutSeconds: 180,
 			autoClose: true,
@@ -223,10 +220,6 @@ export function loadSettings(agentDir: string): LoadedSettings {
 		settings.dailyCostLimit = 0;
 	}
 	sanitizeProfile(settings.profile, errors);
-	if (!Number.isInteger(settings.review.hour) || settings.review.hour < 0 || settings.review.hour > 23) {
-		errors.push("review.hour: expected an integer 0-23");
-		settings.review.hour = 9;
-	}
 	if (!Number.isInteger(settings.review.maxItems) || settings.review.maxItems < 1 || settings.review.maxItems > 100) {
 		errors.push("review.maxItems: expected an integer 1-100");
 		settings.review.maxItems = 20;

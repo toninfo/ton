@@ -32,7 +32,7 @@ import { loadMemoryConfig } from "../memory/config.ts";
 import { createMemoryService } from "../memory/service.ts";
 import { loadMirrorConfig } from "../mirror/config.ts";
 import { pullSlotFromPeer, runMirrorSync } from "../mirror/sync.ts";
-import { type CollectorConfig, loadCollectorConfig } from "./config.ts";
+import { COLLECTOR_INTERVAL_SECONDS, type CollectorConfig, loadCollectorConfig } from "./config.ts";
 import { getCollectorDir, getCollectorLogPath, getCollectorStatusPath } from "./paths.ts";
 
 export interface CollectorHealth {
@@ -563,7 +563,7 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 		config,
 	};
 	writeStatus(agentDir, status);
-	logLine(agentDir, `daemon start pid=${process.pid} interval=${config.intervalSeconds}s`);
+	logLine(agentDir, `daemon start pid=${process.pid} interval=${COLLECTOR_INTERVAL_SECONDS}s`);
 	while (!signal?.aborted) {
 		const parentPid = Number(process.env.TON_PARENT_PID);
 		// Windows 上父进程退出后 process.ppid 仍是旧 PID，必须探测存活。
@@ -585,7 +585,7 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 			status.lastSources = result.sources;
 			status.lastQueues = result.queues;
 			status.lastDurationMs = Date.now() - runStarted;
-			status.nextRunAt = new Date(Date.now() + status.config.intervalSeconds * 1000).toISOString();
+			status.nextRunAt = new Date(Date.now() + COLLECTOR_INTERVAL_SECONDS * 1000).toISOString();
 			status.runs += 1;
 			logLine(agentDir, `run #${status.runs} ${result.ok ? "ok" : "failed"}: ${result.note}`);
 		} catch (error) {
@@ -596,7 +596,7 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 		}
 		status.updatedAt = new Date().toISOString();
 		writeStatus(agentDir, status);
-		await sleep((status.config.intervalSeconds || config.intervalSeconds) * 1000, signal);
+		await sleep(COLLECTOR_INTERVAL_SECONDS * 1000, signal);
 	}
 	if (parentTimer) clearInterval(parentTimer);
 	status.updatedAt = new Date().toISOString();

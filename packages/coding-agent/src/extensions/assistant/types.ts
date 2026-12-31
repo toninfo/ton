@@ -255,7 +255,6 @@ export type AutoPushMode = "ci" | "all" | "off";
 
 export interface AssistantSettings {
 	enabled: boolean;
-	tickMinutes: number;
 	quietHours: QuietHours;
 	dailyCap: number; // 0 表示不封顶
 	minGapMinutes: number;
@@ -356,11 +355,8 @@ export interface AssistantSettings {
 		decayDays: number;
 		minConfidence: number;
 	};
-	/** Daily review of existing inbox items by Ton's base agent (read-only). */
+	/** Daily review of existing inbox items by Ton's base agent (read-only), automatic every day. */
 	review: {
-		enabled: boolean;
-		/** Local hour after which the daily run may start. */
-		hour: number;
 		maxItems: number;
 		timeoutSeconds: number;
 		/** Close `done`/`obsolete` verdicts; false only records suggestions. */

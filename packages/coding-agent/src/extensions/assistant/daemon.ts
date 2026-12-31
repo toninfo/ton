@@ -17,6 +17,7 @@ import { getAssistantDir } from "./paths.ts";
 import { AssistantService } from "./service.ts";
 import { loadFeedbackQueue, spawnFeedbackWorker } from "./shui-feedback.ts";
 import { reconcileSupportMcpProcess, type SupportMcpReconcileResult } from "./support-mcp-process.ts";
+import { adaptiveTickMinutesForStore, IDLE_TICK_MINUTES } from "./tick-cadence.ts";
 import { reconcileWebProcess, type WebReconcileResult } from "./web-process.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -60,7 +61,7 @@ export function readAssistantDaemonStatus(agentDir: string): AssistantDaemonStat
 			startedAt: typeof raw.startedAt === "string" ? raw.startedAt : raw.updatedAt,
 			updatedAt: raw.updatedAt,
 			running: raw.running === true,
-			tickMinutes: typeof raw.tickMinutes === "number" && raw.tickMinutes > 0 ? raw.tickMinutes : 15,
+			tickMinutes: typeof raw.tickMinutes === "number" && raw.tickMinutes > 0 ? raw.tickMinutes : IDLE_TICK_MINUTES,
 			runs: typeof raw.runs === "number" ? raw.runs : 0,
 			lastTickAt: typeof raw.lastTickAt === "string" ? raw.lastTickAt : null,
 			lastExitCode: typeof raw.lastExitCode === "number" ? raw.lastExitCode : null,
@@ -176,7 +177,7 @@ export async function runAssistantDaemon(
 				startedAt: new Date().toISOString(),
 				updatedAt: new Date().toISOString(),
 				running: false,
-				tickMinutes: 15,
+				tickMinutes: IDLE_TICK_MINUTES,
 				runs: 0,
 				lastTickAt: null,
 				lastExitCode: null,
@@ -197,7 +198,7 @@ export async function runAssistantDaemon(
 		startedAt,
 		updatedAt: startedAt,
 		running: true,
-		tickMinutes: service.settings.tickMinutes,
+		tickMinutes: adaptiveTickMinutesForStore(service.store),
 		runs: 0,
 		lastTickAt: null,
 		lastExitCode: null,
@@ -279,9 +280,8 @@ export async function runAssistantDaemon(
 			await tickOnce();
 		}
 		while (!options.signal?.aborted) {
-			// Settings are read from the runtime snapshot on every round, so an interval edit applies
-			// without restarting the daemon.
-			status.tickMinutes = service.settings.tickMinutes;
+			// Cadence is automatic: faster while work agents are running, relaxed when idle.
+			status.tickMinutes = adaptiveTickMinutesForStore(service.store);
 			status.note = "idle";
 			status.updatedAt = clock().toISOString();
 			writeStatus(agentDir, status);

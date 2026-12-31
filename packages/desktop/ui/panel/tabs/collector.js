@@ -37,52 +37,6 @@ async function renderCollector(ctx) {
 	if (queues?.ocr) queueBits.push(`OCR ${queues.ocr}`);
 	if (queues?.judge) queueBits.push(`判官 ${queues.judge}`);
 	if (queues?.media) queueBits.push(`媒体 ${queues.media}`);
-	const intervalInput = el("input", {
-		type: "number",
-		min: "30",
-		max: "86400",
-		step: "30",
-		value: String(collector?.config?.intervalSeconds ?? 600),
-	});
-	const saveInterval = iconButton(
-		"save",
-		"保存轮询间隔",
-		async () => {
-			const seconds = Math.max(30, Math.min(86400, Math.round(Number(intervalInput.value) || 600)));
-			intervalInput.value = String(seconds);
-			await ctx.saveWith(saveInterval, "轮询间隔已保存，下一轮生效", () =>
-				invoke("collector", { args: ["interval", String(seconds)] }),
-			);
-		},
-		"primary",
-	);
-	const intervalRow = el(
-		"div.collector-interval",
-		{},
-		el("span", { text: "轮询间隔" }),
-		intervalInput,
-		el("span", { text: "秒" }),
-		saveInterval,
-	);
-	const proxyInput = el("input", {
-		type: "text",
-		spellcheck: "false",
-		value: collector?.config?.proxy ?? "",
-		placeholder: "例如 http://127.0.0.1:7890（留空直连）",
-	});
-	const saveProxy = iconButton("save", "保存代理", () => void persistProxy(), "primary");
-	const persistProxy = async () => {
-		await ctx.saveWith(saveProxy, "代理已保存", () =>
-			invoke("collector", { args: ["proxy", proxyInput.value.trim() || "clear"] }),
-		);
-	};
-	proxyInput.addEventListener("blur", () => void persistProxy());
-	const proxyDetails = el(
-		"details.card-more",
-		{},
-		el("summary", { text: "外网代理（Gmail / GitHub）" }),
-		el("div.kb-path-row", {}, proxyInput, saveProxy),
-	);
 	const statusCard = el(
 		"section.card",
 		{},
@@ -106,11 +60,9 @@ async function renderCollector(ctx) {
 			nextRun ? el("span.metric", { text: nextRun.replace(/^ · /, "") }) : null,
 			...queueBits.map((text) => el("span.metric.warn", { text })),
 		),
-		intervalRow,
 		state.lastError
 			? el("div.collector-error", { text: String(state.lastError), title: String(state.lastError) })
 			: null,
-		proxyDetails,
 	);
 	const paused = new Set(collector?.config?.pausedSources ?? []);
 	const healthItems = (collector?.lastSources ?? []).slice();

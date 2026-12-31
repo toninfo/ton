@@ -24,8 +24,6 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} collector status [--json]
   ${APP_NAME} collector pause <source>
   ${APP_NAME} collector resume <source>
-  ${APP_NAME} collector interval <seconds>
-  ${APP_NAME} collector proxy <http://host:port|clear>
   ${APP_NAME} collector logs [--lines N] [--json]
 
 Collectors write into the archive root (kb/collectors.json); OCR uses kb/ocr.json.
@@ -126,33 +124,6 @@ export async function runCollectorCommand(args: string[], options: CollectorComm
 			log(`  ${status.lastNote}`);
 			if (status.lastError) log(`  error: ${status.lastError}`);
 		}
-		return 0;
-	}
-	if (cmd === "interval") {
-		const seconds = Number(args[1]);
-		if (!Number.isInteger(seconds) || seconds < 30 || seconds > 86_400) {
-			error("用法: ton collector interval <30-86400 秒>");
-			return 2;
-		}
-		const config = loadCollectorConfig(options.agentDir);
-		config.intervalSeconds = seconds;
-		saveCollectorConfig(options.agentDir, config);
-		if (args.includes("--json")) log(JSON.stringify({ intervalSeconds: config.intervalSeconds }));
-		else log(`采集间隔已改为 ${config.intervalSeconds} 秒（下一轮生效）`);
-		return 0;
-	}
-	if (cmd === "proxy") {
-		const value = (args[1] || "").trim();
-		if (value && value !== "clear" && !/^https?:\/\//i.test(value)) {
-			error("代理只支持 http:// 或 https:// CONNECT 地址");
-			return 2;
-		}
-		const config = loadCollectorConfig(options.agentDir);
-		config.proxy = value === "clear" ? "" : value;
-		saveCollectorConfig(options.agentDir, config);
-		const payload = { proxy: config.proxy };
-		if (args.includes("--json")) log(JSON.stringify(payload));
-		else log(config.proxy ? `代理: ${config.proxy}` : "代理已关闭");
 		return 0;
 	}
 	if (cmd === "pause" || cmd === "resume") {

@@ -950,6 +950,10 @@ async function runTab(tab) {
 		assert(!window.document.querySelector(".assistant-identity textarea"), "settings: identity textarea should be gone");
 		assert(!window.document.querySelector(".assistant-core"), "settings: fixed starting facts should be hidden");
 		assert(
+			!window.document.body.textContent.includes("开机自启") && !window.document.body.textContent.includes("待办复查"),
+			"settings: removed options should not be shown",
+		);
+		assert(
 			!window.document.querySelector(".assistant-card .assistant-mcp"),
 			"settings: token list should be in a floating dialog, not embedded in the card",
 		);
@@ -958,7 +962,7 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,手机,翠花,待办复查,汇报频率,Full Auto",
+				"上班,MCP,手机,翠花,Full Auto",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
 		const workAgentFieldLabel = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].find(
@@ -1654,6 +1658,23 @@ async function runTab(tab) {
 			const switched = await waitForRender(window, next);
 			assert(switched.children > 0, `${next}: empty page after workbench switch`);
 			assert(!switched.error, `${next}: 读取失败 after workbench switch`);
+			if (next === "schedule") {
+				assert(
+					window.document.querySelectorAll(".schedule-form select").length === 1,
+					"schedule: form should only keep the frequency select",
+				);
+				assert(
+					!window.document.querySelector(".schedule-form")?.textContent?.includes("执行者"),
+					"schedule: executor select should be automatic",
+				);
+			}
+			if (next === "collector") {
+				assert(!window.document.querySelector(".collector-interval"), "collector: interval input should be removed");
+				assert(
+					!window.document.querySelector("section.card")?.textContent?.includes("外网代理"),
+					"collector: proxy input should be removed",
+				);
+			}
 		}
 		// Arrow keys cycle workbench secondary tabs.
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
