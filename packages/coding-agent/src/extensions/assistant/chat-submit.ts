@@ -93,8 +93,8 @@ export async function routePendingChatReply(
 	if (item.needs_approval === 1) {
 		const verdict = approvalVerdict(input.text);
 		if (!verdict) return undefined;
-		if (verdict === "approve") await service.approve(item.id, input.now, "user");
-		else await service.reject(item.id, input.text, input.now, "user");
+		if (verdict === "approve") await service.approve(item.id, input.now, "user", { announceChat: false });
+		else await service.reject(item.id, input.text, input.now, "user", { announceChat: false });
 		const answered = await answerChatQuestion({
 			agentDir: service.agentDir,
 			questionMessageId: question.id,

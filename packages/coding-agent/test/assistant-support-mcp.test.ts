@@ -638,6 +638,9 @@ describe("support-mcp requests", () => {
 		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
 		try {
 			await service.approve(created.item_id, new Date());
+			const decision = chatHistory(dir).messages.at(-1);
+			expect(decision).toMatchObject({ author: "user", text: "同意", ref_item_id: created.item_id });
+			expect(decision?.quote?.id).toBe(question?.id);
 			const running = await supportRequestStatus(dir, colleague.id, created.request_id);
 			expect(running?.status).toBe("running");
 			const noted = service.note(

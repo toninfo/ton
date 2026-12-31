@@ -1109,9 +1109,19 @@ export class AssistantService {
 	}
 
 	/** Settle an item's open chat questions with an explicit outcome; best-effort. */
-	private async settleItemQuestions(itemId: string, resolution: ChatQuestionResolution, now: Date): Promise<void> {
+	private async settleItemQuestions(
+		itemId: string,
+		resolution: ChatQuestionResolution,
+		now: Date,
+		replyText?: string,
+	): Promise<void> {
 		try {
-			await resolveItemQuestions(this.agentDir, { itemId, resolution, now });
+			await resolveItemQuestions(this.agentDir, {
+				itemId,
+				resolution,
+				now,
+				...(replyText ? { reply: { text: replyText } } : {}),
+			});
 		} catch {
 			// Chat bookkeeping is best-effort; the item state is already committed.
 		}
@@ -1205,7 +1215,7 @@ export class AssistantService {
 		ref: string,
 		now: Date,
 		actor: Actor = "user",
-		options: { remember?: boolean } = {},
+		options: { remember?: boolean; announceChat?: boolean } = {},
 	): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);
 		if (item.state === "deleted") throw new AssistantError("这条事项已删除，不能再执行。");
@@ -1241,7 +1251,8 @@ export class AssistantService {
 			});
 			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approved" });
 		});
-		await this.settleItemQuestions(item.id, "approved", now);
+		const decisionText = options.announceChat === false ? undefined : remembered ? "同意，以后这类直接放行" : "同意";
+		await this.settleItemQuestions(item.id, "approved", now, decisionText);
 		const result = await this.dispatchApproved(item.id, now, actor, "用户已确认高风险操作，继续执行");
 		if (remembered) {
 			return {
@@ -1258,7 +1269,13 @@ export class AssistantService {
 	}
 
 	/** Refuse the pending action; the item stays visible without re-dispatching. */
-	async reject(ref: string, reason: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
+	async reject(
+		ref: string,
+		reason: string,
+		now: Date,
+		actor: Actor = "user",
+		options: { announceChat?: boolean } = {},
+	): Promise<Record<string, unknown>> {
 		const item = this.requireItem(ref);
 		if (item.needs_approval !== 1) {
 			return { schema: 1, ok: true, already: true, message: "这条审批已经处理过了" };
@@ -1284,7 +1301,9 @@ export class AssistantService {
 				this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "approval_rejected" });
 			}
 		});
-		await this.settleItemQuestions(item.id, "rejected", now);
+		const decisionText =
+			options.announceChat === false ? undefined : reason.trim() ? `拒绝：${reason.trim()}` : "拒绝";
+		await this.settleItemQuestions(item.id, "rejected", now, decisionText);
 		return { schema: 1, ok: true, item: toView(this.store.getItem(item.id) ?? item), message };
 	}
 

@@ -854,7 +854,7 @@ export async function markItemQuestionAnswered(
  */
 export async function resolveItemQuestions(
 	agentDir: string,
-	options: { itemId: string; resolution: ChatQuestionResolution; now: Date },
+	options: { itemId: string; resolution: ChatQuestionResolution; now: Date; reply?: { text: string } },
 ): Promise<{ updated: number }> {
 	const lock = await acquireNamedLock(
 		agentDir,
@@ -868,15 +868,44 @@ export async function resolveItemQuestions(
 		const messages = loadChatMessages(agentDir);
 		const stamp = options.now.toISOString();
 		let updated = 0;
+		let question: ChatMessage | undefined;
 		for (const message of messages) {
 			if (message.kind !== "question" || message.ref_item_id !== options.itemId) continue;
 			if (questionSettled(message)) continue;
 			message.resolved_at = stamp;
 			message.resolution = options.resolution;
+			question ??= message;
 			updated += 1;
 		}
 		if (updated === 0) return { updated: 0 };
 		if (!loadChatRead(agentDir)) saveChatRead(agentDir, messages.at(-1)?.id ?? "");
+		const replyText = options.reply?.text.trim();
+		if (replyText && question) {
+			const alreadyMirrored = messages.some(
+				(message) =>
+					message.author === "user" && message.text.trim() === replyText && message.quote?.id === question?.id,
+			);
+			if (!alreadyMirrored) {
+				const quoteText = question.text.trim().slice(0, 800);
+				messages.push({
+					id: newChatId("cm", options.now),
+					at: stamp,
+					author: "user",
+					text: replyText,
+					...(quoteText
+						? {
+								quote: {
+									...(question.id ? { id: question.id } : {}),
+									author: question.author === "user" ? "user" : "shui",
+									text: quoteText,
+								},
+							}
+						: {}),
+					ref_item_id: options.itemId,
+					...(question.ref_title ? { ref_title: question.ref_title } : {}),
+				});
+			}
+		}
 		saveChatMessages(agentDir, messages);
 		syncChatUnread(agentDir, loadChatMessages(agentDir));
 		return { updated };

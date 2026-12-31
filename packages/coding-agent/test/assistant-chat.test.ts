@@ -785,6 +785,42 @@ describe("assistant chat", () => {
 		});
 	});
 
+	it("mirrors an external approval decision into chat with a quote", async () => {
+		const agentDir = setup();
+		const now = new Date(2026, 11, 20, 14, 0);
+		const question = await postChatQuestion(agentDir, {
+			text: "要执行高风险操作吗？",
+			itemId: "itm_approve",
+			itemTitle: "高风险操作",
+			now,
+		});
+		const resolved = await resolveItemQuestions(agentDir, {
+			itemId: "itm_approve",
+			resolution: "approved",
+			now: new Date(now.getTime() + 60_000),
+			reply: { text: "同意，以后这类直接放行" },
+		});
+		expect(resolved.updated).toBe(1);
+		let history = chatHistory(agentDir);
+		expect(history.messages.find((message) => message.id === question.id)?.resolution).toBe("approved");
+		expect(history.messages.at(-1)).toMatchObject({
+			author: "user",
+			text: "同意，以后这类直接放行",
+			ref_item_id: "itm_approve",
+			ref_title: "高风险操作",
+		});
+		expect(history.messages.at(-1)?.quote).toMatchObject({ id: question.id, author: "shui" });
+		// Already settled: a repeated call must not append another decision message.
+		await resolveItemQuestions(agentDir, {
+			itemId: "itm_approve",
+			resolution: "approved",
+			now: new Date(now.getTime() + 120_000),
+			reply: { text: "同意" },
+		});
+		history = chatHistory(agentDir);
+		expect(history.messages.filter((message) => message.author === "user")).toHaveLength(1);
+	});
+
 	it("reconciles only the open questions its resolver reports as stale", async () => {
 		const agentDir = setup();
 		const now = new Date(2026, 11, 20, 13, 0);
