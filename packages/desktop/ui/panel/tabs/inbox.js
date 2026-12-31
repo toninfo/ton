@@ -78,7 +78,32 @@ function inboxNodes(ctx, inbox, query) {
 						),
 				]
 			: null;
-		const buttons = approvalButtons ?? (item.simple
+		const verificationAction = (text, decision, primary = false) => () =>
+			el(`button.small${primary ? ".primary" : ""}`, {
+				type: "button",
+				text,
+				onclick: async (event) => {
+					const button = event.currentTarget;
+					if (button.disabled) return;
+					button.disabled = true;
+					try {
+						const result = await ton("verify-decision", item.id, "--decision", decision);
+						ctx.toast(result.message ?? text);
+						await ctx.navigate("inbox");
+					} catch (error) {
+						button.disabled = false;
+						ctx.toast(`失败：${errorText(error)}`);
+					}
+				},
+			});
+		const verificationButtons = item.verification_failed && item.needs_answer
+			? [
+					verificationAction("继续补缺项", "continue", true),
+					verificationAction("接受已完成部分", "accept"),
+					verificationAction("关闭", "close"),
+				]
+			: null;
+		const buttons = verificationButtons ?? approvalButtons ?? (item.simple
 			? item.state === "working"
 				? []
 				: [ackButton(ctx, item, item.stream === "notify" ? "收到" : "已处理", "已处理", "--state", "done")]
@@ -107,7 +132,7 @@ function inboxNodes(ctx, inbox, query) {
 								ackButton(ctx, item, "稍后 2 小时", "2 小时后再提醒", "--state", "later", "--for", "2h"),
 								ackButton(ctx, item, "明天再说", "明天再提醒", "--state", "later", "--for", "tomorrow"),
 							]);
-		if (item.needs_answer) buttons.unshift(replyButton);
+		if (item.needs_answer && !verificationButtons) buttons.unshift(replyButton);
 		if (!item.simple && item.state !== "ignored" && !snoozed(item)) {
 			// Only sources that implement ton_assistant_resolve can actually cancel upstream; for
 			// the others "not mine" is weaker than 删除 (which leaves a local tombstone).

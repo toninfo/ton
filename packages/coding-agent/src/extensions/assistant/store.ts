@@ -14,6 +14,18 @@ import {
 
 export type Actor = "system" | "model" | "user" | "desktop" | "tui" | "agent";
 
+export interface DuplicateRow {
+	server: string;
+	stream: string;
+	item_key: string;
+	canonical_id: string;
+	title: string;
+	context: string;
+	observed_at: string;
+	first_seen_at: string;
+	last_seen_at: string;
+}
+
 export interface EventRow {
 	id: number;
 	ts: string;
@@ -264,6 +276,95 @@ export class AssistantStore {
 		return this.db
 			.prepare("SELECT * FROM items WHERE server = ? AND stream = ? AND item_key = ?")
 			.get(server, stream, itemKey) as ItemRow | undefined;
+	}
+
+	findDuplicate(server: string, stream: string, itemKey: string): DuplicateRow | undefined {
+		return this.db
+			.prepare("SELECT * FROM item_duplicates WHERE server = ? AND stream = ? AND item_key = ?")
+			.get(server, stream, itemKey) as DuplicateRow | undefined;
+	}
+
+	recordDuplicate(entry: {
+		server: string;
+		stream: string;
+		itemKey: string;
+		canonicalId: string;
+		title: string;
+		context: string;
+		observedAt: string;
+		now: Date;
+	}): void {
+		const stamp = toStored(entry.now);
+		this.db
+			.prepare(
+				`INSERT INTO item_duplicates(server, stream, item_key, canonical_id, title, context, observed_at, first_seen_at, last_seen_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(server, stream, item_key) DO UPDATE SET
+				   canonical_id = excluded.canonical_id,
+				   title = excluded.title,
+				   context = excluded.context,
+				   observed_at = excluded.observed_at,
+				   last_seen_at = excluded.last_seen_at`,
+			)
+			.run(
+				entry.server,
+				entry.stream,
+				entry.itemKey,
+				entry.canonicalId,
+				entry.title.slice(0, 500),
+				entry.context.slice(0, 500),
+				entry.observedAt,
+				stamp,
+				stamp,
+			);
+	}
+
+	deleteDuplicate(server: string, stream: string, itemKey: string): void {
+		this.db
+			.prepare("DELETE FROM item_duplicates WHERE server = ? AND stream = ? AND item_key = ?")
+			.run(server, stream, itemKey);
+	}
+
+	/** Items whose newest agent note is a failed verification. */
+	latestVerificationFailures(itemIds: readonly string[]): Set<string> {
+		const result = new Set<string>();
+		for (let index = 0; index < itemIds.length; index += 100) {
+			const chunk = itemIds.slice(index, index + 100);
+			const rows = this.db
+				.prepare(
+					`SELECT e.item_id AS id FROM events e
+					  WHERE e.action = 'agent_note'
+					    AND e.item_id IN (${placeholders(chunk)})
+					    AND e.id = (
+					      SELECT MAX(x.id) FROM events x
+					       WHERE x.item_id = e.item_id AND x.action = 'agent_note'
+					    )
+					    AND json_extract(e.detail, '$.verified') = 1
+					    AND json_extract(e.detail, '$.status') IN ('blocked', 'waiting_user')`,
+				)
+				.all(...chunk) as Array<{ id: string }>;
+			for (const row of rows) result.add(row.id);
+		}
+		return result;
+	}
+
+	listDuplicatesFor(canonicalIds: readonly string[]): Map<string, DuplicateRow[]> {
+		const result = new Map<string, DuplicateRow[]>();
+		if (canonicalIds.length === 0) return result;
+		for (let index = 0; index < canonicalIds.length; index += 100) {
+			const chunk = canonicalIds.slice(index, index + 100);
+			const rows = this.db
+				.prepare(
+					`SELECT * FROM item_duplicates WHERE canonical_id IN (${placeholders(chunk)}) ORDER BY last_seen_at`,
+				)
+				.all(...chunk) as unknown as DuplicateRow[];
+			for (const row of rows) {
+				const list = result.get(row.canonical_id) ?? [];
+				list.push(row);
+				result.set(row.canonical_id, list);
+			}
+		}
+		return result;
 	}
 
 	listByKey(server: string, stream: string, itemKey: string, states: readonly ItemState[]): ItemRow[] {

@@ -5639,6 +5639,7 @@ button.load-more:hover {
 
 .chat-question-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 0 2px;

@@ -7,6 +7,7 @@
 
 import { DAY, inQuietHours, toStored } from "../../../time.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "../../downrank.ts";
+import { absorbExistingDuplicates, findOpenDuplicateCanonical, recordDuplicateMerge } from "../../duplicates.ts";
 import { isColleagueEmailPayload } from "../../email-meta.ts";
 import { mergeCandidates, SYSTEM_SERVER, SYSTEM_STREAM, sortCandidates } from "../../sources/index.ts";
 import type { ItemRow, ResolveWriter, SourceSnapshot } from "../../types.ts";
@@ -33,6 +34,7 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 		]),
 	);
 	store.transaction(() => {
+		absorbExistingDuplicates(store, now, runId);
 		const health = healthCandidates(store, snapshots, now, settings.assistantName?.trim() || "ton");
 		const systemItems = health;
 		const systemSnapshot: SourceSnapshot = {
@@ -49,6 +51,16 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 			if (existing && OPEN.includes(existing.state)) {
 				store.touchItem(existing, candidate, now);
 				continue;
+			}
+			// A duplicate key merged into another open item stays merged until that canonical closes.
+			const alias = store.findDuplicate(candidate.server, candidate.stream, candidate.itemKey);
+			if (alias) {
+				const canonical = store.getItem(alias.canonical_id);
+				if (canonical && OPEN.includes(canonical.state)) {
+					recordDuplicateMerge(store, canonical, candidate, now, runId);
+					continue;
+				}
+				store.deleteDuplicate(candidate.server, candidate.stream, candidate.itemKey);
 			}
 			if (existing) {
 				// A closed row with a new event is a new occurrence; unchanged means stay closed.
@@ -75,6 +87,11 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 					runId,
 					detail: { server: candidate.server, stream: candidate.stream, key: candidate.itemKey },
 				});
+				continue;
+			}
+			const canonical = findOpenDuplicateCanonical(store, candidate, now);
+			if (canonical) {
+				recordDuplicateMerge(store, canonical, candidate, now, runId);
 				continue;
 			}
 			const item = store.insertItem(candidate, now, runId);

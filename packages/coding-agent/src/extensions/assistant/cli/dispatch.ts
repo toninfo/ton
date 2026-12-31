@@ -13,7 +13,9 @@ import {
 	runNotifyCommand,
 	runRejectCommand,
 	runRetryCommand,
+	runStopCommand,
 	runVerifyCommand,
+	runVerifyDecisionCommand,
 } from "./automation.ts";
 import { runChatCommand } from "./chat.ts";
 import {
@@ -94,6 +96,8 @@ export async function dispatch(
 			return runRejectCommand(rest, service, out);
 		case "retry":
 			return runRetryCommand(rest, service, out);
+		case "stop":
+			return runStopCommand(rest, service, out);
 		case "dismiss":
 			return runDismissCommand(rest, service, out);
 		case "suppress":
@@ -108,6 +112,8 @@ export async function dispatch(
 			return runNoteCommand(rest, service, out);
 		case "verify":
 			return runVerifyCommand(rest, service, out);
+		case "verify-decision":
+			return runVerifyDecisionCommand(rest, service, out);
 		case "logs":
 			return runLogsCommand(rest, service, out);
 		case "answer":

@@ -195,6 +195,12 @@ export interface ItemView {
 	needs_approval: boolean;
 	/** Waiting for the user to answer the agent's question. */
 	needs_answer: boolean;
+	/** Newest note is a failed verification; the UI offers continue / accept / close. */
+	verification_failed?: boolean;
+	/** Number of occurrences merged into this card (self included); omitted when 1. */
+	duplicate_count?: number;
+	/** Latest merged duplicate's context/title, for the inbox card. */
+	duplicate_latest?: string;
 }
 
 export interface ProbeSummary {

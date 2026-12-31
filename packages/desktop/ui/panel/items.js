@@ -16,6 +16,10 @@ const CLOSE_LABEL = {
 	expired: "已过期",
 	recovered: "来源已恢复",
 	migrated: "已迁移",
+	duplicate_merged: "重复合并",
+	accepted_partial: "接受已完成部分",
+	verification_closed: "验收后关闭",
+	user_cancelled: "已手动停止",
 };
 
 const NOTE_LABEL = { progress: "进行中", done: "已完成", blocked: "被卡住", failed: "失败" };
@@ -124,10 +128,26 @@ function itemNode(ctx, item, buttons) {
 					)
 				: null,
 			item.needs_approval ? el("span.badge.warn", { text: "需确认" }) : null,
-			item.needs_answer ? el("span.badge.warn", { text: "待回复" }) : null,
+			item.verification_failed
+				? el("span.badge.warn", { text: "验收未通过" })
+				: item.needs_answer
+					? el("span.badge.warn", { text: "待回复" })
+					: null,
+			item.duplicate_count > 1
+				? el("span.badge.muted", {
+						text: `重复 ×${item.duplicate_count}`,
+						title: item.duplicate_latest || "",
+					})
+				: null,
 			item.urgency && urgency !== "p3" ? el(`span.badge.${tone}`, { text: item.urgency }) : null,
 		),
 		item.why ? el("div.item-why", { text: item.why }) : null,
+		item.duplicate_count > 1
+			? el("div.item-meta", {
+					text: `合并 ${item.duplicate_count - 1} 条重复${item.duplicate_latest ? ` · 最近：${item.duplicate_latest}` : ""}`,
+					title: item.duplicate_latest || "",
+				})
+			: null,
 		item.excerpt || item.source_path
 			? el(
 					"details.origin",

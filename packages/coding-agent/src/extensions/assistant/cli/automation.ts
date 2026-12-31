@@ -120,6 +120,46 @@ export async function runRetryCommand(rest: string[], service: AssistantService,
 	return result.ok ? 0 : 1;
 }
 
+export async function runVerifyDecisionCommand(
+	rest: string[],
+	service: AssistantService,
+	out: CommandOutput,
+): Promise<number> {
+	const parsed = parse(rest, { json: "flag", decision: "value", actor: "value" });
+	const [ref, decisionArg] = parsed.positionals;
+	const decision = (text(parsed, "decision") ?? decisionArg ?? "").trim();
+	if (!ref || !["continue", "accept", "close"].includes(decision)) {
+		throw new AssistantError(
+			`Usage: ${APP_NAME} assistant verify-decision <id> --decision continue|accept|close [--json]`,
+		);
+	}
+	const actorText = text(parsed, "actor") ?? "user";
+	if (!["user", "desktop", "tui"].includes(actorText)) {
+		throw new AssistantError("--actor must be user, desktop or tui");
+	}
+	const result = await service.resolveVerification(
+		ref,
+		decision as "continue" | "accept" | "close",
+		new Date(),
+		actorText as Actor,
+	);
+	out({ schema: 1, ...result }, () => String(result.message ?? "已处理"));
+	return 0;
+}
+
+export async function runStopCommand(rest: string[], service: AssistantService, out: CommandOutput): Promise<number> {
+	const parsed = parse(rest, { json: "flag", actor: "value" });
+	const [ref] = parsed.positionals;
+	if (!ref) throw new AssistantError(`Usage: ${APP_NAME} assistant stop <id> [--json]`);
+	const actorText = text(parsed, "actor") ?? "user";
+	if (!["user", "desktop", "tui"].includes(actorText)) {
+		throw new AssistantError("--actor must be user, desktop or tui");
+	}
+	const result = await service.stop(ref, new Date(), actorText as Actor);
+	out({ schema: 1, ...result }, () => String(result.message ?? "已停止"));
+	return result.ok === false ? 1 : 0;
+}
+
 export async function runDismissCommand(
 	rest: string[],
 	service: AssistantService,

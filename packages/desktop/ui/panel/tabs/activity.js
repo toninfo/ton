@@ -257,6 +257,24 @@ function workGroupCard(ctx, group) {
 			),
 		);
 	}
+	if (item && item.origin !== "zentao" && ["running", "launched", "progress"].includes(latest.status)) {
+		foot.append(
+			confirmIconButton(
+				"stop",
+				"停止运行",
+				async () => {
+					try {
+						const result = await ton("stop", item.id);
+						ctx.toast(result.message ?? "已停止");
+						await ctx.navigate("activity");
+					} catch (error) {
+						ctx.toast(`停止失败：${errorText(error)}`);
+					}
+				},
+				"再点一次停止运行？",
+			),
+		);
+	}
 	if (item && latest.can_rerun) {
 		foot.append(
 			iconButton("refresh", "重新运行", async (event) => {

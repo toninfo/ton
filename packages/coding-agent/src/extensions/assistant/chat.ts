@@ -100,6 +100,8 @@ export interface ChatMessage {
 	support_request_id?: string;
 	/** A yes/no approval question that can be answered with 同意 / 拒绝. */
 	approval?: boolean;
+	/** A failed verification question offering continue / accept partial / close. */
+	verification?: boolean;
 	/** Tool approval question produced by Shui's own pi AgentSession. */
 	tool_approval_id?: string;
 	/** Images or files attached to this message. */
@@ -253,6 +255,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 	const supportRequestId =
 		typeof raw.support_request_id === "string" ? raw.support_request_id.slice(0, 80) : undefined;
 	const approval = raw.approval === true ? true : undefined;
+	const verification = raw.verification === true ? true : undefined;
 	const toolApprovalId = typeof raw.tool_approval_id === "string" ? raw.tool_approval_id.slice(0, 120) : undefined;
 	const pending = raw.pending === true ? true : undefined;
 	const interrupted = raw.interrupted === true ? true : undefined;
@@ -272,6 +275,7 @@ function parseChatMessage(raw: unknown): ChatMessage | undefined {
 		...(resultStatus ? { result_status: resultStatus } : {}),
 		...(supportRequestId ? { support_request_id: supportRequestId } : {}),
 		...(approval ? { approval: true } : {}),
+		...(verification ? { verification: true } : {}),
 		...(toolApprovalId ? { tool_approval_id: toolApprovalId } : {}),
 		...(attachments ? { attachments } : {}),
 		...(quote ? { quote } : {}),
@@ -650,6 +654,7 @@ export async function postChatQuestion(
 		now: Date;
 		supportRequestId?: string;
 		approval?: boolean;
+		verification?: boolean;
 	},
 ): Promise<ChatMessage> {
 	const text = clipText(options.text.trim(), CHAT_MAX_REPLY);
@@ -664,6 +669,7 @@ export async function postChatQuestion(
 		ref_title: clipText(options.itemTitle.trim(), 120),
 		...(options.supportRequestId ? { support_request_id: options.supportRequestId } : {}),
 		...(options.approval ? { approval: true } : {}),
+		...(options.verification ? { verification: true } : {}),
 	};
 	await appendMessages(agentDir, [message]);
 	return message;

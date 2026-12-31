@@ -32,6 +32,8 @@ export interface AutoTask {
 	command?: AutoTaskCommand;
 	/** Optional cancellation hook; kills the child process tree. */
 	signal?: AbortSignal;
+	/** Called right after the child process starts, for run tracking / stop controls. */
+	onSpawn?: (pid: number) => void;
 }
 
 export interface AutoTaskResult {
@@ -71,6 +73,7 @@ export async function runAutoTask(task: AutoTask): Promise<AutoTaskResult> {
 				env: { ...process.env, TON_CODING_AGENT_DIR: task.agentDir, ...task.env },
 			},
 		);
+		if (child.pid) task.onSpawn?.(child.pid);
 		const abortHandler = (): void => {
 			aborted = true;
 			if (child.pid) killProcessTree(child.pid);

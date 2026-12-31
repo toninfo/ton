@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { CIFS_REDLINE } from "../../core/cifs-safety.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
+import { postChatQuestion } from "./chat.ts";
 import { reinforceExperienceForOutcome } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
@@ -313,19 +314,39 @@ async function applyVerdict(
 		}
 		return;
 	}
+	const failedAt = new Date();
+	const message = `验收未通过：${reason.slice(0, 500)}`;
 	store.event({
-		now: new Date(),
+		now: failedAt,
 		actor: "system",
 		action: "agent_note",
 		itemId,
 		detail: {
 			status: verdict === "blocked" ? "blocked" : "waiting_user",
-			message: `验收未通过：${reason.slice(0, 500)}`,
+			message,
 			verified: true,
 		},
 	});
 	if (item.state !== "reported") {
-		store.setState(itemId, { to: "reported", now: new Date(), actor: "system", reason: "verification_failed" });
+		store.setState(itemId, { to: "reported", now: failedAt, actor: "system", reason: "verification_failed" });
+	}
+	store.updateItem(itemId, {
+		needs_answer: 1,
+		needs_approval: 0,
+		why: message,
+	});
+	if (agentDir) {
+		try {
+			await postChatQuestion(agentDir, {
+				text: `验收未通过：${reason.slice(0, 1500)}\n\n已完成的部分继续保留。你想怎么继续？`,
+				itemId,
+				itemTitle: item.title,
+				now: failedAt,
+				verification: true,
+			});
+		} catch {
+			// Chat mirror is best-effort; the inbox item still carries the verification note.
+		}
 	}
 }
 

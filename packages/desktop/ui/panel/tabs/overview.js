@@ -585,6 +585,26 @@ async function renderOverview(ctx) {
 										el("span.badge-dot"),
 										AGENT_STATUS_LABEL[entry.status] ?? entry.status,
 									),
+									el("span.spacer"),
+									entry.item?.id && entry.item.origin !== "zentao"
+										? el("button.link", {
+												type: "button",
+												text: "停止",
+												onclick: async (event) => {
+													const button = event.currentTarget;
+													if (button.disabled) return;
+													button.disabled = true;
+													try {
+														const result = await ton("stop", entry.item.id);
+														ctx.toast(result.message ?? "已停止");
+														await ctx.navigate("overview");
+													} catch (error) {
+														button.disabled = false;
+														ctx.toast(`停止失败：${errorText(error)}`);
+													}
+												},
+											})
+										: null,
 								),
 								el("div.ov-run-meta", { text: meta.join(" · ") }),
 								note || entry.message ? el("div.ov-run-note", { text: note?.message ?? entry.message }) : null,

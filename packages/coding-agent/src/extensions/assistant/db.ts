@@ -189,5 +189,25 @@ UPDATE items
      )
    );`,
 		},
+		{
+			// Duplicate candidates merged into an open item: the alias keeps the duplicate's stable
+			// source key from being ingested again, while the canonical item shows the merged count.
+			version: 12,
+			up: `
+CREATE TABLE IF NOT EXISTS item_duplicates (
+  server         TEXT NOT NULL,
+  stream         TEXT NOT NULL,
+  item_key       TEXT NOT NULL,
+  canonical_id   TEXT NOT NULL,
+  title          TEXT NOT NULL,
+  context        TEXT NOT NULL DEFAULT '',
+  observed_at    TEXT NOT NULL,
+  first_seen_at  TEXT NOT NULL,
+  last_seen_at   TEXT NOT NULL,
+  PRIMARY KEY (server, stream, item_key)
+);
+CREATE INDEX IF NOT EXISTS idx_item_duplicates_canonical ON item_duplicates(canonical_id);
+`,
+		},
 	]);
 }

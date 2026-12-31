@@ -946,11 +946,37 @@ async function approveQuestionAlways(view, message) {
 	}
 }
 
+async function runVerificationDecision(view, message, decision, button) {
+	const itemId = message?.ref_item_id;
+	if (!itemId) return;
+	if (button) button.disabled = true;
+	try {
+		const result = await ton("verify-decision", itemId, "--decision", decision);
+		view.ctx.toast(result.message ?? "已处理");
+		await refreshChatData(view.ctx, { force: true });
+	} catch (error) {
+		if (button) button.disabled = false;
+		view.ctx.toast(`操作失败：${errorText(error)}`);
+	}
+}
+
+function isVerificationQuestion(message) {
+	return Boolean(
+		message &&
+			message.author !== "user" &&
+			message.kind === "question" &&
+			!message.answered_at &&
+			!message.resolved_at &&
+			message.verification === true,
+	);
+}
+
 function isApprovalQuestion(message) {
 	return Boolean(
 		message &&
 			message.author !== "user" &&
 			message.kind === "question" &&
+			!message.verification &&
 			!message.answered_at &&
 			!message.resolved_at &&
 			(message.approval === true || /回复[「『"']?同意/.test(message.text || "")),
@@ -1170,16 +1196,20 @@ function messageRow(view, message, tasksById, name) {
 			),
 		);
 	} else if (message.kind === "question") {
-		const title = message.ref_title
-			? `关于「${message.ref_title}」`
-			: message.tool_approval_id
-				? "操作确认"
-				: "待办询问";
+		const title = message.verification
+			? `验收结果${message.ref_title ? ` · ${message.ref_title}` : ""}`
+			: message.ref_title
+				? `关于「${message.ref_title}」`
+				: message.tool_approval_id
+					? "操作确认"
+					: "待办询问";
 		const status = message.answered_at
 			? "已回复"
 			: message.resolved_at
 				? QUESTION_RESOLUTION_LABELS[message.resolution] || "已关闭"
-				: "待回复";
+				: message.verification
+					? "待选择"
+					: "待回复";
 		const settled = Boolean(message.answered_at || message.resolved_at);
 		meta.push(
 			el(
@@ -1404,6 +1434,31 @@ function messageRow(view, message, tasksById, name) {
 					}),
 				)
 			: null;
+	const verificationActions = isVerificationQuestion(message)
+		? el(
+				"div.chat-question-actions",
+				{},
+				el("button.chat-question-action.approve", {
+					type: "button",
+					text: "继续补缺项",
+					disabled: view.sending ? true : undefined,
+					onclick: (event) =>
+						void runVerificationDecision(view, message, "continue", event.currentTarget),
+				}),
+				el("button.chat-question-action", {
+					type: "button",
+					text: "接受已完成部分",
+					disabled: view.sending ? true : undefined,
+					onclick: (event) => void runVerificationDecision(view, message, "accept", event.currentTarget),
+				}),
+				el("button.chat-question-action", {
+					type: "button",
+					text: "关闭",
+					disabled: view.sending ? true : undefined,
+					onclick: (event) => void runVerificationDecision(view, message, "close", event.currentTarget),
+				}),
+			)
+		: null;
 	const body = el(
 		"div.chat-body",
 		{},
@@ -1411,6 +1466,7 @@ function messageRow(view, message, tasksById, name) {
 		bubble,
 		attachmentNodes,
 		approvalActions,
+		verificationActions,
 		resultActions,
 	);
 	return el(

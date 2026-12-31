@@ -46,6 +46,7 @@ const fixtureState = {
 	momentLikes: 0,
 	memoryForgotten: [],
 	rulesRemoved: [],
+	verifyDecisions: [],
 	settingsSet: [],
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
@@ -136,8 +137,93 @@ function fixture(command, payload) {
 					notified_today: 0,
 					daily_cap: 0,
 				};
-			case "inbox":
-				return { items: [] };
+			case "verify-decision": {
+			const args = payload?.args ?? [];
+			fixtureState.verifyDecisions.push(`${String(args[1] ?? "")}:${String(args[3] ?? "")}`);
+			return { schema: 1, ok: true, message: "已处理" };
+		}
+		case "inbox":
+				return {
+					items: [
+						{
+							id: "itm_verify",
+							server: "ton-memory",
+							stream: "tasks",
+							source_label: "承诺",
+							origin: "",
+							notify_by: "",
+							ref: "",
+							notify_kind: "notice",
+							flow_title: "",
+							ref_needs_approval: false,
+							ref_needs_answer: false,
+							primary: "act",
+							simple: false,
+							urgency: "P1",
+							state: "reported",
+							title: "节前巡检验收",
+							why: "验收未通过：缺少 P0-5 磁盘复核",
+							context: "巡检",
+							suggested: "open",
+							actions: ["now"],
+							anchor_label: "查看状态",
+							observed_at: "2026-12-31T10:00:00.000Z",
+							first_seen_at: "2026-12-31T10:00:00.000Z",
+							reported_at: "2026-12-31T10:00:00.000Z",
+							notified_at: null,
+							snooze_until: null,
+							muted_until: null,
+							closed_at: null,
+							close_reason: null,
+							excerpt: "",
+							source_path: "",
+							resolvable: false,
+							auto_agent: false,
+							needs_approval: false,
+							needs_answer: true,
+							verification_failed: true,
+						},
+						{
+							id: "itm_dup",
+							server: "ton-memory",
+							stream: "tasks",
+							source_label: "承诺",
+							origin: "",
+							notify_by: "",
+							ref: "",
+							notify_kind: "notice",
+							flow_title: "",
+							ref_needs_approval: false,
+							ref_needs_answer: false,
+							primary: "act",
+							simple: false,
+							urgency: "P2",
+							state: "reported",
+							title: "叶丽反馈安装目录未更改",
+							why: "需要确认",
+							context: "邮件",
+							suggested: "open",
+							actions: ["now"],
+							anchor_label: "查看状态",
+							observed_at: "2026-12-31T09:00:00.000Z",
+							first_seen_at: "2026-12-31T09:00:00.000Z",
+							reported_at: "2026-12-31T09:00:00.000Z",
+							notified_at: null,
+							snooze_until: null,
+							muted_until: null,
+							closed_at: null,
+							close_reason: null,
+							excerpt: "",
+							source_path: "",
+							resolvable: false,
+							auto_agent: false,
+							needs_approval: false,
+							needs_answer: false,
+							duplicate_count: 3,
+							duplicate_latest: "第二封重复邮件",
+						},
+					],
+				};
 			case "runs":
 				return { runs: [], empty: null };
 			case "activity":
@@ -1535,6 +1621,28 @@ async function runTab(tab) {
 	}
 
 	if (tab === "inbox") {
+		assert(
+			window.document.body.textContent.includes("验收未通过") &&
+				window.document.body.textContent.includes("继续补缺项") &&
+				window.document.body.textContent.includes("接受已完成部分"),
+			"inbox: verification actions missing",
+		);
+		assert(
+			window.document.body.textContent.includes("重复 ×3") &&
+				window.document.body.textContent.includes("第二封重复邮件"),
+			"inbox: duplicate convergence summary missing",
+		);
+		const continueVerification = [...window.document.querySelectorAll("button")].find(
+			(node) => node.textContent === "继续补缺项",
+		);
+		assert(continueVerification, "inbox: continue-verification button missing");
+		continueVerification.click();
+		const verifyDeadline = Date.now() + 2000;
+		while (Date.now() < verifyDeadline && fixtureState.verifyDecisions.length === 0) await sleep(10);
+		assert(
+			fixtureState.verifyDecisions.includes("itm_verify:continue"),
+			"inbox: verification action should call verify-decision",
+		);
 		// Secondary workbench tabs switch inside 工作台.
 		for (const next of ["activity", "schedule", "collector", "knowledge", "inbox"]) {
 			window.document.querySelector(`.wb-tab[data-tab="${next}"]`)?.click();

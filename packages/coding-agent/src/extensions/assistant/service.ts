@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { killProcessTree } from "../../utils/shell.ts";
 import { ensureTickLeader } from "../fleet/leases.ts";
 import { loadMemoryConfig } from "../memory/config.ts";
 import {
@@ -14,9 +15,10 @@ import {
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
 import { type ApprovalRule, addApprovalRule, approvalRuleDraftFromItem } from "./approval-rules.ts";
-import { spawnDetachedAuto } from "./auto.ts";
+import { clearAutoRunHandle, readAutoRunHandle, spawnDetachedAuto } from "./auto.ts";
 import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, resolveItemQuestions } from "./chat.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
+import { duplicateInFlight, duplicateSummary } from "./duplicates.ts";
 import { recordExperience } from "./experience.ts";
 import { ghRunList } from "./github-runs.ts";
 import { autoSettleHandledWechatItems } from "./handled-elsewhere.ts";
@@ -287,7 +289,20 @@ export class AssistantService {
 						(text ?? "").toLowerCase().includes(q),
 					),
 			);
-		return { schema: 1, items, counts: this.store.visibleCounts() };
+		const duplicateRows = this.store.listDuplicatesFor(items.map((item) => item.id));
+		const verificationFailed = this.store.latestVerificationFailures(items.map((item) => item.id));
+		const merged = items.map((item) => {
+			const rows = duplicateRows.get(item.id);
+			const summary = rows && rows.length > 0 ? duplicateSummary(rows) : undefined;
+			const failed = verificationFailed.has(item.id) && item.needs_answer;
+			if (!summary && !failed) return item;
+			return {
+				...item,
+				...(failed ? { verification_failed: true } : {}),
+				...(summary ? { duplicate_count: summary.count, duplicate_latest: summary.latest } : {}),
+			};
+		});
+		return { schema: 1, items: merged, counts: this.store.visibleCounts() };
 	}
 
 	history(limit: number, offset = 0, query?: string): ItemView[] {
@@ -583,6 +598,7 @@ export class AssistantService {
 				// item until they resolve; only `failed` (or a crashed run reclaimed by the tick)
 				// may be retried.
 				if (item.state === "working") continue;
+				if (duplicateInFlight(this.store, item)) continue;
 				if (noteStatus === "blocked" || noteStatus === "waiting_user" || noteStatus === "verifying") continue;
 				// CI gets one extra retry; a Zentao item opens a terminal for the user, so it is
 				// dispatched once rather than reopening windows on every wrapper failure.
@@ -1479,6 +1495,146 @@ export class AssistantService {
 			item: toView(this.store.getItem(item.id) ?? item),
 			message: "已重新交给编码代理",
 			result: "launched",
+		};
+	}
+
+	/** Stop a running work agent for an item; logs and partial results stay on disk. */
+	async stop(ref: string, now: Date, actor: Actor = "user"): Promise<Record<string, unknown>> {
+		const item = this.requireItem(ref);
+		if (item.state === "deleted") throw new AssistantError("这条事项已删除，不能再停止。");
+		const handle = readAutoRunHandle(this.agentDir, item.id);
+		const alive = (pid: number | undefined): boolean => {
+			if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch (error) {
+				return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
+			}
+		};
+		const started = handle ? Date.parse(handle.started_at) : Number.NaN;
+		const freshHandle =
+			handle && Number.isFinite(started) && now.getTime() - started <= 3 * 60 * 60_000 ? handle : undefined;
+		let killed = false;
+		if (freshHandle) {
+			if (alive(freshHandle.pid)) {
+				try {
+					killProcessTree(freshHandle.pid);
+					killed = true;
+				} catch {
+					// The wrapper may already be gone.
+				}
+			}
+			if (alive(freshHandle.child_pid)) {
+				try {
+					killProcessTree(freshHandle.child_pid!);
+					killed = true;
+				} catch {
+					// The child may already be gone.
+				}
+			}
+			clearAutoRunHandle(this.agentDir, item.id, freshHandle.pid);
+		}
+		const running = runningAgent(this.store, item.id, now);
+		const active = Boolean(freshHandle) || Boolean(running) || item.state === "working";
+		if (!active) return { schema: 1, ok: true, already: true, message: "这个任务当前没有在运行。" };
+		if (CLOSED_STATES.includes(item.state)) {
+			return { schema: 1, ok: true, already: true, message: "任务已经结束。" };
+		}
+		if (!freshHandle && parsePayload(item).origin === "zentao") {
+			return { schema: 1, ok: false, message: "这条任务在外部终端里运行，请关闭对应终端窗口。" };
+		}
+		this.store.transaction(() => {
+			this.store.event({
+				now,
+				actor,
+				action: "auto_cancelled",
+				itemId: item.id,
+				detail: { message: "用户手动停止任务" },
+			});
+			this.store.event({
+				now,
+				actor: "agent",
+				action: "agent_note",
+				itemId: item.id,
+				detail: {
+					status: "blocked",
+					cancelled: true,
+					message: "已手动停止：日志和已完成的中间结果已保留。",
+				},
+			});
+			this.store.updateItem(item.id, { needs_answer: 0, needs_approval: 0 });
+			this.store.setState(item.id, { to: "reported", now, actor: "system", reason: "user_cancelled" });
+		});
+		await this.reconcileChatQuestions(now);
+		return { schema: 1, ok: true, stopped: true, killed, message: "已停止这次运行，日志和中间结果已保留。" };
+	}
+
+	/** Continue, accept or close an item after a failed verification. */
+	async resolveVerification(
+		ref: string,
+		decision: "continue" | "accept" | "close",
+		now: Date,
+		actor: Actor = "user",
+	): Promise<Record<string, unknown>> {
+		const item = this.requireMutableItem(ref);
+		if (CLOSED_STATES.includes(item.state)) {
+			return { schema: 1, ok: true, already: true, message: "这条事项已经处理过了。" };
+		}
+		const row = this.store.db
+			.prepare("SELECT detail FROM events WHERE item_id = ? AND action = 'agent_note' ORDER BY id DESC LIMIT 1")
+			.get(item.id) as { detail?: string | null } | undefined;
+		const detail = row ? parseDetail(row.detail ?? null) : {};
+		if (detail.verified !== true || (detail.status !== "blocked" && detail.status !== "waiting_user")) {
+			throw new AssistantError("当前没有待处理的验收结论。");
+		}
+		const reason = str(detail.message)
+			.replace(/^验收未通过：/, "")
+			.trim();
+		if (decision === "continue") {
+			if (runningAgent(this.store, item.id, now)) {
+				return { schema: 1, ok: true, already: true, message: "工作代理已经在处理。" };
+			}
+			this.store.event({
+				now,
+				actor,
+				action: "verify_decision",
+				itemId: item.id,
+				detail: { decision, reason: reason.slice(0, 500) },
+			});
+			await this.settleItemQuestions(item.id, "handled", now, "继续补缺项");
+			const answer = `验收未通过：${reason || "请根据验收意见补齐缺项"}\n请继续补齐未通过的部分；完成后重新回写 done 和可复核证据。`;
+			const answered = this.answer(item.id, answer, now);
+			return {
+				schema: 1,
+				ok: true,
+				decision,
+				message: "已让工作代理继续补齐缺项。",
+				item: answered.item,
+			};
+		}
+		const decisionText = decision === "accept" ? "接受已完成部分" : "关闭";
+		this.store.event({
+			now,
+			actor,
+			action: "verify_decision",
+			itemId: item.id,
+			detail: { decision, reason: reason.slice(0, 500) },
+		});
+		await this.settleItemQuestions(item.id, decision === "close" ? "closed" : "handled", now, decisionText);
+		const acked = await this.ack(item.id, {
+			state: "done",
+			reason: decision === "accept" ? "accepted_partial" : "verification_closed",
+			actor,
+			now,
+		});
+		return {
+			schema: 1,
+			ok: true,
+			decision,
+			message: decision === "accept" ? "已接受当前完成部分。" : "已关闭这条验收事项。",
+			item: acked.item,
+			...(acked.note ? { note: acked.note } : {}),
 		};
 	}
 

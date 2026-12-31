@@ -737,6 +737,21 @@ async function openSource(card) {
 	if (result) showResult(card, result);
 }
 
+async function stopCard(card) {
+	const result = await run(card, [["stop", card.item.id]], () => stopCard(card));
+	if (!result) return;
+	closeCard(card, result.already ? (result.message ?? "已结束") : "已停止");
+}
+
+async function stopFlowCard(card) {
+	const target = card.item?.ref;
+	if (!target) return;
+	const result = await run(card, [["stop", target]], () => stopFlowCard(card));
+	if (!result) return;
+	if (result.already) showToast(result.message ?? "任务当前没有在运行");
+	else closeCard(card, "已停止");
+}
+
 function showResult(card, result) {
 	card.node.querySelector(".result")?.remove();
 	const box = el("div.result");
@@ -1106,6 +1121,17 @@ function flowActions(card) {
 			},
 			icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
 		),
+		latest.kind === "progress" && card.item?.ref && card.item.origin !== "zentao"
+			? el(
+					"button.act",
+					{
+						title: "停止任务",
+						"aria-label": "停止任务",
+						onclick: () => void stopFlowCard(card),
+					},
+					icon("stop"),
+				)
+			: null,
 		el(
 			"button.act.primary",
 			{ title: "收到", "aria-label": "收到", onclick: () => void ack(card, "收到", "--state", "done") },
@@ -1404,11 +1430,20 @@ function renderCard(item) {
 							onclick: () => void ack(card, item.simple ? "收到" : "完成", "--state", "done"),
 						}, icon("M5 12.5 9.5 17 19 7"))
 					: item.state === "working"
-						? el("button.act.primary.working", {
-								disabled: true,
-								title: "工作代理处理中",
-								"aria-label": "处理中",
-							}, el("span.spinner"))
+						? [
+								el("button.act.primary.working", {
+									disabled: true,
+									title: "工作代理处理中",
+									"aria-label": "处理中",
+								}, el("span.spinner")),
+								item.origin !== "zentao"
+									? el("button.act", {
+											title: "停止任务",
+											"aria-label": "停止任务",
+											onclick: () => void stopCard(card),
+										}, icon("stop"))
+									: null,
+							]
 						: el("button.act.primary", {
 								title: "马上做",
 								"aria-label": "马上做",

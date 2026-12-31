@@ -21,6 +21,7 @@ import {
 	isDraftCandidate,
 	resolveDraftContext,
 } from "./draft.ts";
+import { duplicateInFlight } from "./duplicates.ts";
 import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
@@ -346,6 +347,14 @@ export async function runAction(
 					message: `这个任务已经交给工作代理在跑（${running.minutes} 分钟前启动），没有重复派发。`,
 				});
 			}
+			if (duplicateInFlight(context.store, item)) {
+				return record({
+					ok: true,
+					action,
+					result: "manual",
+					message: "同题任务已经在处理，没有重复派发。",
+				});
+			}
 			if (!context.spawnAuto) {
 				return record({ ok: false, action, result: "manual", message: "没有可用的工作代理入口。" });
 			}
@@ -495,6 +504,17 @@ export async function runAction(
 					action: "act_refused",
 					itemId: item.id,
 					detail: { action, reason: "agent_running", message },
+				});
+				return { ok: true, action, result: "manual", message };
+			}
+			if (duplicateInFlight(context.store, item)) {
+				const message = "同题任务已经在处理，没有重复派发。";
+				context.store.event({
+					now: context.now,
+					actor: context.auto ? "system" : "user",
+					action: "act_refused",
+					itemId: item.id,
+					detail: { action, reason: "duplicate_in_flight", message },
 				});
 				return { ok: true, action, result: "manual", message };
 			}
