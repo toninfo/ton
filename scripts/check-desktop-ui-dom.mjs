@@ -954,6 +954,10 @@ async function runTab(tab) {
 			"settings: removed options should not be shown",
 		);
 		assert(
+			!window.document.body.textContent.includes("常规操作直接执行"),
+			"settings: Full Auto hint should be removed",
+		);
+		assert(
 			!window.document.querySelector(".assistant-card .assistant-mcp"),
 			"settings: token list should be in a floating dialog, not embedded in the card",
 		);

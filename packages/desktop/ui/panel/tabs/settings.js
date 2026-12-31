@@ -1042,11 +1042,7 @@ async function renderSettings(ctx) {
 		field("MCP", null, mcpControl),
 		field("手机", null, webControl),
 		workAgentField,
-		field(
-			"Full Auto",
-			"常规操作直接执行；rm -rf 等极危险命令仍会确认",
-			el("label.switch", {}, fullAutoInput, el("span.switch-track")),
-		),
+		field("Full Auto", null, el("label.switch", {}, fullAutoInput, el("span.switch-track"))),
 	);
 	const assistantCard = el(
 		"section.card.card-wide.assistant-card",

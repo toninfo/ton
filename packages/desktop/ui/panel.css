@@ -1622,7 +1622,8 @@ pre {
 	margin-top: 0;
 	padding-top: 2px;
 }
-.cards.settings .settings-grid.assistant-settings-grid .field {
+.cards.settings .settings-grid.assistant-settings-grid > .field {
+	grid-column: 1;
 	flex-direction: row;
 	align-items: center;
 	justify-content: space-between;
