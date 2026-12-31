@@ -93,9 +93,10 @@ describe("identity", () => {
 		const dir = tempAgentDir();
 		expect(readShuiCore(dir).default).toBe(true);
 		const core = renderShuiCore(dir);
+		const expectedAge = String(Math.max(0, new Date().getFullYear() - 2008));
 		expect(core).toContain("姓名：Shui");
 		expect(core).toContain("性别：女");
-		expect(core).toContain("年龄：18 岁");
+		expect(core).toContain(`年龄：${expectedAge} 岁`);
 		expect(core).toContain("2026 年 6 月 1 日开始为用户工作");
 		expect(core).toContain("岗位：特助");
 		expect(core).toContain("起点特质：天才");
@@ -151,7 +152,8 @@ describe("identity", () => {
 		updateSettings(dir, { assistantName: "小水" });
 		expect(assistantName(dir)).toBe("小水");
 		const facts = shuiCoreFacts(dir);
-		expect(facts).toMatchObject({ name: "小水", gender: "女", ageNumber: "18", role: "特助" });
+		const expectedAge = String(Math.max(0, new Date().getFullYear() - 2008));
+		expect(facts).toMatchObject({ name: "小水", gender: "女", ageNumber: expectedAge, role: "特助" });
 		expect(defaultIdentity(dir)).toContain("我是 小水，用户的特助。");
 	});
 
