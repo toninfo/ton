@@ -970,8 +970,8 @@ async function runTab(tab) {
 			assert(avatar && posts.length === 2, `overview: expected 2 timeline posts (current + history), got ${posts.length}`);
 			assert(window.document.querySelector(".ov-assistant-timeline.ov-moment-scroll"), "overview: timeline scroll container missing");
 			assert(
-				window.document.querySelector(".ov-moment-note")?.textContent?.includes("非事实"),
-				"overview: non-factual self narrative note missing",
+				!window.document.querySelector(".ov-moment-note"),
+				"overview: self narrative disclaimer note should be removed",
 			);
 			assert(state.text.includes("忙里偷闲，我在阳台吹风发呆。"), "overview: current narrative missing");
 			assert(state.text.includes("放空中"), "overview: current mood missing");
