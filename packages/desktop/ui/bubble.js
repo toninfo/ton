@@ -639,7 +639,18 @@ function showResult(card, result) {
 			}),
 		);
 	}
-	row.append(el("button", { text: "完成", onclick: () => void ack(card, "已处理", "--state", "done") }));
+	row.append(
+		el(
+			"button.result-done",
+			{
+				type: "button",
+				title: "完成",
+				"aria-label": "完成",
+				onclick: () => void ack(card, "已处理", "--state", "done"),
+			},
+			icon("M5 12.5 9.5 17 19 7"),
+		),
+	);
 	box.append(row);
 	card.node.append(box);
 	resetDeadline();
