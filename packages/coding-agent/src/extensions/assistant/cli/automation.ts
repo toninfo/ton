@@ -5,7 +5,7 @@ import { toStored, ulid } from "../../time.ts";
 import { loadApprovalRules, removeApprovalRule } from "../approval-rules.ts";
 import { executeAutoItem, spawnDetachedAuto } from "../auto.ts";
 import { enqueueBubble } from "../bubble-queue.ts";
-import { markItemQuestionAnswered, postItemResult } from "../chat.ts";
+import { markItemQuestionAnswered, postItemResult, postShuiNotice } from "../chat.ts";
 import { AssistantError, type AssistantService } from "../service.ts";
 import type { Actor } from "../store.ts";
 import {
@@ -268,11 +268,12 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 		wrapper: "flag",
 		approval: "flag",
 		"used-rule": "multi",
+		"follow-up": "value",
 	});
 	const [ref] = parsed.positionals;
 	if (!ref) {
 		throw new AssistantError(
-			`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text> [--evidence <text>] [--approval] [--used-rule <id>...]`,
+			`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text> [--evidence <text>] [--approval] [--used-rule <id>...] [--follow-up <2h|12h|tomorrow>]`,
 		);
 	}
 	const status = text(parsed, "status");
@@ -292,6 +293,7 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 			wrapper,
 			approval: parsed.values.get("approval") === true,
 			usedRules: parsed.valuesOf("used-rule"),
+			followUp: text(parsed, "follow-up"),
 		},
 		now,
 	);
@@ -313,6 +315,16 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 			// Chat sync is best-effort; the note itself is already recorded.
 		}
 		if (result.status === "done") await service.reconcileChatQuestions(now);
+	}
+	if (result.follow_up_exhausted && result.item.origin !== "shui-support") {
+		try {
+			await postShuiNotice(service.agentDir, {
+				text: `「${result.item.title}」自动回访已达上限仍被阻塞：${result.message}。已停止自动回访，需要你处理。`,
+				now,
+			});
+		} catch {
+			// Notice is best-effort; the inbox item still carries the blocked note.
+		}
 	}
 	out(result, () =>
 		[`已回写（${NOTE_LABEL[result.status] ?? result.status}）：${result.item.title}`, result.message].join("\n"),

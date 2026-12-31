@@ -17,7 +17,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant reject <id> [--reason <text>] [--json]
   ${APP_NAME} assistant retry <id> [--json]     (重新运行编码代理任务)
   ${APP_NAME} assistant stop <id> [--json]      (停止正在运行的工作代理，保留日志和中间结果)
-  ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--approval] [--used-rule <id>...] [--json]
+  ${APP_NAME} assistant note <id> --status progress|done|blocked|failed|verifying|waiting_user --message <text> [--evidence <text>] [--approval] [--used-rule <id>...] [--follow-up <2h|12h|tomorrow>] [--json]
   ${APP_NAME} assistant verify <id> [--json]   (验收工作 Agent 的 done 回报)
   ${APP_NAME} assistant verify-decision <id> --decision continue|accept|close [--json]   (验收失败后的下一步)
   ${APP_NAME} assistant answer <id> --text <回答>     (回答代理的提问并继续处理)

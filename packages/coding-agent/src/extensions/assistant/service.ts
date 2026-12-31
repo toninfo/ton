@@ -26,6 +26,14 @@ import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, re
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams } from "./downrank.ts";
 import { duplicateInFlight, duplicateSummary } from "./duplicates.ts";
 import { recordExperience } from "./experience.ts";
+import {
+	AUTO_BLOCKED_FOLLOWUP_DELAYS_MS,
+	AUTO_BLOCKED_FOLLOWUP_LIMIT,
+	type AutoFollowupPlan,
+	autoFollowupCount,
+	parseFollowUpTime,
+	recordAutoFollowup,
+} from "./followup.ts";
 import { ghRunList } from "./github-runs.ts";
 import { autoSettleHandledWechatItems } from "./handled-elsewhere.ts";
 import { acquireNamedLock, inspectWorkspaceLock } from "./locks.ts";
@@ -88,6 +96,7 @@ import {
 	type TickOutput,
 } from "./types.ts";
 import { isRecord, str } from "./util.ts";
+import { normalizeVerificationChecks, verificationFollowupText } from "./verify.ts";
 import { isFlowUpdateItem, parsePayload, toView } from "./view.ts";
 
 export interface ServiceOptions {
@@ -604,19 +613,36 @@ export class AssistantService {
 			const queued = events.filter(isQueuedNote).length;
 			const lastLaunch = launches.at(-1);
 			const lastNote = lastLaunch ? this.store.notesForItem(item.id, lastLaunch.id).at(-1) : undefined;
-			const noteStatus = lastNote ? str(parseDetail(lastNote.detail).status) : undefined;
+			const lastNoteDetail = lastNote ? parseDetail(lastNote.detail) : {};
+			const noteStatus = lastNote ? str(lastNoteDetail.status) : undefined;
 			if (kind === "agent") {
 				// A running agent, a queued verification, and a question for the user each own the
 				// item until they resolve; only `failed` (or a crashed run reclaimed by the tick)
 				// may be retried.
 				if (item.state === "working") continue;
 				if (duplicateInFlight(this.store, item)) continue;
-				if (noteStatus === "blocked" || noteStatus === "waiting_user" || noteStatus === "verifying") continue;
+				let autoFollowup = false;
+				if (noteStatus === "blocked" || noteStatus === "waiting_user" || noteStatus === "verifying") {
+					const followup = events.filter((event) => event.action === "auto_followup").at(-1);
+					const detail = followup ? parseDetail(followup.detail) : {};
+					const dueAt = Date.parse(str(detail.at));
+					const reason = str(detail.reason);
+					const afterLaunch = Boolean(followup && (!lastLaunch || followup.id > lastLaunch.id));
+					const matches =
+						reason === "verification"
+							? lastNoteDetail.verified === true
+							: reason === "blocked" && noteStatus === "blocked";
+					const due = afterLaunch && matches && Number.isFinite(dueAt) && dueAt <= now.getTime();
+					if (!due) continue;
+					autoFollowup = true;
+				}
 				// CI gets one extra retry; a Zentao item opens a terminal for the user, so it is
 				// dispatched once rather than reopening windows on every wrapper failure.
 				const maxAttempts = payload.origin === "github-actions" ? 3 : payload.origin === "zentao" ? 1 : 2;
-				// A launch that never got the workspace lock was queued, not attempted.
-				if (Math.max(0, launches.length - queued) >= maxAttempts) continue;
+				// A launch that never got the workspace lock was queued, not attempted. A due
+				// automatic follow-up has its own bounded count (scheduled on the note), so it can
+				// continue past the ordinary attempt cap.
+				if (!autoFollowup && Math.max(0, launches.length - queued) >= maxAttempts) continue;
 				const workspace = resolveWorkspace(this.settings, payload, `${item.title}\n${item.context ?? ""}`);
 				if (workspace && inspectWorkspaceLock(this.agentDir, workspace.path)) continue;
 			}
@@ -1600,9 +1626,11 @@ export class AssistantService {
 		if (detail.verified !== true || (detail.status !== "blocked" && detail.status !== "waiting_user")) {
 			throw new AssistantError("当前没有待处理的验收结论。");
 		}
-		const reason = str(detail.message)
-			.replace(/^验收未通过：/, "")
-			.trim();
+		const reason =
+			str(detail.reason).trim() ||
+			str(detail.message)
+				.replace(/^验收未通过(?: \d+\/\d+)?：/, "")
+				.trim();
 		if (decision === "continue") {
 			if (runningAgent(this.store, item.id, now)) {
 				return { schema: 1, ok: true, already: true, message: "工作代理已经在处理。" };
@@ -1615,33 +1643,7 @@ export class AssistantService {
 				detail: { decision, reason: reason.slice(0, 500) },
 			});
 			await this.settleItemQuestions(item.id, "handled", now, "继续补缺项");
-			const rawChecks = Array.isArray(detail.checks) ? detail.checks : [];
-			const checks = rawChecks
-				.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
-				.map((entry) => ({
-					item: typeof entry.item === "string" ? entry.item.trim() : "",
-					status: entry.status === "passed" ? "passed" : entry.status === "failed" ? "failed" : "unknown",
-					reason: typeof entry.reason === "string" ? entry.reason.trim() : "",
-				}))
-				.filter((entry) => entry.item);
-			const passed = checks.filter((entry) => entry.status === "passed").length;
-			const failedChecks = checks.filter((entry) => entry.status !== "passed");
-			const answerParts = [`验收未通过：${reason || "请根据验收意见补齐缺项"}`];
-			if (checks.length > 0) {
-				if (passed > 0) answerParts.push(`已通过 ${passed}/${checks.length} 项，不要重做已通过部分。`);
-				if (failedChecks.length > 0) {
-					answerParts.push("请只补齐以下未通过项：");
-					for (const check of failedChecks.slice(0, 12)) {
-						answerParts.push(`- ${check.item}${check.reason ? `：${check.reason}` : ""}`);
-					}
-				} else {
-					answerParts.push("请根据验收意见补齐缺项。");
-				}
-				answerParts.push("完成后重新回写 done 和可复核证据。");
-			} else {
-				answerParts.push("请继续补齐未通过的部分；完成后重新回写 done 和可复核证据。");
-			}
-			const answer = answerParts.join("\n");
+			const answer = verificationFollowupText(reason, normalizeVerificationChecks(detail.checks));
 			const answered = this.answer(item.id, answer, now);
 			return {
 				schema: 1,
@@ -1710,6 +1712,7 @@ export class AssistantService {
 			wrapper?: boolean;
 			approval?: boolean;
 			usedRules?: string[];
+			followUp?: string;
 		},
 		now: Date,
 	): {
@@ -1721,6 +1724,9 @@ export class AssistantService {
 		evidence?: string;
 		used_rules?: string[];
 		eventId?: number;
+		follow_up_at?: string;
+		follow_up_attempt?: number;
+		follow_up_exhausted?: boolean;
 	} {
 		const item = this.requireMutableItem(ref);
 		const message = input.message.trim().slice(0, AGENT_NOTE_MAX_CHARS);
@@ -1735,6 +1741,11 @@ export class AssistantService {
 		const usedRules = [
 			...new Set((input.usedRules ?? []).map((id) => id.trim()).filter((id) => id.length > 0 && id.length <= 80)),
 		].slice(0, 8);
+		let explicitFollowUp: Date | undefined;
+		if (input.followUp?.trim() && input.status === "blocked" && input.wrapper !== true) {
+			explicitFollowUp = parseFollowUpTime(input.followUp, now);
+			if (!explicitFollowUp) throw new AssistantError(`--follow-up 时间格式不对：${input.followUp}`);
+		}
 		// An auto-run "done" needs proof: the commands/tests that ran, a commit sha, or a URL. A
 		// bare claim is what turns an agent into an optimistic colleague nobody can trust.
 		if (
@@ -1771,6 +1782,23 @@ export class AssistantService {
 		// A late writeback for a task the user already closed must not put a pending question or
 		// approval badge on a closed card (or leak into its next occurrence).
 		const active = !CLOSED_STATES.includes(item.state) && item.state !== "deleted";
+		let followUpPlan: AutoFollowupPlan | undefined;
+		let followUpExhausted = false;
+		if (active && input.status === "blocked" && input.wrapper !== true) {
+			const prior = autoFollowupCount(this.store, item.id, "blocked");
+			if (prior < AUTO_BLOCKED_FOLLOWUP_LIMIT) {
+				const delay =
+					AUTO_BLOCKED_FOLLOWUP_DELAYS_MS[Math.min(prior, AUTO_BLOCKED_FOLLOWUP_DELAYS_MS.length - 1)] ?? 2 * HOUR;
+				followUpPlan = {
+					reason: "blocked",
+					at: explicitFollowUp ?? new Date(now.getTime() + delay),
+					attempt: prior + 1,
+					max: AUTO_BLOCKED_FOLLOWUP_LIMIT,
+				};
+			} else {
+				followUpExhausted = true;
+			}
+		}
 		let eventId = 0;
 		this.store.transaction(() => {
 			eventId = this.store.event({
@@ -1811,6 +1839,9 @@ export class AssistantService {
 					});
 				}
 			}
+			if (followUpPlan) {
+				recordAutoFollowup(this.store, item.id, followUpPlan, now, launched?.run_id ?? undefined);
+			}
 		});
 		for (const ruleId of usedRules) recordApprovalRuleUse(this.agentDir, ruleId, now);
 		return {
@@ -1821,6 +1852,10 @@ export class AssistantService {
 			message,
 			...(evidence ? { evidence } : {}),
 			...(usedRules.length ? { used_rules: usedRules } : {}),
+			...(followUpPlan
+				? { follow_up_at: followUpPlan.at.toISOString(), follow_up_attempt: followUpPlan.attempt }
+				: {}),
+			...(followUpExhausted ? { follow_up_exhausted: true } : {}),
 			eventId,
 		};
 	}

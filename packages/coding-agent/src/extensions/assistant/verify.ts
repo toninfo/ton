@@ -12,6 +12,7 @@ import { tonCommand } from "../../utils/ton-command.ts";
 import { runAutoTask } from "../auto-task.ts";
 import { postChatQuestion } from "./chat.ts";
 import { reinforceExperienceForOutcome } from "./experience.ts";
+import { AUTO_VERIFY_RETRY_LIMIT, autoFollowupCount, recordAutoFollowup } from "./followup.ts";
 import { ghRunList } from "./github-runs.ts";
 import { getAssistantDir } from "./paths.ts";
 import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
@@ -39,7 +40,7 @@ export interface VerifyResult {
 	checks?: VerifyCheck[];
 }
 
-function normalizeChecks(raw: unknown): VerifyCheck[] {
+export function normalizeVerificationChecks(raw: unknown): VerifyCheck[] {
 	if (!Array.isArray(raw)) return [];
 	const checks: VerifyCheck[] = [];
 	for (const entry of raw) {
@@ -62,6 +63,28 @@ function normalizeChecks(raw: unknown): VerifyCheck[] {
 		if (checks.length >= 20) break;
 	}
 	return checks;
+}
+
+/** Shared feedback text used by automatic verification retries and the manual continue action. */
+export function verificationFollowupText(reason: string, checks: VerifyCheck[]): string {
+	const passed = checks.filter((check) => check.status === "passed").length;
+	const failedChecks = checks.filter((check) => check.status !== "passed");
+	const parts = [`验收未通过：${reason || "请根据验收意见补齐缺项"}`];
+	if (checks.length > 0) {
+		if (passed > 0) parts.push(`已通过 ${passed}/${checks.length} 项，不要重做已通过部分。`);
+		if (failedChecks.length > 0) {
+			parts.push("请只补齐以下未通过项：");
+			for (const check of failedChecks.slice(0, 12)) {
+				parts.push(`- ${check.item}${check.reason ? `：${check.reason}` : ""}`);
+			}
+		} else {
+			parts.push("请根据验收意见补齐缺项。");
+		}
+		parts.push("完成后重新回写 done 和可复核证据。");
+	} else {
+		parts.push("请继续补齐未通过的部分；完成后重新回写 done 和可复核证据。");
+	}
+	return parts.join("\n");
 }
 
 const VERIFY_TIMEOUT_SECONDS = 600;
@@ -198,7 +221,7 @@ export function parseVerdict(
 			const parsed = JSON.parse(candidate) as Record<string, unknown>;
 			const verdict = parsed.verdict;
 			if (verdict === "done" || verdict === "blocked" || verdict === "needs_user") {
-				const checks = normalizeChecks(parsed.checks);
+				const checks = normalizeVerificationChecks(parsed.checks);
 				found = {
 					verdict,
 					reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "",
@@ -379,9 +402,14 @@ async function applyVerdict(
 	}
 	const failedAt = new Date();
 	const passed = checks.filter((check) => check.status === "passed").length;
-	const failedChecks = checks.filter((check) => check.status !== "passed");
 	const progress = checks.length > 0 ? ` ${passed}/${checks.length}` : "";
 	const message = `验收未通过${progress}：${reason.slice(0, 500)}`;
+	// When auto handling is on, retry a bounded number of times on our own before bothering the
+	// user. The retry consumes the same follow-up event path as blocked-task revisits.
+	const retryable = verdict === "blocked" || checks.some((check) => check.status === "failed");
+	const autoHandleEnabled = agentDir ? loadSettings(agentDir).settings.autoHandle !== false : false;
+	const priorRetries = agentDir && autoHandleEnabled ? autoFollowupCount(store, itemId, "verification") : 0;
+	const autoRetry = Boolean(agentDir && autoHandleEnabled && retryable && priorRetries < AUTO_VERIFY_RETRY_LIMIT);
 	store.event({
 		now: failedAt,
 		actor: "system",
@@ -390,7 +418,9 @@ async function applyVerdict(
 		detail: {
 			status: verdict === "blocked" ? "blocked" : "waiting_user",
 			message,
+			reason: reason.slice(0, 500),
 			verified: true,
+			...(autoRetry ? { auto_retry: true } : {}),
 			...(checks.length ? { checks } : {}),
 		},
 	});
@@ -398,17 +428,32 @@ async function applyVerdict(
 		store.setState(itemId, { to: "reported", now: failedAt, actor: "system", reason: "verification_failed" });
 	}
 	store.updateItem(itemId, {
-		needs_answer: 1,
+		needs_answer: autoRetry ? 0 : 1,
 		needs_approval: 0,
 		why: message,
 	});
+	if (autoRetry) {
+		recordAutoFollowup(
+			store,
+			itemId,
+			{
+				reason: "verification",
+				at: failedAt,
+				attempt: priorRetries + 1,
+				max: AUTO_VERIFY_RETRY_LIMIT,
+			},
+			failedAt,
+		);
+		return;
+	}
 	if (agentDir) {
 		try {
 			const checkLines =
 				checks.length > 0
 					? [
 							`通过 ${passed}/${checks.length} 项`,
-							...failedChecks
+							...checks
+								.filter((check) => check.status !== "passed")
 								.slice(0, 10)
 								.map((check) => `- ${check.item}${check.reason ? `：${check.reason}` : ""}`),
 						]

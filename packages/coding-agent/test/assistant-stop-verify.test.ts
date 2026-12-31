@@ -12,7 +12,9 @@ import {
 	updateAutoRunChild,
 } from "../src/extensions/assistant/auto-run.ts";
 import { chatHistory } from "../src/extensions/assistant/chat.ts";
+import { getSettingsPath } from "../src/extensions/assistant/paths.ts";
 import { AssistantService } from "../src/extensions/assistant/service.ts";
+import { defaultSettings } from "../src/extensions/assistant/settings.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import type { Candidate } from "../src/extensions/assistant/types.ts";
 import { verifyAgentItem } from "../src/extensions/assistant/verify.ts";
@@ -73,6 +75,9 @@ async function waitDead(pid: number): Promise<boolean> {
 
 async function verifiedFailure(agentDir: string): Promise<string> {
 	const now = new Date("2026-12-31T10:00:00Z");
+	// These tests exercise the manual verification decision flow, so disable automatic retry.
+	mkdirSync(join(agentDir, "assistant"), { recursive: true });
+	writeFileSync(getSettingsPath(agentDir), JSON.stringify({ ...defaultSettings(), autoHandle: false }, null, 2));
 	const store = AssistantStore.open(agentDir);
 	const item = store.insertItem(candidate("verify", now), now);
 	store.event({ now, actor: "system", action: "auto_handle", itemId: item.id, detail: { result: "launched" } });

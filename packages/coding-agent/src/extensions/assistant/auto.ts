@@ -24,10 +24,11 @@ import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { readShuiContext } from "./profile/prompt.ts";
 import { resolveWorkspace } from "./repo-match.ts";
 import { loadSettings } from "./settings.ts";
+import { latestReopenEventId } from "./store/launch.ts";
 import { AssistantStore, type EventRow } from "./store.ts";
 import type { AssistantSettings, ItemRow } from "./types.ts";
 import { isRecord } from "./util.ts";
-import { verifyAgentItem } from "./verify.ts";
+import { normalizeVerificationChecks, verificationFollowupText, verifyAgentItem } from "./verify.ts";
 import { parsePayload, toView } from "./view.ts";
 
 function payloadText(payload: Record<string, unknown>, key: string): string {
@@ -43,6 +44,7 @@ export function autoTaskPrompt(
 	persona?: { identity: string; profile: string },
 	approval?: string,
 	approvalRules = "",
+	followupContext = "",
 ): string {
 	const view = toView(item);
 	const payload = parsePayload(item);
@@ -206,8 +208,9 @@ export function autoTaskPrompt(
 		"- 只有确实是 P0/P1 紧急、必须马上打断对方的问题（线上故障、截止/有人在等、不回答就无法继续），才在 chat ask 之后再额外发一条询问气泡：",
 		`  ton assistant notify --bubble --source auto --ref ${item.id} --kind question --title '等你回复' --body '<具体问题>' --urgency P1`,
 		"- 结束时必须回写：",
-		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>'`,
+		`  ton assistant note ${item.id} --status done|blocked|failed|progress|verifying --message '<一句话：做了什么/还缺什么>' --evidence '<跑了什么测试/构建、commit sha、CI 或结果 URL>' [--follow-up '<2h|12h|tomorrow>']`,
 		"只有确实完成且有证据才用 done；需要用户或外部配合用 blocked/waiting_user；等待 CI/部署用 verifying；失败但可重试用 failed。",
+		"- 如果只是暂时卡在等同事回复、外部结果或稍后才能确认，用 blocked 并加 --follow-up 指定下次自动复查时间（如 2h、12h、tomorrow）；不填会默认 2h 后、再 12h 后自动回访，最多自动回访 2 次，之后才交给用户处理。需要用户本人做决定/回答的问题不要用 --follow-up，直接用 waiting_user。",
 	);
 	lines.push("", CIFS_REDLINE);
 	if (item.server === "ton-memory" || (isRecord(payload.refs) && typeof payload.refs.memory_id === "string")) {
@@ -224,6 +227,13 @@ export function autoTaskPrompt(
 			"主人已设置的长期放行规则（属于这些类型的操作可以直接执行，不必再用 waiting_user --approval 请求确认；超出规则范围或更高风险的操作仍按原规则处理）：",
 			approvalRules.trim(),
 			"- 如果本次处理依赖其中某条规则放行，请在最终回写 note 时加上 --used-rule <规则ID>（多个可重复；规则 ID 见每行方括号）。",
+		);
+	}
+	if (followupContext.trim()) {
+		lines.push(
+			"",
+			"上次自动处理留下的待跟进内容（本次是自动回访，请先核实情况是否已变化，只补齐缺口或推进卡住的部分）：",
+			followupContext.trim(),
 		);
 	}
 	if (answers.length > 0) {
@@ -404,6 +414,46 @@ function assessFailure(payload: Record<string, unknown>): FailureAssessment {
 	return { state: "repair", run: latest };
 }
 
+/** Feedback carried into an automatic revisit: verification gaps or the previous block reason. */
+function followupContextFor(store: AssistantStore, itemId: string): string {
+	const boundary = latestReopenEventId(store.db, itemId);
+	const row = store.db
+		.prepare(
+			`SELECT detail FROM events WHERE item_id = ? AND id > ? AND action = 'agent_note'
+			 ORDER BY id DESC LIMIT 1`,
+		)
+		.get(itemId, boundary) as { detail?: string | null } | undefined;
+	if (!row?.detail) return "";
+	let detail: Record<string, unknown>;
+	try {
+		const parsed = JSON.parse(row.detail);
+		if (!isRecord(parsed)) return "";
+		detail = parsed;
+	} catch {
+		return "";
+	}
+	const status = typeof detail.status === "string" ? detail.status : "";
+	const message = typeof detail.message === "string" ? detail.message.trim() : "";
+	const reason =
+		typeof detail.reason === "string" && detail.reason.trim()
+			? detail.reason.trim()
+			: message.replace(/^验收未通过(?: \d+\/\d+)?：/, "").trim();
+	if (detail.verified === true && (status === "blocked" || status === "waiting_user")) {
+		return verificationFollowupText(reason, normalizeVerificationChecks(detail.checks));
+	}
+	if (status === "blocked" && message) {
+		const evidence = typeof detail.evidence === "string" ? detail.evidence.trim() : "";
+		return [
+			`上次处理被阻塞：${message}`,
+			evidence ? `上次证据：${evidence}` : "",
+			"先复查阻塞条件或对方回复是否已变化；能继续就完成，仍不能继续就更新进展并设置下一次回访时间。",
+		]
+			.filter(Boolean)
+			.join("\n");
+	}
+	return "";
+}
+
 /** Run one auto task synchronously in the caller (the detached wrapper does this). */
 export async function executeAutoItem(
 	agentDir: string,
@@ -579,6 +629,7 @@ export async function executeAutoItem(
 				persona,
 				approval,
 				renderApprovalRulesForPrompt(agentDir),
+				followupContextFor(store, item.id),
 			);
 			const invocation =
 				agent.id === "ton"
