@@ -69,12 +69,21 @@ function positionTip(target) {
 	const rect = target.getBoundingClientRect();
 	const width = tipEl.offsetWidth || 80;
 	const height = tipEl.offsetHeight || 24;
+	const margin = 4;
+	const gap = 8;
+	const viewportW = window.innerWidth || 360;
+	const viewportH = window.innerHeight || 240;
 	let left = rect.left + rect.width / 2 - width / 2;
-	left = Math.max(4, Math.min(left, window.innerWidth - width - 4));
-	let top = rect.top - height - 8;
-	if (top < 4) top = Math.min(window.innerHeight - height - 4, rect.bottom + 8);
+	left = Math.max(margin, Math.min(left, viewportW - width - margin));
+	const above = rect.top;
+	const below = viewportH - rect.bottom;
+	let top;
+	if (above >= height + gap || above >= below) top = rect.top - height - gap;
+	else top = rect.bottom + gap;
+	top = Math.max(margin, Math.min(top, viewportH - height - margin));
 	tipEl.style.left = `${Math.round(left)}px`;
-	tipEl.style.top = `${Math.round(Math.max(4, top))}px`;
+	tipEl.style.top = `${Math.round(top)}px`;
+	tipEl.dataset.side = top < rect.top ? "top" : "bottom";
 }
 
 function hideTip() {
@@ -91,9 +100,21 @@ document.addEventListener("pointerout", (event) => {
 	if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return;
 	hideTip();
 });
+document.addEventListener("focusin", (event) => {
+	const target = event.target?.closest?.("[data-tip]");
+	if (target) positionTip(target);
+});
+document.addEventListener("focusout", (event) => {
+	const target = event.target?.closest?.("[data-tip]");
+	if (!target) return;
+	if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return;
+	hideTip();
+});
 document.addEventListener("pointerdown", hideTip, true);
 document.addEventListener("click", hideTip, true);
 window.addEventListener("scroll", hideTip, true);
+window.addEventListener("resize", hideTip);
+window.addEventListener("blur", hideTip);
 const tipObserver = new MutationObserver((mutations) => {
 	for (const mutation of mutations) {
 		if (mutation.type === "attributes" && mutation.attributeName === "title") adoptTip(mutation.target);
@@ -1187,7 +1208,10 @@ function flowActions(card) {
 		{
 			title: "看详情",
 			"aria-label": "看详情",
-			onclick: () => void invoke("open_panel", { tab: "activity" }),
+			onclick: () => {
+				const focus = card.item?.ref || card.item?.id || "";
+				void invoke("open_panel", focus ? { tab: "activity", focus } : { tab: "activity" });
+			},
 		},
 		icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
 	);

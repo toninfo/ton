@@ -184,7 +184,7 @@ function itemNode(ctx, item, buttons) {
 	);
 	const node = el(
 		`article.item.${urgency}`,
-		{},
+		{ dataset: item.id ? { itemId: item.id } : {} },
 		el(
 			`div.tile${tone === "muted" ? "" : `.${tone}`}`,
 			{},

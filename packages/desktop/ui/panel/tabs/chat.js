@@ -2105,6 +2105,50 @@ async function renderChat(ctx) {
 		event.preventDefault();
 		void submitChatMessage(view, ctx);
 	});
+	const shell = el(
+		"div.chat-shell",
+		{},
+		selfBar.bar,
+		searchRow,
+		earliestButton,
+		scroll,
+		jumpButton,
+		contextBar,
+		uploadBar,
+		quoteBar,
+		queueBar,
+		form,
+	);
+	let dragDepth = 0;
+	const hasDroppedFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+	const clearDrag = () => {
+		dragDepth = 0;
+		form.classList.remove("drag-over");
+	};
+	shell.addEventListener("dragenter", (event) => {
+		if (!hasDroppedFiles(event)) return;
+		event.preventDefault();
+		dragDepth += 1;
+		form.classList.add("drag-over");
+	});
+	shell.addEventListener("dragover", (event) => {
+		if (!hasDroppedFiles(event)) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+	});
+	shell.addEventListener("dragleave", (event) => {
+		if (!hasDroppedFiles(event)) return;
+		dragDepth = Math.max(0, dragDepth - 1);
+		if (dragDepth === 0) form.classList.remove("drag-over");
+	});
+	shell.addEventListener("drop", (event) => {
+		if (!hasDroppedFiles(event)) return;
+		event.preventDefault();
+		clearDrag();
+		const files = [...(event.dataTransfer?.files ?? [])];
+		if (files.length > 0) addChatFiles(view, files);
+	});
+	window.addEventListener("dragend", clearDrag);
 	updateSelfBar(view);
 	updateProfilePanel(view);
 	renderChatMessages(view);
@@ -2148,27 +2192,7 @@ async function renderChat(ctx) {
 			updateProfilePanel(active);
 		});
 	}
-	return [
-		el(
-			"div.chat-layout",
-			{},
-			el(
-				"div.chat-shell",
-				{},
-				selfBar.bar,
-				searchRow,
-				earliestButton,
-				scroll,
-				jumpButton,
-				contextBar,
-				uploadBar,
-				quoteBar,
-				queueBar,
-				form,
-			),
-			profilePanel,
-		),
-	];
+	return [el("div.chat-layout", {}, shell, profilePanel)];
 }
 
 export const chatTab = {

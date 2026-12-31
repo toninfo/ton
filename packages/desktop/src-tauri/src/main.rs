@@ -64,7 +64,7 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            panel::open(app, None);
+            panel::open(app, None, None);
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -156,7 +156,7 @@ fn main() {
             tauri::async_runtime::spawn(daemon::run(handle.clone()));
             tauri::async_runtime::spawn(assistant_daemon::run(handle.clone()));
             if !hidden {
-                panel::open(&handle, None);
+                panel::open(&handle, None, None);
             }
             Ok(())
         })

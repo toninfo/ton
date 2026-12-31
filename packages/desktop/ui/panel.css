@@ -5811,6 +5811,12 @@ textarea:focus {
   color: var(--text);
 }
 
+.chat-composer.drag-over {
+	border-color: var(--accent);
+	background: rgba(96, 165, 250, 0.08);
+	box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12);
+}
+
 .chat-composer {
   display: flex;
   align-items: flex-end;
@@ -6832,4 +6838,10 @@ button.chat-attachment:hover {
   color: var(--text);
   font: inherit;
   font-size: 12px;
+}
+
+.focus-flash {
+	box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.55), 0 0 26px rgba(96, 165, 250, 0.18);
+	border-radius: var(--radius-card);
+	transition: box-shadow 0.2s ease;
 }

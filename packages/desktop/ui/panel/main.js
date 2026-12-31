@@ -256,6 +256,49 @@ async function show(tab) {
 }
 
 /** Settings keeps unsaved text; history/runs keep their paging. */
+let focusRunning = false;
+let pendingFocusItem = "";
+
+function findFocusTarget(id) {
+	return [...content.querySelectorAll("[data-item-id]")].find((node) => node.dataset.itemId === id);
+}
+
+function flashFocusTarget(target) {
+	target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+	target.classList.add("focus-flash");
+	setTimeout(() => target.classList.remove("focus-flash"), 2200);
+}
+
+async function runFocus(id) {
+	const itemId = String(id ?? "").trim();
+	if (!itemId) return;
+	pendingFocusItem = itemId;
+	if (focusRunning) return;
+	focusRunning = true;
+	try {
+		while (pendingFocusItem) {
+			const targetId = pendingFocusItem;
+			pendingFocusItem = "";
+			let target = findFocusTarget(targetId);
+			if (!target) {
+				TABS.activity.clearFiltersForFocus?.();
+				ctx.search.activity = "";
+				await show("activity");
+				target = findFocusTarget(targetId);
+			}
+			if (!target) {
+				TABS.inbox.clearFiltersForFocus?.();
+				ctx.search.inbox = "";
+				await show("inbox");
+				target = findFocusTarget(targetId);
+			}
+			if (target) flashFocusTarget(target);
+		}
+	} finally {
+		focusRunning = false;
+	}
+}
+
 async function refreshLive(force = false) {
 	if (!TABS[ctx.current]?.live || liveRefreshInFlight) return;
 	if (document.visibilityState === "hidden") return;
@@ -449,6 +492,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 await listen("panel-tab", (event) => void show(event.payload));
+await listen("panel-focus", (event) => void runFocus(event.payload));
 await listen("assistant-state", (event) => {
 	applyShell(event.payload);
 	// Refresh after the tick finishes, when mood/narrative data is already written. The start
@@ -493,3 +537,5 @@ if (initialTab) {
 	}
 	await show(tab);
 }
+const initialFocus = new URLSearchParams(location.search).get("focus");
+if (initialFocus) void runFocus(initialFocus);

@@ -279,4 +279,7 @@ export const inboxTab = {
 	leave() {
 		inboxView = null;
 	},
+	clearFiltersForFocus() {
+		inboxFilter = "";
+	},
 };

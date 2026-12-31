@@ -880,7 +880,8 @@ async function bootPage(htmlFile, url, invokeImpl) {
 }
 
 async function boot(tab) {
-	return bootPage("panel.html", `http://localhost/panel.html#${tab}`, fixture);
+	const focus = process.env.TON_DOM_FOCUS ? `?focus=${encodeURIComponent(process.env.TON_DOM_FOCUS)}` : "";
+	return bootPage("panel.html", `http://localhost/panel.html${focus}#${tab}`, fixture);
 }
 
 function assert(condition, message) {
@@ -926,6 +927,12 @@ async function waitForRender(window, tab) {
 
 async function runTab(tab) {
 	const { window, module, intervals } = await boot(tab);
+	if (process.env.TON_DOM_FOCUS) {
+		const focusDeadline = Date.now() + 2000;
+		while (Date.now() < focusDeadline && !window.document.querySelector(".focus-flash")) await sleep(10);
+		const focused = window.document.querySelector(`.focus-flash[data-item-id="${process.env.TON_DOM_FOCUS}"]`);
+		assert(focused, "panel: focus request should locate and highlight the target card");
+	}
 	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
 	assert(
 		module.TABS.collector?.pollEvery === 30000 && module.TABS.knowledge?.pollEvery === 30000,
@@ -1558,6 +1565,22 @@ async function runTab(tab) {
 			"chat: pasting an image should upload it as an attachment",
 		);
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
+		const dragFile = new window.File(["DROP"], "拖入.png", { type: "image/png" });
+		const dragEnter = new window.Event("dragenter", { bubbles: true, cancelable: true });
+		Object.defineProperty(dragEnter, "dataTransfer", { value: { types: ["Files"] } });
+		window.document.querySelector(".chat-shell")?.dispatchEvent(dragEnter);
+		assert(window.document.querySelector(".chat-composer")?.classList.contains("drag-over"), "chat: dragenter should highlight composer");
+		const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvent, "dataTransfer", { value: { types: ["Files"], files: [dragFile] } });
+		window.document.querySelector(".chat-shell")?.dispatchEvent(dropEvent);
+		const dropDeadline = Date.now() + 3000;
+		while (Date.now() < dropDeadline && !window.document.querySelector(".chat-upload-chip.ready")) await sleep(10);
+		assert(
+			fixtureState.chatUploads.some((upload) => upload.name === "拖入.png" && upload.base64 === "RFJPUA=="),
+			"chat: dropping a file should upload it as an attachment",
+		);
+		assert(!window.document.querySelector(".chat-composer")?.classList.contains("drag-over"), "chat: drop should clear drag highlight");
+		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
 		// Attach files: picker upload goes through `chat upload`, chips show status, send passes --attach.
 		const fileInput = window.document.querySelector(".chat-file-input");
 		assert(fileInput, "chat: attachment file input missing");
@@ -1951,6 +1974,7 @@ async function runBubble() {
 		}
 		if (command === "bubble_state") return state;
 		if (command === "bubble_close") calls.push({ command });
+		if (command === "open_panel") calls.push({ command, payload });
 		return {};
 	};
 	const { window, intervals } = await bootPage("bubble.html", "http://localhost/bubble.html", bubbleFixture);
@@ -1973,6 +1997,20 @@ async function runBubble() {
 	);
 	stopAction?.dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true }));
 	assert(bubbleTip?.hidden, "bubble: custom tooltip should hide on pointerout");
+	stopAction?.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+	assert(!bubbleTip?.hidden && bubbleTip.textContent === "停止任务", "bubble: tooltip should appear on keyboard focus");
+	stopAction?.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+	assert(bubbleTip?.hidden, "bubble: tooltip should hide on focusout");
+	flowCard?.querySelector('.actions button[aria-label="看详情"]')?.click();
+	assert(
+		calls.some(
+			(call) =>
+				call.command === "open_panel" &&
+				call.payload?.tab === "activity" &&
+				call.payload?.focus === "itm_parent_flow",
+		),
+		"bubble: detail action should open the panel focused on the original item",
+	);
 	// A stale card whose item is already gone from the inbox closes without ack/act.
 	const doneCard = window.document.querySelector('#cards .card[data-id="itm_stale_done"]');
 	doneCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
@@ -2065,6 +2103,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "settings"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_MCP_STOPPED: "1" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "inbox"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_FOCUS: "itm_dup" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--bubble"], { stdio: "inherit" });
 console.log(

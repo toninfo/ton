@@ -97,6 +97,7 @@ fn open_default(app: &AppHandle) {
             } else {
                 "overview"
             }),
+            None,
         );
     });
 }
@@ -248,7 +249,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     let app = app.clone();
     match id {
         "open" => open_default(&app),
-        "settings" => panel::open(&app, Some("settings")),
+        "settings" => panel::open(&app, Some("settings"), None),
         "tick" => app.state::<Shared>().wake.notify_one(),
         _ if id.starts_with("pause_h") => {
             let duration = format!("{}h", &id["pause_h".len()..]);

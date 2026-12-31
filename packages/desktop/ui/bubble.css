@@ -864,7 +864,9 @@ body.dragging * {
 	color: #e9ecf0;
 	font-size: 11.5px;
 	line-height: 1.35;
-	white-space: nowrap;
+	white-space: normal;
+	width: max-content;
+	text-align: center;
 	pointer-events: none;
 	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }

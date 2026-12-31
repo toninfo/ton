@@ -217,7 +217,12 @@ function workGroupCard(ctx, group) {
 			body.append(el("div.act-message", { text: latest.message }));
 		}
 	}
-	const card = el("article.act-card", {}, el(`div.tile.${meta.tone}`, {}, icon(meta.glyph, 17)), body);
+	const card = el(
+		"article.act-card",
+		{ dataset: item?.id ? { itemId: item.id } : {} },
+		el(`div.tile.${meta.tone}`, {}, icon(meta.glyph, 17)),
+		body,
+	);
 	const foot = el("div.act-foot");
 	if (item?.needs_approval) {
 		foot.append(
@@ -523,5 +528,8 @@ export const activityTab = {
 	},
 	enter() {
 		activityPages = 1;
+	},
+	clearFiltersForFocus() {
+		resetActivityFilter();
 	},
 };

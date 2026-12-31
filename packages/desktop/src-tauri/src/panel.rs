@@ -79,21 +79,27 @@ fn save(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
-pub fn open(app: &AppHandle, tab: Option<&str>) {
+pub fn open(app: &AppHandle, tab: Option<&str>, focus: Option<&str>) {
     // Opening the panel cancels any pending "destroy after hidden" timer.
     next_generation();
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        if let Some(tab) = tab {
+        if let Some(focus) = focus.filter(|value| !value.trim().is_empty()) {
+            let _ = app.emit_to(LABEL, "panel-focus", focus);
+        } else if let Some(tab) = tab {
             let _ = app.emit_to(LABEL, "panel-tab", tab);
         }
         return;
     }
-    let path = match tab {
-        Some(tab) => format!("panel.html#{tab}"),
-        None => "panel.html".to_string(),
+    let path = if let Some(focus) = focus.filter(|value| !value.trim().is_empty()) {
+        format!("panel.html?focus={}#activity", focus.trim())
+    } else {
+        match tab {
+            Some(tab) => format!("panel.html#{tab}"),
+            None => "panel.html".to_string(),
+        }
     };
     let geometry = restore(app);
     // Match the tray's mark, transparent so the titlebar background shows through.
