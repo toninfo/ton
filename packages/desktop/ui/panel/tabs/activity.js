@@ -2,7 +2,7 @@
 
 import { el, errorText, relativeTime, shortTime, ton, workAgentName } from "../../common.js";
 import { icon } from "../../icons.js";
-import { confirmIconButton, copyButton, emptyState, iconButton } from "../../ui-kit.js";
+import { confirmIconButton, copyButton, emptyState, iconButton, locateBar } from "../../ui-kit.js";
 import {
 	activityResultMeta,
 	deleteMany,
@@ -372,7 +372,8 @@ function activityStatus(ctx, activity) {
 
 function activityQueryArgs(ctx) {
 	const args = ["--limit", String(activityLimit || PAGE), ...activityFilterArgs()];
-	if (ctx.search.activity) args.push("--query", ctx.search.activity);
+	const query = ctx.locateItem?.id || ctx.search.activity;
+	if (query) args.push("--query", query);
 	return args;
 }
 
@@ -395,13 +396,16 @@ function renderActivityList(ctx, activity, host) {
 	const entries = [...(activity.entries ?? [])].sort((left, right) => right.event_id - left.event_id);
 	activityPages = Math.max(1, Math.ceil(entries.length / PAGE));
 	const includeSkipped =
-		Boolean(ctx.search.activity) || Boolean(ACTIVITY_FILTER.kind) || Boolean(ACTIVITY_FILTER.status);
+		Boolean(ctx.locateItem?.id || ctx.search.activity) || Boolean(ACTIVITY_FILTER.kind) || Boolean(ACTIVITY_FILTER.status);
 	const groups = visibleActivityGroups(activityGroups(entries), includeSkipped);
 	if (entries.length === 0 || groups.length === 0) {
 		host.replaceChildren(
 			activityFilterActive()
 				? emptyState("sparkles", "没有匹配的工作项", "换个筛选或清除筛选")
-				: emptyState("sparkles", ctx.search.activity ? "没有匹配的记录" : "最近没有自动处理记录"),
+				: emptyState(
+						"sparkles",
+						ctx.locateItem?.id ? "未找到这条记录" : ctx.search.activity ? "没有匹配的记录" : "最近没有自动处理记录",
+					),
 		);
 		return;
 	}
@@ -467,7 +471,7 @@ async function renderActivity(ctx) {
 	const bar = activityFilterBar(ctx);
 	if (bar) filterSlot.append(bar);
 	renderActivityList(ctx, activity, listHost);
-	return [top, search, filterSlot, listHost];
+	return [locateBar(ctx), top, search, filterSlot, listHost].filter(Boolean);
 }
 
 /** Status-only activity refresh, so loaded pages and the selection survive the 25 s poll. */

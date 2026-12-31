@@ -409,13 +409,28 @@ function renderChatUploads(view) {
 					? "上传失败，点击重试"
 					: formatBytes(item.attachment?.size ?? item.size ?? 0);
 		const preview = uploadPreviewSrc(item);
+		const lead = preview
+			? el(
+					"button.chat-upload-thumb-btn",
+					{
+						type: "button",
+						title: "预览图片",
+						"aria-label": `预览图片 ${item.name}`,
+						onclick: (event) => {
+							event.stopPropagation();
+							openAvatarLightbox(preview, item.name, { caption: item.name });
+						},
+					},
+					el("img.chat-upload-thumb", { src: preview, alt: "" }),
+				)
+			: icon("paperclip", 12);
 		const chip = el(
 			`div.chat-upload-chip.${item.status}`,
 			{
 				title: item.status === "error" ? `${item.error || "上传失败"}，点击重试` : item.name,
 				dataset: { uploadKey: item.key },
 			},
-			preview ? el("img.chat-upload-thumb", { src: preview, alt: "" }) : icon("paperclip", 12),
+			lead,
 			el("span.chat-upload-name", { text: item.name }),
 			el("span.chat-upload-status", { text: statusText }),
 		);

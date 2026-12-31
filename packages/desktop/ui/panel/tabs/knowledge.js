@@ -1,6 +1,6 @@
 // Knowledge tab: archive root, content sources and embedding settings.
 
-import { el, errorText, invoke, relativeTime } from "../../common.js";
+import { el, errorText, freshnessLabel, invoke, relativeTime } from "../../common.js";
 import { cardHead, confirmIconButton, field, iconButton } from "../../ui-kit.js";
 
 /** Knowledge page: native desktop controls, backed by `ton kb desktop … --json`. */
@@ -741,13 +741,16 @@ async function renderKnowledge(ctx) {
 		agentToggles: new Map(),
 		archiveSummary,
 		archiveWarn,
+		updatedNode: el("span.card-updated", { text: freshnessLabel(Date.now()) }),
 		idsKey: `${collectors.map((c) => c.id).join(",")}|${agentSources.map((c) => c.id).join(",")}`,
 	};
 	knowledgeView = view;
+	const archiveHead = cardHead("book", "知识库");
+	archiveHead.append(view.updatedNode);
 	const archiveCard = el(
 		"section.card",
 		{},
-		cardHead("book", "知识库"),
+		archiveHead,
 		archiveSummary,
 		archiveWarn,
 		el("div.kb-path-row", {}, archiveInput, saveRoot, reindex),
@@ -941,6 +944,7 @@ async function refreshKnowledge(ctx) {
 		);
 		if (view.archiveSummary.textContent !== summary) view.archiveSummary.textContent = summary;
 		applyArchiveWarn(view.archiveWarn, metrics.coverage);
+		view.updatedNode.textContent = freshnessLabel(Date.now());
 		for (const c of collectors) {
 			const toggle = view.sourceToggles.get(c.id);
 			if (toggle) {

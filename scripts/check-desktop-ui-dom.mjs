@@ -806,6 +806,20 @@ function fixture(command, payload) {
 				};
 			}
 			if (args[0] === "status") return { jobs: 1, enabled: 1, running: 0, callsLastHour: 0, callCap: 20 };
+			if (args[0] === "show") {
+				return {
+					runs: [
+						{
+							id: 9,
+							status: "failed",
+							started_at: "2026-12-30T09:00:00+08:00",
+							duration_ms: 125000,
+							error: "exit 1",
+							output_tail: "巡检输出尾部",
+						},
+					],
+				};
+			}
 			return {};
 		}
 		case "chat_unread":
@@ -954,13 +968,24 @@ async function waitForRender(window, tab) {
 async function runTab(tab) {
 	const { window, module, intervals } = await boot(tab);
 	if (process.env.TON_DOM_FOCUS) {
-		const focusDeadline = Date.now() + 2000;
-		while (Date.now() < focusDeadline && !window.document.querySelector(".focus-flash")) await sleep(10);
-		const focused = window.document.querySelector(`.focus-flash[data-item-id="${process.env.TON_DOM_FOCUS}"]`);
-		assert(focused, "panel: focus request should locate and highlight the target card");
-		const traceDeadline = Date.now() + 2000;
-		while (Date.now() < traceDeadline && !focused.querySelector(".trace")) await sleep(10);
-		assert(focused.querySelector(".trace"), "panel: focus request should expand the work trace");
+		if (process.env.TON_DOM_FOCUS_MISSING === "1") {
+			const missingDeadline = Date.now() + 2000;
+			while (Date.now() < missingDeadline && !window.document.getElementById("toast")?.textContent?.includes("未找到")) {
+				await sleep(10);
+			}
+			assert(
+				window.document.getElementById("toast")?.textContent?.includes("未找到这条事项"),
+				"panel: missing focus target should show a clear notice",
+			);
+		} else {
+			const focusDeadline = Date.now() + 2000;
+			while (Date.now() < focusDeadline && !window.document.querySelector(".focus-flash")) await sleep(10);
+			const focused = window.document.querySelector(`.focus-flash[data-item-id="${process.env.TON_DOM_FOCUS}"]`);
+			assert(focused, "panel: focus request should locate and highlight the target card");
+			const traceDeadline = Date.now() + 2000;
+			while (Date.now() < traceDeadline && !focused.querySelector(".trace")) await sleep(10);
+			assert(focused.querySelector(".trace"), "panel: focus request should expand the work trace");
+		}
 	}
 	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
 	assert(
@@ -1605,6 +1630,9 @@ async function runTab(tab) {
 			window.document.querySelector(".chat-upload-chip .chat-upload-thumb")?.getAttribute("src") === "blob:preview",
 			"chat: image attachments should show a thumbnail in the upload bar",
 		);
+		window.document.querySelector(".chat-upload-chip .chat-upload-thumb-btn")?.click();
+		assert(window.document.querySelector(".avatar-lightbox"), "chat: clicking upload thumbnail should open preview");
+		window.document.querySelector(".avatar-lightbox")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
 		const dragFile = new window.File(["DROP"], "拖入.png", { type: "image/png" });
 		const dragEnter = new window.Event("dragenter", { bubbles: true, cancelable: true });
@@ -1822,6 +1850,15 @@ async function runTab(tab) {
 						window.document.body.textContent?.includes("exit 1"),
 					"schedule: last-run duration and failure summary missing",
 				);
+				window.document.querySelector(".schedule-field button.schedule-val")?.click();
+				const runDeadline = Date.now() + 2000;
+				while (Date.now() < runDeadline && !window.document.querySelector(".schedule-output:not([hidden])")) {
+					await sleep(10);
+				}
+				assert(
+					window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("巡检输出尾部"),
+					"schedule: clicking last run should expand run details",
+				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
 					"schedule: form should only keep the frequency select",
@@ -1840,7 +1877,17 @@ async function runTab(tab) {
 					"activity: full-auto chip and dynamic work agent label missing",
 				);
 			}
+			if (next === "knowledge") {
+				assert(
+					window.document.querySelector("#content .card-head .card-updated")?.textContent?.includes("更新"),
+					"knowledge: freshness label missing",
+				);
+			}
 			if (next === "collector") {
+				assert(
+					window.document.querySelector(".collector-head .card-updated")?.textContent?.includes("更新"),
+					"collector: freshness label missing",
+				);
 				assert(!window.document.querySelector(".collector-interval"), "collector: interval input should be removed");
 				assert(
 					!window.document.querySelector("section.card")?.textContent?.includes("外网代理"),
@@ -2050,15 +2097,16 @@ async function runBubble() {
 	stopAction?.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
 	assert(bubbleTip?.hidden, "bubble: tooltip should hide on focusout");
 	flowCard?.querySelector('.actions button[aria-label="看详情"]')?.click();
-	assert(
-		calls.some(
+	const detailCalls = () =>
+		calls.filter(
 			(call) =>
 				call.command === "open_panel" &&
 				call.payload?.tab === "activity" &&
 				call.payload?.focus === "itm_parent_flow",
-		),
-		"bubble: detail action should open the panel focused on the original item",
-	);
+		).length;
+	assert(detailCalls() === 1, "bubble: detail action should open the panel focused on the original item");
+	flowCard?.querySelector("h2")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	assert(detailCalls() === 2, "bubble: clicking the flow title should open the same detail view");
 	// A stale card whose item is already gone from the inbox closes without ack/act.
 	const doneCard = window.document.querySelector('#cards .card[data-id="itm_stale_done"]');
 	doneCard.querySelector(".actions .act.primary").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
@@ -2155,6 +2203,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "settings"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "inbox"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_FOCUS: "itm_dup" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "inbox"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_FOCUS: "itm_missing", TON_DOM_FOCUS_MISSING: "1" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--bubble"], { stdio: "inherit" });
 console.log(

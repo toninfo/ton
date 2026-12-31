@@ -282,10 +282,12 @@ async function runFocus(id) {
 	pendingFocusItem = itemId;
 	if (focusRunning) return;
 	focusRunning = true;
+	const originalTab = ctx.current;
 	try {
 		while (pendingFocusItem) {
 			const targetId = pendingFocusItem;
 			pendingFocusItem = "";
+			ctx.locateItem = null;
 			let target = findFocusTarget(targetId);
 			if (!target) {
 				TABS.activity.clearFiltersForFocus?.();
@@ -296,11 +298,12 @@ async function runFocus(id) {
 			if (!target) {
 				try {
 					const found = await ton("activity", "--query", targetId, "--limit", "20");
-					const hit = (found.entries ?? []).some(
+					const hit = (found.entries ?? []).find(
 						(entry) => entry.item?.id === targetId || entry.item_id === targetId,
 					);
 					if (hit) {
-						ctx.search.activity = targetId;
+						ctx.locateItem = { id: targetId, title: hit.item?.title || targetId };
+						ctx.search.activity = "";
 						await show("activity");
 						target = findFocusTarget(targetId);
 					}
@@ -309,17 +312,35 @@ async function runFocus(id) {
 				}
 			}
 			if (!target) {
+				ctx.locateItem = null;
 				TABS.inbox.clearFiltersForFocus?.();
 				ctx.search.inbox = "";
 				await show("inbox");
 				target = findFocusTarget(targetId);
 			}
 			if (!target) {
-				ctx.search.history = targetId;
-				await show("history");
-				target = findFocusTarget(targetId);
+				try {
+					const found = await ton("inbox", "--history", "--limit", "20", "--query", targetId);
+					const hit = (found.items ?? []).find((item) => item.id === targetId);
+					if (hit) {
+						ctx.locateItem = { id: targetId, title: hit.title || targetId };
+						ctx.search.history = "";
+						await show("history");
+						target = findFocusTarget(targetId);
+					}
+				} catch {
+					// Older CLI may not support history search by id.
+				}
 			}
-			if (target) flashFocusTarget(target);
+			if (!target) {
+				ctx.locateItem = null;
+				ctx.search.activity = "";
+				ctx.search.history = "";
+				await show(Object.hasOwn(TABS, originalTab) ? originalTab : "activity");
+				ctx.toast("未找到这条事项，可能已被清理。");
+			} else {
+				flashFocusTarget(target);
+			}
 		}
 	} finally {
 		focusRunning = false;

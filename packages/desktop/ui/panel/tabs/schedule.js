@@ -246,7 +246,47 @@ async function renderSchedule(ctx) {
 			text: nextRunLabel(job.next_run_at),
 			title: shortTime(job.next_run_at),
 		});
-		const lastVal = el(`span.schedule-val${lastRun.tone}`, { text: lastRun.text, title: lastRun.title || undefined });
+		const output = el("pre.schedule-output", { hidden: !openRunDetails.has(job.id) });
+		const toggleRunDetails = async (button) => {
+			if (button?.disabled) return;
+			if (button) button.disabled = true;
+			const willOpen = output.hidden;
+			try {
+				const result = await schedule(["show", job.id, "--runs", "5"]);
+				const runs = result.runs ?? [];
+				output.textContent =
+					runs
+						.map((run) => {
+							const duration = Number(run.duration_ms);
+							const meta = [
+								`#${run.id}`,
+								run.status,
+								shortTime(run.started_at ?? run.claimed_at),
+								Number.isFinite(duration) ? `耗时 ${formatDuration(duration)}` : "",
+							]
+								.filter(Boolean)
+								.join(" · ");
+							return `${meta}\n${run.output_tail ?? run.error_tail ?? run.error ?? ""}`;
+						})
+						.join("\n\n") || "没有运行记录";
+				output.hidden = !willOpen;
+				if (willOpen) openRunDetails.add(job.id);
+				else openRunDetails.delete(job.id);
+			} catch (error) {
+				ctx.toast(`读取失败：${errorText(error)}`);
+			} finally {
+				if (button) button.disabled = false;
+			}
+		};
+		const lastVal = el(
+			`button.link.schedule-val${lastRun.tone}`,
+			{
+				type: "button",
+				text: lastRun.text,
+				title: [lastRun.title, "点击查看运行记录"].filter(Boolean).join(" · "),
+				onclick: () => void toggleRunDetails(lastVal),
+			},
+		);
 		const checkedVal = el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") });
 		const enabledBadge = el(
 			`span.badge.${job.enabled ? "ok" : "muted"}`,
@@ -268,25 +308,7 @@ async function renderSchedule(ctx) {
 			checkedRow,
 			enabledBadge,
 		});
-		const output = el("pre.schedule-output", { hidden: !openRunDetails.has(job.id) });
-		const detail = iconButton("list", "运行记录", async (event) => {
-				event.currentTarget.disabled = true;
-				const willOpen = output.hidden;
-				try {
-					const result = await schedule(["show", job.id, "--runs", "5"]);
-					const runs = result.runs ?? [];
-					output.textContent =
-						runs.map((run) => `#${run.id} ${run.status} ${shortTime(run.started_at ?? run.claimed_at)}\n${run.output_tail ?? run.error ?? ""}`).join("\n\n") ||
-						"没有运行记录";
-					output.hidden = !willOpen;
-					if (willOpen) openRunDetails.add(job.id);
-					else openRunDetails.delete(job.id);
-				} catch (error) {
-					ctx.toast(`读取失败：${errorText(error)}`);
-				} finally {
-					event.currentTarget.disabled = false;
-				}
-		});
+		const detail = iconButton("list", "运行记录", (event) => void toggleRunDetails(event.currentTarget));
 		const run = iconButton("play", "立即运行", async (event) => {
 				event.currentTarget.disabled = true;
 				try {

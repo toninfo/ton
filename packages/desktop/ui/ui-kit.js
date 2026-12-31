@@ -35,6 +35,28 @@ export function confirmIconButton(name, title, onConfirm, confirmTip = "确认�
 	return button;
 }
 
+export function locateBar(ctx) {
+	const item = ctx.locateItem;
+	if (!item?.id) return null;
+	return el(
+		"div.locate-bar",
+		{},
+		icon("search", 13),
+		el("span.locate-text", { text: `已定位：${item.title || item.id}` }),
+		el("span.spacer"),
+		el("button.small", {
+			type: "button",
+			text: "显示全部",
+			onclick: () => {
+				ctx.locateItem = null;
+				ctx.search.activity = "";
+				ctx.search.history = "";
+				void ctx.navigate(ctx.current);
+			},
+		}),
+	);
+}
+
 export function emptyState(name, title, text) {
 	return el(
 		"div.empty",

@@ -33,6 +33,8 @@ export function createPanelContext(dom) {
 		nav,
 		search,
 		selected,
+		/** Temporary locate mode: { id, title } shows only that item with a clearable bar. */
+		locateItem: null,
 		/** Scheduler runtime state (`assistant-state` event / `assistant_state` snapshot). */
 		shell: null,
 		get current() {
@@ -83,6 +85,7 @@ export function createPanelContext(dom) {
 				if (event.key !== "Enter") return;
 				event.preventDefault();
 				search[tab] = input.value.trim();
+				ctx.locateItem = null;
 				ctx.focusSearch = true;
 				void ctx.navigate(tab);
 			});

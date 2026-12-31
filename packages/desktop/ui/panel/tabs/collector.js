@@ -1,6 +1,6 @@
 // Collector tab: archive daemon controls, source health and mirror settings.
 
-import { el, errorText, invoke, relativeTime, shortTime } from "../../common.js";
+import { el, errorText, freshnessLabel, invoke, relativeTime, shortTime } from "../../common.js";
 import { cardHead, field, iconButton } from "../../ui-kit.js";
 
 function collectorStatusActions(ctx, running) {
@@ -95,12 +95,15 @@ async function renderCollector(ctx) {
 		invoke("fleet", { args: ["status"] }).catch(() => null),
 	]);
 	const running = Boolean(state.running);
+	const updatedNode = el("span.card-updated", { text: freshnessLabel(Date.now()) });
+	const statusHead = cardHead("pulse", "采集服务");
+	statusHead.append(updatedNode);
 	const statusActions = el("div.collector-head-actions", {}, ...collectorStatusActions(ctx, running));
 	const statusBody = el("div", {}, ...collectorStatusBody(state, collector));
 	const statusCard = el(
 		"section.card",
 		{},
-		el("div.collector-head", {}, cardHead("pulse", "采集服务"), statusActions),
+		el("div.collector-head", {}, statusHead, statusActions),
 		statusBody,
 	);
 	const rowsWrap = el("div.collector-table", {}, ...collectorHealthRows(ctx, collector));
@@ -314,7 +317,7 @@ async function renderCollector(ctx) {
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}
-	collectorView = { ctx, statusActions, statusBody, rowsWrap, applyRowFilter };
+	collectorView = { ctx, statusActions, statusBody, rowsWrap, applyRowFilter, updatedNode };
 	return [el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard)];
 }
 
@@ -345,6 +348,7 @@ async function refreshCollector(ctx) {
 		view.statusBody.replaceChildren(...collectorStatusBody(state, collector));
 		view.rowsWrap.replaceChildren(...collectorHealthRows(ctx, collector));
 		view.applyRowFilter();
+		view.updatedNode.textContent = freshnessLabel(Date.now());
 	} catch {
 		// Keep current content; the next poll retries.
 	} finally {

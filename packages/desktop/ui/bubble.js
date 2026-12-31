@@ -567,7 +567,14 @@ for (const type of ACTIVITY_EVENTS) {
 	window.addEventListener(type, noteActivity, { capture: true, passive: true });
 }
 
-/** Natural content height, independent of the current window size (which it determines). */
+const MAX_SHEET_HEIGHT = 560;
+
+function sheetHeightLimit() {
+	const avail = Number(window.screen?.availHeight) || window.innerHeight || 768;
+	return Math.max(280, Math.min(MAX_SHEET_HEIGHT, Math.round(avail * 0.72)));
+}
+
+/** Natural content height, capped so many cards scroll inside the sheet instead of covering the screen. */
 function reportHeight() {
 	const style = getComputedStyle(cardsEl);
 	const kids = [...cardsEl.children];
@@ -577,8 +584,11 @@ function reportHeight() {
 		gap * Math.max(0, kids.length - 1) +
 		Number.parseFloat(style.paddingTop) +
 		Number.parseFloat(style.paddingBottom);
+	const natural = Math.ceil(content + 2);
+	const height = Math.min(natural, sheetHeightLimit());
+	cardsEl.classList.toggle("scrollable", natural > height);
 	void invoke("bubble_resize", {
-		height: Math.ceil(content + 2),
+		height,
 		dpr: window.devicePixelRatio,
 	});
 }

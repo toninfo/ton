@@ -255,6 +255,18 @@ export function relativeTime(value, now = Date.now()) {
 	return days < 30 ? `${days} 天前` : new Date(time).toLocaleDateString();
 }
 
+export function freshnessLabel(value, now = Date.now()) {
+	const ms = typeof value === "number" ? value : Date.parse(String(value ?? ""));
+	if (!Number.isFinite(ms)) return "";
+	const seconds = Math.max(0, Math.round((now - ms) / 1000));
+	if (seconds < 5) return "刚刚更新";
+	if (seconds < 60) return `${seconds} 秒前更新`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes} 分钟前更新`;
+	const hours = Math.floor(minutes / 60);
+	return `${hours} 小时前更新`;
+}
+
 export function shortTime(value) {
 	if (!value) return "";
 	const date = new Date(value);

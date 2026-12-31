@@ -220,6 +220,10 @@ body.edge-right #bubble {
 	flex-direction: column;
 	gap: 0;
 }
+#cards.scrollable {
+	overscroll-behavior: contain;
+}
+
 #cards::-webkit-scrollbar {
 	width: 6px;
 }

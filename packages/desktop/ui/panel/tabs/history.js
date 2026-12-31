@@ -1,18 +1,20 @@
 // History tab: closed items with server-side paging.
 
 import { el, errorText, ton } from "../../common.js";
-import { emptyState } from "../../ui-kit.js";
+import { emptyState, locateBar } from "../../ui-kit.js";
 import { PAGE } from "../context.js";
 import { deleteButton, itemNode, selectableList } from "../items.js";
 
 async function renderHistory(ctx) {
-	const query = ctx.search.history;
+	const query = ctx.locateItem?.id || ctx.search.history;
 	const history = await ton("inbox", "--history", "--limit", String(PAGE), "--offset", "0", ...(query ? ["--query", query] : []));
 	const search = ctx.searchField("history", "搜索历史，回车");
-	if (history.items.length === 0) return [search, emptyState("list", query ? "没有匹配的历史" : "还没有历史")];
+	if (history.items.length === 0) {
+		return [locateBar(ctx), search, emptyState("list", query ? "没有匹配的历史" : "还没有历史")].filter(Boolean);
+	}
 	const list = selectableList(ctx, "item", null);
 	const node = (item) => list.add(itemNode(ctx, item, [() => deleteButton(ctx, "item", item.id)]), item.id);
-	const nodes = [search, list.toolbar, ...history.items.map(node)];
+	const nodes = [locateBar(ctx), search, list.toolbar, ...history.items.map(node)].filter(Boolean);
 	list.refresh();
 	if (history.items.length >= PAGE) {
 		let offset = history.items.length;
