@@ -94,7 +94,7 @@ More: [knowledge base](packages/coding-agent/docs/kb.md) · [product line](docs/
 ## Contributing
 
 - Report a problem or idea: open an [Issue](https://github.com/toninfo/ton/issues)
-- Share usage or discuss ideas: join [Discussions](https://github.com/toninfo/ton/discussions) (when enabled)
+- Share usage or discuss ideas: join [Discussions](https://github.com/toninfo/ton/discussions)
 - If ton helps you, a **Star** and a share are appreciated.
 
 [MIT](LICENSE)

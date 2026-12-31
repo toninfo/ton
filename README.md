@@ -94,7 +94,7 @@ ton kb search "关键词"
 ## 参与
 
 - 遇到问题或有想法：开 [Issue](https://github.com/toninfo/ton/issues)
-- 想看进展、提建议或分享用法：欢迎参与 [Discussions](https://github.com/toninfo/ton/discussions)（如已开启）
+- 想看进展、提建议或分享用法：欢迎参与 [Discussions](https://github.com/toninfo/ton/discussions)
 - 如果 ton 对你有帮助，欢迎点一个 **Star**，也欢迎把它分享给需要的人。
 
 [MIT](LICENSE)
