@@ -63,11 +63,17 @@ async function renderSchedule(ctx) {
 	const cwdField = field("工作目录", "~ 会展开", cwd);
 	const scriptField = field("前置脚本（可选）", "填了就按脚本前置运行；stdin JSON → stdout {send, prompt|reason}", script);
 	const scriptArgsField = field("脚本参数（可选）", "每行一个参数，不经过 shell", scriptArgs);
-	const scriptBlock = el("div.settings-grid", {}, scriptField, scriptArgsField);
 	scriptArgsField.classList.add("wide");
+	scriptField.classList.add("wide");
 	nameField.classList.add("wide");
 	cwdField.classList.add("wide");
 	cronField.classList.add("wide");
+	const advanced = el(
+		"details.card-more.schedule-advanced",
+		{},
+		el("summary", { text: "高级选项" }),
+		el("div.settings-grid", {}, cwdField, scriptField, scriptArgsField),
+	);
 	const syncScriptInterval = () => {
 		if (mode.value !== "every") return;
 		if (script.value.trim() && every.value === "2h") every.value = "1m";
@@ -105,8 +111,7 @@ async function renderSchedule(ctx) {
 			cronField,
 		),
 		promptField,
-		cwdField,
-		scriptBlock,
+		advanced,
 		el(
 			"div.card-foot",
 			{},
@@ -114,6 +119,7 @@ async function renderSchedule(ctx) {
 			iconButton("x", "取消", () => {
 				editing = null;
 				scheduleDirty = false;
+				advanced.open = false;
 				form.reset();
 				form.hidden = true;
 			}),
@@ -176,6 +182,7 @@ async function renderSchedule(ctx) {
 		days.value = parsed.days ?? "mon-fri";
 		every.value = parsed.cron ?? "30m";
 		cron.value = parsed.cron ?? job.cron ?? "";
+		advanced.open = Boolean(job.script || (job.cwd && job.cwd !== "~"));
 		syncMode();
 		form.scrollIntoView({ behavior: "smooth", block: "start" });
 	};
@@ -287,6 +294,7 @@ async function renderSchedule(ctx) {
 	const statusLineText = el("span", { text: scheduleStatusText(info) });
 	view.statusLineText = statusLineText;
 	const openForm = () => {
+		if (!editing) advanced.open = false;
 		form.hidden = false;
 		scheduleDirty = true;
 		form.scrollIntoView({ behavior: "smooth", block: "start" });

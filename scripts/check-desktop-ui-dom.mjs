@@ -115,6 +115,7 @@ function fixture(command, payload) {
 			case "status":
 				return {
 					enabled: true,
+					full_auto: true,
 					paused_until: null,
 					machine: "DESKTOP-TEST",
 					maintenance_health: {
@@ -231,7 +232,12 @@ function fixture(command, payload) {
 			case "runs":
 				return { runs: [], empty: null };
 			case "activity":
-				return { entries: [], settings: {}, summary_24h: {}, last_run: null };
+				return {
+					entries: [],
+					settings: { auto_handle: true, full_auto: true, coding_agent_label: "Claude Code" },
+					summary_24h: { agent: { total: 2, attempts: 2, ok: 2, failed: 0 }, draft: { total: 0, failed: 0, skipped: 0, attempts: 0 } },
+					last_run: null,
+				};
 			case "chat": {
 				if (args[1] === "read") {
 					fixtureState.chatReadCalls += 1;
@@ -493,17 +499,22 @@ function fixture(command, payload) {
 					};
 				}
 				if (args[1] === "digest") {
+					const restored = fixtureState.evolutionRestored.includes("chg1");
 					return {
 						schema: 1,
-						summary: "这周（12-24 ~ 12-31）：记下 1 条长期记忆；新增 1 条自动放行规则。",
-						rollback: [
-							{
-								id: "chg1",
-								at: "2026-12-28T10:00:00.000Z",
-								summary: "自我介绍改变",
-								fields: ["自我介绍"],
-							},
-						],
+						summary: restored
+							? "这周（12-24 ~ 12-31）：记下 1 条长期记忆。"
+							: "这周（12-24 ~ 12-31）：记下 1 条长期记忆；新增 1 条自动放行规则。",
+						rollback: restored
+							? []
+							: [
+									{
+										id: "chg1",
+										at: "2026-12-28T10:00:00.000Z",
+										summary: "自我介绍改变",
+										fields: ["自我介绍"],
+									},
+								],
 					};
 				}
 				if (args[1] === "memory") {
@@ -969,6 +980,11 @@ async function runTab(tab) {
 				"上班,MCP,手机,全自主,翠花",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
+		assert(window.document.querySelector(".model-limit-row"), "settings: daily cost limit should sit in the model card");
+		assert(
+			!window.document.querySelector(".mcp-technical")?.hasAttribute("open"),
+			"settings: MCP technical details should be folded by default",
+		);
 		const workAgentFieldLabel = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].find(
 			(node) => node.textContent === "翠花",
 		);
@@ -1090,10 +1106,23 @@ async function runTab(tab) {
 			(node) => node.textContent === "回滚最近改动",
 		);
 		assert(digestRollback, "overview: weekly digest rollback button missing");
+		assert(state.text.includes("全自主"), "overview: full-auto status missing");
 		digestRollback.click();
 		const digestRollbackDeadline = Date.now() + 2000;
 		while (Date.now() < digestRollbackDeadline && !fixtureState.evolutionRestored.includes("chg1")) await sleep(10);
 		assert(fixtureState.evolutionRestored.includes("chg1"), "overview: digest rollback should call restore-change");
+		const digestRefreshDeadline = Date.now() + 2000;
+		while (
+			Date.now() < digestRefreshDeadline &&
+			!window.document.body.textContent?.includes("记下 1 条长期记忆。")
+		) {
+			await sleep(10);
+		}
+		assert(
+			window.document.body.textContent?.includes("记下 1 条长期记忆。") &&
+				![...window.document.querySelectorAll("button.link")].some((node) => node.textContent === "回滚最近改动"),
+			"overview: digest should refresh after rollback",
+		);
 		assert(state.text.includes("DESKTOP-TEST"), "overview: machine label missing");
 		assert(state.text.includes("自评失败 2"), "overview: maintenance failure line missing");
 		assert(
@@ -1134,6 +1163,10 @@ async function runTab(tab) {
 			assert(window.document.querySelector(".ov-reply-input"), "overview: reply input missing");
 		}
 		assert(!photo.getAttribute("title"), "overview: portrait should not show a tooltip");
+		assert(
+			photo.closest(".ov-assistant-photo-wrap")?.querySelector(".ov-assistant-photo-hint")?.textContent === "双击对话",
+			"overview: portrait hover hint missing",
+		);
 		if (withMoment) {
 			const avatar = window.document.querySelector(".ov-assistant-timeline .ov-moment-avatar");
 			assert(avatar, "overview: timeline avatar missing");
@@ -1642,7 +1675,7 @@ async function runTab(tab) {
 		);
 		assert(
 			window.document.body.textContent.includes("重复 ×3") &&
-				window.document.body.textContent.includes("第二封重复邮件"),
+				Boolean(window.document.querySelector('.item .badge[title*="第二封重复邮件"]')),
 			"inbox: duplicate convergence summary missing",
 		);
 		const continueVerification = [...window.document.querySelectorAll("button")].find(
@@ -1656,6 +1689,7 @@ async function runTab(tab) {
 			fixtureState.verifyDecisions.includes("itm_verify:continue"),
 			"inbox: verification action should call verify-decision",
 		);
+		await waitForRender(window, "inbox");
 		// Secondary workbench tabs switch inside 工作台.
 		for (const next of ["activity", "schedule", "collector", "knowledge", "inbox"]) {
 			window.document.querySelector(`.wb-tab[data-tab="${next}"]`)?.click();
@@ -1670,6 +1704,15 @@ async function runTab(tab) {
 				assert(
 					!window.document.querySelector(".schedule-form")?.textContent?.includes("执行者"),
 					"schedule: executor select should be automatic",
+				);
+				const advanced = window.document.querySelector(".schedule-form details.schedule-advanced");
+				assert(advanced && !advanced.hasAttribute("open"), "schedule: advanced options should be folded by default");
+			}
+			if (next === "activity") {
+				assert(
+					window.document.body.textContent?.includes("全自主 · 开") &&
+						window.document.body.textContent?.includes("派发翠花"),
+					"activity: full-auto chip and dynamic work agent label missing",
 				);
 			}
 			if (next === "collector") {

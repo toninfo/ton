@@ -1112,10 +1112,9 @@ async function renderSettings(ctx) {
 	for (const label of Object.keys(mcpConfigs)) selector.append(el("option", { value: label }, label));
 	selector.value = "通用 stdio";
 	code.textContent = mcpConfigs["通用 stdio"];
-	const configDetails = el(
-		"details.card-more.mcp-config",
+	const mcpConfig = el(
+		"div.mcp-config",
 		{},
-		el("summary", { text: "接入配置" }),
 		selector,
 		el("div.mcp-code", {}, code, copyIconButton(() => code.textContent)),
 	);
@@ -1124,41 +1123,48 @@ async function renderSettings(ctx) {
 		{},
 		cardHead("book", "MCP 接入"),
 		el(
-			"div.mcp-status",
+			"details.card-more.mcp-technical",
 			{},
-			el("span", {
-				text: mcpInfo
-					? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
-					: "工具信息读取失败",
-				title: mcpInfo?.protocols?.join(", ") ?? "",
+			el("summary", {
+				text: mcpInfo ? `客户端接入与工具（${mcpTools.length}）` : "客户端接入与工具",
 			}),
-			mcpTest,
-		),
-		clientRows.length > 0
-			? el("div.mcp-clients", {}, ...clientRows)
-			: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
-		mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
-		configDetails,
-		mcpTools.length
-			? el(
-					"details.card-more",
-					{},
-					el("summary", { text: `工具清单（${mcpTools.length}）` }),
-					el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
-					el(
-						"div.mcp-tools",
+			el(
+				"div.mcp-status",
+				{},
+				el("span", {
+					text: mcpInfo
+						? `ton ${mcpInfo.version} · ${mcpTools.length} 个工具`
+						: "工具信息读取失败",
+					title: mcpInfo?.protocols?.join(", ") ?? "",
+				}),
+				mcpTest,
+			),
+			clientRows.length > 0
+				? el("div.mcp-clients", {}, ...clientRows)
+				: el("div.card-hint", { text: "未检测到已安装的 MCP 客户端" }),
+			mcp ? null : el("div.card-hint", { text: "未找到 ton 可执行文件，请把命令换成完整路径。" }),
+			mcpConfig,
+			mcpTools.length
+				? el(
+						"details.card-more",
 						{},
-						...mcpTools.map((tool) =>
-							el(
-								"div.mcp-tool",
-								{},
-								el("code", { text: tool.name }),
-								el("span", { text: tool.description }),
+						el("summary", { text: `工具清单（${mcpTools.length}）` }),
+						el("div.card-hint", { text: "微信归档（只读）· 知识库检索 · 记忆/任务（读写）· 助理待办" }),
+						el(
+							"div.mcp-tools",
+							{},
+							...mcpTools.map((tool) =>
+								el(
+									"div.mcp-tool",
+									{},
+									el("code", { text: tool.name }),
+									el("span", { text: tool.description }),
+								),
 							),
 						),
-					),
-				)
-			: null,
+					)
+				: null,
+		),
 	);
 	const costLimitInput = el("input.cost-limit-input", {
 		type: "number",
@@ -1386,13 +1392,8 @@ async function renderSettings(ctx) {
 			field("编图模型", null, imageEditModel),
 		),
 		modelList,
-	);
-	const usageLimitCard = el(
-		"section.card.card-wide",
-		{},
-		cardHead("chart", "每日上限"),
 		el(
-			"div.settings-inline",
+			"div.settings-inline.model-limit-row",
 			{},
 			el("span.field-label", { text: "每日花费上限" }),
 			el(
@@ -1413,7 +1414,6 @@ async function renderSettings(ctx) {
 			{},
 			assistantCard,
 			modelCard,
-			usageLimitCard,
 			contractCard,
 			mcpCard,
 		),

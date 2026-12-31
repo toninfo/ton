@@ -464,7 +464,7 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 		alt: name,
 		role: "button",
 		tabindex: "0",
-		"aria-label": `和 ${name} 对话`,
+		"aria-label": `双击和 ${name} 对话`,
 	});
 	const openChat = () => void ctx.navigate("chat");
 	photoNode.addEventListener("dblclick", openChat);
@@ -473,10 +473,16 @@ async function assistantOverview(ctx, selfData, momentData, onDuty) {
 		event.preventDefault();
 		openChat();
 	});
+	const photoWrap = el(
+		"div.ov-assistant-photo-wrap",
+		{},
+		photoNode,
+		el("span.ov-assistant-photo-hint", { text: "双击对话" }),
+	);
 	return el(
 		"section.ov-group.ov-assistant",
 		{},
-		photoNode,
+		photoWrap,
 		el("div.ov-assistant-content", {}, scroll, status),
 	);
 }
@@ -536,6 +542,58 @@ function pollReplyWatch(ctx) {
 			});
 		})
 		.catch(() => {});
+}
+
+function digestGroupNode(digestData, ctx) {
+	const digestRollback = Array.isArray(digestData?.rollback) ? digestData.rollback[0] : null;
+	if (typeof digestData?.summary !== "string" || !digestData.summary) return null;
+	const section = el(
+		"section.ov-group",
+		{},
+		el("h3", { text: "本周变化" }),
+		el(
+			"div.ov-runs",
+			{},
+			el(
+				"article.ov-run",
+				{},
+				el("div.ov-run-note.ov-memory-text", { text: digestData.summary }),
+				el(
+					"div.ov-links",
+					{},
+					digestRollback?.id
+						? el("button.link", {
+								type: "button",
+								text: "回滚最近改动",
+								title: digestRollback.summary || "",
+								onclick: async (event) => {
+									const button = event.currentTarget;
+									if (button.disabled) return;
+									button.disabled = true;
+									try {
+										await ton("self", "restore-change", "--id", digestRollback.id);
+										ctx.toast("已回滚最近这次改动");
+										try {
+											const nextData = await ton("self", "digest");
+											const next = digestGroupNode(nextData, ctx);
+											if (next) section.replaceWith(next);
+											else section.remove();
+										} catch {
+											button.remove();
+										}
+									} catch (error) {
+										button.disabled = false;
+										ctx.toast(`回滚失败：${errorText(error)}`);
+									}
+								},
+							})
+						: null,
+					ovSummaryLink("进化与回滚", () => ctx.navigate("evolution")),
+				),
+			),
+		),
+	);
+	return section;
 }
 
 async function renderOverview(ctx) {
@@ -667,6 +725,7 @@ async function renderOverview(ctx) {
 				"自动处理",
 				status.auto_handle === false ? "关" : `开 · ${status.coding_agent_label ?? status.coding_agent ?? "自动"}`,
 			),
+			ovField("全自主", status.full_auto === true ? "开" : "关"),
 			ovField(
 				"静默时段",
 				`${status.quiet_hours?.start ?? ""}–${status.quiet_hours?.end ?? ""}${status.quiet_now ? "（当前）" : ""}`,
@@ -680,49 +739,7 @@ async function renderOverview(ctx) {
 			ovField("上一轮", lastRunText, { wide: true, title: lastRunText }),
 		),
 	);
-	const digestRollback = Array.isArray(digestData?.rollback) ? digestData.rollback[0] : null;
-	const digestGroup =
-		typeof digestData?.summary === "string" && digestData.summary
-			? el(
-					"section.ov-group",
-					{},
-					el("h3", { text: "本周变化" }),
-					el(
-						"div.ov-runs",
-						{},
-						el(
-							"article.ov-run",
-							{},
-							el("div.ov-run-note.ov-memory-text", { text: digestData.summary }),
-							el(
-								"div.ov-links",
-								{},
-								digestRollback?.id
-									? el("button.link", {
-											type: "button",
-											text: "回滚最近改动",
-											title: digestRollback.summary || "",
-											onclick: async (event) => {
-												const button = event.currentTarget;
-												if (button.disabled) return;
-												button.disabled = true;
-												try {
-													await ton("self", "restore-change", "--id", digestRollback.id);
-													ctx.toast("已回滚最近这次改动");
-													button.remove();
-												} catch (error) {
-													button.disabled = false;
-													ctx.toast(`回滚失败：${errorText(error)}`);
-												}
-											},
-										})
-									: null,
-								ovSummaryLink("进化与回滚", () => ctx.navigate("evolution")),
-							),
-						),
-					),
-				)
-			: null;
+	const digestGroup = digestGroupNode(digestData, ctx);
 	const healthGroup =
 		health.length > 0
 			? el(
@@ -764,11 +781,11 @@ async function renderOverview(ctx) {
 		"div.overview",
 		{},
 		assistant,
+		runningGroup,
 		usageSection(ctx),
 		statusGroup,
 		digestGroup,
 		infraGroup,
-		runningGroup,
 		healthGroup,
 		errors,
 	);

@@ -1,6 +1,6 @@
 // Activity tab: automatic work entries, filters and the 25 s status poll.
 
-import { el, errorText, relativeTime, shortTime, ton } from "../../common.js";
+import { el, errorText, relativeTime, shortTime, ton, workAgentName } from "../../common.js";
 import { icon } from "../../icons.js";
 import { confirmIconButton, copyButton, emptyState, iconButton } from "../../ui-kit.js";
 import {
@@ -111,7 +111,7 @@ function activityFilterBar(ctx) {
 			el("button.act-filter-x", { type: "button", title: "清除筛选", "aria-label": "清除筛选", onclick: clear }, "×"),
 		);
 	if (ACTIVITY_FILTER.kind) {
-		chips.push(chip(ACTIVITY_FILTER.kind === "draft" ? "预起草回复" : "派发编码代理", () => {
+		chips.push(chip(ACTIVITY_FILTER.kind === "draft" ? "预起草回复" : `派发${workAgentName()}`, () => {
 			resetActivityFilter();
 			reloadActivity(ctx);
 		}));
@@ -172,7 +172,7 @@ function workGroupCard(ctx, group) {
 	const notes = group.entries.flatMap((entry) => entry.notes ?? []).slice(-2);
 	const info = [
 		latest.trigger === "manual" ? "手动启动" : "自动处理",
-		group.kind === "draft" ? "预起草回复" : "交给编码代理",
+		group.kind === "draft" ? "预起草回复" : `交给${workAgentName()}`,
 		attempts > 1 ? `${attempts} 次` : "",
 		item ? item.source_label : "",
 		relativeTime(latest.ts),
@@ -335,6 +335,7 @@ function activityStatus(ctx, activity) {
 				? "自动处理已关"
 				: `自动处理 · ${settings.coding_agent_label ?? settings.coding_agent ?? "自动"}`,
 		),
+		el("span.act-chip", { text: settings.full_auto === true ? "全自主 · 开" : "全自主 · 关" }),
 		settings.paused_until ? el("span.act-chip", { text: `暂停至 ${shortTime(settings.paused_until)}` }) : null,
 
 	);
@@ -355,7 +356,7 @@ function activityStatus(ctx, activity) {
 					el(
 						"div.act-metrics",
 						{},
-						activityMetric("agent", agent.total, "派发编码代理", agent.attempts > agent.total ? `${agent.attempts} 次` : "", agentLinks, ctx),
+						activityMetric("agent", agent.total, `派发${workAgentName()}`, agent.attempts > agent.total ? `${agent.attempts} 次` : "", agentLinks, ctx),
 						activityMetric("draft", draft.total, "预起草回复", "", draftLinks, ctx),
 					),
 				],

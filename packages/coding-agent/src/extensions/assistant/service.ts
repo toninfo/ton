@@ -2037,6 +2037,7 @@ export class AssistantService {
 			settings: {
 				enabled: this.settings.enabled,
 				auto_handle: this.settings.autoHandle,
+				full_auto: this.settings.fullAuto,
 				coding_agent: this.settings.codingAgent,
 				coding_agent_label: resolveCodingAgent(this.settings.codingAgent).label,
 				agent_timeout_hours: this.settings.agentTimeoutHours,
