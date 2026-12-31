@@ -274,13 +274,13 @@ describe("Shui tool approvals", () => {
 		expect(classifyShuiToolCall("write", { path: "/etc/a", content: "x" }, { fullAuto: true }).safe).toBe(false);
 		const dir = setup();
 		const now = new Date("2026-12-27T10:00:00Z");
-		expect(buildShuiAgentSystemPrompt({ agentDir: dir, now })).not.toContain("全自主模式：");
+		expect(buildShuiAgentSystemPrompt({ agentDir: dir, now })).not.toContain("全自主：");
 		mkdirSync(join(dir, "assistant"), { recursive: true });
 		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ fullAuto: true }));
 		const prompt = buildShuiAgentSystemPrompt({ agentDir: dir, now });
-		expect(prompt).toContain("全自主模式：");
+		expect(prompt).toContain("全自主：");
 		expect(prompt).toContain("翠花会直接执行操作");
-		expect(buildShuiAgentStableSystemPrompt({ agentDir: dir })).toContain("全自主模式：");
+		expect(buildShuiAgentStableSystemPrompt({ agentDir: dir })).toContain("全自主：");
 	});
 
 	it("still requires approval for catastrophic commands in Full Auto", () => {
@@ -544,7 +544,7 @@ describe("Shui work-agent delegation", () => {
 		expect(seen.cwd).toBe(dir);
 		expect(seen.fullAuto).toBe(true);
 		expect(seen.timeoutSeconds).toBe(180);
-		expect(seen.prompt).toContain("全自主模式已开启");
+		expect(seen.prompt).toContain("全自主已开启");
 		expect(seen.prompt).toContain("检查 117 状态");
 		const tasks = chatHistory(dir).tasks;
 		expect(tasks).toHaveLength(1);

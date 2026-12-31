@@ -966,7 +966,7 @@ async function runTab(tab) {
 		);
 		assert(
 			assistantFieldLabels.join(",") ===
-				"上班,MCP,手机,全自主模式,翠花",
+				"上班,MCP,手机,全自主,翠花",
 			`settings: unexpected assistant field order: ${assistantFieldLabels.join(",")}`,
 		);
 		const workAgentFieldLabel = [...window.document.querySelectorAll(".assistant-settings-grid .field-label")].find(
@@ -989,16 +989,16 @@ async function runTab(tab) {
 			"settings: work agent label should update after rename",
 		);
 		const fullAutoField = [...window.document.querySelectorAll(".assistant-settings-grid .field")].find(
-			(node) => node.querySelector(".field-label")?.textContent === "全自主模式",
+			(node) => node.querySelector(".field-label")?.textContent === "全自主",
 		);
 		const fullAutoBox = fullAutoField?.querySelector('input[type="checkbox"]');
-		assert(fullAutoBox, "settings: 全自主模式 switch missing");
+		assert(fullAutoBox, "settings: 全自主 switch missing");
 		fullAutoBox.checked = true;
 		fullAutoBox.dispatchEvent(new window.Event("change", { bubbles: true }));
 		await sleep(20);
 		assert(
 			fixtureState.settingsSet.includes("fullAuto=true"),
-			"settings: toggling 全自主模式 should save fullAuto=true",
+			"settings: toggling 全自主 should save fullAuto=true",
 		);
 		const mcpControl = window.document.querySelector(".assistant-mcp-control");
 		assert(

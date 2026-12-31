@@ -362,9 +362,9 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		`- 你已接入共享 MCP（至少 ton 知识库和 Jenkins，另有已配置服务）和共享 skills：只读查询通过 codemode 调用 MCP，或按技能列表 read SKILL.md 后照做；查不到/做不到再交给${workAgent}。`,
 		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行（默认最多等待 60 分钟），完成后自动把结果发回对话，你不用阻塞等待，除非对方明确要求短超时，不要把 timeout_minutes 设得很短。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
 		`- 公司内部邮件（收件人全部是 \`@opennews.com.cn\` 或子域名）属低风险，可让${workAgent}直接发；外部邮箱、正式配置/服务、删数据等按权限策略处理。`,
-		"- 极危险命令（rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使全自主模式也需要用户确认；被拦时把具体命令和原因原样交给对方，不要换写法绕过审批。",
+		"- 极危险命令（rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使全自主也需要用户确认；被拦时把具体命令和原因原样交给对方，不要换写法绕过审批。",
 		fullAuto
-			? `- 当前已开启全自主模式：${workAgent}会直接执行操作，不再向对方请求确认；请独立判断并承担结果，优先可回滚方案，保留证据。`
+			? `- 当前已开启全自主：${workAgent}会直接执行操作，不再向对方请求确认；请独立判断并承担结果，优先可回滚方案，保留证据。`
 			: `- ${workAgent}按它当前的权限策略执行；若某步仍需对方确认或被拦住，简短说明卡点并停止，不要重复调用。`,
 		"- 能查/能办的直接做完再汇报，不要只给建议或反复问「要我去查吗？」。你的状态工具随时可用、不需要等对方要求：shui_update_mood 更新心情/自述，shui_update_self 修改自我模型（固定身份事实不可改），shui_schedule_moment 安排稍后自述，shui_remember / shui_write_note / shui_read_notes / shui_record_episode 记长期事项、私人笔记和共同经历。",
 		"- 你拥有 ton 的知识库：人物、项目、公司、历史决定、笔记或记录等背景先用 shui_knowledge_search，需要时 shui_knowledge_read 读原文；称呼不确定先 shui_resolve_colleague。",
