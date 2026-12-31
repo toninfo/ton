@@ -561,6 +561,27 @@ button.primary:hover {
 	background: rgba(96, 165, 250, 0.12);
 	color: var(--accent);
 }
+
+.actions .act.primary.working,
+.actions .act.primary.working:hover {
+	background: transparent;
+	color: var(--accent);
+	cursor: default;
+	opacity: 0.8;
+}
+.actions .act .spinner {
+	width: 16px;
+	height: 16px;
+	border: 2px solid rgba(96, 165, 250, 0.28);
+	border-top-color: var(--accent);
+	border-radius: 50%;
+	animation: bubble-spin 0.8s linear infinite;
+}
+@keyframes bubble-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
 button.link {
 	background: none;
 	color: var(--muted);

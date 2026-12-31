@@ -603,6 +603,16 @@ async function doNow(card) {
 	);
 	if (!result) return;
 	showResult(card, result);
+	if (result.result === "launched" || (result.ok !== false && result.result === "manual")) {
+		const button = card.node.querySelector(".actions .act.primary");
+		if (button) {
+			button.disabled = true;
+			button.classList.add("working");
+			button.title = "工作代理处理中";
+			button.setAttribute("aria-label", "处理中");
+			button.replaceChildren(el("span.spinner"));
+		}
+	}
 }
 
 async function openSource(card) {
@@ -1253,11 +1263,17 @@ function renderCard(item) {
 							"aria-label": item.simple ? "收到" : "完成",
 							onclick: () => void ack(card, item.simple ? "收到" : "完成", "--state", "done"),
 						}, icon("M5 12.5 9.5 17 19 7"))
-					: el("button.act.primary", {
-							title: "马上做",
-							"aria-label": "马上做",
-							onclick: () => void doNow(card),
-						}, icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true)),
+					: item.state === "working"
+						? el("button.act.primary.working", {
+								disabled: true,
+								title: "工作代理处理中",
+								"aria-label": "处理中",
+							}, el("span.spinner"))
+						: el("button.act.primary", {
+								title: "马上做",
+								"aria-label": "马上做",
+								onclick: () => void doNow(card),
+							}, icon("M13 2 4.5 13H11l-1 9L19.5 11H13z", true)),
 			item.simple || item.needs_approval
 				? null
 				: item.primary === "done"

@@ -2576,6 +2576,24 @@ button.icon-button:disabled {
   opacity: 0.35;
 }
 
+button.icon-button:disabled {
+  opacity: 0.35;
+}
+
+button.small.primary.icon-button.working:disabled {
+  opacity: 1;
+  cursor: default;
+  background: rgba(96, 165, 250, 0.14);
+  color: var(--accent);
+}
+
+button.small.primary.icon-button.working .spinner {
+  width: 13px;
+  height: 13px;
+  border-color: rgba(96, 165, 250, 0.28);
+  border-top-color: var(--accent);
+}
+
 .tooltip {
   position: fixed;
   z-index: 1200;

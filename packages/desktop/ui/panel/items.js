@@ -329,7 +329,28 @@ const ackButton = (ctx, item, text, label, ...args) => () =>
 const iconAckButton = (ctx, item, name, title, label, ...args) => () =>
 	iconButton(name, title, (event) => void ctx.action(event.currentTarget, label, "ack", item.id, ...args));
 
+function markWorkingButton(button) {
+	button.disabled = true;
+	button.classList.add("working");
+	button.title = "工作代理处理中";
+	button.setAttribute("aria-label", "处理中");
+	button.replaceChildren(el("span.spinner"));
+}
+
 function doNowButton(ctx, item) {
+	if (item.state === "working") {
+		return () =>
+			el(
+				"button.small.primary.icon-button.working",
+				{
+					type: "button",
+					disabled: true,
+					title: "工作代理处理中",
+					"aria-label": "处理中",
+				},
+				el("span.spinner"),
+			);
+	}
 	return (node) =>
 		el("button.small.primary.icon-button", {
 			type: "button",
@@ -359,10 +380,13 @@ function doNowButton(ctx, item) {
 						);
 					}
 					node.append(box);
+					if (result.result === "launched" || (result.ok !== false && result.result === "manual")) {
+						markWorkingButton(button);
+					}
 				} catch (error) {
 					ctx.toast(`失败：${errorText(error)}`);
 				} finally {
-					button.disabled = false;
+					if (!button.classList.contains("working")) button.disabled = false;
 				}
 			},
 		}, icon("bolt", 14));
