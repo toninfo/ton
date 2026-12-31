@@ -82,4 +82,8 @@ Product site: [ton.ren](https://ton.ren/)
 
 More: [knowledge base](packages/coding-agent/docs/kb.md) · [product line](docs/PRODUCT_LINE.md) · [roadmap](docs/ROADMAP.md) · [security](SECURITY.md)
 
-[MIT-NC](LICENSE)
+[MITNC-1.0 (MIT + No Claude)](LICENSE)
+
+## License
+
+MITNC-1.0 (MIT + No Claude): MIT terms for everyone except Anthropic PBC, its affiliates, agents, and related automated systems, which may not use, train on, evaluate, modify, or distribute this project. See [LICENSE](LICENSE).

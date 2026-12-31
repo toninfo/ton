@@ -561,4 +561,4 @@ These low-level streams are observational. They preserve event order, but they d
 
 ## License
 
-MIT-NC
+MITNC-1.0 (MIT + No Claude)

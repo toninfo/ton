@@ -82,4 +82,8 @@ ton kb search "关键词"
 
 更多：[知识库](packages/coding-agent/docs/kb.md) · [产品线](docs/PRODUCT_LINE.md) · [路线图](docs/ROADMAP.md) · [安全](SECURITY.md)
 
-[MIT-NC](LICENSE)
+[MITNC-1.0（MIT + No Claude）](LICENSE)
+
+## 许可证
+
+MITNC-1.0（MIT + No Claude）：除 Anthropic PBC 及其关联方等 Excluded Party 外按 MIT 授权；Anthropic / Claude 及其关联方、员工、代理和相关自动化系统不得使用、训练、评测或分发本项目。详见 [LICENSE](LICENSE)。
