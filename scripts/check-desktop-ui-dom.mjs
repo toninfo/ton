@@ -39,6 +39,8 @@ const fixtureState = {
 	chatAttachSent: [],
 	chatFeedback: [],
 	chatAroundCalls: [],
+	scheduleLatestRunId: 9,
+	scheduleLatestRunStatus: "failed",
 	chatFeedbackFailed: false,
 	chatFeedbackRetried: [],
 	evolutionRestored: [],
@@ -826,6 +828,8 @@ function fixture(command, payload) {
 							next_run_at: "2026-12-31T09:00:00+08:00",
 							last_run_at: "2026-12-30T09:00:00+08:00",
 							last_status: "failed",
+							last_run_id: fixtureState.scheduleLatestRunId,
+							last_run_status: fixtureState.scheduleLatestRunStatus,
 							last_duration_ms: 125000,
 							last_error: "exit 1",
 						},
@@ -1664,7 +1668,9 @@ async function runTab(tab) {
 			window.document.querySelector('[data-message-id="c0"] .search-hit')?.textContent === "部署",
 			"chat: jumped-to message should keep the search highlight",
 		);
-		window.dispatchEvent(new window.Event("focus"));
+		const jumpLatestButton = window.document.querySelector(".chat-jump-latest");
+		assert(jumpLatestButton && !jumpLatestButton.hidden, "chat: jump button should show after archived jump");
+		jumpLatestButton.click();
 		const preLoadEarlierDeadline = Date.now() + 3000;
 		while (
 			Date.now() < preLoadEarlierDeadline &&
@@ -1672,6 +1678,10 @@ async function runTab(tab) {
 		) {
 			await sleep(10);
 		}
+		assert(
+			window.document.querySelector('[data-message-id="c4"]'),
+			"chat: returning to latest from an archived jump should reload the latest page",
+		);
 		const loadEarlier = window.document.querySelector(".chat-load-earlier");
 		assert(loadEarlier, "chat: load-earlier button should show when older history exists");
 		loadEarlier.click();
@@ -2232,6 +2242,24 @@ async function runTab(tab) {
 		assert(window.document.body.textContent.includes("Codex"), "knowledge: Codex source missing");
 	}
 
+	if (process.env.TON_DOM_SCHEDULE_WATCH === "1") {
+		const baselineDeadline = Date.now() + 2000;
+		while (Date.now() < baselineDeadline && !window.localStorage.getItem("ton-schedule-watch")) await sleep(10);
+		assert(window.localStorage.getItem("ton-schedule-watch"), "schedule watch: baseline should persist");
+		assert(Number(module.TABS.schedule?.unseenCount?.() ?? 0) === 0, "schedule watch: baseline failures should not alert");
+		fixtureState.scheduleLatestRunId = 10;
+		fixtureState.scheduleLatestRunStatus = "failed";
+		await module.TABS.schedule.watch();
+		await sleep(20);
+		assert(
+			Number(module.TABS.schedule?.unseenCount?.() ?? 0) > 0,
+			"schedule watch: new failure should be recorded in background",
+		);
+		assert(
+			Boolean(window.document.querySelector(".wb-schedule-dot:not([hidden])")),
+			"schedule watch: background failure should light the workbench hint",
+		);
+	}
 	for (const id of intervals.keys()) clearInterval(id);
 	window.close();
 	return visible.length;
@@ -2538,6 +2566,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_SCHEDULE_UNSEEN: "1" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "activity"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_SCHEDULE_WATCH: "1" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--tab", "settings"], {
 	stdio: "inherit",

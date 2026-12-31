@@ -103,6 +103,19 @@ function scrollToTop(view) {
 	updateJumpButton(view);
 }
 
+async function jumpToChatLatest(view) {
+	if (view.latestStale) {
+		view.latestStale = false;
+		const refreshed = await refreshChatData(view.ctx, { force: true, scroll: true });
+		if (!refreshed) view.latestStale = true;
+		return;
+	}
+	view.pendingNew = 0;
+	scrollToBottom(view);
+	updateJumpButton(view);
+	scheduleScrollSettle(view.ctx, view, [0, 80]);
+}
+
 function updateJumpButton(view) {
 	const searching = chatSearchActive(view) || view.searchOpen;
 	const button = view.jumpButton;
@@ -130,10 +143,7 @@ function handleChatKeydown(event) {
 	if (mod && !event.altKey && !event.shiftKey && (key === "End" || key === "Home")) {
 		event.preventDefault();
 		if (key === "End") {
-			view.pendingNew = 0;
-			scrollToBottom(view);
-			updateJumpButton(view);
-			scheduleScrollSettle(view.ctx, view, [0, 80]);
+			void jumpToChatLatest(view);
 		} else {
 			scrollToTop(view);
 		}
@@ -1094,6 +1104,7 @@ async function jumpToChatSearchMatch(view, message, query) {
 			}
 			view.messages = loaded;
 			view.loadedEarlier = [];
+			view.latestStale = true;
 			const total = Number(data?.total);
 			view.total = Number.isFinite(total) ? total : loaded.length;
 			view.hasMore = data?.has_more === true;
@@ -2019,6 +2030,7 @@ async function refreshChatData(ctx, options = {}) {
 		view.tasks = tasks;
 		view.queue = queue;
 		view.signature = signature;
+		view.latestStale = false;
 		renderChatQueue(view);
 		view.total = total;
 		view.hasMore = total > messages.length;
@@ -2375,17 +2387,13 @@ async function renderChat(ctx) {
 		search: null,
 		searchOpen: false,
 		searchToken: 0,
+		latestStale: false,
 		uploads: [],
 		uploadCounter: 0,
 		uploadBar,
 		attachButton,
 	};
-	jumpButton.addEventListener("click", () => {
-		view.pendingNew = 0;
-		scrollToBottom(view);
-		updateJumpButton(view);
-		scheduleScrollSettle(ctx, view, [0, 80]);
-	});
+	jumpButton.addEventListener("click", () => void jumpToChatLatest(view));
 	earliestButton.addEventListener("click", () => scrollToTop(view));
 	selfBar.searchButton.addEventListener("click", () => {
 		if (view.searchOpen) {

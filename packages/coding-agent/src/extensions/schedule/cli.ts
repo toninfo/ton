@@ -209,6 +209,8 @@ function jobJson(job: Job, last?: Run): Record<string, unknown> {
 		next_run_at: job.nextRunAt,
 		last_run_at: job.lastRunAt,
 		last_status: job.lastStatus,
+		last_run_id: last?.id ?? null,
+		last_run_status: last?.status ?? null,
 		last_checked_at: job.lastCheckedAt,
 		last_gate: job.lastGate,
 		last_duration_ms: last?.durationMs ?? null,

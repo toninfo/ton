@@ -468,6 +468,10 @@ async function refreshUnreadDots() {
 }
 if (typeof window !== "undefined") {
 	setScheduleUnseenDots(Number(TABS.schedule?.unseenCount?.() ?? 0));
+	if (typeof TABS.schedule?.watch === "function") {
+		void TABS.schedule.watch();
+		setInterval(() => void TABS.schedule.watch(), 15000);
+	}
 	window.addEventListener("ton-schedule-unseen", (event) => {
 		setScheduleUnseenDots(Number(event.detail?.count ?? 0));
 	});

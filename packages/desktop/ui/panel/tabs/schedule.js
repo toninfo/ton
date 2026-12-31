@@ -11,8 +11,10 @@ const openRunDetails = new Set();
 /** Current schedule DOM handles, so polling updates data in place instead of rebuilding the page. */
 let scheduleView = null;
 const UNSEEN_KEY = "ton-schedule-unseen";
+const WATCH_KEY = "ton-schedule-watch";
 const unseenFailures = new Map();
 let scheduleFocusFailure = false;
+let scheduleWatchRunning = false;
 
 function loadUnseenFailures() {
 	unseenFailures.clear();
@@ -78,6 +80,56 @@ function clearUnseenFailures(jobId) {
 
 function unseenRunIdsFor(jobId) {
 	return unseenFailures.get(jobId) || new Set();
+}
+
+function readScheduleWatch() {
+	try {
+		const raw = localStorage.getItem(WATCH_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+function isFailedRunStatus(status) {
+	return status === "failed" || status === "error" || status === "timeout";
+}
+
+async function pollScheduleFailures() {
+	if (scheduleWatchRunning) return;
+	scheduleWatchRunning = true;
+	try {
+		const data = await schedule(["list"]);
+		const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+		const stored = readScheduleWatch();
+		const firstRun = stored === null;
+		const previous = stored ?? {};
+		const next = {};
+		for (const job of jobs) {
+			if (!job?.id) continue;
+			const runId = Number.isFinite(Number(job.last_run_id)) ? Number(job.last_run_id) : null;
+			const status = typeof job.last_run_status === "string" ? job.last_run_status : null;
+			const gateError = typeof job.last_error === "string" && /^gate(?:d)? /.test(job.last_error);
+			const failed = !gateError && isFailedRunStatus(status);
+			const earlier = previous[job.id];
+			const wasFailed = Boolean(earlier && isFailedRunStatus(earlier.status));
+			if (!firstRun && failed && runId !== null && (!earlier || earlier.runId !== runId || !wasFailed)) {
+				addUnseenFailure(job.id, runId);
+			}
+			next[job.id] = { runId, status };
+		}
+		try {
+			localStorage.setItem(WATCH_KEY, JSON.stringify(next));
+		} catch {
+			// Background watch baselines are best-effort.
+		}
+	} catch {
+		// Background watch retries on the next interval.
+	} finally {
+		scheduleWatchRunning = false;
+	}
 }
 
 loadUnseenFailures();
@@ -411,9 +463,10 @@ async function renderSchedule(ctx) {
 		const applyRuns = (runs, { force = false, announce = false } = {}) => {
 			if (announce) {
 				for (const run of runs) {
-					const failed = run.status === "failed" || run.status === "error";
+					const gateError = typeof run.error === "string" && /^gate(?:d)? /.test(run.error);
+					const failed = !gateError && isFailedRunStatus(run.status);
 					const previous = runStatusById.get(run.id);
-					if (failed && previous !== "failed" && previous !== "error") addUnseenFailure(job.id, run.id);
+					if (failed && !isFailedRunStatus(previous)) addUnseenFailure(job.id, run.id);
 				}
 			}
 			for (const run of runs) runStatusById.set(run.id, run.status);
@@ -611,6 +664,9 @@ export const scheduleTab = {
 	render: renderSchedule,
 	pollEvery: 15000,
 	unseenCount: scheduleUnseenCount,
+	watch() {
+		return pollScheduleFailures();
+	},
 	poll(ctx) {
 		void refreshScheduleData(ctx);
 	},
