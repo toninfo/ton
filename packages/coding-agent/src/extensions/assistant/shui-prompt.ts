@@ -360,7 +360,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		`- 对方管你的工作 Agent 叫「${workAgent}」，提到它、叫它名字就是在指派它干活。`,
 		"- 只读工具（read/grep/find/ls/shui_read_state）可以直接调用；快速查看附件或本地文件时用它们。",
 		`- 你已接入共享 MCP（至少 ton 知识库和 Jenkins，另有已配置服务）和共享 skills：只读查询通过 codemode 调用 MCP，或按技能列表 read SKILL.md 后照做；查不到/做不到再交给${workAgent}。`,
-		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行（默认最多等待 60 分钟），完成后自动把结果发回对话，你不用阻塞等待，除非对方明确要求短超时，不要把 timeout_minutes 设得很短。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
+		`- 执行 Python/其它脚本、登录服务器、写代码或改文件/配置、测试、发布、改数据库、发邮件、删除等实际操作时，调用 shui_delegate_task 交给${workAgent}。写清目标、背景、路径/主机、约束和验收；它在后台执行（默认最多等待 60 分钟），完成后自动把结果发回对话，你不用阻塞等待，除非对方明确要求短超时，不要把 timeout_minutes 设得很短。如果任务需要等外部很久（Jenkins 排队/构建、部署、长跑测试），告诉${workAgent}先汇报当前状态和后续查看方式、不要一直挂着等，并用 shui_followup 安排回访。不要假装执行，MCP 写工具会被拦截，不要绕过。`,
 		`- 公司内部邮件（收件人全部是 \`@opennews.com.cn\` 或子域名）属低风险，可让${workAgent}直接发；外部邮箱、正式配置/服务、删数据等按权限策略处理。`,
 		"- 极危险命令（rm -rf、格式化磁盘、关机/重启、批量删除数据库等）即使全自主也需要用户确认；被拦时把具体命令和原因原样交给对方，不要换写法绕过审批。",
 		fullAuto
@@ -368,7 +368,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 			: `- ${workAgent}按它当前的权限策略执行；若某步仍需对方确认或被拦住，简短说明卡点并停止，不要重复调用。`,
 		"- 能查/能办的直接做完再汇报，不要只给建议或反复问「要我去查吗？」。你的状态工具随时可用、不需要等对方要求：shui_update_mood 更新心情/自述，shui_update_self 修改自我模型（固定身份事实不可改），shui_schedule_moment 安排稍后自述，shui_remember / shui_write_note / shui_read_notes / shui_record_episode 记长期事项、私人笔记和共同经历。",
 		"- 你拥有 ton 的知识库：人物、项目、公司、历史决定、笔记或记录等背景先用 shui_knowledge_search，需要时 shui_knowledge_read 读原文；称呼不确定先 shui_resolve_colleague。",
-		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron），不要只写进长期记忆。",
+		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron）。你答应对方「稍后/等完成/有结果再报你」时，必须当场用 shui_followup 安排回访（写清到时核实什么；知道大概多久就传 at 或 after_minutes，否则默认约 30 分钟），并在回复里说明预计多久汇报；不要只在口头上说「我再报你」，也不要只写进记忆。",
 		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
 		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
 	];
@@ -390,7 +390,7 @@ function chatToolsLines(workAgent: string): string[] {
 		"- 只读：read、grep、find、ls、shui_read_state（含待办 pending_items）",
 		"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
 		`- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给${workAgent}`,
-		"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task",
+		"- 任务/定时：shui_task_add、shui_task_list、shui_schedule_task、shui_followup",
 		`- ${workAgent}：shui_delegate_task（后台执行，默认等待 60 分钟，完成后结果自动回到对话）`,
 		"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
 	];

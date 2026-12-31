@@ -13,7 +13,7 @@ export interface ShuiScheduleToolOptions {
 	cwd?: string;
 }
 
-function uniqueName(store: ScheduleStore, base: string): string {
+export function uniqueName(store: ScheduleStore, base: string): string {
 	const clean = base
 		.replace(/[\r\n"`\\]+/g, " ")
 		.replace(/\s+/g, " ")
@@ -28,7 +28,7 @@ function uniqueName(store: ScheduleStore, base: string): string {
 	return `${root}-${Date.now()}`;
 }
 
-function oneShotCron(at: Date, now: Date): { cron: string; target: Date } {
+export function oneShotCron(at: Date, now: Date): { cron: string; target: Date } {
 	const target = new Date(at.getTime());
 	target.setSeconds(0, 0);
 	if (!Number.isFinite(target.getTime())) throw new Error("at 不是有效的时间");
@@ -157,7 +157,7 @@ export function createShuiScheduleTool(agentDir: string, options: ShuiScheduleTo
 	});
 }
 
-function formatLocal(date: Date): string {
+export function formatLocal(date: Date): string {
 	if (!Number.isFinite(date.getTime())) return String(date);
 	const pad = (value: number) => String(value).padStart(2, "0");
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;

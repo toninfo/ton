@@ -281,7 +281,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 			`把写操作或需要实际动手的任务交给${configuredName}（用户配置的工作 Agent，Claude Code/Codex/Ton 等）在后台执行，完成后结果会自动发回对话。` +
 			"运行 Python/其它脚本、登录服务器、写代码、改文件或配置、跑测试、发布、改数据库、发邮件等通过它完成；" +
 			"只读查询先用你自己的只读 MCP/skills 做，做不到再交给它。把目标、背景、路径/主机、约束和验收要求写清楚；" +
-			"后台默认最多等待 60 分钟（3600 秒）。",
+			"后台默认最多等待 60 分钟（3600 秒）；需要等外部构建/排队的任务让它先回报状态，别挂着等，之后用 shui_followup 回访。",
 		parameters: Type.Object({
 			task: Type.String({
 				description: `要${configuredName}完成的具体任务：目标、已知上下文、涉及的主机/路径、约束和期望结果`,
@@ -364,6 +364,7 @@ export function createShuiDelegateTool(agentDir: string, options: ShuiDelegateTo
 				`你是${workName}（用户的工作 Agent，${agent.label}）。请直接完成下面交给你的任务，不要只给建议：`,
 				"- 需要查资料、命令、文件或远程主机时直接执行并核实；不要凭猜测下结论。",
 				"- 优先选择可回滚、影响可控的做法，保留关键证据（命令输出摘要、文件路径、链接或失败原因）。",
+				"- 遇到需要等待外部长时间运行的任务（Jenkins 排队/构建、部署、长跑测试等），不要挂起等待或循环轮询到超时：先查清当前状态（队列位置、构建号、预计耗时），触发/记录好后续查看方式后立即汇报现状并结束，之后由主对话安排回访再查。",
 				...(contacts
 					? [
 							"- 给同事发邮件或汇报时使用尊称，严禁直呼同事全名；优先用同事称呼参考里的称呼，不确定时用「姓 + 老师」。",

@@ -483,7 +483,7 @@ export async function runShuiAgentSession(options: ShuiAgentSessionRunOptions): 
 				assistantText: finalText,
 				...(activeModel ? { model: activeModel } : {}),
 				...(usage.total > 0 || usage.cost > 0 ? { usage } : {}),
-				...(toolCalls.length > 0 ? { tools: toolCalls.slice(-20) } : {}),
+				...(toolCalls.length > 0 ? { tools: [...new Set(toolCalls)] } : {}),
 			};
 		} finally {
 			options.signal?.removeEventListener("abort", abortFromSignal);

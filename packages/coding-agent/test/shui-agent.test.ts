@@ -453,12 +453,16 @@ describe("Shui tool approvals", () => {
 	it("gives main chat its own state and ton knowledge tools", async () => {
 		const dir = setup();
 		let captured: Record<string, unknown> | undefined;
+		let emitEvent: ((event: Record<string, unknown>) => void) | undefined;
 		const fakeSession = {
 			setAutoCompactionEnabled() {},
-			subscribe() {
+			subscribe(handler: (event: Record<string, unknown>) => void) {
+				emitEvent = handler;
 				return () => {};
 			},
-			async prompt() {},
+			async prompt() {
+				emitEvent?.({ type: "tool_execution_start", toolName: "shui_followup" });
+			},
 			getLastAssistantText() {
 				return "在。";
 			},
@@ -475,6 +479,7 @@ describe("Shui tool approvals", () => {
 			createSession,
 		});
 		expect(result.reply).toBe("在。");
+		expect(result.tools).toEqual(["shui_followup"]);
 		const tools = (captured?.tools as string[]) ?? [];
 		expect(tools).toEqual(
 			expect.arrayContaining([
@@ -485,6 +490,7 @@ describe("Shui tool approvals", () => {
 				"shui_remember",
 				"shui_read_state",
 				"shui_delegate_task",
+				"shui_followup",
 			]),
 		);
 		expect(tools).not.toContain("bash");

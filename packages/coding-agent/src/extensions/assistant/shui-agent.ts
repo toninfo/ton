@@ -21,6 +21,7 @@ import { refreshPortrait as defaultRefreshPortrait } from "./portrait.ts";
 import { DEFAULT_WORK_AGENT_NAME } from "./profile/names.ts";
 import { loadSettings } from "./settings.ts";
 import { runShuiAgentSession, type ShuiAgentProgressEvent } from "./shui-agent-session.ts";
+import { createShuiFollowupTool } from "./shui-followup.ts";
 import { createShuiKnowledgeTools } from "./shui-knowledge.ts";
 import { isReadOnlyMcpTool, shuiMcpWriteReason, shuiSkillRoots } from "./shui-mcp.ts";
 import { shuiRememberTool } from "./shui-memory.ts";
@@ -57,6 +58,7 @@ const SHUI_AGENT_TOOLS = [
 	"shui_task_add",
 	"shui_task_list",
 	"shui_schedule_task",
+	"shui_followup",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
@@ -538,6 +540,8 @@ export interface ShuiAgentTurnResult {
 	reply: string;
 	pendingApproval?: ToolApprovalRecord;
 	reusedApprovalQuestion?: boolean;
+	/** Tool names invoked during this turn (used to avoid duplicate deferred follow-ups). */
+	tools?: string[];
 }
 
 function captureToolInput(input: unknown): unknown | undefined {
@@ -695,6 +699,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 				fullAuto,
 			}),
 			createShuiScheduleTool(agentDir, { now, cwd }),
+			createShuiFollowupTool(agentDir, { now, cwd }),
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),
@@ -797,16 +802,21 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			reusedApprovalQuestion: Boolean(turnState.reusedQuestion),
 		};
 	}
+	const tools = result.tools;
 	const generated = result.assistantText.trim();
 	const genericDone = /^(?:好了|完成了|已处理|搞定了?|ok|好的?)[。.!！]?$/i.test(generated);
 	if (turnState.resumed && (!generated || genericDone)) {
 		const resumed = turnState.resumed;
 		const outcome = resumed.outcome.trim().slice(0, 1200) || (resumed.succeeded ? "操作已执行完成。" : "执行失败。");
-		if (resumed.succeeded) return { reply: `已执行：${resumed.summary.slice(0, 260)}\n${outcome}` };
-		return { reply: outcome.startsWith("执行失败") ? outcome : `执行失败：${outcome}` };
+		const reply = resumed.succeeded
+			? `已执行：${resumed.summary.slice(0, 260)}\n${outcome}`
+			: outcome.startsWith("执行失败")
+				? outcome
+				: `执行失败：${outcome}`;
+		return { reply, ...(tools ? { tools } : {}) };
 	}
 	const reply = generated ? generated.slice(0, 6000) : "没有拿到模型的回复，请再试一次。";
-	return { reply };
+	return { reply, ...(tools ? { tools } : {}) };
 }
 
 /** Add a passive system note into the pi session after a rejected approval, without an LLM call. */

@@ -42,6 +42,7 @@ import {
 	enqueueConversationReview,
 	enqueueFeedbackReview,
 } from "./shui-feedback.ts";
+import { maybeSchedulePromiseFollowup } from "./shui-followup.ts";
 import { isRecord } from "./util.ts";
 
 const CHAT_LOCK = "chat";
@@ -1350,6 +1351,26 @@ async function appendAgentTurnReply(options: {
 	};
 }
 
+async function schedulePromiseFollowupAfterTurn(
+	agentDir: string,
+	input: {
+		now: Date;
+		cwd: string;
+		userText: string;
+		replyText: string;
+		toolsUsed?: readonly string[];
+	},
+): Promise<void> {
+	try {
+		maybeSchedulePromiseFollowup(agentDir, {
+			...input,
+			recent: loadChatMessages(agentDir).slice(-8),
+		});
+	} catch {
+		// 回访安排失败不影响已经发出的回复
+	}
+}
+
 function chatFailureReplyText(error: unknown): string {
 	const message = (error instanceof Error ? error.message : String(error)).trim() || "未知错误";
 	if (/超时|timed?\s*out/i.test(message)) {
@@ -1636,11 +1657,19 @@ async function sendShuiAgentChatMessage(
 				attachApprovalQuestion(agentDir, approval.id, question.id, now);
 				return appendAgentTurnReply({ agentDir, userMessage, reply: question });
 			}
-			return appendAgentTurnReply({
+			const approvedResult = await appendAgentTurnReply({
 				agentDir,
 				userMessage,
 				reply: makeSimpleReply(turn.reply),
 			});
+			await schedulePromiseFollowupAfterTurn(agentDir, {
+				now,
+				cwd,
+				userText: text,
+				replyText: turn.reply,
+				toolsUsed: turn.tools,
+			});
+			return approvedResult;
 		}
 		let turn: ShuiAgentTurnResult;
 		try {
@@ -1682,11 +1711,19 @@ async function sendShuiAgentChatMessage(
 			attachApprovalQuestion(agentDir, approval.id, question.id, now);
 			return appendAgentTurnReply({ agentDir, userMessage, reply: question });
 		}
-		return appendAgentTurnReply({
+		const result = await appendAgentTurnReply({
 			agentDir,
 			userMessage,
 			reply: makeSimpleReply(turn.reply),
 		});
+		await schedulePromiseFollowupAfterTurn(agentDir, {
+			now,
+			cwd,
+			userText: text,
+			replyText: turn.reply,
+			toolsUsed: turn.tools,
+		});
+		return result;
 	} finally {
 		clearInterval(cancelTimer);
 		unregisterAbort();
