@@ -37,7 +37,7 @@
 		"binary"
 	],
 	"author": "Earendil Works",
-	"license": "LicenseRef-MITNC-1.0",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/toninfo/ton.git",

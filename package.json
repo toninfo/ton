@@ -1,7 +1,7 @@
 {
 	"name": "ton",
 	"description": "Local-first personal AI assistant with a proactive desktop companion (Shui).",
-	"license": "LicenseRef-MITNC-1.0",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/toninfo/ton.git"

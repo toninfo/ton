@@ -461,4 +461,4 @@ npm run check
 
 ## License
 
-MITNC-1.0 (MIT + No Claude)
+MIT

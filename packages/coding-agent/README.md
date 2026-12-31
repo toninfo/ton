@@ -66,4 +66,4 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) and [AGENTS.md](../../AGENTS.md).
 
 ## License
 
-MITNC-1.0 (MIT + No Claude)
+MIT

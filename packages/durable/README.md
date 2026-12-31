@@ -612,4 +612,4 @@ Benchmarks: `npm run bench:storage`, `npm run bench:storage:memory`, and `npm ru
 
 ## License
 
-MITNC-1.0 (MIT + No Claude)
+MIT
