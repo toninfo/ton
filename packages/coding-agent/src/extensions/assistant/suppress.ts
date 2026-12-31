@@ -83,7 +83,7 @@ function humanPeer(peer: string): string {
 /** Plain-language label for the memory tab and CLI listing. */
 export function describeSuppression(rule: SuppressionRule): string {
 	const source = suppressionSourceLabel(rule.source);
-	if (rule.peer) return `${source}「${humanPeer(rule.peer)}」的消息默认忽略`;
+	if (rule.peer) return `${source} · 「${humanPeer(rule.peer)}」的消息默认忽略`;
 	if (rule.repo) {
 		const repo = rule.repo;
 		const workflow = rule.workflow ? ` · ${rule.workflow}` : "";

@@ -57,7 +57,7 @@ describe("self rules listing and removal", () => {
 		expect(listed.values[0]?.value).toMatchObject({
 			schema: 1,
 			approval: [{ id: approval.id, label: "同事请求：查看公开数据" }],
-			ignore: [{ id: ignore?.id, label: "微信「群 123」的消息默认忽略" }],
+			ignore: [{ id: ignore?.id, label: "微信 · 「群 123」的消息默认忽略" }],
 			experience: [{ id: experience.id, label: "部署前先看构建日志" }],
 		});
 

@@ -196,7 +196,10 @@ export function weeklyEvolutionDigest(agentDir: string, now = new Date()): Weekl
 	const experience = listExperience(agentDir).filter((entry) => within(entry.updated_at ?? entry.created_at)).length;
 	const maintenance = readShuiMaintenanceLog(agentDir, 200).filter((entry) => within(entry.at));
 	const parts: string[] = [];
-	if (selfFields.length > 0) parts.push(`调整了${selfFields.join("、")}`);
+	if (selfFields.length > 0) {
+		const shown = selfFields.slice(0, 4).join("、");
+		parts.push(selfFields.length > 4 ? `调整了${shown}等 ${selfFields.length} 项设定` : `调整了${shown}`);
+	}
 	if (identity > 0) parts.push("身份设定有更新");
 	if (memories > 0) parts.push(`记下 ${memories} 条长期记忆`);
 	if (approvals > 0) parts.push(`新增 ${approvals} 条自动放行规则`);
