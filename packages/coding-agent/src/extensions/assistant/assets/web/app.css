@@ -110,7 +110,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg-feedback-retry { border: 0; padding: 0; background: transparent; color: #e5484d; cursor: pointer; }
 .msg-ack-row { align-self: flex-end; max-width: 92%; }
 .msg-ack { font-size: 11px; color: var(--muted); padding: 0 6px; }
-.msg-quick { display: flex; gap: 8px; }
+.msg-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 .msg-quick button { border: 1px solid var(--border); background: var(--panel); border-radius: 999px; padding: 6px 14px; font-size: 13px; color: var(--text); }
 .msg-quick button.approve { border-color: var(--accent); color: var(--accent); }
 .task-chip { align-self: center; max-width: min(92%, 520px); padding: 10px 14px; border-radius: 12px; background: var(--panel-2); color: var(--muted); font-size: 12px; line-height: 1.5; text-align: left; overflow-wrap: anywhere; word-break: break-word; }

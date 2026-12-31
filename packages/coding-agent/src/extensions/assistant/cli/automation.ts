@@ -267,11 +267,12 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 		evidence: "value",
 		wrapper: "flag",
 		approval: "flag",
+		"used-rule": "multi",
 	});
 	const [ref] = parsed.positionals;
 	if (!ref) {
 		throw new AssistantError(
-			`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text> [--evidence <text>] [--approval]`,
+			`Usage: ${APP_NAME} assistant note <id> --status ${AGENT_NOTE_STATUSES.join("|")} --message <text> [--evidence <text>] [--approval] [--used-rule <id>...]`,
 		);
 	}
 	const status = text(parsed, "status");
@@ -290,6 +291,7 @@ export async function runNoteCommand(rest: string[], service: AssistantService, 
 			evidence: text(parsed, "evidence"),
 			wrapper,
 			approval: parsed.values.get("approval") === true,
+			usedRules: parsed.valuesOf("used-rule"),
 		},
 		now,
 	);

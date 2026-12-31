@@ -46,6 +46,8 @@ function createMock() {
       historyCalls: [],
       messagePosts: [],
       deleteCalls: [],
+      verifyDecisions: [],
+      assistantStops: [],
       feedbackCalls: [],
       feedbackRetryCalls: [],
       searchCalls: [],
@@ -171,6 +173,23 @@ function createMock() {
         const before = state.tasks.length;
         state.tasks = state.tasks.filter((task) => task.id !== body.id);
         return json(200, { ok: true, cancelled: state.tasks.length !== before });
+      }
+      if (req.method === "POST" && url.pathname === "/api/assistant/stop") {
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        state.assistantStops.push(body.id);
+        const before = state.tasks.length;
+        state.tasks = state.tasks.filter((task) => task.id !== body.id);
+        return json(200, { ok: true, stopped: before !== state.tasks.length, message: "已停止这次运行" });
+      }
+      if (req.method === "POST" && url.pathname === "/api/verify-decision") {
+        const body = JSON.parse((await readBody()).toString() || "{}");
+        state.verifyDecisions.push(`${body.itemId}:${body.decision}`);
+        for (const message of state.messages) {
+          if (message.kind !== "question" || message.ref_item_id !== body.itemId || message.answered_at || message.resolved_at) continue;
+          message.resolved_at = new Date().toISOString();
+          message.resolution = body.decision === "close" ? "closed" : "handled";
+        }
+        return json(200, { ok: true, message: "已处理" });
       }
       if (req.method === "POST" && url.pathname.startsWith("/api/queue/")) {
         const action = url.pathname.slice("/api/queue/".length);
@@ -682,6 +701,55 @@ try {
     await cdp.click(".task-dialog-stop");
     await cdp.waitFor("document.getElementById('task-dialog').hidden", "task dialog closes after cancel");
     eq(mock.state.tasks.length, 0, "task cancelled");
+  });
+
+  await test("验收三选一与停止助理任务", async () => {
+    await bootScenario({
+      messages: [
+        {
+          id: "v1",
+          at: "2026-12-25T08:10:00.000Z",
+          author: "shui",
+          text: "验收未通过：缺少 P0-5\n\n已完成的部分继续保留。你想怎么继续？",
+          kind: "question",
+          verification: true,
+          ref_item_id: "itm-v1",
+          ref_title: "节前巡检",
+        },
+      ],
+      tasks: [
+        {
+          id: "itm-w1",
+          kind: "work",
+          status: "running",
+          executor: "work",
+          source: "assistant",
+          agent: "工作 Agent",
+          started_at: "2026-12-25T09:00:00.000Z",
+          user_text: "正在执行的助理任务",
+        },
+      ],
+    });
+    await cdp.setInput("#input", "保留草稿");
+    await sleep(150);
+    const buttons = await cdp.eval(
+      "([...document.querySelectorAll(\".msg-row[data-id='v1'] .msg-quick button\")].map((node) => node.textContent))",
+    );
+    eq(buttons, ["继续补缺项", "接受已完成部分", "关闭"], "verification choices");
+    await cdp.click(".msg-row[data-id='v1'] .msg-quick .approve");
+    await cdp.waitFor("document.querySelector(\".msg-row[data-id='v1'] .msg-quick\") === null", "verification buttons gone", 4000);
+    eq(mock.state.verifyDecisions, ["itm-v1:continue"], "verification decision posted");
+    eq(await cdp.eval("document.getElementById('input').value"), "保留草稿", "draft kept after decision");
+    await cdp.waitFor("!document.getElementById('pending-bar').hidden", "assistant task pending");
+    await cdp.click("#pending-bar");
+    await cdp.waitFor("!document.getElementById('task-dialog').hidden", "task dialog open");
+    check(
+      (await cdp.eval("document.getElementById('task-dialog').textContent")).includes("正在执行的助理任务"),
+      "assistant task shown",
+    );
+    await cdp.click(".task-dialog-stop");
+    await cdp.waitFor("document.getElementById('task-dialog').hidden", "task dialog closes after stop");
+    eq(mock.state.assistantStops, ["itm-w1"], "assistant stop called");
   });
 
   await test("发送消息、草稿保存与恢复、引用回复、长按删除", async () => {

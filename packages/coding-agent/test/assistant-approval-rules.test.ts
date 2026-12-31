@@ -57,11 +57,55 @@ describe("approval rules storage", () => {
 		expect(duplicate.id).toBe(rule.id);
 		expect(loadApprovalRules(dir)).toHaveLength(1);
 		expect(findExactApprovalRule(loadApprovalRules(dir), { request: "请发几张你的照片过来" })?.id).toBe(rule.id);
+		expect(renderApprovalRulesForPrompt(dir)).toContain(`[${rule.id}]`);
 		expect(renderApprovalRulesForPrompt(dir)).toContain("向 Shui 要几张自己的照片");
 		expect(removeApprovalRule(dir, rule.id)).toBe(true);
 		expect(removeApprovalRule(dir, rule.id)).toBe(false);
 		expect(loadApprovalRules(dir)).toEqual([]);
 		expect(approvalRulesPath(dir)).toContain("approval-rules.json");
+	});
+
+	it("records approval rule use reported from an agent note", async () => {
+		const dir = setup();
+		const rule = addApprovalRule(
+			dir,
+			{
+				source: "agent-approval",
+				title: "发内部提醒邮件",
+				description: "允许发送内部提醒邮件",
+			},
+			new Date("2026-12-29T06:20:00Z"),
+		);
+		const service = new AssistantService({ agentDir: dir, cwd: dir, spawnAuto: () => {} });
+		try {
+			const now = new Date("2026-12-29T07:00:00Z");
+			const item = service.store.insertItem(
+				{
+					id: "c1",
+					server: "ton-memory",
+					stream: "tasks",
+					itemKey: "task:rule",
+					title: "发送提醒",
+					context: "内部提醒",
+					urgencyHint: "P2",
+					observedAt: now.toISOString(),
+					suggested: "none",
+					payload: {},
+				},
+				now,
+			);
+			const result = service.note(
+				item.id,
+				{ status: "progress", message: "按规则处理中", usedRules: [rule.id, rule.id] },
+				now,
+			);
+			expect(result.used_rules).toEqual([rule.id]);
+			const updated = loadApprovalRules(dir).find((entry) => entry.id === rule.id);
+			expect(updated?.hits).toBe(1);
+			expect(updated?.lastUsedAt).toBe(now.toISOString());
+		} finally {
+			await service.close();
+		}
 	});
 
 	it("builds a colleague-request rule from the stored request record", () => {

@@ -469,8 +469,16 @@ function renderTaskDialog() {
           stop.addEventListener("click", async () => {
             stop.disabled = true;
             try {
-              const result = await api("/api/tasks/cancel", { method: "POST", body: { id: task.id } });
-              toast(result?.cancelled ? "已停止后台任务" : "任务已结束");
+              const assistantTask = task.source === "assistant";
+              const endpoint = assistantTask ? "/api/assistant/stop" : "/api/tasks/cancel";
+              const result = await api(endpoint, { method: "POST", body: { id: task.id } });
+              toast(
+                result?.cancelled || result?.stopped
+                  ? assistantTask
+                    ? "已停止任务"
+                    : "已停止后台任务"
+                  : result?.message || "任务已结束",
+              );
               await loadHistory({ forceRender: true });
               renderTaskDialog();
               if (state.tasks.length === 0) $("task-dialog").hidden = true;
@@ -1626,8 +1634,11 @@ function buildMessageRow(message, previousAt) {
     !message.answered_at &&
     !message.resolved_at &&
     !message.local;
+  const verificationQuestion = pendingQuestion && message.verification === true;
   const approvalQuestion =
-    pendingQuestion && (message.approval === true || /回复[「『"']?同意/.test(message.text || ""));
+    pendingQuestion &&
+    !verificationQuestion &&
+    (message.approval === true || /回复[「『"']?同意/.test(message.text || ""));
   if (approvalQuestion) {
     const quick = document.createElement("div");
     quick.className = "msg-quick";
@@ -1641,6 +1652,44 @@ function buildMessageRow(message, previousAt) {
     reject.textContent = "拒绝";
     reject.addEventListener("click", () => void sendText("拒绝", { questionId: message.id }));
     quick.append(approve, reject);
+    col.append(quick);
+  }
+  if (verificationQuestion) {
+    const quick = document.createElement("div");
+    quick.className = "msg-quick";
+    const choices = [
+      ["继续补缺项", "continue", true],
+      ["接受已完成部分", "accept", false],
+      ["关闭", "close", false],
+    ];
+    const buttons = [];
+    const choose = async (decision, label) => {
+      const itemId = message.ref_item_id;
+      if (!itemId) return;
+      for (const button of buttons) button.disabled = true;
+      try {
+        const result = await api("/api/verify-decision", { method: "POST", body: { itemId, decision } });
+        toast(result?.message || label);
+        await loadHistory({ forceRender: true });
+        return;
+      } catch (error) {
+        if (error.unauthorized) {
+          showPair();
+          return;
+        }
+        toast(error.message || "操作失败");
+      }
+      for (const button of buttons) button.disabled = false;
+    };
+    for (const [label, decision, primary] of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      if (primary) button.className = "approve";
+      button.addEventListener("click", () => void choose(decision, label));
+      buttons.push(button);
+      quick.append(button);
+    }
     col.append(quick);
   }
   row.append(col);
@@ -1787,7 +1836,8 @@ function renderMessages(options = {}) {
   for (const task of state.tasks) {
     const chip = document.createElement("div");
     chip.className = "task-chip";
-    const label = task.kind === "look" ? "正在更新形象" : "后台任务进行中";
+    const label =
+      task.kind === "look" ? "正在更新形象" : task.source === "assistant" ? "助理正在执行" : "后台任务进行中";
     const summary = redactTaskText(task.user_text);
     const text = document.createElement("span");
     text.className = "task-chip-text";
@@ -1903,7 +1953,7 @@ function historySignature(messages, tasks, queue = []) {
       message.quote?.text || "",
       message.feedback ? `${message.feedback.status}:${message.feedback.summary || ""}` : "",
     ]),
-    tasks: tasks.map((task) => [task.id, task.status]),
+    tasks: tasks.map((task) => [task.id, task.status, task.source || ""]),
     queue: queue.map((item) => [item.id, item.text || ""]),
   });
 }

@@ -223,6 +223,7 @@ export function autoTaskPrompt(
 			"",
 			"主人已设置的长期放行规则（属于这些类型的操作可以直接执行，不必再用 waiting_user --approval 请求确认；超出规则范围或更高风险的操作仍按原规则处理）：",
 			approvalRules.trim(),
+			"- 如果本次处理依赖其中某条规则放行，请在最终回写 note 时加上 --used-rule <规则ID>（多个可重复；规则 ID 见每行方括号）。",
 		);
 	}
 	if (answers.length > 0) {

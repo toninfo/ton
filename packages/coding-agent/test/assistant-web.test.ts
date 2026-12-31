@@ -14,6 +14,8 @@ import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { postChatQuestion } from "../src/extensions/assistant/chat.ts";
+import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { supportEndpoint } from "../src/extensions/assistant/support-mcp.ts";
 import {
 	authenticateWebToken,
@@ -548,6 +550,128 @@ describe("LAN web search and attachments", () => {
 			expect(JSON.parse(afterDelete.body.toString())).toMatchObject({ total: 1 });
 		} finally {
 			await server.close();
+		}
+	});
+});
+
+describe("LAN web assistant controls", () => {
+	const hasOpenSsl = spawnSync("openssl", ["version"], { stdio: "ignore" }).status === 0;
+	it.skipIf(!hasOpenSsl)("lists running assistant tasks and handles stop and verification decisions", async () => {
+		const dir = tempDir("shui-web-controls-");
+		mkdirSync(join(dir, "assistant"), { recursive: true });
+		writeFileSync(join(dir, "assistant", "settings.json"), JSON.stringify({ assistantName: "Shui" }));
+		setWebServerConfig(dir, { enabled: true, port: 8788, bootstrapPort: 8780 });
+		const { code } = createPairingCode(dir);
+		const now = new Date();
+		const store = AssistantStore.open(dir);
+		const running = store.insertItem(
+			{
+				id: "c1",
+				server: "ton-memory",
+				stream: "tasks",
+				itemKey: "task:run",
+				title: "运行中的任务",
+				context: "",
+				urgencyHint: "P2",
+				observedAt: now.toISOString(),
+				suggested: "none",
+				payload: {},
+			},
+			now,
+		);
+		store.updateItem(running.id, { auto_kind: "agent", reported_at: now.toISOString() });
+		store.setState(running.id, { to: "working", now, actor: "system", reason: "test" });
+		const verify = store.insertItem(
+			{
+				id: "c2",
+				server: "ton-memory",
+				stream: "tasks",
+				itemKey: "task:verify",
+				title: "验收任务",
+				context: "",
+				urgencyHint: "P2",
+				observedAt: now.toISOString(),
+				suggested: "none",
+				payload: {},
+			},
+			now,
+		);
+		store.event({ now, actor: "system", action: "auto_handle", itemId: verify.id, detail: { result: "launched" } });
+		store.event({
+			now,
+			actor: "system",
+			action: "agent_note",
+			itemId: verify.id,
+			detail: {
+				status: "blocked",
+				verified: true,
+				message: "验收未通过 0/1：缺项",
+				checks: [{ item: "缺项", status: "failed" }],
+			},
+		});
+		store.updateItem(verify.id, { needs_answer: 1, why: "验收未通过 0/1：缺项", reported_at: now.toISOString() });
+		store.setState(verify.id, { to: "reported", now, actor: "system", reason: "verification_failed" });
+		store.close();
+		await postChatQuestion(dir, {
+			text: "验收未通过：缺项",
+			itemId: verify.id,
+			itemTitle: "验收任务",
+			now,
+			verification: true,
+		});
+		const server = await startWebServer(dir, {
+			host: "127.0.0.1",
+			port: 0,
+			bootstrapPort: 0,
+			watchIntervalMs: 60_000,
+			now: () => now,
+		});
+		try {
+			const pair = await request(server.port, {
+				path: "/api/pair",
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ code, name: "iPhone" }),
+			});
+			const cookie = cookieFrom(pair.headers);
+			const history = await request(server.port, { path: "/api/history", headers: { Cookie: cookie } });
+			const body = JSON.parse(history.body.toString()) as { tasks: Array<Record<string, unknown>> };
+			expect(body.tasks.find((task) => task.id === running.id)).toMatchObject({
+				source: "assistant",
+				status: "running",
+				user_text: "运行中的任务",
+			});
+
+			const stop = await request(server.port, {
+				path: "/api/assistant/stop",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ id: running.id }),
+			});
+			expect(stop.status).toBe(200);
+			expect(JSON.parse(stop.body.toString())).toMatchObject({ ok: true, stopped: true });
+
+			const decision = await request(server.port, {
+				path: "/api/verify-decision",
+				method: "POST",
+				headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ itemId: verify.id, decision: "accept" }),
+			});
+			expect(decision.status).toBe(200);
+			expect(JSON.parse(decision.body.toString())).toMatchObject({
+				ok: true,
+				decision: "accept",
+			});
+		} finally {
+			await server.close();
+		}
+		const after = AssistantStore.open(dir);
+		try {
+			expect(after.getItem(running.id)?.state).toBe("reported");
+			expect(after.getItem(verify.id)?.state).toBe("done");
+			expect(after.getItem(verify.id)?.close_reason).toBe("accepted_partial");
+		} finally {
+			after.close();
 		}
 	});
 });

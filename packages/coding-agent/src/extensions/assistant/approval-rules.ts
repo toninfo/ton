@@ -185,7 +185,7 @@ export function renderApprovalRulesForPrompt(agentDir: string): string {
 	let used = 0;
 	for (const rule of rules.slice(-20)) {
 		const example = rule.exampleRequest ? `（示例：${clip(rule.exampleRequest.replace(/\s+/g, " "), 180)}）` : "";
-		const line = `- ${rule.description}${example}`;
+		const line = `- [${rule.id}] ${rule.description}${example}`;
 		if (used + line.length > 2000) break;
 		lines.push(line);
 		used += line.length + 1;

@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { getPackageDir } from "../../config.ts";
 import { tonCommand } from "../../utils/ton-command.ts";
+import { toOutput } from "../time.ts";
 import {
 	type ChatMessage,
 	cancelChatTask,
@@ -52,14 +53,17 @@ import {
 	momentImagePath,
 	momentThumbDataUrl,
 } from "./moment.ts";
+import { getStateDbPath } from "./paths.ts";
 import { portraitImagePath, portraitOverviewImagePath } from "./portrait.ts";
 import { assistantName, shuiCoreFacts, workAgentName } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
-import { AssistantError } from "./service.ts";
+import { AssistantError, AssistantService } from "./service.ts";
 import { enqueueFeedbackReview, retryFailedFeedback } from "./shui-feedback.ts";
+import { AssistantStore } from "./store.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
 import { isRecord } from "./util.ts";
+import { isFlowUpdateItem } from "./view.ts";
 import {
 	authenticateWebToken,
 	clearSessionCookie,
@@ -222,6 +226,30 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function str(value: unknown): string {
 	return typeof value === "string" ? value : "";
+}
+
+/** Running assistant work items shown alongside chat background tasks on the phone. */
+function runningAssistantTasks(agentDir: string): Array<Record<string, unknown>> {
+	if (!existsSync(getStateDbPath(agentDir))) return [];
+	const store = AssistantStore.open(agentDir);
+	try {
+		return store
+			.listByStates(["working"])
+			.filter((item) => !isFlowUpdateItem(item))
+			.map((item) => ({
+				id: item.id,
+				at: toOutput(item.first_seen_at) ?? item.first_seen_at,
+				kind: "work",
+				status: "running",
+				executor: "work",
+				started_at: toOutput(item.reported_at ?? item.first_seen_at) ?? item.reported_at ?? item.first_seen_at,
+				user_text: item.title,
+				agent: workAgentName(agentDir),
+				source: "assistant",
+			}));
+	} finally {
+		store.close();
+	}
 }
 
 function resolveWebAsset(file: string): string | undefined {
@@ -771,6 +799,7 @@ export async function startWebServer(
 			await recoverInterruptedChatTurns(agentDir);
 			await reconcileStaleChatTasks(agentDir, now());
 			const history = chatHistory(agentDir, { limit, ...(before ? { before } : {}), now: now() });
+			const assistantTasks = runningAssistantTasks(agentDir);
 			sendJson(response, 200, {
 				ok: true,
 				name: currentAssistantName(),
@@ -778,6 +807,7 @@ export async function startWebServer(
 				working: assistantIsWorking(agentDir),
 				device: publicWebDevice(device),
 				...history,
+				tasks: [...assistantTasks, ...history.tasks],
 			});
 			return;
 		}
@@ -979,6 +1009,79 @@ export async function startWebServer(
 			const result = await cancelChatTask(agentDir, id, now());
 			await pollChat();
 			sendJson(response, 200, { ok: true, ...result });
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/assistant/stop") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const id = (str(body.id) || str(body.itemId)).trim();
+			if (!id) {
+				sendJson(response, 400, { ok: false, error: "缺少任务 id" });
+				return;
+			}
+			const service = new AssistantService({ agentDir, cwd: homedir() });
+			try {
+				const result = await service.stop(id, now());
+				await pollChat();
+				sendJson(response, 200, { ok: true, ...result });
+			} catch (error) {
+				sendJson(response, error instanceof AssistantError ? 400 : 500, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			} finally {
+				await service.close();
+			}
+			return;
+		}
+		if (request.method === "POST" && pathname === "/api/verify-decision") {
+			const device = requireDevice(request, response);
+			if (!device) return;
+			if (!requestIsJson(request)) {
+				sendJson(response, 415, { ok: false, error: "expected application/json" });
+				return;
+			}
+			let body: Record<string, unknown>;
+			try {
+				body = asRecord(await readJsonBody(request));
+			} catch {
+				sendJson(response, 400, { ok: false, error: "请求格式不正确" });
+				return;
+			}
+			const itemId = (str(body.itemId) || str(body.id)).trim();
+			const decision = str(body.decision).trim();
+			if (!itemId || !["continue", "accept", "close"].includes(decision)) {
+				sendJson(response, 400, { ok: false, error: "参数不正确" });
+				return;
+			}
+			const service = new AssistantService({ agentDir, cwd: homedir() });
+			try {
+				const result = await service.resolveVerification(
+					itemId,
+					decision as "continue" | "accept" | "close",
+					now(),
+				);
+				await pollChat();
+				sendJson(response, 200, { ok: true, ...result });
+			} catch (error) {
+				sendJson(response, error instanceof AssistantError ? 400 : 500, {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			} finally {
+				await service.close();
+			}
 			return;
 		}
 		if (request.method === "POST" && pathname === "/api/messages/feedback") {

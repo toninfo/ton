@@ -14,7 +14,12 @@ import {
 } from "../time.ts";
 import { type ActionResult, AGENT_HEARTBEAT_STALE_MS, runAction, runningAgent } from "./actions.ts";
 import { type CodingAgentInfo, resolveCodingAgent } from "./agents.ts";
-import { type ApprovalRule, addApprovalRule, approvalRuleDraftFromItem } from "./approval-rules.ts";
+import {
+	type ApprovalRule,
+	addApprovalRule,
+	approvalRuleDraftFromItem,
+	recordApprovalRuleUse,
+} from "./approval-rules.ts";
 import { spawnDetachedAuto } from "./auto.ts";
 import { clearAutoRunHandle, readAutoRunHandle } from "./auto-run.ts";
 import { type ChatQuestionResolution, postItemResult, reconcileOpenQuestions, resolveItemQuestions } from "./chat.ts";
@@ -1698,7 +1703,14 @@ export class AssistantService {
 	 */
 	note(
 		ref: string,
-		input: { status: AgentNoteStatus; message: string; evidence?: string; wrapper?: boolean; approval?: boolean },
+		input: {
+			status: AgentNoteStatus;
+			message: string;
+			evidence?: string;
+			wrapper?: boolean;
+			approval?: boolean;
+			usedRules?: string[];
+		},
 		now: Date,
 	): {
 		schema: 1;
@@ -1707,6 +1719,7 @@ export class AssistantService {
 		status: AgentNoteStatus;
 		message: string;
 		evidence?: string;
+		used_rules?: string[];
 		eventId?: number;
 	} {
 		const item = this.requireMutableItem(ref);
@@ -1719,6 +1732,9 @@ export class AssistantService {
 			throw new AssistantError("waiting_user 需要写清楚要请用户回答什么，不能是空内容或占位符");
 		}
 		const evidence = input.evidence?.trim().slice(0, AGENT_NOTE_MAX_CHARS);
+		const usedRules = [
+			...new Set((input.usedRules ?? []).map((id) => id.trim()).filter((id) => id.length > 0 && id.length <= 80)),
+		].slice(0, 8);
 		// An auto-run "done" needs proof: the commands/tests that ran, a commit sha, or a URL. A
 		// bare claim is what turns an agent into an optimistic colleague nobody can trust.
 		if (
@@ -1768,6 +1784,7 @@ export class AssistantService {
 					message,
 					...(evidence ? { evidence } : {}),
 					...(waitingApproval ? { approval: true } : {}),
+					...(usedRules.length ? { used_rules: usedRules } : {}),
 				},
 			});
 			this.store.updateItem(item.id, {
@@ -1795,6 +1812,7 @@ export class AssistantService {
 				}
 			}
 		});
+		for (const ruleId of usedRules) recordApprovalRuleUse(this.agentDir, ruleId, now);
 		return {
 			schema: 1,
 			ok: true,
@@ -1802,6 +1820,7 @@ export class AssistantService {
 			status: input.status,
 			message,
 			...(evidence ? { evidence } : {}),
+			...(usedRules.length ? { used_rules: usedRules } : {}),
 			eventId,
 		};
 	}
