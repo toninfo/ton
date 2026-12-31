@@ -29,13 +29,15 @@ Local-first personal AI assistant: the terminal / CLI handles files and commands
 
 ## Install
 
-```powershell
-irm https://raw.githubusercontent.com/toninfo/ton/main/install.ps1 | iex
-ton
-```
+**Linux is the recommended platform** (macOS uses the same installer; Windows uses PowerShell).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toninfo/ton/main/install.sh | bash
+ton
+```
+
+```powershell
+irm https://raw.githubusercontent.com/toninfo/ton/main/install.ps1 | iex
 ton
 ```
 

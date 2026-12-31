@@ -2,11 +2,11 @@
 
 Ton runs in your terminal and works with files on your machine. To use it, you need access to a model through a supported provider. This can be a subscription, an API key, or a local model.
 
-For native Windows setup, read [Windows Setup](windows.md). For Android, read [Termux Setup](termux.md).
+**Linux is the recommended platform.** For native Windows setup, read [Windows Setup](windows.md). For Android, read [Termux Setup](termux.md).
 
 ## 1. Install ton
 
-On macOS or Linux, run the installer:
+On Linux (recommended) or macOS, run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toninfo/ton/main/install.sh | bash

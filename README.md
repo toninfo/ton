@@ -29,13 +29,15 @@
 
 ## 安装
 
-```powershell
-irm https://raw.githubusercontent.com/toninfo/ton/main/install.ps1 | iex
-ton
-```
+**Linux 是首推安装平台**（macOS 使用同一安装脚本；Windows 使用 PowerShell）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toninfo/ton/main/install.sh | bash
+ton
+```
+
+```powershell
+irm https://raw.githubusercontent.com/toninfo/ton/main/install.ps1 | iex
 ton
 ```
 
