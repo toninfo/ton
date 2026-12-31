@@ -657,8 +657,16 @@ function updateCardsNav() {
 	const atBottom =
 		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
 	const current = currentCardIndex(nodes);
+	const containerRect = cardsEl.getBoundingClientRect();
+	const rect = nodes[current].getBoundingClientRect();
+	const range = Math.max(0, rect.height - cardsEl.clientHeight);
+	const scrolled = Math.max(0, containerRect.top - rect.top + 8);
+	const progress = range > 8 ? Math.round(Math.min(1, Math.min(scrolled, range) / range) * 100) : null;
 	cardsNavEl.hidden = false;
-	cardsNavLabelEl.textContent = `第 ${current + 1} / ${nodes.length} 条`;
+	cardsNavLabelEl.textContent =
+		progress === null
+			? `第 ${current + 1} / ${nodes.length} 条`
+			: `第 ${current + 1} / ${nodes.length} 条 · ${progress}%`;
 	if (cardsPrevEl) cardsPrevEl.disabled = cardsEl.scrollTop <= 4;
 	if (cardsNextEl) cardsNextEl.disabled = atBottom;
 }

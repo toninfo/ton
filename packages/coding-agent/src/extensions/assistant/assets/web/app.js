@@ -1782,6 +1782,15 @@ function loadSearchHistory() {
   }
 }
 
+function persistSearchHistory() {
+  try {
+    if (state.searchHistory.length === 0) localStorage.removeItem(SEARCH_HISTORY_KEY);
+    else localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(state.searchHistory));
+  } catch {
+    // Search history is best-effort.
+  }
+}
+
 function rememberSearch(query) {
   const value = String(query || "").trim();
   if (!value) return;
@@ -1789,11 +1798,19 @@ function rememberSearch(query) {
     0,
     SEARCH_HISTORY_LIMIT,
   );
-  try {
-    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(state.searchHistory));
-  } catch {
-    // Search history is best-effort.
-  }
+  persistSearchHistory();
+}
+
+function removeSearchHistory(query) {
+  state.searchHistory = state.searchHistory.filter((entry) => entry !== query);
+  persistSearchHistory();
+  renderSearchHistory();
+}
+
+function clearSearchHistory() {
+  state.searchHistory = [];
+  persistSearchHistory();
+  renderSearchHistory();
 }
 
 function renderSearchHistory() {
@@ -1810,19 +1827,39 @@ function renderSearchHistory() {
     box.replaceChildren();
     return;
   }
-  box.replaceChildren(
-    ...state.searchHistory.map((query) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "search-history-chip";
-      chip.textContent = query;
-      chip.addEventListener("click", () => {
-        if (input) input.value = query;
-        void runSearch(query);
-      });
-      return chip;
-    }),
-  );
+  const items = state.searchHistory.map((query) => {
+    const item = document.createElement("span");
+    item.className = "search-history-item";
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "search-history-chip";
+    chip.textContent = query;
+    chip.addEventListener("click", () => {
+      if (input) input.value = query;
+      void runSearch(query);
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "search-history-remove";
+    remove.setAttribute("aria-label", `删除搜索记录 ${query}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      removeSearchHistory(query);
+    });
+    item.append(chip, remove);
+    return item;
+  });
+  if (state.searchHistory.length > 1) {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "search-history-clear";
+    clear.textContent = "清空";
+    clear.setAttribute("aria-label", "清空搜索历史");
+    clear.addEventListener("click", clearSearchHistory);
+    items.push(clear);
+  }
+  box.replaceChildren(...items);
 }
 
 function highlightSearchHits(root, rawQuery) {
@@ -2374,12 +2411,26 @@ function renderPendingFiles() {
     name.className = "pending-name";
     name.textContent = item.name;
     chip.append(name);
+    let statusText = "";
+    let statusTitle = "";
     if (item.status === "uploading") {
+      statusText = item.stage === "compress" ? "压缩中…" : "上传中…";
+    } else if (item.status === "ready") {
+      if (item.compressed && item.originalSize) {
+        statusText = `${formatFileSize(item.originalSize)}→${formatFileSize(item.size)}`;
+        statusTitle = `已压缩：${formatFileSize(item.originalSize)} → ${formatFileSize(item.size)}`;
+      } else {
+        statusText = formatFileSize(item.attachment?.size ?? item.size);
+      }
+    }
+    if (statusText) {
       const status = document.createElement("span");
       status.className = "pending-status";
-      status.textContent = item.stage === "compress" ? "压缩中…" : "上传中…";
+      status.textContent = statusText;
+      if (statusTitle) status.title = statusTitle;
       chip.append(status);
-    } else if (item.status === "error") {
+    }
+    if (item.status === "error") {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "pending-retry";
@@ -2613,6 +2664,7 @@ function addFiles(fileList) {
       attachment: null,
       file,
       compressed: false,
+      originalSize: file.size,
       previewUrl: isImage ? URL.createObjectURL(file) : "",
       error: "",
     };

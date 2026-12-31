@@ -334,6 +334,30 @@ export class ScheduleStore {
 		this.db.prepare("UPDATE jobs SET last_run_at = ?, last_status = ? WHERE id = ?").run(toStored(at), status, jobId);
 	}
 
+	/**
+	 * A successful gate check resolves trailing gate failures: drop those failed check rows and
+	 * restore the job's last-run fields to the latest real run (if any).
+	 */
+	clearResolvedGateError(jobId: string): boolean {
+		let removed = false;
+		for (;;) {
+			const latest = this.db
+				.prepare("SELECT id, error FROM runs WHERE job_id = ? ORDER BY id DESC LIMIT 1")
+				.get(jobId) as { id: number; error: string | null } | undefined;
+			if (!latest?.error || !/^gate(?:d)? /.test(latest.error)) break;
+			this.db.prepare("DELETE FROM runs WHERE id = ?").run(latest.id);
+			removed = true;
+		}
+		if (!removed) return false;
+		const previous = this.db
+			.prepare("SELECT started_at, status FROM runs WHERE job_id = ? ORDER BY id DESC LIMIT 1")
+			.get(jobId) as { started_at: string | null; status: RunStatus } | undefined;
+		this.db
+			.prepare("UPDATE jobs SET last_run_at = ?, last_status = ? WHERE id = ?")
+			.run(previous?.started_at ?? null, previous?.status ?? null, jobId);
+		return true;
+	}
+
 	/** Actual automatic prompt calls in the rolling last hour (manual runs are ignored). */
 	globalPromptCalls(now: Date): number {
 		const floor = toStored(new Date(now.getTime() - 60 * 60_000));

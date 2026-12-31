@@ -60,6 +60,7 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 		text: "value",
 		now: "value",
 		before: "value",
+		around: "value",
 		query: "value",
 		quote: "value",
 		question: "value",
@@ -240,11 +241,17 @@ export async function runChatCommand(rest: string[], service: AssistantService, 
 	if (action === "history") {
 		const limit = parsePositiveInt(parsed, "limit", 100);
 		const before = text(parsed, "before")?.trim() || undefined;
+		const around = text(parsed, "around")?.trim() || undefined;
 		const now = parseNow(parsed);
 		await recoverInterruptedChatTurns(service.agentDir);
 		await reconcileStaleChatTasks(service.agentDir, now);
 		await service.reconcileChatQuestions(now);
-		const history = chatHistory(service.agentDir, { limit, now, ...(before ? { before } : {}) });
+		const history = chatHistory(service.agentDir, {
+			limit,
+			now,
+			...(before ? { before } : {}),
+			...(around ? { around } : {}),
+		});
 		out(history, () =>
 			history.messages.length === 0
 				? "还没有对话"

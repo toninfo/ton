@@ -304,6 +304,7 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 				if (!decision.send) {
 					dropRun(store, runId, logs);
 					store.markJobCheck(job.id, new Date(), gate);
+					store.clearResolvedGateError(job.id);
 					return {
 						...run,
 						status: "gated",

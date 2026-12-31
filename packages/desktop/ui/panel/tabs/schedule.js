@@ -12,6 +12,7 @@ const openRunDetails = new Set();
 let scheduleView = null;
 const UNSEEN_KEY = "ton-schedule-unseen";
 const unseenFailures = new Map();
+let scheduleFocusFailure = false;
 
 function loadUnseenFailures() {
 	unseenFailures.clear();
@@ -148,6 +149,7 @@ function lastRunInfo(job) {
 async function renderSchedule(ctx) {
 	const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
 	const jobs = (data.jobs ?? []).filter((job) => !(job.one_shot && !job.enabled));
+	if (jobs.some((job) => unseenRunIdsFor(job.id).size > 0)) scheduleFocusFailure = true;
 	let editing = null;
 
 	const name = el("input", { type: "text", placeholder: "例如：每日早报" });
@@ -423,6 +425,17 @@ async function renderSchedule(ctx) {
 			const scrollTop = output.scrollTop;
 			output.replaceChildren(...renderRunNodes(runs));
 			output.scrollTop = scrollTop;
+			if (scheduleFocusFailure) {
+				scheduleFocusFailure = false;
+				const target = output.querySelector(".schedule-run.is-new");
+				if (target) {
+					requestAnimationFrame(() => {
+						target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+						target.classList.add("focus-flash");
+						setTimeout(() => target.classList.remove("focus-flash"), 1800);
+					});
+				}
+			}
 		};
 		const refreshRuns = async () => {
 			if (output.hidden || refreshingRuns) return;

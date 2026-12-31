@@ -2663,6 +2663,11 @@ margin-top: 12px;
   color: #fca5a5;
 }
 
+.schedule-run.focus-flash {
+  border-radius: 8px;
+  background: rgba(96, 165, 250, 0.08);
+}
+
 .schedule-run-new {
   flex: none;
   padding: 1px 6px;
@@ -5366,6 +5371,25 @@ textarea:focus {
 
 .chat-row-focus .chat-bubble {
   box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.45), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.chat-row.chat-search-result {
+  cursor: pointer;
+}
+
+.chat-bubble mark.search-hit {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.32);
+  color: inherit;
+}
+
+.chat-row.user .chat-bubble mark.search-hit {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.chat-row.chat-row-focus .chat-bubble mark.search-hit {
+  background: rgba(250, 204, 21, 0.55);
 }
 
 .chat-jump-latest,

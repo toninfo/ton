@@ -977,7 +977,7 @@ function focusComposer(view) {
 
 /** Leave search results and return to the live conversation, optionally keeping the search row open. */
 function resetChatSearch(view, ctx, options = {}) {
-	const { keepRow = false, focus = "composer" } = options;
+	const { keepRow = false, focus = "composer", scroll = true } = options;
 	const wasSearching = chatSearchActive(view);
 	view.search = null;
 	view.searchToken = (view.searchToken || 0) + 1;
@@ -991,10 +991,12 @@ function resetChatSearch(view, ctx, options = {}) {
 	}
 	if (wasSearching && chatView === view) {
 		renderChatMessages(view);
-		view.stickToBottom = true;
-		scrollToBottom(view);
-		updateJumpButton(view);
-		scheduleScrollSettle(ctx, view, [0, 80]);
+		if (scroll) {
+			view.stickToBottom = true;
+			scrollToBottom(view);
+			updateJumpButton(view);
+			scheduleScrollSettle(ctx, view, [0, 80]);
+		}
 	}
 	if (focus === "search" && view.searchInput) view.searchInput.focus();
 	else if (focus === "composer" && chatView === view) focusComposer(view);
@@ -1036,6 +1038,82 @@ async function runChatSearch(view, ctx, rawQuery) {
 		renderChatMessages(view);
 		updateJumpButton(view);
 	}
+}
+
+function highlightChatSearchHits(root, rawQuery) {
+	const needle = String(rawQuery || "").trim().toLowerCase();
+	if (!root || !needle) return;
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	const nodes = [];
+	while (walker.nextNode()) {
+		const node = walker.currentNode;
+		const parent = node.parentElement;
+		if (!node.nodeValue || !node.nodeValue.trim()) continue;
+		if (parent?.closest?.("mark.search-hit, script, style")) continue;
+		if (node.nodeValue.toLowerCase().includes(needle)) nodes.push(node);
+	}
+	for (const node of nodes) {
+		const text = node.nodeValue || "";
+		const lower = text.toLowerCase();
+		let index = lower.indexOf(needle);
+		const fragment = document.createDocumentFragment();
+		let cursor = 0;
+		while (index >= 0) {
+			if (index > cursor) fragment.append(document.createTextNode(text.slice(cursor, index)));
+			const mark = document.createElement("mark");
+			mark.className = "search-hit";
+			mark.textContent = text.slice(index, index + needle.length);
+			fragment.append(mark);
+			cursor = index + needle.length;
+			index = lower.indexOf(needle, cursor);
+		}
+		if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)));
+		node.replaceWith(fragment);
+	}
+}
+
+async function jumpToChatSearchMatch(view, message, query) {
+	const id = typeof message?.id === "string" ? message.id : "";
+	if (!id) return;
+	if (!view.messages.some((entry) => entry.id === id)) {
+		try {
+			const data = await ton(
+				"chat",
+				"history",
+				"--limit",
+				String(CHAT_PAGE_SIZE),
+				"--around",
+				id,
+				"--json",
+			);
+			if (chatView !== view) return;
+			const loaded = Array.isArray(data?.messages) ? data.messages : [];
+			if (!loaded.some((entry) => entry.id === id)) {
+				view.ctx.toast("消息已不存在");
+				return;
+			}
+			view.messages = loaded;
+			view.loadedEarlier = [];
+			const total = Number(data?.total);
+			view.total = Number.isFinite(total) ? total : loaded.length;
+			view.hasMore = data?.has_more === true;
+			if (Array.isArray(data?.tasks)) view.tasks = data.tasks;
+			if (Array.isArray(data?.queue)) view.queue = data.queue;
+			view.signature = messageSignature(view.messages, view.tasks || [], view.queue || []);
+			renderChatQueue(view);
+			updateComposer(view);
+		} catch (error) {
+			view.ctx.toast(`定位失败：${errorText(error)}`);
+			return;
+		}
+	}
+	resetChatSearch(view, view.ctx, { keepRow: false, focus: "composer", scroll: false });
+	const row = [...view.list.querySelectorAll("[data-message-id]")].find(
+		(entry) => entry.dataset.messageId === id,
+	);
+	if (row) highlightChatSearchHits(row.querySelector(".chat-bubble"), query);
+	scrollToMessage(view, id);
+	updateJumpButton(view);
 }
 
 async function loadEarlierMessages(view, ctx) {
@@ -1824,7 +1902,14 @@ function renderChatMessages(view) {
 				);
 				lastDay = key;
 			}
-			nodes.push(messageRow(view, message, tasksById, name));
+			const row = messageRow(view, message, tasksById, name);
+			highlightChatSearchHits(row.querySelector(".chat-bubble"), search.query);
+			row.classList.add("chat-search-result");
+			row.addEventListener("click", (event) => {
+				if (event.target?.closest?.("button, a, input, textarea, select")) return;
+				void jumpToChatSearchMatch(view, message, search.query);
+			});
+			nodes.push(row);
 		}
 		view.list.replaceChildren(...nodes);
 		updateContextBar(view);

@@ -424,8 +424,14 @@ for (const item of topNav) {
 	}
 	button.addEventListener("click", () => {
 		if (item.tab === "workbench") {
-			if (WORKBENCH_TABS.includes(ctx.current)) return;
-			const target = lastWorkbenchTab || "inbox";
+			const hasScheduleFailure = Number(TABS.schedule?.unseenCount?.() ?? 0) > 0;
+			if (WORKBENCH_TABS.includes(ctx.current)) {
+				if (!hasScheduleFailure || ctx.current === "schedule") return;
+				location.hash = "schedule";
+				void show("schedule");
+				return;
+			}
+			const target = hasScheduleFailure ? "schedule" : lastWorkbenchTab || "inbox";
 			location.hash = target;
 			void show(target);
 			return;

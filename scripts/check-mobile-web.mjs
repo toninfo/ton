@@ -1086,6 +1086,14 @@ try {
     const uploaded = [...mock.state.uploadData.values()].at(-1);
     check(uploaded && uploaded.mime === "image/jpeg", "compressed image keeps image/jpeg");
     check(uploaded.size < originalSize, `compressed size ${uploaded.size} should be below original ${originalSize}`);
+    check(
+      (await cdp.eval("document.querySelector('.pending-status')?.title || ''")).includes("已压缩："),
+      "pending compressed size hint shown",
+    );
+    check(
+      (await cdp.eval("document.querySelector('.pending-status')?.textContent || ''")).includes("→"),
+      "pending compressed before/after sizes shown",
+    );
     const dims = await cdp.eval(`(async () => {
       const image = new Image();
       image.src = '/api/attachments/${uploaded.id}';
@@ -1261,6 +1269,57 @@ try {
     await cdp.waitFor("document.querySelectorAll('.msg-row.search-result').length === 1", "reused search results");
     check(mock.state.searchCalls.length > callsBefore, "history chip should rerun search");
     check(await cdp.eval("document.getElementById('search-history').hidden"), "history hides while results show");
+  });
+
+  await test("搜索历史可删除单条与清空", async () => {
+    await bootScenario({
+      messages: [
+        { id: "sh1", at: "2026-12-25T04:00:00.000Z", author: "user", text: "部署脚本" },
+        { id: "sh2", at: "2026-12-25T04:01:00.000Z", author: "shui", text: "发布记录" },
+      ],
+    });
+    const submitSearch = async (query) => {
+      await cdp.click("#search-btn");
+      await cdp.waitFor("!document.getElementById('search-bar').hidden", "search bar");
+      await cdp.eval(`(() => {
+        const input = document.getElementById('search-input');
+        input.value = ${JSON.stringify(query)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+      await cdp.waitFor("document.querySelectorAll('.msg-row.search-result').length === 1", "search result");
+      await cdp.click("#search-close");
+      await cdp.waitFor("document.getElementById('search-bar').hidden", "search closed");
+    };
+    await submitSearch("部署");
+    await submitSearch("发布");
+    await cdp.click("#search-btn");
+    await cdp.waitFor("document.querySelectorAll('.search-history-item').length === 2", "two history entries");
+    eq(
+      await cdp.eval("[...document.querySelectorAll('.search-history-chip')].map((n) => n.textContent).join(',')"),
+      "发布,部署",
+      "recent searches listed newest first",
+    );
+    await cdp.eval("document.querySelector('.search-history-item:first-child .search-history-remove').click()");
+    await cdp.waitFor("document.querySelectorAll('.search-history-item').length === 1", "single entry left");
+    eq(await cdp.eval("document.querySelector('.search-history-chip')?.textContent"), "部署", "remaining history entry");
+    check(
+      !(await cdp.eval("localStorage.getItem('ton-web-search-history') || ''")).includes("发布"),
+      "removed query dropped from storage",
+    );
+    await cdp.eval(`(() => {
+      const input = document.getElementById('search-input');
+      input.value = '发布';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await cdp.waitFor("document.querySelectorAll('.msg-row.search-result').length === 1", "second search result");
+    await cdp.click("#search-close");
+    await cdp.click("#search-btn");
+    await cdp.waitFor("document.querySelectorAll('.search-history-item').length === 2", "two history entries again");
+    await cdp.click(".search-history-clear");
+    await cdp.waitFor("document.getElementById('search-history').hidden", "history cleared");
+    eq(await cdp.eval("localStorage.getItem('ton-web-search-history')"), null, "history storage cleared");
   });
 
   await test("加载更早与并发刷新合并且不丢历史", async () => {

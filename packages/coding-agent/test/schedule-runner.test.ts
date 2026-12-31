@@ -272,4 +272,29 @@ describe("gated schedule runner", () => {
 		expect(run.status).toBe("error");
 		expect(run.sent).toBe(false);
 	});
+
+	it("clears a stale gate error after a later successful check", async () => {
+		const { dir, runId } = gatedSetup("printf '%s\\n' 'not json'");
+		const failed = await executeRun(dir, runId);
+		expect(failed.status).toBe("error");
+		let store = ScheduleStore.open(dir);
+		expect(store.getJob("gate")?.lastStatus).toBe("error");
+		const next = createManualRun(store, "gate", new Date());
+		store.close();
+		const gate = join(dir, "gate.sh");
+		writeFileSync(gate, `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{"send":false,"reason":"recovered"}'\n`, {
+			mode: 0o755,
+		});
+		chmodSync(gate, 0o755);
+		const run = await executeRun(dir, next.run.id);
+		expect(run.status).toBe("gated");
+		store = ScheduleStore.open(dir);
+		const job = store.getJob("gate");
+		expect(job?.lastStatus ?? null).toBeNull();
+		expect(job?.lastRunAt ?? null).toBeNull();
+		expect(job?.lastCheckedAt).toBeTruthy();
+		expect(job?.lastGate).toBe("recovered");
+		expect(store.listRuns(job?.id ?? "", 10)).toHaveLength(0);
+		store.close();
+	});
 });

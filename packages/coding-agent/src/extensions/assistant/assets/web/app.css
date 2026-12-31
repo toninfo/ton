@@ -204,10 +204,13 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .search-bar input:focus { border-color: var(--accent); }
 .search-bar .icon-btn { width: 32px; height: 32px; font-size: 18px; }
 .search-summary { align-self: flex-start; padding: 4px 2px 2px; color: var(--muted); font-size: 12px; }
-.search-history { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 2px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.search-history { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 2px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .search-history[hidden] { display: none; }
-.search-history-chip { max-width: 100%; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text-soft); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-history-chip:active { background: var(--panel-2); }
+.search-history-item { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); overflow: hidden; }
+.search-history-chip { min-width: 0; max-width: 100%; padding: 5px 4px 5px 10px; border: 0; background: transparent; color: var(--text-soft); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-history-remove { flex: none; width: 22px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; }
+.search-history-chip:active, .search-history-remove:active { background: var(--panel-2); }
+.search-history-clear { flex: none; padding: 5px 8px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; }
 
 .queue-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; margin: 8px 12px 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 12px; }
 .queue-bar[hidden] { display: none; }

@@ -38,6 +38,7 @@ const fixtureState = {
 	chatUploads: [],
 	chatAttachSent: [],
 	chatFeedback: [],
+	chatAroundCalls: [],
 	chatFeedbackFailed: false,
 	chatFeedbackRetried: [],
 	evolutionRestored: [],
@@ -371,6 +372,26 @@ function fixture(command, payload) {
 				}
 				const base = chatFixtureMessages();
 				const before = args.includes("--before") ? args[args.indexOf("--before") + 1] : undefined;
+				const around = args.includes("--around") ? args[args.indexOf("--around") + 1] : undefined;
+				if (around) {
+					fixtureState.chatAroundCalls.push(around);
+					const all = [
+						{ id: "c0", at: "2026-12-17T09:00:00.000Z", author: "user", text: "上次聊过部署脚本" },
+						...base,
+					];
+					const index = all.findIndex((message) => message.id === around);
+					const messages = index >= 0 ? all.slice(Math.max(0, index - 2), index + 3) : [];
+					return {
+						schema: 1,
+						messages,
+						tasks: [],
+						queue: [],
+						pending: false,
+						unread_count: 0,
+						total: all.length,
+						has_more: index > 0,
+					};
+				}
 				if (before) {
 					return {
 						schema: 1,
@@ -924,6 +945,9 @@ async function bootPage(htmlFile, url, invokeImpl) {
 		if (value !== undefined) expose(key, value);
 	}
 
+	if (process.env.TON_DOM_SCHEDULE_UNSEEN === "1") {
+		window.localStorage.setItem("ton-schedule-unseen", JSON.stringify({ job_1: [9] }));
+	}
 	try {
 		const module = await import(
 			`${pathToFileURL(join(UI, entry)).href}?dom-smoke=${htmlFile}-${encodeURIComponent(url)}`
@@ -1598,6 +1622,10 @@ async function runTab(tab) {
 			),
 			"chat: search should return archived messages",
 		);
+		assert(
+			window.document.querySelector(".chat-search-result .search-hit")?.textContent === "部署",
+			"chat: search results should highlight the query",
+		);
 		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide during search");
 		assert(window.document.querySelector(".chat-jump-latest")?.hidden, "chat: jump button should hide during search");
 		window.document.querySelector(".chat-search-reset")?.click();
@@ -1608,6 +1636,42 @@ async function runTab(tab) {
 		);
 		window.document.querySelector(".chat-search-close")?.click();
 		assert(searchRow.hidden, "chat: closing search should hide the search row");
+		searchToggle.click();
+		searchInput.value = "部署";
+		searchInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		const jumpSearchDeadline = Date.now() + 3000;
+		while (Date.now() < jumpSearchDeadline && !window.document.querySelector(".chat-search-result")) {
+			await sleep(10);
+		}
+		assert(window.document.querySelector(".chat-search-result"), "chat: reopened search should show results");
+		window.document.querySelector(".chat-search-result .chat-bubble")?.dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true }),
+		);
+		const jumpDeadline = Date.now() + 3000;
+		while (
+			Date.now() < jumpDeadline &&
+			(!fixtureState.chatAroundCalls.includes("c0") || !searchRow.hidden)
+		) {
+			await sleep(10);
+		}
+		assert(fixtureState.chatAroundCalls.includes("c0"), "chat: jumping to an archived result should load context");
+		assert(searchRow.hidden, "chat: jumping to a result should close search");
+		assert(
+			window.document.querySelector('[data-message-id="c0"]')?.classList.contains("chat-row-focus"),
+			"chat: jumped-to message should be focused",
+		);
+		assert(
+			window.document.querySelector('[data-message-id="c0"] .search-hit')?.textContent === "部署",
+			"chat: jumped-to message should keep the search highlight",
+		);
+		window.dispatchEvent(new window.Event("focus"));
+		const preLoadEarlierDeadline = Date.now() + 3000;
+		while (
+			Date.now() < preLoadEarlierDeadline &&
+			!window.document.querySelector(".chat-load-earlier")
+		) {
+			await sleep(10);
+		}
 		const loadEarlier = window.document.querySelector(".chat-load-earlier");
 		assert(loadEarlier, "chat: load-earlier button should show when older history exists");
 		loadEarlier.click();
@@ -1905,6 +1969,31 @@ async function runTab(tab) {
 		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageDown", ctrlKey: true, bubbles: true }));
 		const nextTab = await waitForRender(window, "inbox");
 		assert(nextTab.children > 0, "chat: Ctrl+PageDown should switch to the next tab");
+		if (process.env.TON_DOM_SCHEDULE_UNSEEN === "1") {
+			const workbenchButton = window.document.querySelector('#tabs button[data-tab="workbench"]');
+			assert(
+				Boolean(window.document.querySelector(".wb-schedule-dot:not([hidden])")),
+				"schedule: persisted unseen failure should show the workbench hint",
+			);
+			workbenchButton.click();
+			const scheduleState = await waitForRender(window, "schedule");
+			assert(scheduleState.children > 0 && !scheduleState.error, "schedule: unseen failure hint should open the schedule tab");
+			const failureDeadline = Date.now() + 2000;
+			while (
+				Date.now() < failureDeadline &&
+				!window.document.querySelector(".schedule-run.is-new .schedule-run-new")
+			) {
+				await sleep(10);
+			}
+			assert(
+				Boolean(window.document.querySelector(".schedule-run.is-new .schedule-run-new")),
+				"schedule: unseen failure should auto-open its run record",
+			);
+			assert(
+				Boolean(window.document.querySelector(".schedule-run.is-new.focus-flash")),
+				"schedule: unseen failure run should be focused",
+			);
+		}
 	}
 
 	if (tab === "inbox") {
@@ -2304,11 +2393,15 @@ async function runBubble() {
 	}
 	bubbleCards.scrollTop = 0;
 	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	assert(cardsNavLabel.textContent === "第 1 / 4 条 · 0%", "bubble: tall card should show reading progress");
 	cardsNext.click();
 	assert(hintScrollTop === 244, `bubble: tall card should page within the card first (got ${hintScrollTop})`);
 	bubbleCards.scrollTop = hintScrollTop;
 	bubbleCards.dispatchEvent(new window.Event("scroll"));
-	assert(cardsNavLabel.textContent === "第 1 / 4 条", "bubble: tall card should stay current while paging within it");
+	assert(
+		cardsNavLabel.textContent === "第 1 / 4 条 · 100%" && cardsNext.disabled === false,
+		"bubble: tall card should stay current while paging within it",
+	);
 	cardsNext.click();
 	assert(hintScrollTop === 528, `bubble: next press should move to the next card (got ${hintScrollTop})`);
 	bubbleDoc.dispatchEvent(
@@ -2441,6 +2534,10 @@ execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
 	stdio: "inherit",
 	env: { ...process.env, TON_DOM_MOMENT: "1" },
+});
+execFileSync(process.execPath, [import.meta.filename, "--tab", "chat"], {
+	stdio: "inherit",
+	env: { ...process.env, TON_DOM_SCHEDULE_UNSEEN: "1" },
 });
 execFileSync(process.execPath, [import.meta.filename, "--tab", "settings"], {
 	stdio: "inherit",
