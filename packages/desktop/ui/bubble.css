@@ -224,31 +224,51 @@ body.edge-right #bubble {
 	overscroll-behavior: contain;
 }
 
-.cards-hint {
+.cards-nav {
 	flex: none;
 	align-self: center;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 	margin: 0 16px 8px;
-	padding: 3px 10px;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.4;
+}
+
+.cards-nav[hidden] {
+	display: none;
+}
+
+.cards-nav-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
 	border: 0;
 	border-radius: 999px;
 	background: transparent;
 	color: var(--muted);
-	font: inherit;
-	font-size: 11px;
-	line-height: 1.4;
-	text-align: center;
 	cursor: pointer;
 }
 
-.cards-hint[hidden] {
-	display: none;
-}
-
-.cards-hint:hover,
-.cards-hint:focus-visible {
+.cards-nav-btn:hover:not(:disabled),
+.cards-nav-btn:focus-visible {
 	background: rgba(255, 255, 255, 0.06);
 	color: var(--text-soft);
 	outline: none;
+}
+
+.cards-nav-btn:disabled {
+	opacity: 0.28;
+	cursor: default;
+}
+
+.cards-nav-label {
+	min-width: 62px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
 }
 
 #cards::-webkit-scrollbar {

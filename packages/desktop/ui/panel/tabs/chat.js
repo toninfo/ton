@@ -402,7 +402,20 @@ function renderChatUploads(view) {
 	const uploads = view.uploads || [];
 	bar.hidden = uploads.length === 0;
 	let draggingKey = "";
-	const chips = uploads.map((item) => {
+	const moveUpload = (fromIndex, delta) => {
+		const to = fromIndex + delta;
+		if (fromIndex < 0 || to < 0 || to >= uploads.length) return;
+		const key = uploads[fromIndex]?.key;
+		const [moved] = uploads.splice(fromIndex, 1);
+		if (!moved) return;
+		uploads.splice(to, 0, moved);
+		renderChatUploads(view);
+		const restored = [...bar.querySelectorAll(".chat-upload-chip")].find(
+			(node) => node.dataset.uploadKey === key,
+		);
+		restored?.focus?.({ preventScroll: true });
+	};
+	const chips = uploads.map((item, index) => {
 		const statusText =
 			item.status === "uploading"
 				? "上传中…"
@@ -436,6 +449,15 @@ function renderChatUploads(view) {
 			el("span.chat-upload-status", { text: statusText }),
 		);
 		if (uploads.length > 1) {
+			chip.tabIndex = 0;
+			chip.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+			chip.addEventListener("keydown", (event) => {
+				if (!event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+				if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+				event.preventDefault();
+				event.stopPropagation();
+				moveUpload(index, event.key === "ArrowLeft" ? -1 : 1);
+			});
 			chip.draggable = true;
 			chip.addEventListener("dragstart", (event) => {
 				draggingKey = item.key;
@@ -487,6 +509,38 @@ function renderChatUploads(view) {
 				uploads.splice(anchor + (after ? 1 : 0), 0, moved);
 				renderChatUploads(view);
 			});
+			chip.append(
+				el(
+					"button.chat-upload-move.move-left",
+					{
+						type: "button",
+						"data-tip": "左移",
+						"aria-label": `左移 ${item.name}`,
+						tabindex: "-1",
+						disabled: index === 0,
+						onclick: (event) => {
+							event.stopPropagation();
+							moveUpload(index, -1);
+						},
+					},
+					icon("chevron", 11),
+				),
+				el(
+					"button.chat-upload-move.move-right",
+					{
+						type: "button",
+						"data-tip": "右移",
+						"aria-label": `右移 ${item.name}`,
+						tabindex: "-1",
+						disabled: index === uploads.length - 1,
+						onclick: (event) => {
+							event.stopPropagation();
+							moveUpload(index, 1);
+						},
+					},
+					icon("chevron", 11),
+				),
+			);
 		}
 		if (item.status === "error") {
 			chip.setAttribute("role", "button");

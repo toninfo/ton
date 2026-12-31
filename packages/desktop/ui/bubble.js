@@ -32,7 +32,10 @@ const BREATH_MS = 2800;
 const GROW_MS = 460;
 
 const cardsEl = document.getElementById("cards");
-const cardsHintEl = document.getElementById("cards-hint");
+const cardsNavEl = document.getElementById("cards-nav");
+const cardsPrevEl = document.getElementById("cards-prev");
+const cardsNextEl = document.getElementById("cards-next");
+const cardsNavLabelEl = document.getElementById("cards-nav-label");
 initI18n();
 const bubbleEl = document.getElementById("bubble");
 const miniEl = document.getElementById("mini");
@@ -587,47 +590,63 @@ function currentCardIndex(nodes) {
 	return index;
 }
 
-function scrollCardsToNext() {
-	const nodes = cardNodes();
-	if (nodes.length === 0) return;
-	const current = currentCardIndex(nodes);
-	const next = nodes[current + 1];
-	const containerTop = cardsEl.getBoundingClientRect().top;
-	const target = next
-		? cardsEl.scrollTop + next.getBoundingClientRect().top - containerTop - 8
-		: cardsEl.scrollHeight;
-	const top = Math.max(0, Math.min(cardsEl.scrollHeight, target));
+function scrollCardsTo(top) {
+	const clamped = Math.max(0, Math.min(cardsEl.scrollHeight, top));
 	if (typeof cardsEl.scrollTo === "function") {
 		try {
-			cardsEl.scrollTo({ top, behavior: "smooth" });
+			cardsEl.scrollTo({ top: clamped, behavior: "smooth" });
 			return;
 		} catch {
 			// Fall back to direct assignment below.
 		}
 	}
-	cardsEl.scrollTop = top;
-	updateCardsHint();
+	cardsEl.scrollTop = clamped;
+	updateCardsNav();
 }
 
-function updateCardsHint() {
-	if (!cardsHintEl) return;
-	const scrollable = cardsEl.classList.contains("scrollable");
-	const atBottom =
-		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
+function scrollToCard(node) {
 	const nodes = cardNodes();
-	if (!scrollable || nodes.length === 0 || atBottom) {
-		cardsHintEl.hidden = true;
+	if (nodes[0] === node) {
+		scrollCardsTo(0);
 		return;
 	}
+	const containerTop = cardsEl.getBoundingClientRect().top;
+	scrollCardsTo(cardsEl.scrollTop + node.getBoundingClientRect().top - containerTop - 8);
+}
+
+function scrollCardsBy(delta) {
+	const nodes = cardNodes();
+	if (nodes.length === 0) return;
+	const atBottom =
+		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
+	if (delta < 0) {
+		if (cardsEl.scrollTop <= 4) return;
+		const current = currentCardIndex(nodes);
+		scrollToCard(nodes[Math.max(0, current - 1)]);
+		return;
+	}
+	if (atBottom) return;
 	const current = currentCardIndex(nodes);
-	const last = current >= nodes.length - 1;
-	cardsHintEl.hidden = false;
-	cardsHintEl.textContent = last
-		? `第 ${nodes.length} / ${nodes.length} 条 · 点击到底部`
-		: `第 ${current + 1} / ${nodes.length} 条 · 点击下翻`;
-	const tip = last ? "滚动到底部" : "滚动到下一张卡片";
-	cardsHintEl.dataset.tip = tip;
-	cardsHintEl.setAttribute("aria-label", tip);
+	const next = nodes[current + 1];
+	if (next) scrollToCard(next);
+	else scrollCardsTo(cardsEl.scrollHeight);
+}
+
+function updateCardsNav() {
+	if (!cardsNavEl || !cardsNavLabelEl) return;
+	const scrollable = cardsEl.classList.contains("scrollable");
+	const nodes = cardNodes();
+	if (!scrollable || nodes.length === 0) {
+		cardsNavEl.hidden = true;
+		return;
+	}
+	const atBottom =
+		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
+	const current = currentCardIndex(nodes);
+	cardsNavEl.hidden = false;
+	cardsNavLabelEl.textContent = `第 ${current + 1} / ${nodes.length} 条`;
+	if (cardsPrevEl) cardsPrevEl.disabled = cardsEl.scrollTop <= 4;
+	if (cardsNextEl) cardsNextEl.disabled = atBottom;
 }
 
 function sheetHeightLimit() {
@@ -648,15 +667,16 @@ function reportHeight() {
 	const natural = Math.ceil(content + 2);
 	const height = Math.min(natural, sheetHeightLimit());
 	cardsEl.classList.toggle("scrollable", natural > height);
-	updateCardsHint();
+	updateCardsNav();
 	void invoke("bubble_resize", {
 		height,
 		dpr: window.devicePixelRatio,
 	});
 }
 
-cardsEl.addEventListener("scroll", updateCardsHint, { passive: true });
-cardsHintEl?.addEventListener("click", scrollCardsToNext);
+cardsEl.addEventListener("scroll", updateCardsNav, { passive: true });
+cardsPrevEl?.addEventListener("click", () => scrollCardsBy(-1));
+cardsNextEl?.addEventListener("click", () => scrollCardsBy(1));
 
 const sizeObserver = new ResizeObserver(() => reportHeight());
 sizeObserver.observe(cardsEl);
@@ -1907,6 +1927,15 @@ document.addEventListener("dblclick", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+	if (event.key === "PageUp" || event.key === "PageDown") {
+		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+		const tag = event.target?.tagName;
+		if (tag === "INPUT" || tag === "TEXTAREA" || event.target?.isContentEditable) return;
+		if (!cardsEl.classList.contains("scrollable")) return;
+		event.preventDefault();
+		scrollCardsBy(event.key === "PageDown" ? 1 : -1);
+		return;
+	}
 	if (event.key !== "Escape") return;
 	if (!moreMenuEl.hidden) setMoreMenu(false);
 	else void ackAllLater();

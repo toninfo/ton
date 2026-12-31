@@ -22,7 +22,11 @@
 			</div>
 			<section id="bubble">
 				<div id="cards"></div>
-				<button id="cards-hint" class="cards-hint" type="button" hidden></button>
+				<div id="cards-nav" class="cards-nav" hidden>
+					<button id="cards-prev" class="cards-nav-btn" type="button" data-tip="上一张卡片" aria-label="上一张卡片"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+					<span id="cards-nav-label" class="cards-nav-label"></span>
+					<button id="cards-next" class="cards-nav-btn" type="button" data-tip="下一张卡片" aria-label="下一张卡片"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+				</div>
 				<div id="toast" hidden></div>
 				<button id="more" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false"><span class="more-dot"></span></button>
 				<div id="more-menu" class="pop" role="menu" hidden>

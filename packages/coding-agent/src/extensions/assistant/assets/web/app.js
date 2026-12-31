@@ -44,6 +44,7 @@ const state = {
   presenceTimer: null,
   chatPollTimer: null,
   historySignature: "",
+  latestStale: false,
   failedSend: null,
   queue: [],
   queueVersion: 0,
@@ -1429,6 +1430,20 @@ function jumpToLatest(smooth = false) {
   requestAnimationFrame(updateJumpButton);
 }
 
+async function jumpToHistoryLatest(smooth = true) {
+  if (!state.latestStale) {
+    jumpToLatest(smooth);
+    return;
+  }
+  state.latestStale = false;
+  const loaded = await loadHistory({ reset: true, forceRender: true, forceBottom: true });
+  if (!loaded) {
+    state.latestStale = true;
+    return;
+  }
+  jumpToLatest(smooth);
+}
+
 // 用户还停在底部（或刚发送/跳回最新）时，内容异步撑高或视口变化后重新贴底。
 function pinToBottom() {
   if (!state.followBottom || state.view !== "chat" || state.search.open) return;
@@ -1820,6 +1835,7 @@ async function jumpToSearchMessage(message) {
       state.queue = Array.isArray(data.queue) ? data.queue : state.queue;
       state.hasMore = data.has_more === true;
       state.historySignature = "";
+      state.latestStale = true;
       state.total = typeof data.total === "number" ? data.total : state.messages.length;
       renderQueueBar();
       updateSendState();
@@ -2074,13 +2090,17 @@ async function loadHistoryNow(options = {}) {
       $("chat-name").textContent = state.name;
       document.title = state.name;
       if (state.unreadCount > 0 && state.view === "chat") void markRead();
-      return;
+      if (!options.before) state.latestStale = false;
+      return true;
     }
     let older = [];
     if (options.before) {
       const existingIds = new Set(state.messages.map((message) => message.id));
       const freshOlder = incoming.filter((message) => !existingIds.has(message.id));
       state.messages = [...freshOlder, ...state.messages];
+    } else if (options.reset) {
+      state.messages = incoming;
+      state.pendingNew = 0;
     } else {
       if (incoming.length > 0 && state.messages.length > 0) {
         const first = incoming[0];
@@ -2109,7 +2129,10 @@ async function loadHistoryNow(options = {}) {
     renderQueueBar();
     updateSendState();
     state.hasMore = options.before ? data.has_more === true : older.length > 0 ? state.hasMore : data.has_more === true;
-    if (!options.before) state.historySignature = signature;
+    if (!options.before) {
+      state.historySignature = signature;
+      state.latestStale = false;
+    }
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
     state.working = data.working !== false;
     if (!options.before) {
@@ -2125,12 +2148,14 @@ async function loadHistoryNow(options = {}) {
     if (!options.before && state.view === "chat") {
       void markRead();
     }
+    return true;
   } catch (error) {
     if (error.unauthorized) {
       showPair();
-      return;
+      return false;
     }
     toast(error.message || "加载失败");
+    return false;
   } finally {
     state.loadingHistory = false;
   }
@@ -2264,10 +2289,94 @@ function clearUploads() {
   renderPendingFiles();
 }
 
-async function uploadAttachment(item, file) {
-  const uploadFile = file || item.file;
-  if (!uploadFile) return;
+const IMAGE_COMPRESS_MAX_EDGE = 2048;
+const IMAGE_COMPRESS_MIN_BYTES = 1024 * 1024;
+const IMAGE_COMPRESS_QUALITY = 0.86;
+
+function loadImageForCompression(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => resolve({ image, url });
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("decode failed"));
+    };
+    image.src = url;
+  });
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
+}
+
+async function compressImageFile(file) {
+  if (!file || !(file.type || "").startsWith("image/")) return file;
+  if (/^image\/(?:gif|svg\+xml)$/i.test(file.type)) return file;
+  if (file.size <= IMAGE_COMPRESS_MIN_BYTES) return file;
+  let source = null;
+  let release = () => {};
+  let width = 0;
+  let height = 0;
   try {
+    if (typeof createImageBitmap === "function") {
+      try {
+        source = await createImageBitmap(file);
+        release = () => source?.close?.();
+        width = source.width;
+        height = source.height;
+      } catch {
+        source = null;
+      }
+    }
+    if (!source) {
+      const loaded = await loadImageForCompression(file);
+      source = loaded.image;
+      width = loaded.image.naturalWidth || loaded.image.width;
+      height = loaded.image.naturalHeight || loaded.image.height;
+      release = () => URL.revokeObjectURL(loaded.url);
+    }
+    if (!width || !height) return file;
+    const scale = Math.min(1, IMAGE_COMPRESS_MAX_EDGE / Math.max(width, height));
+    if (scale >= 1) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const outputType = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const blob = await canvasToBlob(canvas, outputType, IMAGE_COMPRESS_QUALITY);
+    if (!blob || blob.size >= file.size) return file;
+    const base = file.name.replace(/\.[^./\\]+$/, "");
+    const name =
+      outputType === file.type
+        ? file.name
+        : `${base || "image"}${outputType === "image/png" ? ".png" : ".jpg"}`;
+    return new File([blob], name, { type: outputType, lastModified: file.lastModified });
+  } catch {
+    return file;
+  } finally {
+    release();
+  }
+}
+
+async function uploadAttachment(item, file) {
+  const original = file || item.file;
+  if (!original) return;
+  try {
+    const uploadFile = item.compressed ? original : await compressImageFile(original);
+    if (!state.uploads.includes(item)) return;
+    if (uploadFile !== original) {
+      item.file = uploadFile;
+      item.name = uploadFile.name;
+      item.size = uploadFile.size;
+      item.type = uploadFile.type;
+      item.compressed = true;
+      renderPendingFiles();
+    }
     const response = await fetch(
       `/api/uploads?name=${encodeURIComponent(uploadFile.name || "file")}&type=${encodeURIComponent(uploadFile.type || "")}`,
       {
@@ -2328,6 +2437,7 @@ function addFiles(fileList) {
       status: "uploading",
       attachment: null,
       file,
+      compressed: false,
       previewUrl: isImage ? URL.createObjectURL(file) : "",
       error: "",
     };
@@ -2936,7 +3046,7 @@ function wireEvents() {
       closeImageViewer();
     }
   });
-  $("jump-latest").addEventListener("click", () => jumpToLatest(true));
+  $("jump-latest").addEventListener("click", () => void jumpToHistoryLatest(true));
   $("messages").addEventListener(
     "scroll",
     () => {
@@ -2967,7 +3077,7 @@ function wireEvents() {
     ) {
       return;
     }
-    jumpToLatest(true);
+    void jumpToHistoryLatest(true);
   });
   const chatAvatar = $("chat-avatar");
   if (chatAvatar) {

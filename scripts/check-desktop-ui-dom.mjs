@@ -822,10 +822,11 @@ function fixture(command, payload) {
 				if (fixtureState.scheduleShows > 1) {
 					runs.unshift({
 						id: 10,
-						status: "ok",
+						status: "failed",
 						started_at: "2026-12-31T09:00:00+08:00",
 						duration_ms: 8000,
-						output_tail: "最新运行输出",
+						error: "exit 2",
+						output_tail: "最新失败输出",
 					});
 				}
 				return { runs };
@@ -1706,6 +1707,31 @@ async function runTab(tab) {
 				"log.txt,截图.png",
 			"chat: dropping after a chip should move the attachment there",
 		);
+		const reorderChips = () => [...window.document.querySelectorAll(".chat-upload-chip")];
+		const chipOrder = () => reorderChips().map((node) => node.querySelector(".chat-upload-name")?.textContent).join(",");
+		assert(
+			window.document.querySelectorAll(".chat-upload-move").length === 4,
+			"chat: each attachment should offer move controls for touch input",
+		);
+		const firstReorderChip = reorderChips()[0];
+		firstReorderChip.focus();
+		const reorderKey = firstReorderChip.dataset.uploadKey;
+		firstReorderChip.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true }),
+		);
+		assert(chipOrder() === "截图.png,log.txt", "chat: Alt+ArrowRight should move the attachment right");
+		assert(
+			window.document.activeElement?.dataset?.uploadKey === reorderKey,
+			"chat: keyboard reorder should keep focus on the moved attachment",
+		);
+		window.document.activeElement?.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true }),
+		);
+		assert(chipOrder() === "log.txt,截图.png", "chat: Alt+ArrowLeft should move the attachment back");
+		reorderChips()[0].querySelector(".chat-upload-move.move-right")?.click();
+		assert(chipOrder() === "截图.png,log.txt", "chat: move-right button should reorder the attachment");
+		reorderChips()[1].querySelector(".chat-upload-move.move-left")?.click();
+		assert(chipOrder() === "log.txt,截图.png", "chat: move-left button should reorder back");
 		const sendButton = window.document.querySelector(".chat-send");
 		assert(!sendButton.disabled, "chat: ready attachments should enable send without text");
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
@@ -1905,13 +1931,15 @@ async function runTab(tab) {
 				const refreshDeadline = Date.now() + 2000;
 				while (
 					Date.now() < refreshDeadline &&
-					!window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("最新运行输出")
+					!window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("最新失败输出")
 				) {
 					await sleep(10);
 				}
+				const refreshedOutput = window.document.querySelector(".schedule-output:not([hidden])");
+				assert(refreshedOutput?.textContent?.includes("最新失败输出"), "schedule: open run records should refresh without collapsing");
 				assert(
-					window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("最新运行输出"),
-					"schedule: open run records should refresh without collapsing",
+					refreshedOutput?.querySelector(".schedule-run.is-new .schedule-run-new")?.textContent === "新失败",
+					"schedule: newly failed run should be marked",
 				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
@@ -2131,8 +2159,11 @@ async function runBubble() {
 	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
 	const bubbleDoc = window.document;
 	const bubbleCards = bubbleDoc.getElementById("cards");
-	const bubbleHint = bubbleDoc.getElementById("cards-hint");
-	assert(bubbleHint?.tagName === "BUTTON", "bubble: scroll hint should be a clickable button");
+	const cardsNav = bubbleDoc.getElementById("cards-nav");
+	const cardsNavLabel = bubbleDoc.getElementById("cards-nav-label");
+	const cardsPrev = bubbleDoc.getElementById("cards-prev");
+	const cardsNext = bubbleDoc.getElementById("cards-next");
+	assert(cardsNav && cardsNavLabel && cardsPrev && cardsNext, "bubble: card navigation controls missing");
 	const hintCards = [...bubbleCards.children].filter((node) => node.classList.contains("card"));
 	bubbleCards.classList.add("scrollable");
 	Object.defineProperty(bubbleCards, "scrollHeight", { configurable: true, get: () => 816 });
@@ -2157,17 +2188,34 @@ async function runBubble() {
 	};
 	bubbleCards.dispatchEvent(new window.Event("scroll"));
 	assert(
-		!bubbleHint.hidden && bubbleHint.textContent === "第 1 / 4 条 · 点击下翻",
-		`bubble: scroll hint should show the current card index (got ${bubbleHint.textContent})`,
+		!cardsNav.hidden && cardsNavLabel.textContent === "第 1 / 4 条" && cardsPrev.disabled && !cardsNext.disabled,
+		`bubble: card nav should start at the first card (got ${cardsNavLabel.textContent})`,
 	);
-	bubbleHint.click();
-	assert(hintScrollTop === 208, `bubble: clicking scroll hint should target the next card (got ${hintScrollTop})`);
+	cardsNext.click();
+	assert(hintScrollTop === 208, `bubble: next should target the next card (got ${hintScrollTop})`);
 	bubbleCards.scrollTop = hintScrollTop;
 	bubbleCards.dispatchEvent(new window.Event("scroll"));
 	assert(
-		bubbleHint.textContent === "第 2 / 4 条 · 点击下翻",
-		`bubble: scroll hint should advance with scrolling (got ${bubbleHint.textContent})`,
+		cardsNavLabel.textContent === "第 2 / 4 条" && !cardsPrev.disabled && !cardsNext.disabled,
+		`bubble: card nav should advance with scrolling (got ${cardsNavLabel.textContent})`,
 	);
+	cardsPrev.click();
+	assert(hintScrollTop === 0, `bubble: previous should target the previous card (got ${hintScrollTop})`);
+	bubbleCards.scrollTop = hintScrollTop;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	assert(cardsNavLabel.textContent === "第 1 / 4 条" && cardsPrev.disabled, "bubble: card nav should return to first");
+	bubbleDoc.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }),
+	);
+	assert(hintScrollTop === 208, `bubble: PageDown should target the next card (got ${hintScrollTop})`);
+	bubbleCards.scrollTop = hintScrollTop;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	bubbleDoc.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true, cancelable: true }),
+	);
+	assert(hintScrollTop === 0, `bubble: PageUp should target the previous card (got ${hintScrollTop})`);
+	bubbleCards.scrollTop = 0;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
 	const flowCard = window.document.querySelector('.card-flow[data-id="itm_flow_progress"]');
 	assert(flowCard && !flowCard.textContent?.includes("null"), "bubble: flow card should not render null actions");
 	const stopAction = flowCard?.querySelector('.actions button[aria-label="停止任务"]');

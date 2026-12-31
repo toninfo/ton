@@ -247,8 +247,11 @@ async function renderSchedule(ctx) {
 			title: shortTime(job.next_run_at),
 		});
 		const output = el("div.schedule-output", { hidden: !openRunDetails.has(job.id) });
+		const runStatusById = new Map();
+		const markedRunIds = new Set();
 		let lastRunsSignature = "";
 		let refreshingRuns = false;
+		let runsLoaded = false;
 		const runJobNow = async (button) => {
 			if (button?.disabled) return;
 			if (button) button.disabled = true;
@@ -307,16 +310,31 @@ async function renderSchedule(ctx) {
 						onclick: (event) => void runJobNow(event.currentTarget),
 					}),
 				);
+				const marked = markedRunIds.has(run.id);
 				return el(
-					"div.schedule-run",
+					`div.schedule-run${marked ? ".is-new" : ""}`,
 					{},
-					el("div.schedule-run-head", { text: meta }),
+					el(
+						"div.schedule-run-head",
+						{},
+						el("span", { text: meta }),
+						marked ? el("span.schedule-run-new", { text: "新失败" }) : null,
+					),
 					tail ? el("pre", { text: tail }) : null,
 					actions,
 				);
 			});
 		};
-		const applyRuns = (runs, force = false) => {
+		const applyRuns = (runs, { force = false, announce = false } = {}) => {
+			if (announce) {
+				for (const run of runs) {
+					const failed = run.status === "failed" || run.status === "error";
+					const previous = runStatusById.get(run.id);
+					if (failed && previous !== "failed" && previous !== "error") markedRunIds.add(run.id);
+				}
+			}
+			for (const run of runs) runStatusById.set(run.id, run.status);
+			if (force) markedRunIds.clear();
 			const signature = JSON.stringify(
 				runs.map((run) => [run.id, run.status, run.duration_ms, run.output_tail, run.error_tail, run.error]),
 			);
@@ -331,7 +349,8 @@ async function renderSchedule(ctx) {
 			refreshingRuns = true;
 			try {
 				const result = await schedule(["show", job.id, "--runs", "5"]);
-				applyRuns(result.runs ?? []);
+				applyRuns(result.runs ?? [], { announce: runsLoaded });
+				runsLoaded = true;
 			} catch {
 				// Keep the current records; the next poll retries.
 			} finally {
@@ -344,7 +363,8 @@ async function renderSchedule(ctx) {
 			const willOpen = output.hidden;
 			try {
 				const result = await schedule(["show", job.id, "--runs", "5"]);
-				applyRuns(result.runs ?? [], true);
+				applyRuns(result.runs ?? [], { force: true });
+				runsLoaded = true;
 				output.hidden = !willOpen;
 				if (willOpen) openRunDetails.add(job.id);
 				else openRunDetails.delete(job.id);

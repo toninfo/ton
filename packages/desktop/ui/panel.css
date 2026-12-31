@@ -2650,8 +2650,26 @@ margin-top: 12px;
 }
 
 .schedule-run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--text-soft);
   font-size: 12px;
+  font-weight: 600;
+}
+
+.schedule-run.is-new .schedule-run-head {
+  color: #fca5a5;
+}
+
+.schedule-run-new {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -6786,8 +6804,48 @@ button.chat-attachment:hover {
   cursor: grab;
 }
 
+.chat-upload-chip:focus-visible {
+  outline: 1px solid rgba(96, 165, 250, 0.55);
+  outline-offset: 1px;
+}
+
 .chat-upload-chip.dragging {
   opacity: 0.5;
+}
+
+.chat-upload-move {
+  flex: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-upload-move:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.chat-upload-move:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.chat-upload-move.move-left svg {
+  transform: rotate(180deg);
+}
+
+@media (hover: none), (any-pointer: coarse) {
+  .chat-upload-move {
+    display: inline-flex;
+  }
 }
 
 .chat-upload-chip.drop-before::before,

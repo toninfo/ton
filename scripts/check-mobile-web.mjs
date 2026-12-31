@@ -1038,6 +1038,7 @@ try {
     await bootScenario();
     eq(await cdp.eval("document.getElementById('camera-input').getAttribute('accept')"), "image/*", "camera accepts images");
     eq(await cdp.eval("document.getElementById('camera-input').getAttribute('capture')"), "environment", "rear camera capture");
+    eq(await cdp.eval("getComputedStyle(document.getElementById('camera-btn')).display"), "grid", "camera button visible on touch devices");
     await cdp.eval(`(() => {
       const btn = document.getElementById('camera-btn');
       let clicked = false;
@@ -1057,6 +1058,47 @@ try {
     await cdp.waitFor("window.__cameraClicked === true", "camera button opens camera input");
     await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "camera photo uploaded");
     check((await cdp.eval("document.querySelector('.pending-name')?.textContent")) === "照片.jpg", "camera file name shown");
+  });
+
+  await test("手机原图上传前按长边压缩", async () => {
+    await bootScenario();
+    const originalSize = await cdp.eval(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 3200;
+      canvas.height = 2400;
+      const context = canvas.getContext('2d');
+      const image = context.createImageData(canvas.width, canvas.height);
+      const data = image.data;
+      let seed = 123456789;
+      for (let i = 0; i < data.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        data[i] = seed & 255;
+        data[i + 1] = (seed >>> 8) & 255;
+        data[i + 2] = (seed >>> 16) & 255;
+        data[i + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+      const file = new File([blob], '原图.jpg', { type: 'image/jpeg' });
+      const input = document.getElementById('camera-input');
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return file.size;
+    })()`);
+    check(originalSize > 1024 * 1024, `compression fixture should exceed 1MB (got ${originalSize})`);
+    await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "compressed photo uploaded", 10000);
+    const uploaded = [...mock.state.uploadData.values()].at(-1);
+    check(uploaded && uploaded.mime === "image/jpeg", "compressed image keeps image/jpeg");
+    check(uploaded.size < originalSize, `compressed size ${uploaded.size} should be below original ${originalSize}`);
+    const dims = await cdp.eval(`(async () => {
+      const image = new Image();
+      image.src = '/api/attachments/${uploaded.id}';
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    })()`);
+    eq(dims.join("x"), "2048x1536", "long edge compressed to 2048");
   });
 
   await test("上传 401 后可恢复并保留重试按钮", async () => {
@@ -1103,13 +1145,16 @@ try {
   });
 
   await test("搜索结果点击跳转到原消息并高亮", async () => {
-    const all = Array.from({ length: 12 }, (_, index) => ({
+    const all = Array.from({ length: 30 }, (_, index) => ({
       id: `search-jump-${index + 1}`,
       at: new Date(Date.parse("2026-12-25T03:00:00Z") + index * 1000).toISOString(),
       author: index % 2 === 0 ? "user" : "shui",
-      text: index === 0 ? "久远的部署记录" : `普通消息 ${index + 1}`,
+      text:
+        index === 0
+          ? "久远的部署记录，这条消息用来测试从搜索结果跳转到旧消息并重新拉取最新一页。"
+          : `普通消息 ${index + 1}，这是一段比较长的内容用来撑开消息列表高度方便测试滚动与定位行为。`,
     }));
-    await bootScenario({ messages: all, pageSize: 4 });
+    await bootScenario({ messages: all, pageSize: 10 });
     await cdp.click("#search-btn");
     await cdp.waitFor("!document.getElementById('search-bar').hidden", "search bar");
     await cdp.eval(`(() => {
@@ -1126,6 +1171,20 @@ try {
       await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"]')?.classList.contains('row-focus') === true"),
       "jumped message highlighted",
     );
+    await cdp.waitFor("!document.getElementById('jump-latest').hidden", "jump latest button visible after jump");
+    const historyCallsBefore = mock.state.historyCalls.length;
+    await cdp.click("#jump-latest");
+    await cdp.waitFor(
+      "document.querySelector('.msg-row[data-id=\"search-jump-30\"]') !== null",
+      "latest page loaded directly",
+      3000,
+    );
+    check(mock.state.historyCalls.length > historyCallsBefore, "jump latest should request the latest page");
+    check(
+      mock.state.historyCalls.at(-1).startsWith("?limit=100") && !mock.state.historyCalls.at(-1).includes("around="),
+      "jump latest should load the latest window",
+    );
+    await cdp.waitFor("document.getElementById('jump-latest').hidden", "jump latest button hidden");
   });
 
   await test("加载更早与并发刷新合并且不丢历史", async () => {
