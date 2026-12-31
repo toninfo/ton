@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   timeout_seconds    INTEGER NOT NULL DEFAULT 1800,
   catch_up_minutes   INTEGER NOT NULL DEFAULT 60,
   enabled            INTEGER NOT NULL DEFAULT 1,
+  one_shot           INTEGER NOT NULL DEFAULT 0,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL,
   last_run_at        TEXT,
@@ -76,6 +77,14 @@ export function openScheduleDb(path: string): DatabaseSync {
 					db.exec("UPDATE jobs SET executor = 'work' WHERE work_agent = 1 AND executor = 'auto'");
 				},
 			},
+			// v4: explicit one-shot jobs (Shui's `at` schedules); backfill legacy prompt markers.
+			{
+				version: 4,
+				up: (db) => {
+					ensureColumns(db);
+					db.exec("UPDATE jobs SET one_shot = 1 WHERE prompt LIKE '【一次性任务】%'");
+				},
+			},
 		],
 		{ mode: 0o700 },
 	);
@@ -103,6 +112,7 @@ function ensureColumns(db: DatabaseSync): void {
 	add("jobs", "script_timeout_seconds", "INTEGER NOT NULL DEFAULT 60");
 	add("jobs", "last_checked_at", "TEXT");
 	add("jobs", "last_gate", "TEXT");
+	add("jobs", "one_shot", "INTEGER NOT NULL DEFAULT 0");
 	add("runs", "sent", "INTEGER NOT NULL DEFAULT 0");
 	add("runs", "manual", "INTEGER NOT NULL DEFAULT 0");
 	add("runs", "gate", "TEXT");

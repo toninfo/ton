@@ -27,6 +27,7 @@ interface JobRow {
 	timeout_seconds: number;
 	catch_up_minutes: number;
 	enabled: number;
+	one_shot: number;
 	created_at: string;
 	updated_at: string;
 	last_run_at: string | null;
@@ -83,6 +84,7 @@ function toJob(row: JobRow): Job {
 		timeoutSeconds: row.timeout_seconds,
 		catchUpMinutes: row.catch_up_minutes,
 		enabled: row.enabled === 1,
+		oneShot: row.one_shot === 1,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 		lastRunAt: row.last_run_at,
@@ -151,9 +153,9 @@ export class ScheduleStore {
 		this.db
 			.prepare(
 				`INSERT INTO jobs(id,name,kind,cron,prompt,cwd,model,thinking,tools,no_tools,approve,work_agent,executor,script,script_args,
-				 script_timeout_seconds,session_id,timeout_seconds,catch_up_minutes,enabled,created_at,updated_at,
+				 script_timeout_seconds,session_id,timeout_seconds,catch_up_minutes,enabled,one_shot,created_at,updated_at,
 				 last_run_at,last_status,last_checked_at,last_gate,next_run_at)
-				 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			)
 			.run(
 				job.id,
@@ -176,6 +178,7 @@ export class ScheduleStore {
 				job.timeoutSeconds,
 				job.catchUpMinutes,
 				job.enabled ? 1 : 0,
+				job.oneShot ? 1 : 0,
 				job.createdAt,
 				job.updatedAt,
 				job.lastRunAt,
@@ -191,7 +194,7 @@ export class ScheduleStore {
 			.prepare(
 				`UPDATE jobs SET name=?, kind=?, cron=?, prompt=?, cwd=?, model=?, thinking=?, tools=?, no_tools=?,
 				 approve=?, work_agent=?, executor=?, script=?, script_args=?, script_timeout_seconds=?, session_id=?, timeout_seconds=?,
-				 catch_up_minutes=?, enabled=?, updated_at=?, last_run_at=?, last_status=?, last_checked_at=?, last_gate=?, next_run_at=? WHERE id=?`,
+				 catch_up_minutes=?, enabled=?, one_shot=?, updated_at=?, last_run_at=?, last_status=?, last_checked_at=?, last_gate=?, next_run_at=? WHERE id=?`,
 			)
 			.run(
 				job.name,
@@ -213,6 +216,7 @@ export class ScheduleStore {
 				job.timeoutSeconds,
 				job.catchUpMinutes,
 				job.enabled ? 1 : 0,
+				job.oneShot ? 1 : 0,
 				job.updatedAt,
 				job.lastRunAt,
 				job.lastStatus,

@@ -35,7 +35,7 @@ function scheduleModeOf(cron) {
 
 async function renderSchedule(ctx) {
 	const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
-	const jobs = data.jobs ?? [];
+	const jobs = (data.jobs ?? []).filter((job) => !(job.one_shot && !job.enabled));
 	let editing = null;
 
 	const name = el("input", { type: "text", placeholder: "例如：每日早报" });
@@ -337,7 +337,7 @@ async function refreshScheduleData(ctx) {
 	try {
 		const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
 		if (ctx.current !== "schedule" || scheduleView !== view) return;
-		const jobs = data.jobs ?? [];
+		const jobs = (data.jobs ?? []).filter((job) => !(job.one_shot && !job.enabled));
 		if (jobs.length !== view.cards.size || jobs.some((job) => !view.cards.has(job.id))) {
 			if (scheduleDirty || openRunDetails.size > 0) return;
 			await ctx.navigate("schedule");

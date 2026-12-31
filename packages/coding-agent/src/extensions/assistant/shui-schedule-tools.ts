@@ -120,6 +120,7 @@ export function createShuiScheduleTool(agentDir: string, options: ShuiScheduleTo
 						timeoutSeconds: 600,
 						catchUpMinutes: oneShot ? 180 : 60,
 						enabled: true,
+						oneShot,
 					},
 					now,
 				);

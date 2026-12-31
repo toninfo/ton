@@ -25,6 +25,7 @@ export interface Job {
 	timeoutSeconds: number;
 	catchUpMinutes: number;
 	enabled: boolean;
+	oneShot: boolean;
 	createdAt: string;
 	updatedAt: string;
 	lastRunAt: string | null;
@@ -75,6 +76,7 @@ export interface JobInput {
 	timeoutSeconds?: number;
 	catchUpMinutes?: number;
 	enabled?: boolean;
+	oneShot?: boolean;
 }
 
 export interface JobUpdate {
@@ -98,6 +100,7 @@ export interface JobUpdate {
 	timeoutSeconds?: number;
 	catchUpMinutes?: number;
 	enabled?: boolean;
+	oneShot?: boolean;
 }
 
 export interface DueResult {

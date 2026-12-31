@@ -272,6 +272,7 @@ async function runGate(agentDir: string, job: Job, run: Run): Promise<GateResult
 /** Execute one queued run synchronously and persist its result. */
 export async function executeRun(agentDir: string, runId: number): Promise<Run> {
 	const store = ScheduleStore.open(agentDir);
+	let oneShotJobId: string | undefined;
 	try {
 		const run = store.getRun(runId);
 		if (!run) throw new Error(`no such run: ${runId}`);
@@ -281,6 +282,7 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 			store.updateRun(runId, { status: "error", finishedAt: toStored(new Date()), error: "schedule was deleted" });
 			throw new Error("schedule was deleted");
 		}
+		if (job.oneShot) oneShotJobId = job.id;
 		const now = new Date();
 		store.updateRun(runId, { status: "running", startedAt: toStored(now) });
 
@@ -392,6 +394,14 @@ export async function executeRun(agentDir: string, runId: number): Promise<Run> 
 		if (!result) throw new Error(`run disappeared: ${runId}`);
 		return result;
 	} finally {
+		if (oneShotJobId) {
+			const latest = store.getJob(oneShotJobId);
+			if (latest?.enabled) {
+				latest.enabled = false;
+				latest.updatedAt = toStored(new Date());
+				store.saveJob(latest);
+			}
+		}
 		store.close();
 	}
 }

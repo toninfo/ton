@@ -139,6 +139,7 @@ function jobInput(args: CliArgs, baseCwd: string, prompt: string, cron: string):
 		timeoutSeconds: args.value("timeout-minutes") ? Number(args.value("timeout-minutes")) * 60 : undefined,
 		catchUpMinutes: args.value("catch-up-minutes") ? Number(args.value("catch-up-minutes")) : undefined,
 		enabled: !args.flag("disabled"),
+		oneShot: args.flag("one-shot") ? true : undefined,
 	};
 }
 
@@ -177,6 +178,7 @@ function patchFrom(args: CliArgs, baseCwd: string, prompt?: string, cron?: strin
 		patch.timeoutSeconds = Number(args.value("timeout-minutes")) * 60;
 	}
 	if (args.value("catch-up-minutes") !== undefined) patch.catchUpMinutes = Number(args.value("catch-up-minutes"));
+	if (args.flag("one-shot")) patch.oneShot = true;
 	return patch;
 }
 
@@ -203,6 +205,7 @@ function jobJson(job: Job): Record<string, unknown> {
 		timeout_seconds: job.timeoutSeconds,
 		catch_up_minutes: job.catchUpMinutes,
 		enabled: job.enabled,
+		one_shot: job.oneShot,
 		next_run_at: job.nextRunAt,
 		last_run_at: job.lastRunAt,
 		last_status: job.lastStatus,
@@ -259,6 +262,7 @@ const JOB_OPTIONS: Record<string, OptionKind> = {
 	"session-id": "value",
 	"timeout-minutes": "value",
 	"catch-up-minutes": "value",
+	"one-shot": "flag",
 	disabled: "flag",
 	script: "value",
 	"script-arg": "multi",
@@ -270,7 +274,7 @@ const JOB_OPTIONS: Record<string, OptionKind> = {
 const SPECS: Record<string, Record<string, OptionKind>> = {
 	add: JOB_OPTIONS,
 	update: { ...JOB_OPTIONS, name: "value" },
-	list: { json: "flag" },
+	list: { json: "flag", all: "flag" },
 	show: { json: "flag", runs: "value" },
 	enable: { json: "flag" },
 	disable: { json: "flag" },
@@ -314,7 +318,8 @@ export async function runScheduleCommand(args: readonly string[], options: Optio
 		}
 
 		if (command === "list") {
-			const jobs = store.listJobs();
+			const all = store.listJobs();
+			const jobs = parsed.flag("all") ? all : all.filter((job) => !(job.oneShot && !job.enabled));
 			out({ jobs: jobs.map(jobJson) }, () =>
 				jobs.length === 0 ? "还没有定时任务" : jobs.map(humanJob).join("\n\n"),
 			);

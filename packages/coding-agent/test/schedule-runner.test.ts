@@ -56,6 +56,40 @@ describe("schedule runner", () => {
 		expect(run.exitCode).toBe(3);
 	});
 
+	it("disables a one-shot job after its run completes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ton-schedule-oneshot-"));
+		dirs.push(dir);
+		const bin = join(dir, "fake-ton");
+		writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		chmodSync(bin, 0o755);
+		process.env.TON_BIN = bin;
+		const store = ScheduleStore.open(dir);
+		const job = createJob(
+			store,
+			{
+				name: "one-shot",
+				cron: "0 9 * * *",
+				prompt: "一次性任务",
+				cwd: dir,
+				timeoutSeconds: 30,
+				executor: "ton",
+				oneShot: true,
+			},
+			new Date(),
+		);
+		const manual = createManualRun(store, job.name, new Date());
+		store.close();
+		const run = await executeRun(dir, manual.run.id);
+		expect(run.status).toBe("ok");
+		const after = ScheduleStore.open(dir);
+		try {
+			expect(after.getJob(job.id)?.oneShot).toBe(true);
+			expect(after.getJob(job.id)?.enabled).toBe(false);
+		} finally {
+			after.close();
+		}
+	});
+
 	it("runs a prompt job through the configured work Agent", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "ton-schedule-workagent-"));
 		dirs.push(dir);

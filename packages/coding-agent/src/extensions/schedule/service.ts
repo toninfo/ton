@@ -143,6 +143,7 @@ export function createJob(store: ScheduleStore, input: JobInput, now: Date): Job
 		timeoutSeconds: positive(input.timeoutSeconds ?? 1800, "timeoutSeconds", 24 * 3600),
 		catchUpMinutes: Math.min(Math.max(input.catchUpMinutes ?? 60, 0), 7 * 24 * 60),
 		enabled: input.enabled ?? true,
+		oneShot: input.oneShot ?? false,
 		createdAt: toStored(now),
 		updatedAt: toStored(now),
 		lastRunAt: null,
@@ -198,6 +199,7 @@ export function updateJob(store: ScheduleStore, ref: string, patch: JobUpdate, n
 	if (patch.catchUpMinutes !== undefined)
 		job.catchUpMinutes = Math.min(Math.max(patch.catchUpMinutes, 0), 7 * 24 * 60);
 	if (patch.enabled !== undefined) job.enabled = patch.enabled;
+	if (patch.oneShot !== undefined) job.oneShot = patch.oneShot;
 	parseCron(job.cron);
 	frequencyOf(job.kind, job.cron, now);
 	job.nextRunAt = toStored(nextCronOccurrence(job.cron, now));
@@ -345,7 +347,7 @@ export function status(
 	callsLastHour: number;
 	callCap: number;
 } {
-	const jobs = store.listJobs();
+	const jobs = store.listJobs().filter((job) => !(job.oneShot && !job.enabled));
 	return {
 		jobs: jobs.length,
 		enabled: jobs.filter((job) => job.enabled).length,
