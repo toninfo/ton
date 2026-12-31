@@ -591,6 +591,14 @@ async function removeCard(card) {
 	}, 5000);
 }
 
+/** The clicked action handed work to an agent that is still running. */
+function workStillRunning(result) {
+	return (
+		result.action === "agent" &&
+		(result.result === "launched" || (result.ok !== false && result.result === "manual"))
+	);
+}
+
 async function doNow(card) {
 	const retry = () => doNow(card);
 	const result = await run(
@@ -603,7 +611,7 @@ async function doNow(card) {
 	);
 	if (!result) return;
 	showResult(card, result);
-	if (result.result === "launched" || (result.ok !== false && result.result === "manual")) {
+	if (workStillRunning(result)) {
 		const button = card.node.querySelector(".actions .act.primary");
 		if (button) {
 			button.disabled = true;
@@ -639,19 +647,21 @@ function showResult(card, result) {
 			}),
 		);
 	}
-	row.append(
-		el(
-			"button.result-done",
-			{
-				type: "button",
-				title: "完成",
-				"aria-label": "完成",
-				onclick: () => void ack(card, "已处理", "--state", "done"),
-			},
-			icon("M5 12.5 9.5 17 19 7"),
-		),
-	);
-	box.append(row);
+	if (!workStillRunning(result)) {
+		row.append(
+			el(
+				"button.result-done",
+				{
+					type: "button",
+					title: "完成",
+					"aria-label": "完成",
+					onclick: () => void ack(card, "已处理", "--state", "done"),
+				},
+				icon("M5 12.5 9.5 17 19 7"),
+			),
+		);
+	}
+	if (row.childNodes.length > 0) box.append(row);
 	card.node.append(box);
 	resetDeadline();
 }
