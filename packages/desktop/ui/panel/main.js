@@ -568,22 +568,7 @@ const initialTab = location.hash.slice(1);
 if (initialTab) {
 	await show(initialTab);
 } else {
-	let tab = "inbox";
-	try {
-		const unread = await invoke("chat_unread");
-		if (Number(unread?.count ?? 0) > 0) tab = "chat";
-	} catch {
-		// Older shells may not expose chat_unread.
-	}
-	if (tab !== "chat") {
-		try {
-			const status = await ton("status");
-			if ((status.counts?.pending ?? 0) === 0) tab = "overview";
-		} catch {
-			// Status unavailable; keep the inbox.
-		}
-	}
-	await show(tab);
+	await show("chat");
 }
 const initialFocus = new URLSearchParams(location.search).get("focus");
 if (initialFocus) void runFocus(initialFocus);

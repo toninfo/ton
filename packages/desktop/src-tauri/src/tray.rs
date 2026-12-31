@@ -59,47 +59,9 @@ fn blank() -> Image<'static> {
     Image::new_owned(vec![0; (width * height * 4) as usize], width, height)
 }
 
-/// Open the panel on the live default tab. The cached tray count can lag a tick, so ask the CLI;
-/// on failure fall back to the cached value.
+/// Opening Ton Desk always lands on the conversation tab.
 fn open_default(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let shared = app.state::<Shared>();
-        let cached = shared
-            .tray_status
-            .lock()
-            .map(|status| status.pending > 0)
-            .unwrap_or(false);
-        let live = match shared.ton.clone() {
-            Some(ton) => ton
-                .assistant(
-                    &["status".into(), "--json".into()],
-                    crate::scheduler::SHORT_TIMEOUT,
-                )
-                .await
-                .ok()
-                .and_then(|output| {
-                    output
-                        .json
-                        .as_ref()
-                        .and_then(|json| json["counts"]["pending"].as_u64())
-                        .map(|pending| pending > 0)
-                }),
-            None => None,
-        };
-        let unread = crate::bubbles::chat_unread_count() > 0;
-        panel::open(
-            &app,
-            Some(if unread {
-                "chat"
-            } else if live.unwrap_or(cached) {
-                "inbox"
-            } else {
-                "overview"
-            }),
-            None,
-        );
-    });
+    panel::open(app, Some("chat"), None);
 }
 
 /// The Linux backend is a pure StatusNotifierItem (tray-icon's `ksni` feature). At login ton can
