@@ -74,7 +74,7 @@ describe("short-window duplicate convergence", () => {
 		const store = openStore(dir);
 		const now = new Date("2026-12-31T10:00:00Z");
 		const first = candidate("a", now);
-		const duplicate = candidate("b", new Date(now.getTime() + 2 * 60_000), { context: "重复的一条" });
+		const duplicate = candidate("b", new Date(now.getTime() + 2 * 60_000));
 		const distant = candidate("c", new Date(now.getTime() + DUPLICATE_WINDOW_MS * 2));
 		const { queue } = await ingest(dir, store, now, [first, duplicate, distant]);
 		const items = store.listByStates(["new", "reported"], { server: "demo", stream: "chat" });
@@ -92,13 +92,45 @@ describe("short-window duplicate convergence", () => {
 		expect(second.queue).toHaveLength(2);
 	});
 
+	it("does not merge generic date titles or same-title items with different content", async () => {
+		const dir = setup();
+		const store = openStore(dir);
+		const now = new Date("2026-12-31T10:00:00Z");
+		const dateA = candidate("d1", now, {
+			title: "2026-12-31",
+			context: "群 A 的消息",
+			payload: { why: "群 A 的消息", observedAt: now.toISOString() },
+		});
+		const dateB = candidate("d2", new Date(now.getTime() + 60_000), {
+			title: "2026-12-31",
+			context: "群 B 的消息",
+			payload: { why: "群 B 的消息", observedAt: new Date(now.getTime() + 60_000).toISOString() },
+		});
+		const sameTitleA = candidate("s1", now, {
+			title: "叶丽反馈安装目录未更改",
+			context: "我先安装试试",
+			payload: { why: "我先安装试试", observedAt: now.toISOString() },
+		});
+		const sameTitleB = candidate("s2", new Date(now.getTime() + 60_000), {
+			title: "叶丽反馈安装目录未更改",
+			context: "D:\\CBD\\聚典写作助手",
+			payload: {
+				why: "D:\\CBD\\聚典写作助手",
+				observedAt: new Date(now.getTime() + 60_000).toISOString(),
+			},
+		});
+		const { queue } = await ingest(dir, store, now, [dateA, dateB, sameTitleA, sameTitleB]);
+		expect(store.listByStates(["new", "reported"], { server: "demo", stream: "chat" })).toHaveLength(4);
+		expect(queue).toHaveLength(4);
+	});
+
 	it("absorbs existing duplicate open rows and exposes the merged count in the inbox", async () => {
 		const dir = setup();
 		const store = openStore(dir);
 		const now = new Date("2026-12-31T10:00:00Z");
 		const first = store.insertItem(candidate("old1", now), now);
 		const second = store.insertItem(
-			candidate("old2", new Date(now.getTime() + 60_000), { context: "第二封重复邮件" }),
+			candidate("old2", new Date(now.getTime() + 60_000)),
 			new Date(now.getTime() + 60_000),
 		);
 		for (const item of [first, second]) {
@@ -122,7 +154,7 @@ describe("short-window duplicate convergence", () => {
 		expect(inbox.items[0]).toMatchObject({
 			id: first.id,
 			duplicate_count: 2,
-			duplicate_latest: "第二封重复邮件",
+			duplicate_latest: "安装目录还留着旧版本",
 		});
 	});
 

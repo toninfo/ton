@@ -4,8 +4,10 @@
  * Sources occasionally expose the same thing under two different stable keys (two rows for one
  * mail thread, two memory tasks with the same title). Ingesting both as separate open items makes
  * Shui notify twice and dispatch two work agents for the same job. A duplicate is the same
- * server/stream, the same normalized title, and an observed time within a short window. The first
- * item stays canonical; later keys are recorded as aliases and shown as a count on it.
+ * server/stream, the same normalized title AND content, and an observed time within a short
+ * window. Title-only matching is too loose: archived WeChat days share a date title, email
+ * replies share a subject, and several memory tasks share a generated title. The first item stays
+ * canonical; later keys are recorded as aliases and shown as a count on it.
  */
 
 import type { AssistantStore, DuplicateRow } from "./store.ts";
@@ -14,9 +16,29 @@ import { type Candidate, type ItemRow, OPEN_STATES } from "./types.ts";
 export const DUPLICATE_WINDOW_MS = 15 * 60_000;
 
 const TITLE_PUNCTUATION = /[\s　·,，.。!！?？:：;；\-—_~`"'“”‘’()（）[\]【】{}<>《》/\\]/g;
+const GENERIC_TITLE =
+	/^(?:\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?|\d{1,2}[-/.月]\d{1,2}日?|\d{1,2}:\d{2}(?::\d{2})?|\d+)$/;
+
+function normalizeText(value: string): string {
+	return value.trim().toLowerCase().replace(TITLE_PUNCTUATION, "");
+}
 
 export function duplicateTitleKey(title: string): string {
-	return title.trim().toLowerCase().replace(TITLE_PUNCTUATION, "");
+	return normalizeText(title);
+}
+
+/** Identity for duplicate convergence: meaningful title plus identical content. */
+export function duplicateContentKey(input: {
+	title: string;
+	context?: string | null;
+	payload?: Record<string, unknown>;
+}): string {
+	const title = duplicateTitleKey(input.title);
+	if (title.length < 4 || GENERIC_TITLE.test(input.title.trim())) return "";
+	const why = typeof input.payload?.why === "string" ? input.payload.why : "";
+	const body = normalizeText([input.context ?? "", why].filter(Boolean).join("\n"));
+	if (body.length < 4) return "";
+	return `${title}\u0000${body}`;
 }
 
 function parsePayload(item: Pick<ItemRow, "payload">): Record<string, unknown> {
@@ -87,17 +109,19 @@ export function findOpenDuplicateCanonical(
 	now = new Date(),
 ): ItemRow | undefined {
 	if (!eligibleForDuplicate({ server: candidate.server, payload: candidate.payload })) return undefined;
-	const key = duplicateTitleKey(candidate.title);
+	const key = duplicateContentKey(candidate);
 	if (!key) return undefined;
 	const observed = candidateObservedMs(candidate, now);
-	const matches = store
-		.listByStates(OPEN_STATES, { server: candidate.server, stream: candidate.stream })
-		.filter(
-			(item) =>
-				duplicateTitleKey(item.title) === key &&
-				Math.abs(itemObservedMs(item) - observed) <= DUPLICATE_WINDOW_MS &&
-				!(candidate.urgencyHint === "P0" && item.state === "ignored"),
-		);
+	const matches = store.listByStates(OPEN_STATES, { server: candidate.server, stream: candidate.stream }).filter(
+		(item) =>
+			duplicateContentKey({
+				title: item.title,
+				context: item.context,
+				payload: parsePayload(item),
+			}) === key &&
+			Math.abs(itemObservedMs(item) - observed) <= DUPLICATE_WINDOW_MS &&
+			!(candidate.urgencyHint === "P0" && item.state === "ignored"),
+	);
 	return matches.sort(compareCanonical)[0];
 }
 
@@ -152,7 +176,11 @@ export function absorbExistingDuplicates(store: AssistantStore, now: Date, runId
 		.filter((item) => eligibleForDuplicate({ server: item.server, payload: parsePayload(item) }))
 		.map((item) => ({
 			item,
-			key: duplicateTitleKey(item.title),
+			key: duplicateContentKey({
+				title: item.title,
+				context: item.context,
+				payload: parsePayload(item),
+			}),
 			observed: itemObservedMs(item),
 		}))
 		.filter((entry) => entry.key)
@@ -209,17 +237,19 @@ export function absorbExistingDuplicates(store: AssistantStore, now: Date, runId
 /** Is another open item with the same source/title window already being worked? */
 export function duplicateInFlight(store: AssistantStore, item: ItemRow): ItemRow | undefined {
 	if (!eligibleForDuplicate({ server: item.server, payload: parsePayload(item) })) return undefined;
-	const key = duplicateTitleKey(item.title);
+	const key = duplicateContentKey({ title: item.title, context: item.context, payload: parsePayload(item) });
 	if (!key) return undefined;
 	const observed = itemObservedMs(item);
-	return store
-		.listByStates(["working"], { server: item.server, stream: item.stream })
-		.find(
-			(other) =>
-				other.id !== item.id &&
-				duplicateTitleKey(other.title) === key &&
-				Math.abs(itemObservedMs(other) - observed) <= DUPLICATE_WINDOW_MS,
-		);
+	return store.listByStates(["working"], { server: item.server, stream: item.stream }).find(
+		(other) =>
+			other.id !== item.id &&
+			duplicateContentKey({
+				title: other.title,
+				context: other.context,
+				payload: parsePayload(other),
+			}) === key &&
+			Math.abs(itemObservedMs(other) - observed) <= DUPLICATE_WINDOW_MS,
+	);
 }
 
 export function duplicateSummary(rows: readonly DuplicateRow[]): { count: number; latest: string } {
