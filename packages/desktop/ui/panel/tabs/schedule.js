@@ -219,7 +219,17 @@ function formatDuration(ms) {
 }
 
 function lastRunInfo(job) {
-	if (!job.last_status) return { text: "从未运行", tone: "", title: "" };
+	if (!job.last_status) {
+		if (job.kind === "gated" && job.last_checked_at) {
+			const checked = shortTime(job.last_checked_at);
+			return {
+				text: "尚未触发",
+				tone: "",
+				title: checked ? `脚本检查未要求执行 · 最近检查 ${checked}` : "脚本检查未要求执行",
+			};
+		}
+		return { text: "从未运行", tone: "", title: "" };
+	}
 	const parts = [job.last_status, shortTime(job.last_run_at)];
 	const duration = Number(job.last_duration_ms);
 	if (Number.isFinite(duration) && job.last_duration_ms !== null && job.last_duration_ms !== undefined) {
