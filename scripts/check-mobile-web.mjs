@@ -48,6 +48,7 @@ function createMock() {
       deleteCalls: [],
       verifyDecisions: [],
       assistantStops: [],
+      fullAuto: false,
       feedbackCalls: [],
       feedbackRetryCalls: [],
       searchCalls: [],
@@ -116,7 +117,7 @@ function createMock() {
       }
       if (req.method === "GET" && url.pathname === "/api/me") {
         if (!state.auth) return json(401, { ok: false, error: "unauthorized" });
-        return json(200, { ok: true, name: "Shui", device: { id: "d-test", name: "iPhone" } });
+        return json(200, { ok: true, name: "Shui", full_auto: state.fullAuto === true, device: { id: "d-test", name: "iPhone" } });
       }
       if (req.method === "POST" && url.pathname === "/api/pair") {
         const body = JSON.parse((await readBody()).toString() || "{}");
@@ -139,6 +140,7 @@ function createMock() {
         return json(200, {
           ok: true,
           name: "Shui",
+          full_auto: state.fullAuto === true,
           working: true,
           device: { id: "d-test", name: "iPhone" },
           messages,
@@ -658,6 +660,14 @@ try {
     eq(await cdp.eval("document.getElementById('conn-state').textContent"), "在线", "connection status");
   });
 
+  await test("全自主标记同步到手机端", async () => {
+    await bootScenario({ fullAuto: true });
+    await cdp.waitFor("!document.getElementById('full-auto-badge').hidden", "full auto badge visible");
+    eq(await cdp.eval("document.getElementById('full-auto-badge').textContent"), "全自主", "full auto badge text");
+    await bootScenario({ fullAuto: false });
+    await cdp.waitFor("document.getElementById('full-auto-badge').hidden", "full auto badge hidden");
+  });
+
   await test("待处理条显示、点击刷新并定位问题消息", async () => {
     await bootScenario({
       messages: [
@@ -994,6 +1004,11 @@ try {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor("document.querySelectorAll('.pending-file.ready').length === 2", "two uploads ready");
+    await cdp.click(".pending-thumb");
+    await cdp.waitFor("!document.getElementById('image-viewer').hidden", "pending thumbnail preview");
+    eq(await cdp.eval("document.getElementById('viewer-title').textContent"), "截图.png", "pending preview title");
+    await cdp.click("#viewer-close");
+    await cdp.waitFor("document.getElementById('image-viewer').hidden", "pending preview closed");
     eq(await cdp.eval("document.getElementById('send-btn').disabled"), false, "send enabled with attachments");
     await cdp.click("#send-btn");
     await cdp.waitFor("document.querySelector('.msg-image') !== null && document.querySelector('.msg-file') !== null", "attachments rendered");

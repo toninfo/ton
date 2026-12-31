@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   name: "Shui",
   workAgentName: "",
+  fullAuto: false,
   device: null,
   messages: [],
   tasks: [],
@@ -646,6 +647,12 @@ function showPair(message = "") {
   error.textContent = message;
   $("pair-code").focus();
   document.title = "连接 Shui";
+}
+
+function setFullAuto(value) {
+  state.fullAuto = value === true;
+  const badge = $("full-auto-badge");
+  if (badge) badge.hidden = !state.fullAuto;
 }
 
 function showChat() {
@@ -2002,6 +2009,7 @@ async function loadHistoryNow(options = {}) {
     const data = await api(`/api/history${query}`);
     state.name = data.name || state.name;
     state.workAgentName = data.work_agent_name || state.workAgentName;
+    setFullAuto(data.full_auto === true);
     state.device = data.device || state.device;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -2150,7 +2158,8 @@ function renderPendingFiles() {
         const image = document.createElement("img");
         image.className = "pending-thumb";
         image.src = item.previewUrl;
-        image.alt = "";
+        image.alt = item.name || "图片";
+        image.addEventListener("click", () => openImageViewer(item.previewUrl, item.name || "图片"));
         chip.append(image);
       } else {
         const icon = document.createElement("span");
@@ -2551,6 +2560,7 @@ async function boot() {
     const me = await api("/api/me");
     state.name = me.name || state.name;
     state.workAgentName = me.work_agent_name || state.workAgentName;
+    setFullAuto(me.full_auto === true);
     state.device = me.device || null;
     showChat();
     restoreDraft();

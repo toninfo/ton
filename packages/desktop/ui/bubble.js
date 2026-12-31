@@ -32,6 +32,7 @@ const BREATH_MS = 2800;
 const GROW_MS = 460;
 
 const cardsEl = document.getElementById("cards");
+const cardsHintEl = document.getElementById("cards-hint");
 initI18n();
 const bubbleEl = document.getElementById("bubble");
 const miniEl = document.getElementById("mini");
@@ -569,6 +570,19 @@ for (const type of ACTIVITY_EVENTS) {
 
 const MAX_SHEET_HEIGHT = 560;
 
+function updateCardsHint() {
+	if (!cardsHintEl) return;
+	const scrollable = cardsEl.classList.contains("scrollable");
+	const atBottom =
+		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
+	if (!scrollable || cards.size === 0 || atBottom) {
+		cardsHintEl.hidden = true;
+		return;
+	}
+	cardsHintEl.hidden = false;
+	cardsHintEl.textContent = `共 ${cards.size} 条 · 向下滚动`;
+}
+
 function sheetHeightLimit() {
 	const avail = Number(window.screen?.availHeight) || window.innerHeight || 768;
 	return Math.max(280, Math.min(MAX_SHEET_HEIGHT, Math.round(avail * 0.72)));
@@ -587,11 +601,14 @@ function reportHeight() {
 	const natural = Math.ceil(content + 2);
 	const height = Math.min(natural, sheetHeightLimit());
 	cardsEl.classList.toggle("scrollable", natural > height);
+	updateCardsHint();
 	void invoke("bubble_resize", {
 		height,
 		dpr: window.devicePixelRatio,
 	});
 }
+
+cardsEl.addEventListener("scroll", updateCardsHint, { passive: true });
 
 const sizeObserver = new ResizeObserver(() => reportHeight());
 sizeObserver.observe(cardsEl);

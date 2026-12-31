@@ -59,6 +59,7 @@ import { assistantName, shuiCoreFacts, workAgentName } from "./profile/core.ts";
 import { readIdentity } from "./profile/identity.ts";
 import { loadSelf } from "./self.ts";
 import { AssistantError, AssistantService } from "./service.ts";
+import { loadSettings } from "./settings.ts";
 import { enqueueFeedbackReview, retryFailedFeedback } from "./shui-feedback.ts";
 import { AssistantStore } from "./store.ts";
 import { assistantIsWorking } from "./support-mcp.ts";
@@ -435,6 +436,7 @@ export async function startWebServer(
 
 	const currentAssistantName = () => assistantName(agentDir);
 	const currentWorkAgentName = () => workAgentName(agentDir);
+	const currentFullAuto = () => loadSettings(agentDir).settings.fullAuto === true;
 
 	function broadcastUpdate(): void {
 		const payload = `event: update\ndata: ${JSON.stringify({ at: now().toISOString() })}\n\n`;
@@ -540,6 +542,7 @@ export async function startWebServer(
 				ok: true,
 				name: currentAssistantName(),
 				work_agent_name: currentWorkAgentName(),
+				full_auto: currentFullAuto(),
 				device: publicWebDevice(device),
 				working: assistantIsWorking(agentDir),
 				api: WEB_API_VERSION,
@@ -804,6 +807,7 @@ export async function startWebServer(
 				ok: true,
 				name: currentAssistantName(),
 				work_agent_name: currentWorkAgentName(),
+				full_auto: currentFullAuto(),
 				working: assistantIsWorking(agentDir),
 				device: publicWebDevice(device),
 				...history,

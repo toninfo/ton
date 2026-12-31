@@ -401,6 +401,7 @@ function renderChatUploads(view) {
 	if (!bar) return;
 	const uploads = view.uploads || [];
 	bar.hidden = uploads.length === 0;
+	let draggingKey = "";
 	const chips = uploads.map((item) => {
 		const statusText =
 			item.status === "uploading"
@@ -434,6 +435,37 @@ function renderChatUploads(view) {
 			el("span.chat-upload-name", { text: item.name }),
 			el("span.chat-upload-status", { text: statusText }),
 		);
+		if (uploads.length > 1) {
+			chip.draggable = true;
+			chip.addEventListener("dragstart", (event) => {
+				draggingKey = item.key;
+				chip.classList.add("dragging");
+				event.dataTransfer?.setData("text/plain", item.key);
+				if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+			});
+			chip.addEventListener("dragend", () => {
+				draggingKey = "";
+				chip.classList.remove("dragging");
+				for (const node of bar.querySelectorAll(".chat-upload-chip")) node.classList.remove("drag-over");
+			});
+			chip.addEventListener("dragover", (event) => {
+				if (!draggingKey || draggingKey === item.key) return;
+				event.preventDefault();
+				chip.classList.add("drag-over");
+			});
+			chip.addEventListener("dragleave", () => chip.classList.remove("drag-over"));
+			chip.addEventListener("drop", (event) => {
+				event.preventDefault();
+				chip.classList.remove("drag-over");
+				const fromKey = draggingKey || event.dataTransfer?.getData("text/plain") || "";
+				const from = uploads.findIndex((entry) => entry.key === fromKey);
+				const to = uploads.findIndex((entry) => entry.key === item.key);
+				if (from < 0 || to < 0 || from === to) return;
+				const [moved] = uploads.splice(from, 1);
+				if (moved) uploads.splice(to, 0, moved);
+				renderChatUploads(view);
+			});
+		}
 		if (item.status === "error") {
 			chip.setAttribute("role", "button");
 			chip.tabIndex = 0;
@@ -452,10 +484,25 @@ function renderChatUploads(view) {
 		chip.append(remove);
 		return chip;
 	});
-	bar.replaceChildren(
+	const head = el(
+		"div.chat-upload-head",
+		{},
 		el("span.chat-upload-hint", { text: `附件 ${uploads.length}/${CHAT_ATTACHMENT_MAX_COUNT}` }),
-		...chips,
+		uploads.length > 1
+			? el("button.chat-upload-clear", {
+					type: "button",
+					text: "清空",
+					title: "清空附件",
+					"aria-label": "清空附件",
+					onclick: () => {
+						for (const item of uploads) revokeUploadPreview(item);
+						view.uploads = [];
+						renderChatUploads(view);
+					},
+				})
+			: null,
 	);
+	bar.replaceChildren(head, ...chips);
 	updateComposer(view);
 }
 

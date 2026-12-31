@@ -53,7 +53,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .topbar { flex: 0 0 auto; display: flex; align-items: center; gap: 11px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); z-index: 2; }
 .avatar { width: 38px; height: 38px; border-radius: 12px; object-fit: cover; }
 .topbar-text { flex: 1; min-width: 0; }
+.topbar-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .topbar-text h1 { margin: 0; font-size: 17px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.full-auto-badge { flex: none; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.full-auto-badge[hidden] { display: none; }
 #conn-state { font-size: 12px; color: var(--muted); }
 .icon-btn { border: 0; background: transparent; width: 38px; height: 38px; border-radius: 12px; font-size: 20px; color: var(--muted); }
 .icon-btn:active { background: var(--panel-2); }
@@ -214,7 +217,7 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 .queue-remove { flex: none; width: 24px; height: 24px; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; }
 .pending-files { flex: 0 0 auto; display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px 0; background: var(--bg); -webkit-overflow-scrolling: touch; }
 .pending-file { position: relative; display: flex; align-items: center; gap: 6px; flex: none; max-width: 220px; padding: 6px 26px 6px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 12px; }
-.pending-thumb { width: 30px; height: 30px; flex: none; border-radius: 8px; object-fit: cover; background: var(--panel-2); }
+.pending-thumb { width: 30px; height: 30px; flex: none; border-radius: 8px; object-fit: cover; background: var(--panel-2); cursor: zoom-in; }
 .pending-icon { flex: none; padding: 2px 5px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 10px; }
 .pending-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-status { flex: none; color: var(--muted); font-size: 10.5px; }

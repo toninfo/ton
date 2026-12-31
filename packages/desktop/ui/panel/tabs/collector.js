@@ -95,7 +95,8 @@ async function renderCollector(ctx) {
 		invoke("fleet", { args: ["status"] }).catch(() => null),
 	]);
 	const running = Boolean(state.running);
-	const updatedNode = el("span.card-updated", { text: freshnessLabel(Date.now()) });
+	const updatedAt = Date.now();
+	const updatedNode = el("span.card-updated", { text: freshnessLabel(updatedAt) });
 	const statusHead = cardHead("pulse", "采集服务");
 	statusHead.append(updatedNode);
 	const statusActions = el("div.collector-head-actions", {}, ...collectorStatusActions(ctx, running));
@@ -317,7 +318,7 @@ async function renderCollector(ctx) {
 			el("pre", { text: `未配置或读取失败：${errorText(error)}` }),
 		);
 	}
-	collectorView = { ctx, statusActions, statusBody, rowsWrap, applyRowFilter, updatedNode };
+	collectorView = { ctx, statusActions, statusBody, rowsWrap, applyRowFilter, updatedNode, updatedAt };
 	return [el("div.collector-stack", {}, statusCard, collectorCard, logsCard, mirrorCard)];
 }
 
@@ -331,6 +332,11 @@ function collectorEditing() {
 	}
 	return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement;
 }
+
+setInterval(() => {
+	const node = collectorView?.updatedNode;
+	if (node?.isConnected && collectorView.updatedAt) node.textContent = freshnessLabel(collectorView.updatedAt);
+}, 1000);
 
 async function refreshCollector(ctx) {
 	if (ctx.current !== "collector" || collectorRefreshBusy) return true;
@@ -348,7 +354,8 @@ async function refreshCollector(ctx) {
 		view.statusBody.replaceChildren(...collectorStatusBody(state, collector));
 		view.rowsWrap.replaceChildren(...collectorHealthRows(ctx, collector));
 		view.applyRowFilter();
-		view.updatedNode.textContent = freshnessLabel(Date.now());
+		view.updatedAt = Date.now();
+		view.updatedNode.textContent = freshnessLabel(view.updatedAt);
 	} catch {
 		// Keep current content; the next poll retries.
 	} finally {

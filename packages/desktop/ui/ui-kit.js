@@ -1,5 +1,5 @@
 // Small shared DOM builders and controls used by the panel tabs.
-import { copyText, el } from "./common.js";
+import { copyText, el, errorText, ton } from "./common.js";
 import { icon } from "./icons.js";
 
 export function iconButton(name, title, onclick, cls = "small") {
@@ -38,22 +38,61 @@ export function confirmIconButton(name, title, onConfirm, confirmTip = "确认�
 export function locateBar(ctx) {
 	const item = ctx.locateItem;
 	if (!item?.id) return null;
+	const clear = () => {
+		ctx.locateItem = null;
+		ctx.search.activity = "";
+		ctx.search.history = "";
+		ctx.search.inbox = "";
+		void ctx.navigate(ctx.current);
+	};
+	const actions = [
+		iconButton("copy", "复制事项 ID", async (event) => {
+			event.stopPropagation();
+			const ok = await copyText(item.id);
+			ctx.toast?.(ok ? "已复制事项 ID" : "复制失败");
+		}),
+	];
+	if (item.sourcePath || item.origin === "zentao") {
+		actions.push(
+			el("button.small", {
+				type: "button",
+				text: "打开来源",
+				onclick: async (event) => {
+					const button = event.currentTarget;
+					if (button.disabled) return;
+					button.disabled = true;
+					try {
+						const result = await ton("act", item.id, "--action", "open");
+						if (result?.message) ctx.toast?.(result.message);
+					} catch (error) {
+						ctx.toast?.(`打开失败：${errorText(error)}`);
+					} finally {
+						button.disabled = false;
+					}
+				},
+			}),
+		);
+	}
+	if (ctx.current !== "inbox") {
+		actions.push(
+			el("button.small", {
+				type: "button",
+				text: "待办",
+				onclick: () => {
+					ctx.search.inbox = "";
+					void ctx.navigate("inbox");
+				},
+			}),
+		);
+	}
+	actions.push(el("button.small", { type: "button", text: "显示全部", onclick: clear }));
 	return el(
 		"div.locate-bar",
 		{},
 		icon("search", 13),
 		el("span.locate-text", { text: `已定位：${item.title || item.id}` }),
 		el("span.spacer"),
-		el("button.small", {
-			type: "button",
-			text: "显示全部",
-			onclick: () => {
-				ctx.locateItem = null;
-				ctx.search.activity = "";
-				ctx.search.history = "";
-				void ctx.navigate(ctx.current);
-			},
-		}),
+		...actions,
 	);
 }
 

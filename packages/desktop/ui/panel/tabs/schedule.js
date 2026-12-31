@@ -1,6 +1,6 @@
 // Schedule tab: cron jobs backed by the desktop schedule command.
 
-import { el, errorText, schedule, shortTime } from "../../common.js";
+import { copyText, el, errorText, schedule, shortTime } from "../../common.js";
 import { icon } from "../../icons.js";
 import { cardHead, confirmIconButton, emptyState, field, iconButton } from "../../ui-kit.js";
 
@@ -246,29 +246,81 @@ async function renderSchedule(ctx) {
 			text: nextRunLabel(job.next_run_at),
 			title: shortTime(job.next_run_at),
 		});
-		const output = el("pre.schedule-output", { hidden: !openRunDetails.has(job.id) });
+		const output = el("div.schedule-output", { hidden: !openRunDetails.has(job.id) });
+		const runJobNow = async (button) => {
+			if (button?.disabled) return;
+			if (button) button.disabled = true;
+			try {
+				await schedule(["run", job.id]);
+				ctx.toast("已启动");
+				setTimeout(() => void ctx.navigate("schedule"), 800);
+			} catch (error) {
+				ctx.toast(`启动失败：${errorText(error)}`);
+				if (button) button.disabled = false;
+			}
+		};
+		const runErrorSummary = (run) => {
+			const error = String(run.error || "").trim();
+			if (error) return error;
+			const tail = String(run.error_tail || "").trim();
+			if (tail) return tail.split(/\r?\n/).filter(Boolean).slice(-1)[0] || tail;
+			if (run.status === "failed" || run.status === "error") {
+				const out = String(run.output_tail || "").trim();
+				return out.split(/\r?\n/).filter(Boolean).slice(-1)[0] || "运行失败";
+			}
+			return "";
+		};
+		const renderRunNodes = (runs) => {
+			if (runs.length === 0) return [el("div.card-hint", { text: "没有运行记录" })];
+			return runs.map((run) => {
+				const duration = Number(run.duration_ms);
+				const meta = [
+					`#${run.id}`,
+					run.status,
+					shortTime(run.started_at ?? run.claimed_at),
+					Number.isFinite(duration) ? `耗时 ${formatDuration(duration)}` : "",
+				]
+					.filter(Boolean)
+					.join(" · ");
+				const tail = String(run.output_tail || run.error_tail || run.error || "").trim();
+				const summary = runErrorSummary(run);
+				const actions = el("div.schedule-run-actions");
+				if (summary) {
+					actions.append(
+						el("button.small", {
+							type: "button",
+							text: "复制错误",
+							title: summary,
+							onclick: async () => {
+								const ok = await copyText(summary);
+								ctx.toast(ok ? "已复制错误摘要" : "复制失败");
+							},
+						}),
+					);
+				}
+				actions.append(
+					el("button.small", {
+						type: "button",
+						text: "重跑",
+						onclick: (event) => void runJobNow(event.currentTarget),
+					}),
+				);
+				return el(
+					"div.schedule-run",
+					{},
+					el("div.schedule-run-head", { text: meta }),
+					tail ? el("pre", { text: tail }) : null,
+					actions,
+				);
+			});
+		};
 		const toggleRunDetails = async (button) => {
 			if (button?.disabled) return;
 			if (button) button.disabled = true;
 			const willOpen = output.hidden;
 			try {
 				const result = await schedule(["show", job.id, "--runs", "5"]);
-				const runs = result.runs ?? [];
-				output.textContent =
-					runs
-						.map((run) => {
-							const duration = Number(run.duration_ms);
-							const meta = [
-								`#${run.id}`,
-								run.status,
-								shortTime(run.started_at ?? run.claimed_at),
-								Number.isFinite(duration) ? `耗时 ${formatDuration(duration)}` : "",
-							]
-								.filter(Boolean)
-								.join(" · ");
-							return `${meta}\n${run.output_tail ?? run.error_tail ?? run.error ?? ""}`;
-						})
-						.join("\n\n") || "没有运行记录";
+				output.replaceChildren(...renderRunNodes(result.runs ?? []));
 				output.hidden = !willOpen;
 				if (willOpen) openRunDetails.add(job.id);
 				else openRunDetails.delete(job.id);
@@ -309,17 +361,7 @@ async function renderSchedule(ctx) {
 			enabledBadge,
 		});
 		const detail = iconButton("list", "运行记录", (event) => void toggleRunDetails(event.currentTarget));
-		const run = iconButton("play", "立即运行", async (event) => {
-				event.currentTarget.disabled = true;
-				try {
-					await schedule(["run", job.id]);
-					ctx.toast("已启动");
-					setTimeout(() => void ctx.navigate("schedule"), 800);
-				} catch (error) {
-					ctx.toast(`启动失败：${errorText(error)}`);
-					event.currentTarget.disabled = false;
-				}
-		}, "small.primary");
+		const run = iconButton("play", "立即运行", (event) => void runJobNow(event.currentTarget), "small.primary");
 		const toggle = iconButton("power", job.enabled ? "停用" : "启用", async (event) => {
 				event.currentTarget.disabled = true;
 				try {

@@ -302,7 +302,12 @@ async function runFocus(id) {
 						(entry) => entry.item?.id === targetId || entry.item_id === targetId,
 					);
 					if (hit) {
-						ctx.locateItem = { id: targetId, title: hit.item?.title || targetId };
+						ctx.locateItem = {
+							id: targetId,
+							title: hit.item?.title || targetId,
+							sourcePath: hit.item?.source_path || "",
+							origin: hit.item?.origin || "",
+						};
 						ctx.search.activity = "";
 						await show("activity");
 						target = findFocusTarget(targetId);
@@ -323,7 +328,12 @@ async function runFocus(id) {
 					const found = await ton("inbox", "--history", "--limit", "20", "--query", targetId);
 					const hit = (found.items ?? []).find((item) => item.id === targetId);
 					if (hit) {
-						ctx.locateItem = { id: targetId, title: hit.title || targetId };
+						ctx.locateItem = {
+							id: targetId,
+							title: hit.title || targetId,
+							sourcePath: hit.source_path || "",
+							origin: hit.origin || "",
+						};
 						ctx.search.history = "";
 						await show("history");
 						target = findFocusTarget(targetId);

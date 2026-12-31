@@ -1859,6 +1859,13 @@ async function runTab(tab) {
 					window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("巡检输出尾部"),
 					"schedule: clicking last run should expand run details",
 				);
+				const runActions = [...window.document.querySelectorAll(".schedule-run-actions button")].map(
+					(node) => node.textContent,
+				);
+				assert(
+					runActions.includes("复制错误") && runActions.includes("重跑"),
+					`schedule: run actions missing: ${runActions.join(",")}`,
+				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
 					"schedule: form should only keep the frequency select",

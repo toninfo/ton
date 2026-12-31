@@ -224,6 +224,16 @@ body.edge-right #bubble {
 	overscroll-behavior: contain;
 }
 
+.cards-hint {
+	flex: none;
+	padding: 0 16px 8px;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.4;
+	text-align: center;
+	pointer-events: none;
+}
+
 #cards::-webkit-scrollbar {
 	width: 6px;
 }

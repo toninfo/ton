@@ -741,6 +741,7 @@ async function renderKnowledge(ctx) {
 		agentToggles: new Map(),
 		archiveSummary,
 		archiveWarn,
+		updatedAt: Date.now(),
 		updatedNode: el("span.card-updated", { text: freshnessLabel(Date.now()) }),
 		idsKey: `${collectors.map((c) => c.id).join(",")}|${agentSources.map((c) => c.id).join(",")}`,
 	};
@@ -911,6 +912,11 @@ function knowledgeEditing() {
 	return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement;
 }
 
+setInterval(() => {
+	const node = knowledgeView?.updatedNode;
+	if (node?.isConnected && knowledgeView.updatedAt) node.textContent = freshnessLabel(knowledgeView.updatedAt);
+}, 1000);
+
 async function refreshKnowledge(ctx) {
 	if (ctx.current !== "knowledge" || knowledgeRefreshBusy) return true;
 	if (knowledgeEditing()) return true;
@@ -944,7 +950,8 @@ async function refreshKnowledge(ctx) {
 		);
 		if (view.archiveSummary.textContent !== summary) view.archiveSummary.textContent = summary;
 		applyArchiveWarn(view.archiveWarn, metrics.coverage);
-		view.updatedNode.textContent = freshnessLabel(Date.now());
+		view.updatedAt = Date.now();
+		view.updatedNode.textContent = freshnessLabel(view.updatedAt);
 		for (const c of collectors) {
 			const toggle = view.sourceToggles.get(c.id);
 			if (toggle) {

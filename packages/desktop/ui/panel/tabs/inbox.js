@@ -1,7 +1,7 @@
 // Inbox tab: active, snoozed, muted and ignored items.
 
 import { el, errorText, ton } from "../../common.js";
-import { confirmIconButton, emptyState, iconButton } from "../../ui-kit.js";
+import { confirmIconButton, emptyState, iconButton, locateBar } from "../../ui-kit.js";
 import {
 	ackButton,
 	ackMany,
@@ -65,15 +65,29 @@ function inboxFilterBar(ctx, inbox) {
 	);
 }
 
+function scopeInbox(ctx, inbox) {
+	const id = ctx.locateItem?.id;
+	if (!id) return inbox;
+	return { ...inbox, items: inbox.items.filter((item) => item.id === id) };
+}
+
 function inboxNodes(ctx, inbox, query) {
+	const locate = locateBar(ctx);
 	if (inbox.items.length === 0) {
-		return [emptyState("inbox", query ? "没有匹配的待办" : "没有待办")];
+		return [
+			...(locate ? [locate] : []),
+			emptyState("inbox", ctx.locateItem?.id ? "未找到这条待办" : query ? "没有匹配的待办" : "没有待办"),
+		];
 	}
 	const filterBar = inboxFilterBar(ctx, inbox);
 	const activeFilter = INBOX_FILTERS.find((filter) => filter.id === inboxFilter);
 	const filtered = activeFilter ? inbox.items.filter(activeFilter.test) : inbox.items;
 	if (filtered.length === 0) {
-		return [...(filterBar ? [filterBar] : []), emptyState("inbox", "没有匹配的待办")];
+		return [
+			...(locate ? [locate] : []),
+			...(filterBar ? [filterBar] : []),
+			emptyState("inbox", "没有匹配的待办"),
+		];
 	}
 	const bulk = { text: "已处理所选", confirm: "处理", run: (ids) => ackMany(ctx, ids) };
 	const list = selectableList(ctx, "item", bulk);
@@ -208,14 +222,14 @@ function inboxNodes(ctx, inbox, query) {
 		nodes.push(group);
 	}
 	list.refresh();
-	return [...(filterBar ? [filterBar] : []), list.toolbar, ...nodes];
+	return [...(locate ? [locate] : []), ...(filterBar ? [filterBar] : []), list.toolbar, ...nodes];
 }
 
 async function renderInbox(ctx) {
 	const query = ctx.search.inbox;
 	const inbox = await ton("inbox", "--read", ...(query ? ["--query", query] : []), "--json");
 	const search = ctx.searchField("inbox", "搜索待办，回车");
-	const nodes = inboxNodes(ctx, inbox, query);
+	const nodes = inboxNodes(ctx, scopeInbox(ctx, inbox), query);
 	const anchor = document.createComment("inbox-end");
 	inboxView = { search, anchor, nodes, ctx };
 	if (typeof window !== "undefined") {
@@ -257,7 +271,7 @@ async function refreshInbox(ctx) {
 				}),
 			);
 		}
-		const nodes = inboxNodes(ctx, inbox, query);
+		const nodes = inboxNodes(ctx, scopeInbox(ctx, inbox), query);
 		const anchor = inboxView.anchor;
 		for (const node of nodes) anchor.before(node);
 		for (const node of inboxView.nodes) node.remove();
