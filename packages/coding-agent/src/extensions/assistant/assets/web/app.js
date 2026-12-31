@@ -45,6 +45,7 @@ const state = {
   historySignature: "",
   failedSend: null,
   queue: [],
+  queueVersion: 0,
   editingQueueId: null,
   viewer: null,
   menuText: "",
@@ -61,6 +62,7 @@ async function chatQueueRequest(action, body = {}, messageText = "") {
     const data = await api(`/api/queue/${action}`, { method: "POST", body });
     if (Array.isArray(data?.queue)) {
       state.queue = data.queue;
+      state.queueVersion += 1;
       renderQueueBar();
       updateSendState();
     }
@@ -1946,13 +1948,15 @@ async function loadHistoryNow(options = {}) {
     const container = $("messages");
     const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 180;
     const previousLastId = state.messages.at(-1)?.id;
+    const queueVersion = state.queueVersion;
     const data = await api(`/api/history${query}`);
     state.name = data.name || state.name;
     state.workAgentName = data.work_agent_name || state.workAgentName;
     state.device = data.device || state.device;
     const incoming = Array.isArray(data.messages) ? data.messages : [];
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-    const queue = Array.isArray(data.queue) ? data.queue : [];
+    const incomingQueue = Array.isArray(data.queue) ? data.queue : [];
+    const queue = state.queueVersion === queueVersion ? incomingQueue : state.queue;
     const signature = historySignature(incoming, tasks, queue);
     const hasLocal = state.messages.some((message) => message.local);
     if (!options.before && !options.forceRender && !hasLocal && signature === state.historySignature) {
@@ -2301,6 +2305,7 @@ async function runQueuedSend(item) {
     if (sent?.queued) {
       if (Array.isArray(sent.queue)) {
         state.queue = sent.queue;
+        state.queueVersion += 1;
         renderQueueBar();
         updateSendState();
       }
@@ -2370,6 +2375,7 @@ async function enqueueChatOnServer(item) {
   });
   if (Array.isArray(data?.queue)) {
     state.queue = data.queue;
+    state.queueVersion += 1;
     renderQueueBar();
     updateSendState();
   }

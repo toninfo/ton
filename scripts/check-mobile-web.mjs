@@ -852,21 +852,33 @@ try {
     eq(mock.state.messagePosts.length, 1, "second message waits for the first turn");
     eq(mock.state.queue.length, 1, "message stored in server queue");
     eq(mock.state.queue[0].text, "队列第二条", "server queue text");
-    await cdp.waitFor("document.querySelectorAll('.msg-row.local').length <= 1", "first message done", 4000);
+    await cdp.waitFor(
+      "document.querySelectorAll('.msg-row.local').length === 0 && document.querySelectorAll('.msg-row').length >= 4",
+      "first message done",
+      4000,
+    );
     await cdp.eval(`(() => {
       const edit = document.querySelector("#queue-bar .queue-op");
-      edit?.click();
+      if (!edit) throw new Error("queue edit button missing");
+      edit.click();
     })()`);
-    await cdp.waitFor("document.querySelector('.queue-edit-input')", "queue edit input");
+    await cdp.waitFor("document.querySelector('.queue-edit-input') !== null", "queue edit input");
     await cdp.eval(`(() => {
       const input = document.querySelector('.queue-edit-input');
+      const save = document.querySelector('#queue-bar .queue-item .queue-retry');
+      if (!input || !save) throw new Error("queue edit controls missing");
       input.value = '队列改过';
-      document.querySelector('#queue-bar .queue-item .queue-retry')?.click();
+      save.click();
     })()`);
-    await cdp.waitFor("!document.getElementById('queue-bar').hidden", "queue still visible");
+    await cdp.waitFor(
+      "!document.querySelector('.queue-edit-input') && document.querySelector('#queue-bar .queue-text')?.textContent === '队列改过'",
+      "queue edit applied",
+    );
     eq(mock.state.queue[0].text, "队列改过", "server queue edited");
     await cdp.eval(`(() => {
-      document.querySelector("#queue-bar .queue-remove")?.click();
+      const remove = document.querySelector("#queue-bar .queue-remove");
+      if (!remove) throw new Error("queue remove button missing");
+      remove.click();
     })()`);
     await cdp.waitFor("document.getElementById('queue-bar').hidden", "queue cleared by remove");
     eq(mock.state.queue.length, 0, "server queue empty after remove");
