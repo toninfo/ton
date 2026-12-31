@@ -318,6 +318,13 @@ export async function runAnswerCommand(rest: string[], service: AssistantService
 	}
 	const now = new Date();
 	const result = service.answer(ref, answer, now);
+	if (result.already) {
+		out(
+			{ schema: 1, ok: true, ...result, message: "这条事项已经处理过了，不需要再回复。" },
+			() => `这条事项已经处理过了：${result.item.title}`,
+		);
+		return 0;
+	}
 	try {
 		await markItemQuestionAnswered(service.agentDir, { itemId: result.item.id, text: result.answer, now });
 	} catch {

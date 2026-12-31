@@ -1191,10 +1191,13 @@ export class AssistantService {
 	 * The user answered the agent's question. Record it and start a fresh attempt; the prompt
 	 * builder includes the answer, so the agent continues instead of asking again.
 	 */
-	answer(ref: string, text: string, now: Date): { item: ItemView; answer: string } {
+	answer(ref: string, text: string, now: Date): { item: ItemView; answer: string; already?: boolean } {
 		const item = this.requireMutableItem(ref);
 		const answer = text.trim();
 		if (!answer) throw new AssistantError("--text is required");
+		if (CLOSED_STATES.includes(item.state)) {
+			return { item: toView(item), answer, already: true };
+		}
 		this.store.transaction(() => {
 			this.store.event({
 				now,

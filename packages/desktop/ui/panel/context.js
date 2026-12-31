@@ -93,7 +93,28 @@ export function createPanelContext(dom) {
 			button.disabled = true;
 			try {
 				const result = await ton(...args);
-				ctx.toast(label);
+				const command = args[0];
+				let toastLabel = label;
+				if (result?.already === true) {
+					toastLabel = String(result.message ?? "已经处理过了");
+				} else if (command === "ack" && Array.isArray(result?.acked)) {
+					const acked = result.acked.length;
+					const skipped = Array.isArray(result.skipped) ? result.skipped : [];
+					if (acked === 0 && skipped.length > 0) {
+						const reason = skipped[0]?.reason;
+						toastLabel =
+							reason === "waiting"
+								? "等待确认或回复"
+								: reason === "unchanged"
+									? "状态未变"
+									: reason === "deleted"
+										? "已删除"
+										: "已处理";
+					}
+				} else if (command === "dismiss" && result?.changed === false) {
+					toastLabel = "已处理";
+				}
+				ctx.toast(toastLabel);
 				await ctx.navigate(current);
 				return result;
 			} catch (error) {

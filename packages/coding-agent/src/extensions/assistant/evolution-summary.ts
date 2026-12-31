@@ -2,7 +2,9 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { loadApprovalRules } from "./approval-rules.ts";
 import { EVOLUTION_SNAPSHOT_CATEGORIES, listEvolutionSnapshotsDetailed } from "./evolution-snapshots.ts";
+import { listExperience } from "./experience.ts";
 import { type NaturalnessMetrics, naturalnessReport } from "./naturalness.ts";
 import { getAssistantDir } from "./paths.ts";
 import { workAgentName } from "./profile/core.ts";
@@ -11,6 +13,8 @@ import { evaluateSelfChangeEffects, type SelfChangeEffect } from "./self-change-
 import { checkSelfConsistency, type SelfConsistencyReport } from "./self-consistency.ts";
 import { buildSelfMirror, renderSelfMirror, type SelfMirror } from "./self-mirror.ts";
 import { readShuiMaintenanceLog } from "./shui-maintenance.ts";
+import { loadShuiMemory } from "./shui-memory.ts";
+import { listSuppressions } from "./suppress.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -131,6 +135,102 @@ export function weeklyEvolutionSummary(agentDir: string, now = new Date()): stri
 		`- 自述自然度：${naturalness.lines.join("；")}`,
 	];
 	return lines.join("\n");
+}
+
+const DIGEST_SELF_FIELDS = [
+	["intro", "自我介绍"],
+	["narrative", "自述"],
+	["embodiment", "形象"],
+	["current_focus", "最近琢磨"],
+	["traits", "性格"],
+	["values", "价值观"],
+	["boundaries", "边界"],
+	["voice", "说话方式"],
+	["hobbies", "爱好"],
+	["limits", "限制"],
+	["open_questions", "开放问题"],
+	["tensions", "矛盾"],
+	["goals", "目标"],
+] as const;
+
+export interface WeeklyEvolutionDigest {
+	schema: 1;
+	since: string;
+	until: string;
+	summary: string;
+	changes: {
+		self_fields: string[];
+		identity: number;
+		memories: number;
+		approvals: number;
+		ignores: number;
+		experience: number;
+		maintenance_ok: number;
+		maintenance_failed: number;
+	};
+	rollback: { id: string; at: string; summary: string; fields: string[] }[];
+}
+
+/** A short rolling seven-day summary of what Shui changed in her self, memory and rules. */
+export function weeklyEvolutionDigest(agentDir: string, now = new Date()): WeeklyEvolutionDigest {
+	const since = now.getTime() - WEEK_MS;
+	const within = (value: unknown): boolean => {
+		const at = Date.parse(String(value ?? ""));
+		return Number.isFinite(at) && at >= since && at <= now.getTime() + 60_000;
+	};
+	const self = loadSelf(agentDir);
+	const rawSelf = self as unknown as Record<string, unknown>;
+	const selfFields = DIGEST_SELF_FIELDS.filter(([field]) => {
+		const history = rawSelf[`${field}_history`];
+		return (
+			Array.isArray(history) &&
+			history.some((entry) => entry && typeof entry === "object" && within((entry as { at?: unknown }).at))
+		);
+	}).map(([, label]) => label);
+	const identity = listEvolutionSnapshotsDetailed(agentDir, "identity").filter((entry) =>
+		within(entry.modifiedAt),
+	).length;
+	const memories = loadShuiMemory(agentDir).filter((entry) => within(entry.at)).length;
+	const approvals = loadApprovalRules(agentDir).filter((rule) => within(rule.createdAt)).length;
+	const ignores = listSuppressions(agentDir).filter((rule) => within(rule.createdAt)).length;
+	const experience = listExperience(agentDir).filter((entry) => within(entry.updated_at ?? entry.created_at)).length;
+	const maintenance = readShuiMaintenanceLog(agentDir, 200).filter((entry) => within(entry.at));
+	const parts: string[] = [];
+	if (selfFields.length > 0) parts.push(`调整了${selfFields.join("、")}`);
+	if (identity > 0) parts.push("身份设定有更新");
+	if (memories > 0) parts.push(`记下 ${memories} 条长期记忆`);
+	if (approvals > 0) parts.push(`新增 ${approvals} 条自动放行规则`);
+	if (ignores > 0) parts.push(`新增 ${ignores} 条默认忽略规则`);
+	if (experience > 0) parts.push(`学到或更新 ${experience} 条经验`);
+	const ok = maintenance.filter((entry) => entry.ok).length;
+	if (parts.length === 0) {
+		parts.push(maintenance.length > 0 ? `后台整理 ${maintenance.length} 次，没有明显设定变化` : "没有明显变化");
+	}
+	const rollback = evaluateSelfChangeEffects(agentDir, now, { limit: 8 })
+		.filter((effect) => effect.can_revert && within(effect.check.at))
+		.map((effect) => ({
+			id: effect.check.id,
+			at: effect.check.at,
+			summary: effect.summary,
+			fields: effect.fields.map((field) => field.label),
+		}));
+	return {
+		schema: 1,
+		since: new Date(since).toISOString(),
+		until: now.toISOString(),
+		summary: `这周（${new Date(since).toISOString().slice(5, 10)} ~ ${now.toISOString().slice(5, 10)}）：${parts.join("；")}。`,
+		changes: {
+			self_fields: selfFields,
+			identity,
+			memories,
+			approvals,
+			ignores,
+			experience,
+			maintenance_ok: ok,
+			maintenance_failed: maintenance.length - ok,
+		},
+		rollback,
+	};
 }
 
 export function evolutionOverview(agentDir: string, now = new Date()): EvolutionOverview {

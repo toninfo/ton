@@ -1360,6 +1360,50 @@ function messageRow(view, message, tasksById, name) {
 				}),
 			)
 		: null;
+	const resultItemId = typeof message.ref_item_id === "string" ? message.ref_item_id : "";
+	const resultActions =
+		message.kind === "item_result" &&
+		resultItemId &&
+		(message.result_status === "failed" || message.result_status === "blocked")
+			? el(
+					"div.chat-question-actions",
+					{},
+					el("button.chat-question-action.approve", {
+						type: "button",
+						text: "重试",
+						onclick: async (event) => {
+							const button = event.currentTarget;
+							button.disabled = true;
+							try {
+								const result = await ton("retry", resultItemId);
+								view.ctx.toast(result.message ?? "已重新交给工作代理");
+								await refreshChatData(view.ctx, { force: true });
+							} catch (error) {
+								button.disabled = false;
+								view.ctx.toast(`重试失败：${errorText(error)}`);
+							}
+						},
+					}),
+					el("button.chat-question-action", {
+						type: "button",
+						text: "已处理",
+						onclick: async (event) => {
+							const button = event.currentTarget;
+							button.disabled = true;
+							try {
+								const result = await ton("ack", resultItemId, "--state", "done");
+								const acked = Array.isArray(result?.acked) ? result.acked : [];
+								const skipped = Array.isArray(result?.skipped) ? result.skipped : [];
+								view.ctx.toast(acked.length > 0 ? "已处理" : skipped.length > 0 ? "状态已更新" : "已处理");
+								await refreshChatData(view.ctx, { force: true });
+							} catch (error) {
+								button.disabled = false;
+								view.ctx.toast(`处理失败：${errorText(error)}`);
+							}
+						},
+					}),
+				)
+			: null;
 	const body = el(
 		"div.chat-body",
 		{},
@@ -1367,6 +1411,7 @@ function messageRow(view, message, tasksById, name) {
 		bubble,
 		attachmentNodes,
 		approvalActions,
+		resultActions,
 	);
 	return el(
 		`div.chat-row.${isUser ? "user" : "shui"}`,

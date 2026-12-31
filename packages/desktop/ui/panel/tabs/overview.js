@@ -539,12 +539,13 @@ function pollReplyWatch(ctx) {
 }
 
 async function renderOverview(ctx) {
-	const [status, activity, infraRows, selfData, momentData] = await Promise.all([
+	const [status, activity, infraRows, selfData, momentData, digestData] = await Promise.all([
 		ton("status"),
 		ton("activity", "--limit", "20").catch(() => null),
 		loadInfraHealthRows(),
 		ton("self", "show").catch(() => null),
 		ton("moment", "show").catch(() => null),
+		ton("self", "digest").catch(() => null),
 	]);
 	const assistantOnDuty = status.enabled !== false && !status.paused_until;
 	momentPending = Boolean(momentData?.pending);
@@ -659,6 +660,49 @@ async function renderOverview(ctx) {
 			ovField("上一轮", lastRunText, { wide: true, title: lastRunText }),
 		),
 	);
+	const digestRollback = Array.isArray(digestData?.rollback) ? digestData.rollback[0] : null;
+	const digestGroup =
+		typeof digestData?.summary === "string" && digestData.summary
+			? el(
+					"section.ov-group",
+					{},
+					el("h3", { text: "本周变化" }),
+					el(
+						"div.ov-runs",
+						{},
+						el(
+							"article.ov-run",
+							{},
+							el("div.ov-run-note.ov-memory-text", { text: digestData.summary }),
+							el(
+								"div.ov-links",
+								{},
+								digestRollback?.id
+									? el("button.link", {
+											type: "button",
+											text: "回滚最近改动",
+											title: digestRollback.summary || "",
+											onclick: async (event) => {
+												const button = event.currentTarget;
+												if (button.disabled) return;
+												button.disabled = true;
+												try {
+													await ton("self", "restore-change", "--id", digestRollback.id);
+													ctx.toast("已回滚最近这次改动");
+													button.remove();
+												} catch (error) {
+													button.disabled = false;
+													ctx.toast(`回滚失败：${errorText(error)}`);
+												}
+											},
+										})
+									: null,
+								ovSummaryLink("进化与回滚", () => ctx.navigate("evolution")),
+							),
+						),
+					),
+				)
+			: null;
 	const healthGroup =
 		health.length > 0
 			? el(
@@ -702,6 +746,7 @@ async function renderOverview(ctx) {
 		assistant,
 		usageSection(ctx),
 		statusGroup,
+		digestGroup,
 		infraGroup,
 		runningGroup,
 		healthGroup,

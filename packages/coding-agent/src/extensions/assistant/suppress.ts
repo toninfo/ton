@@ -60,6 +60,41 @@ export function listSuppressions(agentDir: string): SuppressionRule[] {
 	return read(agentDir).rules;
 }
 
+const SUPPRESSION_SOURCE_LABELS: Record<string, string> = {
+	"ton-memory": "承诺",
+	"ton-wechat": "微信",
+	"ton-mail": "邮件",
+	"github-actions": "GitHub Actions",
+};
+
+function suppressionSourceLabel(source: string): string {
+	return SUPPRESSION_SOURCE_LABELS[source] ?? source;
+}
+
+function humanPeer(peer: string): string {
+	const base = peer.split("__")[0] ?? peer;
+	const chatroom = /^群_(.+)@chatroom$/.exec(base);
+	if (chatroom) return `群 ${chatroom[1]}`;
+	const wxid = /^wxid_(.+)$/.exec(base);
+	if (wxid) return `联系人 ${wxid[1].slice(0, 8)}…`;
+	return base;
+}
+
+/** Plain-language label for the memory tab and CLI listing. */
+export function describeSuppression(rule: SuppressionRule): string {
+	const source = suppressionSourceLabel(rule.source);
+	if (rule.peer) return `${source}「${humanPeer(rule.peer)}」的消息默认忽略`;
+	if (rule.repo) {
+		const repo = rule.repo;
+		const workflow = rule.workflow ? ` · ${rule.workflow}` : "";
+		return `${source} · ${repo}${workflow} 默认忽略`;
+	}
+	if (rule.keywords?.length) {
+		return `${source} · 包含「${rule.keywords.slice(0, 3).join("、")}」默认忽略`;
+	}
+	return `${source} 默认忽略`;
+}
+
 function sameRule(a: SuppressionRule, b: Omit<SuppressionRule, "id" | "createdAt">): boolean {
 	return (
 		a.source === b.source &&
@@ -73,13 +108,14 @@ function sameRule(a: SuppressionRule, b: Omit<SuppressionRule, "id" | "createdAt
 export function addSuppression(
 	agentDir: string,
 	rule: Omit<SuppressionRule, "id" | "createdAt">,
+	now = new Date(),
 ): SuppressionRule | undefined {
 	const repo = rule.repo ? normalizeGitHubRepo(rule.repo) : "";
 	const normalized = { ...rule, repo: repo || undefined };
 	const file = read(agentDir);
 	const existing = file.rules.find((entry) => sameRule(entry, normalized));
 	if (existing) return undefined;
-	const created: SuppressionRule = { ...normalized, id: `sup_${ulid()}`, createdAt: new Date().toISOString() };
+	const created: SuppressionRule = { ...normalized, id: `sup_${ulid(now)}`, createdAt: now.toISOString() };
 	file.rules.push(created);
 	write(agentDir, file);
 	return created;

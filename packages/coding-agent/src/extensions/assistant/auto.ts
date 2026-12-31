@@ -342,10 +342,18 @@ function chatResultFromNote(
 export function terminalNote(note: EventRow | undefined): { status: "done" | "failed"; message: string } | undefined {
 	const result = chatResultFromNote(note);
 	if (!result) return undefined;
-	return {
-		status: result.status,
-		message: result.message.length > 600 ? `${result.message.slice(0, 600)}…` : result.message,
-	};
+	const limit = 300;
+	let message = result.message;
+	const evidence = result.evidence?.trim() ?? "";
+	if (evidence) {
+		const brief = evidence.length > 120 ? `${evidence.slice(0, 119)}…` : evidence;
+		const suffix = `\n证据：${brief}`;
+		const room = Math.max(60, limit - suffix.length);
+		if (message.length > room) message = `${message.slice(0, room - 1)}…`;
+		message = `${message}${suffix}`;
+	}
+	if (message.length > limit) message = `${message.slice(0, limit - 1)}…`;
+	return { status: result.status, message };
 }
 
 /** Mirror a terminal item result into the chat where Shui asked about it; best-effort. */

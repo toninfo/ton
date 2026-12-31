@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadApprovalRules, removeApprovalRule } from "../approval-rules.ts";
 import { archiveOverview, restoreAllArchiveEntries, restoreArchiveEntry } from "../archives.ts";
 import {
 	autoBackupFileName,
@@ -17,7 +18,8 @@ import {
 	restoreEvolutionSnapshot,
 	snapshotEvolutionCurrent,
 } from "../evolution-snapshots.ts";
-import { evolutionOverview } from "../evolution-summary.ts";
+import { evolutionOverview, weeklyEvolutionDigest } from "../evolution-summary.ts";
+import { listExperience, removeExperience } from "../experience.ts";
 import { runMemoryConsolidation } from "../memory-consolidation.ts";
 import {
 	buildPortraitPrompt,
@@ -36,6 +38,7 @@ import { readAgentCallLog } from "../shui-agent-log.ts";
 import { drainFeedbackQueue, enqueueFeedbackReview } from "../shui-feedback.ts";
 import { readShuiMaintenanceLog } from "../shui-maintenance.ts";
 import { appendShuiMemory, loadShuiMemory, removeShuiMemory, shuiMemoryPath } from "../shui-memory.ts";
+import { describeSuppression, listSuppressions, removeSuppression } from "../suppress.ts";
 import { runDaemonCommand } from "./daemon.ts";
 import { parse, parsePositiveInt, text } from "./parse.ts";
 import type { CommandOutput } from "./types.ts";
@@ -288,6 +291,57 @@ export async function runSelfCommand(rest: string[], service: AssistantService, 
 		if (!result.ok) throw new AssistantError(result.error ?? "恢复失败");
 		out({ ...result }, () =>
 			"restored" in result ? `已恢复归档：${result.restored} 条` : `已恢复归档：${result.kind}/${result.id}`,
+		);
+		return 0;
+	}
+	if (action === "digest") {
+		const digest = weeklyEvolutionDigest(service.agentDir);
+		out(digest, () => digest.summary);
+		return 0;
+	}
+	if (action === "rules") {
+		const sub = (parsed.positionals[1] ?? "list").trim();
+		if (sub === "remove" || sub === "rm") {
+			const kind = (parsed.positionals[2] ?? text(parsed, "kind") ?? "").trim();
+			const id = (parsed.positionals[3] ?? text(parsed, "id") ?? "").trim();
+			if (!["approval", "ignore", "experience"].includes(kind) || !id) {
+				throw new AssistantError("Usage: ton assistant self rules remove <approval|ignore|experience> <id>");
+			}
+			const removed =
+				kind === "approval"
+					? removeApprovalRule(service.agentDir, id)
+					: kind === "ignore"
+						? Boolean(removeSuppression(service.agentDir, id))
+						: removeExperience(service.agentDir, id);
+			out({ schema: 1, ok: removed, kind, id }, () => (removed ? `已撤销规则：${id}` : `找不到规则：${id}`));
+			return removed ? 0 : 1;
+		}
+		const approval = loadApprovalRules(service.agentDir).map((rule) => ({
+			id: rule.id,
+			label: rule.description || rule.title,
+			createdAt: rule.createdAt,
+		}));
+		const ignore = listSuppressions(service.agentDir).map((rule) => ({
+			id: rule.id,
+			label: describeSuppression(rule),
+			createdAt: rule.createdAt,
+		}));
+		const experience = listExperience(service.agentDir).map((entry) => ({
+			id: entry.id,
+			label: entry.text,
+			createdAt: entry.created_at,
+			hits: entry.hits,
+			confidence: entry.confidence,
+		}));
+		out({ schema: 1, approval, ignore, experience }, () =>
+			[
+				`自动放行（${approval.length}）`,
+				...approval.map((rule) => `- ${rule.label}`),
+				`默认忽略（${ignore.length}）`,
+				...ignore.map((rule) => `- ${rule.label}`),
+				`经验（${experience.length}）`,
+				...experience.map((entry) => `- ${entry.label}`),
+			].join("\n"),
 		);
 		return 0;
 	}

@@ -18,6 +18,8 @@ import { initI18n } from "./i18n.js";
 
 const TOAST_MS = 3000;
 const CLOSE_MS = 180;
+/** How often an open bubble rechecks the items it is showing. */
+const STATE_POLL_MS = 5000;
 /** The breathing bubble: a small body in the sheet's own body strip, carrying the same tail.
  * Mirrors `MINI_SPAN`/`MINI_DEPTH`/`MINI_RADIUS` in position.rs. */
 const MINI_SPAN = 80;
@@ -464,6 +466,11 @@ setInterval(() => {
 	if (Date.now() >= deadlineAt) void expireBubble();
 }, 250);
 
+setInterval(() => {
+	if (expiring || cards.size === 0 || phase === "idle") return;
+	void syncOpenCards();
+}, STATE_POLL_MS);
+
 for (const type of ACTIVITY_EVENTS) {
 	window.addEventListener(type, noteActivity, { capture: true, passive: true });
 }
@@ -564,12 +571,27 @@ async function ack(card, label, ...args) {
 	const retry = () => ack(card, label, ...args);
 	const steps = card.ids.map((id) => ["ack", id, ...args]);
 	const result = await run(card, steps, retry);
-	if (result) closeCard(card, label);
+	if (!result) return;
+	// A stale card can lose the race before ack reaches the CLI. Report what actually happened
+	// instead of closing with success copy for an item that was already closed or waiting.
+	const skipped = Array.isArray(result.skipped) ? result.skipped : [];
+	const acked = Array.isArray(result.acked) ? result.acked : [];
+	if (skipped.length > 0 && acked.length === 0) {
+		const reason = skipped[0]?.reason;
+		if (reason === "waiting") {
+			showToast("这条还在等你确认或回复");
+			return;
+		}
+		closeCard(card, "已处理");
+		return;
+	}
+	closeCard(card, label);
 }
 
 async function dismiss(card) {
 	const result = await run(card, [["dismiss", card.item.id]], () => dismiss(card));
-	if (result) closeCard(card, "已标为不是我的事");
+	if (!result) return;
+	closeCard(card, result.changed === false ? "已处理" : "已标为不是我的事");
 }
 
 /** Tombstone the card: it leaves every list now and the source cannot recreate the same key. */
@@ -616,6 +638,59 @@ async function loadInboxItems() {
 		return new Map(inbox.items.map((item) => [item.id, item]));
 	} catch {
 		return undefined;
+	}
+}
+
+let syncingCards = false;
+
+function cardActionSignature(item) {
+	return [
+		item.state,
+		item.needs_approval ? "1" : "0",
+		item.needs_answer ? "1" : "0",
+		item.simple ? "1" : "0",
+		item.primary ?? "",
+		item.resolvable ? "1" : "0",
+	].join("|");
+}
+
+function replaceCard(card, item) {
+	const next = renderCard(item);
+	next.key = card.key;
+	next.ids = card.ids;
+	next.updates = card.updates;
+	card.node.replaceWith(next.node);
+	cards.set(card.key, next);
+	return next;
+}
+
+/** Reconcile open normal cards with the store; safe to call from refresh, poll and clicks. */
+async function syncOpenCards() {
+	if (syncingCards) return;
+	const normal = [...cards.values()].filter((card) => card.item && !card.item.ref);
+	if (normal.length === 0) return;
+	syncingCards = true;
+	try {
+		const inbox = await loadInboxItems();
+		if (!inbox) return;
+		for (const card of normal) {
+			if (cards.get(card.key) !== card) continue;
+			if (card.acting || card.node.classList.contains("busy")) continue;
+			const current = inbox.get(card.item.id);
+			if (!current) {
+				closeCard(card, "已处理");
+				continue;
+			}
+			const actionChanged = cardActionSignature(current) !== cardActionSignature(card.item);
+			card.item = current;
+			if (current.state === "working") {
+				markWorkingButton(card);
+				continue;
+			}
+			if (actionChanged && !card.node.contains(document.activeElement)) replaceCard(card, current);
+		}
+	} finally {
+		syncingCards = false;
 	}
 }
 
@@ -764,7 +839,8 @@ async function approveAlwaysCard(card) {
 
 async function rejectCard(card) {
 	const result = await run(card, [["reject", card.item.id, "--reason", "用户拒绝执行"]], () => rejectCard(card));
-	if (result) closeCard(card, "已拒绝");
+	if (!result) return;
+	closeCard(card, result.already ? (result.message ?? "已处理") : "已拒绝");
 }
 
 function approveButton(card) {
@@ -833,8 +909,8 @@ function toggleAnswer(card, item) {
 		const text = input.value.trim();
 		if (!text) return;
 		try {
-			await ton("answer", item.id, "--text", text);
-			closeCard(card, "已回复，助理继续处理");
+			const result = await ton("answer", item.id, "--text", text);
+			closeCard(card, result?.already ? (result.message ?? "已处理") : "已回复，助理继续处理");
 		} catch (error) {
 			showToast(`回复失败：${errorText(error)}`);
 		}
@@ -1053,7 +1129,12 @@ function toggleFlowAnswer(card) {
 		const text = input.value.trim();
 		if (!text) return;
 		const result = await run(card, [["answer", card.item.ref, "--text", text]], () => toggleFlowAnswer(card));
-		if (result) await ack(card, "已回复，助理继续处理", "--state", "done");
+		if (!result) return;
+		if (result.already) {
+			closeCard(card, "已处理");
+			return;
+		}
+		await ack(card, "已回复，助理继续处理", "--state", "done");
 	};
 	input.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter") return;
@@ -1074,8 +1155,12 @@ function toggleFlowAnswer(card) {
 
 async function rejectFlow(card) {
 	const result = await run(card, [["reject", card.item.ref, "--reason", "用户拒绝执行"]], () => rejectFlow(card));
-	if (result) await ack(card, "已拒绝", "--state", "done");
-	else card.node.querySelectorAll(".actions button").forEach((button) => (button.disabled = false));
+	if (!result) {
+		card.node.querySelectorAll(".actions button").forEach((button) => (button.disabled = false));
+		return;
+	}
+	if (result.already) closeCard(card, "已处理");
+	else await ack(card, "已拒绝", "--state", "done");
 }
 
 function buildFlowNode(card) {
@@ -1406,21 +1491,7 @@ async function refresh() {
 			cards.delete(key);
 		}
 	}
-	const normalCards = [...cards.values()].filter((card) => card.item && !card.item.ref);
-	if (normalCards.length > 0) {
-		const inbox = await loadInboxItems();
-		if (inbox) {
-			for (const card of normalCards) {
-				const current = inbox.get(card.item.id);
-				if (!current) {
-					closeCard(card, "已处理");
-					continue;
-				}
-				card.item = current;
-				if (current.state === "working") markWorkingButton(card);
-			}
-		}
-	}
+	await syncOpenCards();
 	for (const item of state.items) {
 		const key = item.ref ? flowKey(item) : item.id;
 		const existing = cards.get(key);

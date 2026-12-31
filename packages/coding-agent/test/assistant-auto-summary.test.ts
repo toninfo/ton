@@ -36,10 +36,20 @@ describe("finished auto-task summary", () => {
 		expect(terminalNote(undefined)).toBeUndefined();
 	});
 
+	it("keeps key evidence in the bubble summary", () => {
+		expect(terminalNote(note({ status: "done", message: "修复完成", evidence: "npm run check; abc1234" }))).toEqual({
+			status: "done",
+			message: "修复完成\n证据：npm run check; abc1234",
+		});
+	});
+
 	it("caps a very long summary", () => {
 		const long = "x".repeat(900);
 		const summary = terminalNote(note({ status: "done", message: long }));
-		expect(summary?.message.length).toBeLessThanOrEqual(601);
+		expect(summary?.message.length).toBeLessThanOrEqual(301);
 		expect(summary?.message.endsWith("…")).toBe(true);
+		const withEvidence = terminalNote(note({ status: "done", message: long, evidence: "https://example.com/run/1" }));
+		expect(withEvidence?.message.length).toBeLessThanOrEqual(301);
+		expect(withEvidence?.message).toContain("证据：https://example.com/run/1");
 	});
 });

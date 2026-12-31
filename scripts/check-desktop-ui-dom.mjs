@@ -45,6 +45,7 @@ const fixtureState = {
 	closePanelCalls: 0,
 	momentLikes: 0,
 	memoryForgotten: [],
+	rulesRemoved: [],
 	settingsSet: [],
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
@@ -382,6 +383,38 @@ function fixture(command, payload) {
 					const id = args.includes("--all") ? "all" : String(args.find((arg) => !arg.startsWith("-") && arg !== kind && arg !== "self" && arg !== "archive-restore") ?? "");
 					fixtureState.archivesRestored.push(`${kind}:${id}`);
 					return { schema: 1, ok: true, kind, restored: 1 };
+				}
+				if (args[1] === "rules") {
+					if (args[2] === "remove") {
+						fixtureState.rulesRemoved.push(`${args[3]}:${args[4]}`);
+						return { schema: 1, ok: true, kind: args[3], id: args[4] };
+					}
+					return {
+						schema: 1,
+						approval: [
+							{ id: "rule_1", label: "同事请求：查看公开数据", createdAt: "2026-12-28T10:00:00.000Z" },
+						],
+						ignore: [
+							{ id: "sup_1", label: "微信群 12345 的消息默认忽略", createdAt: "2026-12-27T10:00:00.000Z" },
+						],
+						experience: [
+							{ id: "exp_1", label: "部署前先看构建日志", createdAt: "2026-12-26T10:00:00.000Z" },
+						],
+					};
+				}
+				if (args[1] === "digest") {
+					return {
+						schema: 1,
+						summary: "这周（12-24 ~ 12-31）：记下 1 条长期记忆；新增 1 条自动放行规则。",
+						rollback: [
+							{
+								id: "chg1",
+								at: "2026-12-28T10:00:00.000Z",
+								summary: "自我介绍改变",
+								fields: ["自我介绍"],
+							},
+						],
+					};
 				}
 				if (args[1] === "memory") {
 					if (args[2] === "forget") {
@@ -951,6 +984,18 @@ async function runTab(tab) {
 			["历史", "日志", "进化", "长期记忆", "最近维护"].every((label) => summaryLinks.includes(label)),
 			`overview: missing overview entry links: ${summaryLinks.join(",")}`,
 		);
+		assert(
+			state.text.includes("本周变化") && state.text.includes("这周（12-24 ~ 12-31）"),
+			"overview: weekly digest missing",
+		);
+		const digestRollback = [...window.document.querySelectorAll("button.link")].find(
+			(node) => node.textContent === "回滚最近改动",
+		);
+		assert(digestRollback, "overview: weekly digest rollback button missing");
+		digestRollback.click();
+		const digestRollbackDeadline = Date.now() + 2000;
+		while (Date.now() < digestRollbackDeadline && !fixtureState.evolutionRestored.includes("chg1")) await sleep(10);
+		assert(fixtureState.evolutionRestored.includes("chg1"), "overview: digest rollback should call restore-change");
 		assert(state.text.includes("DESKTOP-TEST"), "overview: machine label missing");
 		assert(state.text.includes("自评失败 2"), "overview: maintenance failure line missing");
 		assert(
@@ -1560,6 +1605,20 @@ async function runTab(tab) {
 		await sleep(20);
 		assert(fixtureState.memoryForgotten.includes("mem_1"), "memory: deleting should call self forget");
 		assert(!window.document.body.textContent.includes("喜欢简短回复"), "memory: deleted entry should disappear");
+		assert(
+			window.document.body.textContent.includes("已学规则") &&
+				window.document.body.textContent.includes("同事请求：查看公开数据") &&
+				window.document.body.textContent.includes("部署前先看构建日志"),
+			"memory: learned rules missing",
+		);
+		const revokeRule = window.document.querySelector('button[aria-label="撤销这条自动放行规则"]');
+		assert(revokeRule, "memory: rule revoke button missing");
+		revokeRule.click();
+		const ruleDeadline = Date.now() + 2000;
+		while (Date.now() < ruleDeadline && fixtureState.rulesRemoved.length === 0) await sleep(10);
+		await sleep(20);
+		assert(fixtureState.rulesRemoved.includes("approval:rule_1"), "memory: revoke should call self rules remove");
+		assert(!window.document.body.textContent.includes("同事请求：查看公开数据"), "memory: revoked rule should disappear");
 	}
 	if (tab === "maintenance") {
 		assert(

@@ -42,7 +42,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant identity [show] | identity set --text <text>|--file <path> | identity reset
   ${APP_NAME} assistant profile [show] | status | analyze [--full] [--detach] [--json]
   ${APP_NAME} assistant profile history | rollback <id> | pause | resume
-  ${APP_NAME} assistant self [show] | memory | remember --text <text> [--kind <kind>] | forget --id <id> | review | micro-review --text <text> [--reply <text>] | consolidate | evolution | snapshots [category] | snapshot [category] | restore <category> [name|latest] | backup [--out <zip>] | restore-backup <zip> [--apply] | log | calls [--limit <n>] [--json]
+  ${APP_NAME} assistant self [show] | memory | remember --text <text> [--kind <kind>] | forget --id <id> | review | micro-review --text <text> [--reply <text>] | consolidate | evolution | digest | rules [remove approval|ignore|experience <id>] | snapshots [category] | snapshot [category] | restore <category> [name|latest] | backup [--out <zip>] | restore-backup <zip> [--apply] | log | calls [--limit <n>] [--json]
   ${APP_NAME} assistant models [show] | set key=value ... [--json]
   ${APP_NAME} assistant portrait [show] | prompt | refresh [--mood <text>] [--fresh] | data [--json]
   ${APP_NAME} assistant support-mcp show|status|traces|add|update|rotate|remove|set|start|stop|serve [--json]
