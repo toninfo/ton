@@ -106,7 +106,7 @@ function scrollToTop(view) {
 async function jumpToChatLatest(view) {
 	if (view.latestStale) {
 		view.latestStale = false;
-		const refreshed = await refreshChatData(view.ctx, { force: true, scroll: true });
+		const refreshed = await refreshChatData(view.ctx, { force: true, scroll: true, returnToLatest: true });
 		if (!refreshed) view.latestStale = true;
 		return;
 	}
@@ -122,6 +122,9 @@ function updateJumpButton(view) {
 	if (button) {
 		if (searching) {
 			button.hidden = true;
+		} else if (view.latestStale) {
+			button.hidden = false;
+			button.textContent = view.pendingNew > 0 ? `↓ ${view.pendingNew} 条新消息` : "↓ 回到最新";
 		} else if (view.stickToBottom) {
 			view.pendingNew = 0;
 			button.hidden = true;
@@ -1102,6 +1105,7 @@ async function jumpToChatSearchMatch(view, message, query) {
 				view.ctx.toast("消息已不存在");
 				return;
 			}
+			if (!view.latestStale) view.latestTailId = view.messages.at(-1)?.id ?? null;
 			view.messages = loaded;
 			view.loadedEarlier = [];
 			view.latestStale = true;
@@ -2008,7 +2012,33 @@ async function refreshChatData(ctx, options = {}) {
 		const fresh = Array.isArray(data?.messages) ? data.messages : [];
 		const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
 		const queue = Array.isArray(data?.queue) ? data.queue : [];
-		if (chatIsOpen(ctx) && (Number(data?.unread_count ?? 0) > 0 || options.force)) void markChatReadIfOpen(ctx);
+		const readingAround = view.latestStale && !options.returnToLatest;
+		if (chatIsOpen(ctx) && !readingAround && (Number(data?.unread_count ?? 0) > 0 || options.force)) {
+			void markChatReadIfOpen(ctx);
+		}
+		if (readingAround) {
+			const freshTailId = fresh.at(-1)?.id ?? null;
+			if (freshTailId && freshTailId !== view.latestTailId) {
+				if (view.latestTailId) {
+					const index = fresh.findIndex((message) => message.id === view.latestTailId);
+					const arrivals =
+						index >= 0
+							? fresh.slice(index + 1)
+							: fresh;
+					view.pendingNew =
+						(view.pendingNew || 0) +
+						arrivals.filter((message) => message.author === "shui" && !message.local).length;
+				}
+				view.latestTailId = freshTailId;
+			}
+			view.tasks = tasks;
+			view.queue = queue;
+			renderChatQueue(view);
+			updateContextBar(view);
+			updateComposer(view);
+			updateJumpButton(view);
+			return true;
+		}
 		const freshIds = new Set(fresh.map((message) => message.id));
 		// Pages the user already pulled from the archive stay above the live page across polls.
 		const loadedEarlier =
@@ -2031,6 +2061,7 @@ async function refreshChatData(ctx, options = {}) {
 		view.queue = queue;
 		view.signature = signature;
 		view.latestStale = false;
+		view.latestTailId = null;
 		renderChatQueue(view);
 		view.total = total;
 		view.hasMore = total > messages.length;
@@ -2131,7 +2162,7 @@ async function sendQueuedChatMessage(view, ctx, item) {
 		return false;
 	}
 	view.pending = null;
-	const refreshed = await refreshChatData(ctx, { force: true, scroll: true });
+	const refreshed = await refreshChatData(ctx, { force: true, scroll: true, returnToLatest: true });
 	if (chatSearchActive(view)) await runChatSearch(view, ctx, view.search.query);
 	if (!refreshed && chatView === view) {
 		const extras = [result?.user, result?.reply].filter(Boolean);
@@ -2388,6 +2419,7 @@ async function renderChat(ctx) {
 		searchOpen: false,
 		searchToken: 0,
 		latestStale: false,
+		latestTailId: null,
 		uploads: [],
 		uploadCounter: 0,
 		uploadBar,

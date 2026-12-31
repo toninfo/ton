@@ -39,8 +39,11 @@ const fixtureState = {
 	chatAttachSent: [],
 	chatFeedback: [],
 	chatAroundCalls: [],
+	chatIncoming: [],
 	scheduleLatestRunId: 9,
 	scheduleLatestRunStatus: "failed",
+	scheduleLatestRunAt: "2026-12-30T09:00:00+08:00",
+	scheduleLatestError: "exit 1",
 	chatFeedbackFailed: false,
 	chatFeedbackRetried: [],
 	evolutionRestored: [],
@@ -104,6 +107,7 @@ function chatFixtureMessages() {
 					},
 				]
 			: []),
+		...fixtureState.chatIncoming,
 	];
 }
 
@@ -826,12 +830,12 @@ function fixture(command, payload) {
 							cwd: "~",
 							enabled: true,
 							next_run_at: "2026-12-31T09:00:00+08:00",
-							last_run_at: "2026-12-30T09:00:00+08:00",
-							last_status: "failed",
+							last_run_at: fixtureState.scheduleLatestRunAt,
+							last_status: fixtureState.scheduleLatestRunStatus,
 							last_run_id: fixtureState.scheduleLatestRunId,
 							last_run_status: fixtureState.scheduleLatestRunStatus,
 							last_duration_ms: 125000,
-							last_error: "exit 1",
+							last_error: fixtureState.scheduleLatestError,
 						},
 					],
 				};
@@ -1668,8 +1672,24 @@ async function runTab(tab) {
 			window.document.querySelector('[data-message-id="c0"] .search-hit')?.textContent === "部署",
 			"chat: jumped-to message should keep the search highlight",
 		);
+		fixtureState.chatIncoming.push({
+			id: "c5",
+			at: "2026-12-18T02:03:00.000Z",
+			author: "shui",
+			text: "新消息到达",
+		});
+		await module.TABS.chat.refresh({ current: "chat" });
+		await sleep(20);
+		assert(
+			Boolean(window.document.querySelector('[data-message-id="c0"]')) &&
+				!window.document.querySelector('[data-message-id="c5"]'),
+			"chat: background refresh should not replace the around context",
+		);
 		const jumpLatestButton = window.document.querySelector(".chat-jump-latest");
-		assert(jumpLatestButton && !jumpLatestButton.hidden, "chat: jump button should show after archived jump");
+		assert(
+			jumpLatestButton && !jumpLatestButton.hidden && jumpLatestButton.textContent?.includes("1 条新消息"),
+			"chat: background refresh should hint at new messages while reading around context",
+		);
 		jumpLatestButton.click();
 		const preLoadEarlierDeadline = Date.now() + 3000;
 		while (
@@ -1679,7 +1699,8 @@ async function runTab(tab) {
 			await sleep(10);
 		}
 		assert(
-			window.document.querySelector('[data-message-id="c4"]'),
+			window.document.querySelector('[data-message-id="c4"]') &&
+				window.document.querySelector('[data-message-id="c5"]'),
 			"chat: returning to latest from an archived jump should reload the latest page",
 		);
 		const loadEarlier = window.document.querySelector(".chat-load-earlier");
@@ -2247,8 +2268,38 @@ async function runTab(tab) {
 		while (Date.now() < baselineDeadline && !window.localStorage.getItem("ton-schedule-watch")) await sleep(10);
 		assert(window.localStorage.getItem("ton-schedule-watch"), "schedule watch: baseline should persist");
 		assert(Number(module.TABS.schedule?.unseenCount?.() ?? 0) === 0, "schedule watch: baseline failures should not alert");
+		fixtureState.scheduleLatestRunId = 11;
+		fixtureState.scheduleLatestRunStatus = "error";
+		fixtureState.scheduleLatestError = "gate exit 1";
+		fixtureState.scheduleLatestRunAt = "2026-12-31T09:00:00+08:00";
+		await module.TABS.schedule.watch();
+		await sleep(20);
+		assert(
+			Number(module.TABS.schedule?.unseenCount?.() ?? 0) > 0,
+			"schedule watch: gate failure should be recorded in background",
+		);
+		assert(
+			Boolean(window.document.querySelector(".wb-schedule-dot:not([hidden])")),
+			"schedule watch: gate failure should light the workbench hint",
+		);
 		fixtureState.scheduleLatestRunId = 10;
+		fixtureState.scheduleLatestRunStatus = "ok";
+		fixtureState.scheduleLatestError = null;
+		fixtureState.scheduleLatestRunAt = "2026-12-30T09:00:00+08:00";
+		await module.TABS.schedule.watch();
+		await sleep(20);
+		assert(
+			Number(module.TABS.schedule?.unseenCount?.() ?? 0) === 0,
+			"schedule watch: recovered gate failure should clear its unseen marker",
+		);
+		assert(
+			!window.document.querySelector(".wb-schedule-dot:not([hidden])"),
+			"schedule watch: recovered gate failure should hide the workbench hint",
+		);
+		fixtureState.scheduleLatestRunId = 12;
 		fixtureState.scheduleLatestRunStatus = "failed";
+		fixtureState.scheduleLatestError = "exit 2";
+		fixtureState.scheduleLatestRunAt = "2026-12-31T10:00:00+08:00";
 		await module.TABS.schedule.watch();
 		await sleep(20);
 		assert(

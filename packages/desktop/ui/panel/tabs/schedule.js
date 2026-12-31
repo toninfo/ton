@@ -72,6 +72,14 @@ function addUnseenFailure(jobId, runId) {
 	emitScheduleUnseen();
 }
 
+function clearUnseenRun(jobId, runId) {
+	const ids = unseenFailures.get(jobId);
+	if (!ids?.delete(runId)) return;
+	if (ids.size === 0) unseenFailures.delete(jobId);
+	persistUnseenFailures();
+	emitScheduleUnseen();
+}
+
 function clearUnseenFailures(jobId) {
 	if (!unseenFailures.delete(jobId)) return;
 	persistUnseenFailures();
@@ -112,13 +120,21 @@ async function pollScheduleFailures() {
 			const runId = Number.isFinite(Number(job.last_run_id)) ? Number(job.last_run_id) : null;
 			const status = typeof job.last_run_status === "string" ? job.last_run_status : null;
 			const gateError = typeof job.last_error === "string" && /^gate(?:d)? /.test(job.last_error);
-			const failed = !gateError && isFailedRunStatus(status);
+			const failed = isFailedRunStatus(status);
+			const runAt = typeof job.last_run_at === "string" ? job.last_run_at : null;
 			const earlier = previous[job.id];
-			const wasFailed = Boolean(earlier && isFailedRunStatus(earlier.status));
-			if (!firstRun && failed && runId !== null && (!earlier || earlier.runId !== runId || !wasFailed)) {
-				addUnseenFailure(job.id, runId);
+			if (earlier && earlier.gateError && isFailedRunStatus(earlier.status) && earlier.runId !== null) {
+				const stillSameGateFailure = gateError && failed && earlier.runId === runId;
+				if (!stillSameGateFailure) clearUnseenRun(job.id, earlier.runId);
 			}
-			next[job.id] = { runId, status };
+			if (!firstRun && failed && runId !== null) {
+				const runTime = Date.parse(runAt || "");
+				const earlierTime = Date.parse(earlier?.runAt || "");
+				const newer = !Number.isFinite(earlierTime) || !Number.isFinite(runTime) || runTime > earlierTime;
+				const becameFailed = !earlier || (earlier.runId === runId ? !isFailedRunStatus(earlier.status) : newer);
+				if (becameFailed) addUnseenFailure(job.id, runId);
+			}
+			next[job.id] = { runId, status, gateError, runAt };
 		}
 		try {
 			localStorage.setItem(WATCH_KEY, JSON.stringify(next));
@@ -463,8 +479,7 @@ async function renderSchedule(ctx) {
 		const applyRuns = (runs, { force = false, announce = false } = {}) => {
 			if (announce) {
 				for (const run of runs) {
-					const gateError = typeof run.error === "string" && /^gate(?:d)? /.test(run.error);
-					const failed = !gateError && isFailedRunStatus(run.status);
+					const failed = isFailedRunStatus(run.status);
 					const previous = runStatusById.get(run.id);
 					if (failed && !isFailedRunStatus(previous)) addUnseenFailure(job.id, run.id);
 				}
