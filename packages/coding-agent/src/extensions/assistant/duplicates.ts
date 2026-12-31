@@ -94,7 +94,9 @@ export function findOpenDuplicateCanonical(
 		.listByStates(OPEN_STATES, { server: candidate.server, stream: candidate.stream })
 		.filter(
 			(item) =>
-				duplicateTitleKey(item.title) === key && Math.abs(itemObservedMs(item) - observed) <= DUPLICATE_WINDOW_MS,
+				duplicateTitleKey(item.title) === key &&
+				Math.abs(itemObservedMs(item) - observed) <= DUPLICATE_WINDOW_MS &&
+				!(candidate.urgencyHint === "P0" && item.state === "ignored"),
 		);
 	return matches.sort(compareCanonical)[0];
 }
@@ -119,6 +121,9 @@ export function recordDuplicateMerge(
 		observedAt,
 		now,
 	});
+	if (candidate.urgencyHint < canonical.urgency) {
+		store.updateItem(canonical.id, { urgency: candidate.urgencyHint });
+	}
 	if (prior?.canonical_id === canonical.id) return;
 	store.event({
 		now,
