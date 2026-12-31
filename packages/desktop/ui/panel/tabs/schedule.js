@@ -247,6 +247,8 @@ async function renderSchedule(ctx) {
 			title: shortTime(job.next_run_at),
 		});
 		const output = el("div.schedule-output", { hidden: !openRunDetails.has(job.id) });
+		let lastRunsSignature = "";
+		let refreshingRuns = false;
 		const runJobNow = async (button) => {
 			if (button?.disabled) return;
 			if (button) button.disabled = true;
@@ -314,13 +316,35 @@ async function renderSchedule(ctx) {
 				);
 			});
 		};
+		const applyRuns = (runs, force = false) => {
+			const signature = JSON.stringify(
+				runs.map((run) => [run.id, run.status, run.duration_ms, run.output_tail, run.error_tail, run.error]),
+			);
+			if (!force && signature === lastRunsSignature) return;
+			lastRunsSignature = signature;
+			const scrollTop = output.scrollTop;
+			output.replaceChildren(...renderRunNodes(runs));
+			output.scrollTop = scrollTop;
+		};
+		const refreshRuns = async () => {
+			if (output.hidden || refreshingRuns) return;
+			refreshingRuns = true;
+			try {
+				const result = await schedule(["show", job.id, "--runs", "5"]);
+				applyRuns(result.runs ?? []);
+			} catch {
+				// Keep the current records; the next poll retries.
+			} finally {
+				refreshingRuns = false;
+			}
+		};
 		const toggleRunDetails = async (button) => {
 			if (button?.disabled) return;
 			if (button) button.disabled = true;
 			const willOpen = output.hidden;
 			try {
 				const result = await schedule(["show", job.id, "--runs", "5"]);
-				output.replaceChildren(...renderRunNodes(result.runs ?? []));
+				applyRuns(result.runs ?? [], true);
 				output.hidden = !willOpen;
 				if (willOpen) openRunDetails.add(job.id);
 				else openRunDetails.delete(job.id);
@@ -359,6 +383,7 @@ async function renderSchedule(ctx) {
 			checkedVal,
 			checkedRow,
 			enabledBadge,
+			refreshRuns,
 		});
 		const detail = iconButton("list", "运行记录", (event) => void toggleRunDetails(event.currentTarget));
 		const run = iconButton("play", "立即运行", (event) => void runJobNow(event.currentTarget), "small.primary");
@@ -417,6 +442,7 @@ async function renderSchedule(ctx) {
 		{ type: "button", title: "新建任务", "aria-label": "新建任务", onclick: openForm },
 		icon("plus", 14),
 	);
+	for (const id of openRunDetails) void view.cards.get(id)?.refreshRuns?.();
 	return [
 		el("div.act-section.schedule-toolbar", {}, statusLineText, newButton),
 		...(cards.length > 0 ? cards : [emptyState("clock", "还没有定时任务", "点 + 新建，或让 agent 用 ton schedule 创建。")]),
@@ -446,7 +472,7 @@ async function refreshScheduleData(ctx) {
 			const lastRun = lastRunInfo(job);
 			refs.lastVal.textContent = lastRun.text;
 			refs.lastVal.className = `schedule-val${lastRun.tone}`;
-			refs.lastVal.title = lastRun.title;
+			refs.lastVal.title = [lastRun.title, "点击查看运行记录"].filter(Boolean).join(" · ");
 			const checked = job.last_checked_at
 				? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 				: "";
@@ -456,6 +482,7 @@ async function refreshScheduleData(ctx) {
 			refs.checkedVal.className = `schedule-val${checkedTone}`;
 			refs.enabledBadge.className = `badge${job.enabled ? " ok" : " muted"}`;
 			refs.enabledBadge.replaceChildren(el("span.badge-dot"), job.enabled ? "启用" : "停用");
+			if (openRunDetails.has(job.id)) void refs.refreshRuns?.();
 		}
 	} catch {
 		// Keep the current view; the next poll retries.

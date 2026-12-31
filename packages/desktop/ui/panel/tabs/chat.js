@@ -443,26 +443,48 @@ function renderChatUploads(view) {
 				event.dataTransfer?.setData("text/plain", item.key);
 				if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
 			});
+			const clearDropMarks = () => {
+				for (const node of bar.querySelectorAll(".chat-upload-chip")) {
+					node.classList.remove("drop-before", "drop-after");
+				}
+			};
 			chip.addEventListener("dragend", () => {
 				draggingKey = "";
 				chip.classList.remove("dragging");
-				for (const node of bar.querySelectorAll(".chat-upload-chip")) node.classList.remove("drag-over");
+				clearDropMarks();
 			});
 			chip.addEventListener("dragover", (event) => {
 				if (!draggingKey || draggingKey === item.key) return;
 				event.preventDefault();
-				chip.classList.add("drag-over");
+				if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+				const rect = chip.getBoundingClientRect();
+				const after = event.clientX > rect.left + rect.width / 2;
+				for (const node of bar.querySelectorAll(".chat-upload-chip")) {
+					if (node !== chip) node.classList.remove("drop-before", "drop-after");
+				}
+				chip.classList.toggle("drop-before", !after);
+				chip.classList.toggle("drop-after", after);
 			});
-			chip.addEventListener("dragleave", () => chip.classList.remove("drag-over"));
+			chip.addEventListener("dragleave", (event) => {
+				if (event.relatedTarget instanceof Node && chip.contains(event.relatedTarget)) return;
+				chip.classList.remove("drop-before", "drop-after");
+			});
 			chip.addEventListener("drop", (event) => {
 				event.preventDefault();
-				chip.classList.remove("drag-over");
 				const fromKey = draggingKey || event.dataTransfer?.getData("text/plain") || "";
+				const after = chip.classList.contains("drop-after");
+				clearDropMarks();
+				if (!fromKey || fromKey === item.key) return;
 				const from = uploads.findIndex((entry) => entry.key === fromKey);
-				const to = uploads.findIndex((entry) => entry.key === item.key);
-				if (from < 0 || to < 0 || from === to) return;
+				if (from < 0) return;
 				const [moved] = uploads.splice(from, 1);
-				if (moved) uploads.splice(to, 0, moved);
+				if (!moved) return;
+				const anchor = uploads.findIndex((entry) => entry.key === item.key);
+				if (anchor < 0) {
+					uploads.splice(from, 0, moved);
+					return;
+				}
+				uploads.splice(anchor + (after ? 1 : 0), 0, moved);
 				renderChatUploads(view);
 			});
 		}

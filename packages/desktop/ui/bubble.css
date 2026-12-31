@@ -226,12 +226,29 @@ body.edge-right #bubble {
 
 .cards-hint {
 	flex: none;
-	padding: 0 16px 8px;
+	align-self: center;
+	margin: 0 16px 8px;
+	padding: 3px 10px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
 	color: var(--muted);
+	font: inherit;
 	font-size: 11px;
 	line-height: 1.4;
 	text-align: center;
-	pointer-events: none;
+	cursor: pointer;
+}
+
+.cards-hint[hidden] {
+	display: none;
+}
+
+.cards-hint:hover,
+.cards-hint:focus-visible {
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--text-soft);
+	outline: none;
 }
 
 #cards::-webkit-scrollbar {

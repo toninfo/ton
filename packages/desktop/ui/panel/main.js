@@ -536,6 +536,15 @@ window.addEventListener("keydown", (event) => {
 		return;
 	}
 	if (event.key !== "Escape") return;
+	if (ctx.locateItem) {
+		event.preventDefault();
+		ctx.locateItem = null;
+		ctx.search.activity = "";
+		ctx.search.history = "";
+		ctx.search.inbox = "";
+		void show(ctx.current);
+		return;
+	}
 	if (!pauseMenu.hidden) {
 		pauseMenu.hidden = true;
 		event.preventDefault();

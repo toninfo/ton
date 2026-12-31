@@ -48,6 +48,7 @@ const fixtureState = {
 	rulesRemoved: [],
 	verifyDecisions: [],
 	settingsSet: [],
+	scheduleShows: 0,
 	supportRunning: process.env.TON_DOM_MCP_STOPPED !== "1",
 };
 
@@ -807,18 +808,27 @@ function fixture(command, payload) {
 			}
 			if (args[0] === "status") return { jobs: 1, enabled: 1, running: 0, callsLastHour: 0, callCap: 20 };
 			if (args[0] === "show") {
-				return {
-					runs: [
-						{
-							id: 9,
-							status: "failed",
-							started_at: "2026-12-30T09:00:00+08:00",
-							duration_ms: 125000,
-							error: "exit 1",
-							output_tail: "巡检输出尾部",
-						},
-					],
-				};
+				fixtureState.scheduleShows += 1;
+				const runs = [
+					{
+						id: 9,
+						status: "failed",
+						started_at: "2026-12-30T09:00:00+08:00",
+						duration_ms: 125000,
+						error: "exit 1",
+						output_tail: "巡检输出尾部",
+					},
+				];
+				if (fixtureState.scheduleShows > 1) {
+					runs.unshift({
+						id: 10,
+						status: "ok",
+						started_at: "2026-12-31T09:00:00+08:00",
+						duration_ms: 8000,
+						output_tail: "最新运行输出",
+					});
+				}
+				return { runs };
 			}
 			return {};
 		}
@@ -1671,6 +1681,31 @@ async function runTab(tab) {
 			fixtureState.chatUploads.some((upload) => upload.name === "截图.png" && upload.base64 === "UE5HREFUQQ=="),
 			"chat: upload should pipe base64 file contents to the CLI",
 		);
+		const uploadChips = [...window.document.querySelectorAll(".chat-upload-chip")];
+		const uploadTransfer = { setData() {}, getData: () => "", effectAllowed: "", dropEffect: "" };
+		const uploadDragStart = new window.Event("dragstart", { bubbles: true, cancelable: true });
+		Object.defineProperty(uploadDragStart, "dataTransfer", { value: uploadTransfer });
+		uploadChips[0].dispatchEvent(uploadDragStart);
+		uploadChips[1].getBoundingClientRect = () => ({ top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 });
+		const uploadDragOver = new window.MouseEvent("dragover", {
+			bubbles: true,
+			cancelable: true,
+			clientX: 80,
+		});
+		Object.defineProperty(uploadDragOver, "dataTransfer", { value: uploadTransfer });
+		uploadChips[1].dispatchEvent(uploadDragOver);
+		assert(
+			uploadChips[1].classList.contains("drop-after") && !uploadChips[1].classList.contains("drop-before"),
+			"chat: dragging over the right half should mark an after insertion line",
+		);
+		const uploadDrop = new window.MouseEvent("drop", { bubbles: true, cancelable: true, clientX: 80 });
+		Object.defineProperty(uploadDrop, "dataTransfer", { value: uploadTransfer });
+		uploadChips[1].dispatchEvent(uploadDrop);
+		assert(
+			[...window.document.querySelectorAll(".chat-upload-name")].map((node) => node.textContent).join(",") ===
+				"log.txt,截图.png",
+			"chat: dropping after a chip should move the attachment there",
+		);
 		const sendButton = window.document.querySelector(".chat-send");
 		assert(!sendButton.disabled, "chat: ready attachments should enable send without text");
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
@@ -1865,6 +1900,18 @@ async function runTab(tab) {
 				assert(
 					runActions.includes("复制错误") && runActions.includes("重跑"),
 					`schedule: run actions missing: ${runActions.join(",")}`,
+				);
+				module.TABS.schedule.poll({ current: "schedule" });
+				const refreshDeadline = Date.now() + 2000;
+				while (
+					Date.now() < refreshDeadline &&
+					!window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("最新运行输出")
+				) {
+					await sleep(10);
+				}
+				assert(
+					window.document.querySelector(".schedule-output:not([hidden])")?.textContent?.includes("最新运行输出"),
+					"schedule: open run records should refresh without collapsing",
 				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
@@ -2082,6 +2129,45 @@ async function runBubble() {
 	const { window, intervals } = await bootPage("bubble.html", "http://localhost/bubble.html", bubbleFixture);
 	assert(window.document.querySelectorAll("#cards .card").length === 4, "bubble: expected four cards");
 	assert(window.document.body.textContent.includes("测试提醒"), "bubble: card title missing");
+	const bubbleDoc = window.document;
+	const bubbleCards = bubbleDoc.getElementById("cards");
+	const bubbleHint = bubbleDoc.getElementById("cards-hint");
+	assert(bubbleHint?.tagName === "BUTTON", "bubble: scroll hint should be a clickable button");
+	const hintCards = [...bubbleCards.children].filter((node) => node.classList.contains("card"));
+	bubbleCards.classList.add("scrollable");
+	Object.defineProperty(bubbleCards, "scrollHeight", { configurable: true, get: () => 816 });
+	Object.defineProperty(bubbleCards, "clientHeight", { configurable: true, get: () => 300 });
+	bubbleCards.getBoundingClientRect = () => ({
+		top: 0,
+		bottom: 300,
+		left: 0,
+		right: 320,
+		width: 320,
+		height: 300,
+	});
+	for (const [index, card] of hintCards.entries()) {
+		card.getBoundingClientRect = () => {
+			const top = 16 + index * 200 - bubbleCards.scrollTop;
+			return { top, bottom: top + 200, left: 0, right: 320, width: 320, height: 200 };
+		};
+	}
+	let hintScrollTop = null;
+	bubbleCards.scrollTo = (options) => {
+		hintScrollTop = options.top;
+	};
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	assert(
+		!bubbleHint.hidden && bubbleHint.textContent === "第 1 / 4 条 · 点击下翻",
+		`bubble: scroll hint should show the current card index (got ${bubbleHint.textContent})`,
+	);
+	bubbleHint.click();
+	assert(hintScrollTop === 208, `bubble: clicking scroll hint should target the next card (got ${hintScrollTop})`);
+	bubbleCards.scrollTop = hintScrollTop;
+	bubbleCards.dispatchEvent(new window.Event("scroll"));
+	assert(
+		bubbleHint.textContent === "第 2 / 4 条 · 点击下翻",
+		`bubble: scroll hint should advance with scrolling (got ${bubbleHint.textContent})`,
+	);
 	const flowCard = window.document.querySelector('.card-flow[data-id="itm_flow_progress"]');
 	assert(flowCard && !flowCard.textContent?.includes("null"), "bubble: flow card should not render null actions");
 	const stopAction = flowCard?.querySelector('.actions button[aria-label="停止任务"]');

@@ -644,6 +644,17 @@ describe("assistant chat", () => {
 		expect(fromStart.messages).toHaveLength(72);
 		expect(fromStart.messages[0]?.text).toBe("message 0");
 		expect(fromStart.has_more).toBe(false);
+		const midpoint = allChatMessages(agentDir).find((message) => message.text === "message 20");
+		const around = chatHistory(agentDir, { limit: 10, around: midpoint?.id });
+		expect(around.messages).toHaveLength(10);
+		expect(around.messages[0]?.text).toBe("reply 17");
+		expect(around.messages.at(-1)?.text).toBe("message 22");
+		expect(around.messages.some((message) => message.id === midpoint?.id)).toBe(true);
+		expect(around.has_more).toBe(true);
+		const aroundStart = chatHistory(agentDir, { limit: 10, around: allChatMessages(agentDir)[0]?.id });
+		expect(aroundStart.messages[0]?.text).toBe("message 0");
+		expect(aroundStart.messages.at(-1)?.text).toBe("reply 4");
+		expect(aroundStart.has_more).toBe(false);
 	});
 
 	it("searches the whole conversation, including archived messages and item titles", async () => {

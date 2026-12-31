@@ -1164,17 +1164,25 @@ export function feedbackContextForMessage(agentDir: string, messageId: string, m
 
 export function chatHistory(
 	agentDir: string,
-	options: { limit?: number; before?: string; now?: Date } = {},
+	options: { limit?: number; before?: string; around?: string; now?: Date } = {},
 ): ChatHistory {
 	const requested = Math.floor(options.limit ?? CHAT_HISTORY_DEFAULT);
 	const limit = Math.max(1, Math.min(CHAT_HISTORY_MAX, Number.isFinite(requested) ? requested : CHAT_HISTORY_DEFAULT));
 	const all = allChatMessages(agentDir);
 	let end = all.length;
-	if (options.before) {
+	let start = Math.max(0, end - limit);
+	if (options.around) {
+		const index = all.findIndex((message) => message.id === options.around);
+		if (index >= 0) {
+			start = Math.max(0, index - Math.floor(limit / 2));
+			end = Math.min(all.length, start + limit);
+			start = Math.max(0, end - limit);
+		}
+	} else if (options.before) {
 		const index = all.findIndex((message) => message.id === options.before);
 		end = index >= 0 ? index : 0;
+		start = Math.max(0, end - limit);
 	}
-	const start = Math.max(0, end - limit);
 	const feedback = latestFeedbackStatuses(agentDir);
 	const messages = all.slice(start, end).map((message): ChatMessage => {
 		const record = feedback.get(message.id);

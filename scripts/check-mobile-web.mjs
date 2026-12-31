@@ -129,13 +129,22 @@ function createMock() {
         state.historyCalls.push(url.search);
         await delay("history");
         const before = url.searchParams.get("before");
+        const around = url.searchParams.get("around");
         const all = state.messages;
         let end = all.length;
-        if (before) {
+        let start = Math.max(0, end - state.pageSize);
+        if (around) {
+          const index = all.findIndex((message) => message.id === around);
+          if (index >= 0) {
+            start = Math.max(0, index - Math.floor(state.pageSize / 2));
+            end = Math.min(all.length, start + state.pageSize);
+            start = Math.max(0, end - state.pageSize);
+          }
+        } else if (before) {
           const index = all.findIndex((message) => message.id === before);
           end = index >= 0 ? index : 0;
+          start = Math.max(0, end - state.pageSize);
         }
-        const start = Math.max(0, end - state.pageSize);
         const messages = all.slice(start, end);
         return json(200, {
           ok: true,
@@ -1025,6 +1034,31 @@ try {
     await cdp.waitFor("document.getElementById('image-viewer').hidden", "viewer closed");
   });
 
+  await test("拍照入口使用后置相机并可直接上传", async () => {
+    await bootScenario();
+    eq(await cdp.eval("document.getElementById('camera-input').getAttribute('accept')"), "image/*", "camera accepts images");
+    eq(await cdp.eval("document.getElementById('camera-input').getAttribute('capture')"), "environment", "rear camera capture");
+    await cdp.eval(`(() => {
+      const btn = document.getElementById('camera-btn');
+      let clicked = false;
+      const input = document.getElementById('camera-input');
+      const original = input.click.bind(input);
+      input.click = () => { clicked = true; };
+      btn.click();
+      input.click = original;
+      window.__cameraClicked = clicked;
+      const bytes = Uint8Array.from(atob(${JSON.stringify(PNG_1X1.toString("base64"))}), (c) => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], "照片.jpg", { type: "image/jpeg" }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.click = original;
+    })()`);
+    await cdp.waitFor("window.__cameraClicked === true", "camera button opens camera input");
+    await cdp.waitFor("document.querySelector('.pending-file.ready') !== null", "camera photo uploaded");
+    check((await cdp.eval("document.querySelector('.pending-name')?.textContent")) === "照片.jpg", "camera file name shown");
+  });
+
   await test("上传 401 后可恢复并保留重试按钮", async () => {
     await bootScenario({ unauthorizedNextUpload: true });
     await cdp.eval(`(() => {
@@ -1066,6 +1100,32 @@ try {
     await cdp.waitFor("document.querySelectorAll('.msg-row').length === 1", "search result removed");
     check(mock.state.searchCalls.length >= 2, "search refreshed after delete");
     check(mock.state.deleteCalls.includes("s2"), "delete called");
+  });
+
+  await test("搜索结果点击跳转到原消息并高亮", async () => {
+    const all = Array.from({ length: 12 }, (_, index) => ({
+      id: `search-jump-${index + 1}`,
+      at: new Date(Date.parse("2026-12-25T03:00:00Z") + index * 1000).toISOString(),
+      author: index % 2 === 0 ? "user" : "shui",
+      text: index === 0 ? "久远的部署记录" : `普通消息 ${index + 1}`,
+    }));
+    await bootScenario({ messages: all, pageSize: 4 });
+    await cdp.click("#search-btn");
+    await cdp.waitFor("!document.getElementById('search-bar').hidden", "search bar");
+    await cdp.eval(`(() => {
+      const input = document.getElementById('search-input');
+      input.value = '部署';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await cdp.waitFor("document.querySelector('.msg-row.search-result[data-id=\"search-jump-1\"]') !== null", "search result rendered");
+    await cdp.click(".msg-row.search-result[data-id='search-jump-1'] .bubble");
+    await cdp.waitFor("document.getElementById('search-bar').hidden", "search closed after jump");
+    await cdp.waitFor("document.querySelector('.msg-row[data-id=\"search-jump-1\"]') !== null", "old message loaded around target");
+    check(
+      await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"]')?.classList.contains('row-focus') === true"),
+      "jumped message highlighted",
+    );
   });
 
   await test("加载更早与并发刷新合并且不丢历史", async () => {

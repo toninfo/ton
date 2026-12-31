@@ -1792,9 +1792,50 @@ function renderSearchResults(container) {
       lastDay = day;
       previousAt = "";
     }
-    container.append(buildMessageRow(message, previousAt));
+    const row = buildMessageRow(message, previousAt);
+    row.classList.add("search-result");
+    row.addEventListener("click", (event) => {
+      if (Date.now() - lastLongPressAt < 500) return;
+      if (event.target?.closest?.("button, a, input, textarea, select")) return;
+      void jumpToSearchMessage(message);
+    });
+    container.append(row);
     previousAt = message.at;
   }
+}
+
+async function jumpToSearchMessage(message) {
+  const id = typeof message?.id === "string" ? message.id : "";
+  if (!id) return;
+  if (!state.messages.some((entry) => entry.id === id)) {
+    try {
+      const data = await api(`/api/history?limit=100&around=${encodeURIComponent(id)}`);
+      const messages = Array.isArray(data.messages) ? data.messages : [];
+      if (!messages.some((entry) => entry.id === id)) {
+        toast("消息已不存在");
+        return;
+      }
+      state.messages = messages;
+      state.tasks = Array.isArray(data.tasks) ? data.tasks : state.tasks;
+      state.queue = Array.isArray(data.queue) ? data.queue : state.queue;
+      state.hasMore = data.has_more === true;
+      state.historySignature = "";
+      state.total = typeof data.total === "number" ? data.total : state.messages.length;
+      renderQueueBar();
+      updateSendState();
+    } catch (error) {
+      if (error.unauthorized) {
+        showPair();
+        return;
+      }
+      toast(error.message || "定位失败");
+      return;
+    }
+  }
+  closeSearch({ keepPosition: true });
+  requestAnimationFrame(() => {
+    if (!scrollToMessage(id)) requestAnimationFrame(() => scrollToMessage(id));
+  });
 }
 
 function renderMessages(options = {}) {
@@ -1893,7 +1934,7 @@ function openSearch() {
   updateJumpButton();
 }
 
-function closeSearch() {
+function closeSearch(options = {}) {
   state.search.open = false;
   state.search.query = "";
   state.search.results = [];
@@ -1908,6 +1949,11 @@ function closeSearch() {
     input.blur();
   }
   renderMessages();
+  if (options.keepPosition) {
+    state.followBottom = false;
+    updateJumpButton();
+    return;
+  }
   state.followBottom = true;
   requestAnimationFrame(pinToBottom);
 }
@@ -2773,6 +2819,11 @@ function wireEvents() {
   });
   $("attach-btn")?.addEventListener("click", () => $("file-input")?.click());
   $("file-input")?.addEventListener("change", (event) => {
+    addFiles(event.target.files);
+    event.target.value = "";
+  });
+  $("camera-btn")?.addEventListener("click", () => $("camera-input")?.click());
+  $("camera-input")?.addEventListener("change", (event) => {
     addFiles(event.target.files);
     event.target.value = "";
   });

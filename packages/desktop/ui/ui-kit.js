@@ -90,7 +90,7 @@ export function locateBar(ctx) {
 		"div.locate-bar",
 		{},
 		icon("search", 13),
-		el("span.locate-text", { text: `已定位：${item.title || item.id}` }),
+		el("span.locate-text", { text: `已定位：${item.title || item.id}`, "data-tip": item.title || item.id }),
 		el("span.spacer"),
 		...actions,
 	);

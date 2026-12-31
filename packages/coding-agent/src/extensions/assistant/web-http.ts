@@ -799,9 +799,15 @@ export async function startWebServer(
 			const limitRaw = Number(url.searchParams.get("limit") ?? "100");
 			const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 100;
 			const before = url.searchParams.get("before")?.trim() || undefined;
+			const around = url.searchParams.get("around")?.trim() || undefined;
 			await recoverInterruptedChatTurns(agentDir);
 			await reconcileStaleChatTasks(agentDir, now());
-			const history = chatHistory(agentDir, { limit, ...(before ? { before } : {}), now: now() });
+			const history = chatHistory(agentDir, {
+				limit,
+				...(before ? { before } : {}),
+				...(around ? { around } : {}),
+				now: now(),
+			});
 			const assistantTasks = runningAssistantTasks(agentDir);
 			sendJson(response, 200, {
 				ok: true,

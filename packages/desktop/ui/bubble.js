@@ -570,17 +570,64 @@ for (const type of ACTIVITY_EVENTS) {
 
 const MAX_SHEET_HEIGHT = 560;
 
+function cardNodes() {
+	return [...cardsEl.children].filter(
+		(node) => node.classList.contains("card") && !node.classList.contains("closing"),
+	);
+}
+
+function currentCardIndex(nodes) {
+	if (nodes.length === 0) return 0;
+	const containerTop = cardsEl.getBoundingClientRect().top;
+	let index = 0;
+	for (let i = 0; i < nodes.length; i++) {
+		if (nodes[i].getBoundingClientRect().top <= containerTop + 12) index = i;
+		else break;
+	}
+	return index;
+}
+
+function scrollCardsToNext() {
+	const nodes = cardNodes();
+	if (nodes.length === 0) return;
+	const current = currentCardIndex(nodes);
+	const next = nodes[current + 1];
+	const containerTop = cardsEl.getBoundingClientRect().top;
+	const target = next
+		? cardsEl.scrollTop + next.getBoundingClientRect().top - containerTop - 8
+		: cardsEl.scrollHeight;
+	const top = Math.max(0, Math.min(cardsEl.scrollHeight, target));
+	if (typeof cardsEl.scrollTo === "function") {
+		try {
+			cardsEl.scrollTo({ top, behavior: "smooth" });
+			return;
+		} catch {
+			// Fall back to direct assignment below.
+		}
+	}
+	cardsEl.scrollTop = top;
+	updateCardsHint();
+}
+
 function updateCardsHint() {
 	if (!cardsHintEl) return;
 	const scrollable = cardsEl.classList.contains("scrollable");
 	const atBottom =
 		cardsEl.scrollHeight > 0 && cardsEl.scrollHeight - cardsEl.scrollTop - cardsEl.clientHeight <= 4;
-	if (!scrollable || cards.size === 0 || atBottom) {
+	const nodes = cardNodes();
+	if (!scrollable || nodes.length === 0 || atBottom) {
 		cardsHintEl.hidden = true;
 		return;
 	}
+	const current = currentCardIndex(nodes);
+	const last = current >= nodes.length - 1;
 	cardsHintEl.hidden = false;
-	cardsHintEl.textContent = `共 ${cards.size} 条 · 向下滚动`;
+	cardsHintEl.textContent = last
+		? `第 ${nodes.length} / ${nodes.length} 条 · 点击到底部`
+		: `第 ${current + 1} / ${nodes.length} 条 · 点击下翻`;
+	const tip = last ? "滚动到底部" : "滚动到下一张卡片";
+	cardsHintEl.dataset.tip = tip;
+	cardsHintEl.setAttribute("aria-label", tip);
 }
 
 function sheetHeightLimit() {
@@ -609,6 +656,7 @@ function reportHeight() {
 }
 
 cardsEl.addEventListener("scroll", updateCardsHint, { passive: true });
+cardsHintEl?.addEventListener("click", scrollCardsToNext);
 
 const sizeObserver = new ResizeObserver(() => reportHeight());
 sizeObserver.observe(cardsEl);

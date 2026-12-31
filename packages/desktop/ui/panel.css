@@ -427,6 +427,8 @@ button.danger.armed {
 }
 
 .locate-text {
+	flex: 0 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3040,7 +3042,8 @@ button.small.primary.icon-button.working .spinner {
   z-index: 1200;
   top: 0;
   left: 0;
-  max-width: min(300px, calc(100vw - 16px));
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
   padding: 5px 9px;
   border-radius: var(--radius-control);
   background: var(--panel);
@@ -3048,7 +3051,8 @@ button.small.primary.icon-button.working .spinner {
   color: var(--text);
   font-size: 11.5px;
   line-height: 1.35;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   pointer-events: none;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
@@ -6749,6 +6753,7 @@ button.chat-attachment:hover {
 }
 
 .chat-upload-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -6785,8 +6790,24 @@ button.chat-attachment:hover {
   opacity: 0.5;
 }
 
-.chat-upload-chip.drag-over {
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+.chat-upload-chip.drop-before::before,
+.chat-upload-chip.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.chat-upload-chip.drop-before::before {
+  left: -4px;
+}
+
+.chat-upload-chip.drop-after::after {
+  right: -4px;
 }
 
 .chat-upload-chip.uploading {

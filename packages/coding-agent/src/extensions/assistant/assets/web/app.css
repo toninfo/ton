@@ -255,6 +255,7 @@ html.keyboard-open .composer { margin-bottom: 8px; }
 #viewer-image { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
 .image-viewer-foot { flex: 0 0 auto; display: flex; justify-content: center; padding: 10px 16px calc(14px + env(safe-area-inset-bottom)); }
 #viewer-save { border: 0; border-radius: 999px; padding: 9px 24px; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 650; }
+.msg-row.search-result { cursor: pointer; }
 .msg-row.row-focus { animation: row-focus 1.4s ease-out; }
 @keyframes row-focus { 0%, 35% { filter: brightness(1.25); } 100% { filter: none; } }
 
