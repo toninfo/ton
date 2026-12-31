@@ -1224,10 +1224,27 @@ try {
       "search hit highlighted after jump",
     );
     await cdp.waitFor("!document.getElementById('jump-latest').hidden", "jump latest button visible after jump");
+    mock.state.messages.push({
+      id: "search-jump-31",
+      at: new Date(Date.parse("2026-12-25T03:10:00Z")).toISOString(),
+      author: "shui",
+      text: "刚到的新消息",
+    });
+    mock.broadcastUpdate();
+    await cdp.waitFor(
+      "document.getElementById('jump-latest')?.textContent?.includes('1 条新消息')",
+      "background refresh hints new messages while reading old context",
+    );
+    check(
+      await cdp.eval(
+        "document.querySelector('.msg-row[data-id=\"search-jump-1\"]') !== null && document.querySelector('.msg-row[data-id=\"search-jump-31\"]') === null",
+      ),
+      "background refresh keeps around context",
+    );
     const historyCallsBefore = mock.state.historyCalls.length;
     await cdp.click("#jump-latest");
     await cdp.waitFor(
-      "document.querySelector('.msg-row[data-id=\"search-jump-30\"]') !== null",
+      "document.querySelector('.msg-row[data-id=\"search-jump-30\"]') !== null && document.querySelector('.msg-row[data-id=\"search-jump-31\"]') !== null",
       "latest page loaded directly",
       3000,
     );

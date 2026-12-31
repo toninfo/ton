@@ -41,6 +41,7 @@ const state = {
   uploadCounter: 0,
   search: { open: false, query: "", results: [], total: 0, loading: false, error: "" },
   searchHistory: loadSearchHistory(),
+  latestTailId: null,
   presenceSent: null,
   presenceTimer: null,
   chatPollTimer: null,
@@ -1406,10 +1407,11 @@ function isNearBottom(threshold = NEAR_BOTTOM_PX) {
 function updateJumpButton() {
   const button = $("jump-latest");
   if (!button) return;
-  const show = !state.search.open && state.messages.length > 0 && !isNearBottom();
+  const show = !state.search.open && state.messages.length > 0 && (state.latestStale || !isNearBottom());
   button.hidden = !show;
   if (show) {
-    button.textContent = state.pendingNew > 0 ? `↓ ${state.pendingNew} 条新消息` : "↓ 最新消息";
+    button.textContent =
+      state.pendingNew > 0 ? `↓ ${state.pendingNew} 条新消息` : state.latestStale ? "↓ 回到最新" : "↓ 最新消息";
   }
 }
 
@@ -1437,7 +1439,12 @@ async function jumpToHistoryLatest(smooth = true) {
     return;
   }
   state.latestStale = false;
-  const loaded = await loadHistory({ reset: true, forceRender: true, forceBottom: true });
+  const loaded = await loadHistory({
+    reset: true,
+    forceRender: true,
+    forceBottom: true,
+    returnToLatest: true,
+  });
   if (!loaded) {
     state.latestStale = true;
     return;
@@ -1967,6 +1974,7 @@ async function jumpToSearchMessage(message) {
         toast("消息已不存在");
         return;
       }
+      if (!state.latestStale) state.latestTailId = state.messages.at(-1)?.id ?? null;
       state.messages = messages;
       state.tasks = Array.isArray(data.tasks) ? data.tasks : state.tasks;
       state.queue = Array.isArray(data.queue) ? data.queue : state.queue;
@@ -2221,6 +2229,30 @@ async function loadHistoryNow(options = {}) {
     const incomingQueue = Array.isArray(data.queue) ? data.queue : [];
     const queue = state.queueVersion === queueVersion ? incomingQueue : state.queue;
     const signature = historySignature(incoming, tasks, queue);
+    const readingAround = state.latestStale && !options.returnToLatest && !options.before;
+    if (readingAround) {
+      const freshTailId = incoming.at(-1)?.id ?? null;
+      if (freshTailId && freshTailId !== state.latestTailId) {
+        if (state.latestTailId) {
+          const index = incoming.findIndex((message) => message.id === state.latestTailId);
+          const arrivals = index >= 0 ? incoming.slice(index + 1) : incoming;
+          state.pendingNew += arrivals.filter((message) => message.author === "shui" && !message.local).length;
+        }
+        state.latestTailId = freshTailId;
+      }
+      state.tasks = tasks;
+      if (state.queueVersion === queueVersion) state.queue = queue;
+      renderQueueBar();
+      updateSendState();
+      updatePendingBar();
+      state.working = data.working !== false;
+      state.unreadCount = Number.isFinite(Number(data.unread_count)) ? Number(data.unread_count) : 0;
+      setAppBadgeCount(state.unreadCount);
+      $("chat-name").textContent = state.name;
+      document.title = state.name;
+      requestAnimationFrame(updateJumpButton);
+      return true;
+    }
     const hasLocal = state.messages.some((message) => message.local);
     if (!options.before && !options.forceRender && !hasLocal && signature === state.historySignature) {
       state.queue = queue;
@@ -2275,6 +2307,7 @@ async function loadHistoryNow(options = {}) {
     if (!options.before) {
       state.historySignature = signature;
       state.latestStale = false;
+      state.latestTailId = null;
     }
     state.total = typeof data.total === "number" ? data.total : state.messages.length;
     state.working = data.working !== false;
@@ -2754,7 +2787,7 @@ async function runQueuedSend(item) {
       delivered = true;
       state.failedSend = null;
       updateRetryBar();
-      await loadHistory({ forceBottom: true });
+      await loadHistory({ forceBottom: true, returnToLatest: true });
       return true;
     }
     if (sent?.question?.id) {
@@ -2765,7 +2798,7 @@ async function runQueuedSend(item) {
     delivered = true;
     state.failedSend = null;
     updateRetryBar();
-    await loadHistory({ forceBottom: true });
+    await loadHistory({ forceBottom: true, returnToLatest: true });
     return true;
   } catch (error) {
     if (error.unauthorized) {
@@ -2795,7 +2828,7 @@ async function runQueuedSend(item) {
     } else {
       toast(error.message || "加载失败");
     }
-    await loadHistory({ forceBottom: true });
+    await loadHistory({ forceBottom: true, returnToLatest: true });
     return false;
   } finally {
     progressStopped = true;
