@@ -90,6 +90,17 @@ describe("activity summary and filters", () => {
 		expect(activity.entries).toHaveLength(2);
 	});
 
+	it("finds a work entry by exact item id through the activity query", () => {
+		const service = serviceFor();
+		const id = item(service.store, "focusable");
+		autoLaunch(service.store, id);
+		const found = service.activity(NOW, 20, undefined, id) as {
+			entries: { item: { id: string } | null }[];
+		};
+		expect(found.entries).toHaveLength(1);
+		expect(found.entries[0]?.item?.id).toBe(id);
+	});
+
 	it("keeps skipped drafts out of totals and failures", () => {
 		const service = serviceFor();
 		const ok = item(service.store, "draft-ok");

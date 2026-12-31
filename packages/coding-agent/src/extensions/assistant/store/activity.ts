@@ -10,6 +10,8 @@ export interface ActivityFeedOptions {
 	trigger?: "auto" | "manual";
 	/** `%query%` matched against the event detail and the item title/why. */
 	like: string | null;
+	/** Raw query, matched exactly against the item id. */
+	query?: string | null;
 	limit: number;
 }
 
@@ -42,9 +44,9 @@ export function listActivityFeed(db: DatabaseSync, options: ActivityFeedOptions)
 	else if (options.trigger === "manual") where.push("e.action = 'act_open_zentao'");
 	if (options.like) {
 		where.push(
-			"(e.detail LIKE ? OR EXISTS (SELECT 1 FROM items i WHERE i.id = e.item_id AND (i.title LIKE ? OR i.why LIKE ?)))",
+			"(e.item_id = ? OR e.detail LIKE ? OR EXISTS (SELECT 1 FROM items i WHERE i.id = e.item_id AND (i.title LIKE ? OR i.why LIKE ?)))",
 		);
-		args.push(options.like, options.like, options.like);
+		args.push(options.query ?? "", options.like, options.like, options.like);
 	}
 	args.push(options.limit);
 	return db

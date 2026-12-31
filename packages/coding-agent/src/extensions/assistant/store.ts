@@ -481,10 +481,10 @@ export class AssistantStore {
 		return this.db
 			.prepare(
 				`SELECT * FROM items WHERE state IN (${placeholders(CLOSED)})
-				   AND (title LIKE ? OR why LIKE ? OR context LIKE ? OR server LIKE ? OR stream LIKE ?)
+				   AND (id LIKE ? OR title LIKE ? OR why LIKE ? OR context LIKE ? OR server LIKE ? OR stream LIKE ?)
 				 ORDER BY COALESCE(closed_at, last_seen_at) DESC, id DESC LIMIT ? OFFSET ?`,
 			)
-			.all(...CLOSED, like, like, like, like, like, limit, offset) as unknown as ItemRow[];
+			.all(...CLOSED, like, like, like, like, like, like, limit, offset) as unknown as ItemRow[];
 	}
 
 	insertItem(candidate: Candidate, now: Date, runId?: number): ItemRow {

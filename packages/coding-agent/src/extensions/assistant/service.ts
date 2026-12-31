@@ -302,6 +302,7 @@ export class AssistantService {
 			.filter(
 				(item) =>
 					!q ||
+					item.id.toLowerCase().includes(q) ||
 					[item.title, item.why, item.context, item.source_label].some((text) =>
 						(text ?? "").toLowerCase().includes(q),
 					),
@@ -1978,7 +1979,8 @@ export class AssistantService {
 		// row; real clicks happen at a different time and stay visible. Entries the user deleted
 		// (`hidden`) leave the feed, but hidden auto_handle rows still suppress their same-ts twin.
 		const cursor = before ?? null;
-		const like = query?.trim() ? `%${query.trim()}%` : null;
+		const rawQuery = query?.trim() || null;
+		const like = rawQuery ? `%${rawQuery}%` : null;
 		const cutoff =
 			filters.hours && filters.hours > 0 ? toStored(new Date(now.getTime() - filters.hours * HOUR)) : null;
 		const rows = listActivityFeed(this.store.db, {
@@ -1987,6 +1989,7 @@ export class AssistantService {
 			kind: filters.kind,
 			trigger: filters.trigger,
 			like,
+			query: rawQuery,
 			limit: Math.max(1, Math.min(limit, 100)),
 		});
 		const entries = rows.map((row) => this.activityEntry(row, now));

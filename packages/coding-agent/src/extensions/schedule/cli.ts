@@ -182,7 +182,7 @@ function patchFrom(args: CliArgs, baseCwd: string, prompt?: string, cron?: strin
 	return patch;
 }
 
-function jobJson(job: Job): Record<string, unknown> {
+function jobJson(job: Job, last?: Run): Record<string, unknown> {
 	return {
 		id: job.id,
 		name: job.name,
@@ -211,6 +211,9 @@ function jobJson(job: Job): Record<string, unknown> {
 		last_status: job.lastStatus,
 		last_checked_at: job.lastCheckedAt,
 		last_gate: job.lastGate,
+		last_duration_ms: last?.durationMs ?? null,
+		last_error: last?.error ?? null,
+		last_exit_code: last?.exitCode ?? null,
 	};
 }
 
@@ -318,9 +321,10 @@ export async function runScheduleCommand(args: readonly string[], options: Optio
 		}
 
 		if (command === "list") {
-			const all = store.listJobs();
+			const listStore = store;
+			const all = listStore.listJobs();
 			const jobs = parsed.flag("all") ? all : all.filter((job) => !(job.oneShot && !job.enabled));
-			out({ jobs: jobs.map(jobJson) }, () =>
+			out({ jobs: jobs.map((job) => jobJson(job, listStore.latestRun(job.id))) }, () =>
 				jobs.length === 0 ? "还没有定时任务" : jobs.map(humanJob).join("\n\n"),
 			);
 			return 0;
@@ -332,7 +336,7 @@ export async function runScheduleCommand(args: readonly string[], options: Optio
 			const job = store.getJob(ref);
 			if (!job) throw new ScheduleError(`no such schedule: ${ref}`);
 			const runs = store.listRuns(job.id, Number(parsed.value("runs") ?? 5));
-			out({ job: jobJson(job), runs: runs.map(runJson) }, () =>
+			out({ job: jobJson(job, runs[0]), runs: runs.map(runJson) }, () =>
 				[
 					humanJob(job),
 					runs.length > 0

@@ -47,6 +47,34 @@ function nextRunLabel(value) {
 	return dayPart;
 }
 
+function formatDuration(ms) {
+	if (!Number.isFinite(ms) || ms < 0) return "";
+	const totalSeconds = Math.round(ms / 1000);
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	return seconds > 0 ? `${minutes}m${seconds}s` : `${minutes}m`;
+}
+
+function lastRunInfo(job) {
+	if (!job.last_status) return { text: "从未运行", tone: "", title: "" };
+	const parts = [job.last_status, shortTime(job.last_run_at)];
+	const duration = Number(job.last_duration_ms);
+	if (Number.isFinite(duration) && job.last_duration_ms !== null && job.last_duration_ms !== undefined) {
+		parts.push(`耗时 ${formatDuration(duration)}`);
+	}
+	const failed = job.last_status === "failed" || job.last_status === "error";
+	const error = job.last_error ? String(job.last_error).trim() : "";
+	if (failed && error) parts.push(error.length > 60 ? `${error.slice(0, 59)}…` : error);
+	const slow = !failed && Number.isFinite(duration) && duration >= 60_000;
+	if (slow) parts.push("偏慢");
+	return {
+		text: parts.filter(Boolean).join(" · "),
+		tone: failed ? " bad" : slow ? " slow" : "",
+		title: error,
+	};
+}
+
 async function renderSchedule(ctx) {
 	const [data, info] = await Promise.all([schedule(["list"]), schedule(["status"]).catch(() => null)]);
 	const jobs = (data.jobs ?? []).filter((job) => !(job.one_shot && !job.enabled));
@@ -208,7 +236,7 @@ async function renderSchedule(ctx) {
 	const view = { cards: new Map(), statusLineText: null };
 	scheduleView = view;
 	const cards = jobs.map((job) => {
-		const runState = job.last_status ? `${job.last_status} · ${shortTime(job.last_run_at)}` : "从未运行";
+		const lastRun = lastRunInfo(job);
 		const checked = job.last_checked_at
 			? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 			: "";
@@ -218,7 +246,7 @@ async function renderSchedule(ctx) {
 			text: nextRunLabel(job.next_run_at),
 			title: shortTime(job.next_run_at),
 		});
-		const lastVal = el("span.schedule-val", { text: runState });
+		const lastVal = el(`span.schedule-val${lastRun.tone}`, { text: lastRun.text, title: lastRun.title || undefined });
 		const checkedVal = el(`span.schedule-val${checkedTone}`, { text: checked.replace(/^上次检查\s*/, "") });
 		const enabledBadge = el(
 			`span.badge.${job.enabled ? "ok" : "muted"}`,
@@ -351,9 +379,10 @@ async function refreshScheduleData(ctx) {
 			refs.frequencyVal.textContent = job.summary ?? job.cron;
 			refs.nextVal.textContent = nextRunLabel(job.next_run_at);
 			refs.nextVal.title = shortTime(job.next_run_at);
-			refs.lastVal.textContent = job.last_status
-				? `${job.last_status} · ${shortTime(job.last_run_at)}`
-				: "从未运行";
+			const lastRun = lastRunInfo(job);
+			refs.lastVal.textContent = lastRun.text;
+			refs.lastVal.className = `schedule-val${lastRun.tone}`;
+			refs.lastVal.title = lastRun.title;
 			const checked = job.last_checked_at
 				? `上次检查 ${shortTime(job.last_checked_at)}${job.last_gate ? ` · ${job.last_gate}` : ""}`
 				: "";

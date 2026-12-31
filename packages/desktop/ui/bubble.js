@@ -1050,6 +1050,11 @@ function replyActionButton(card, item) {
 const APPROVE_ICON = ["M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z", "M9 11.5l2 2 4-4.5"];
 const ALWAYS_ICON = ["m3 12.5 4 4 7.5-8", "m10.5 12.5 4 4 7.5-8"];
 
+function openFlowDetail(card) {
+	const focus = card.item?.ref || card.item?.id || "";
+	void invoke("open_panel", focus ? { tab: "activity", focus } : { tab: "activity" });
+}
+
 function flowKey(item) {
 	return `flow:${item.ref}`;
 }
@@ -1208,10 +1213,7 @@ function flowActions(card) {
 		{
 			title: "看详情",
 			"aria-label": "看详情",
-			onclick: () => {
-				const focus = card.item?.ref || card.item?.id || "";
-				void invoke("open_panel", focus ? { tab: "activity", focus } : { tab: "activity" });
-			},
+			onclick: () => openFlowDetail(card),
 		},
 		icon(["M6 4h12v16H6z", "M9 8h6", "M9 12h6", "M9 16h4"]),
 	);
@@ -1314,58 +1316,65 @@ function buildFlowNode(card) {
 			"div.card-main",
 			{},
 			el("img.assistant-avatar", { src: assistantAvatarSrc("assistant-avatar.png"), alt: "" }),
-			el(
-				"div.card-content",
-				{},
-				el("h2", {}, el("span", { text: card.flowTitle, title: card.flowTitle })),
-				card.updates.length > 1
-					? el(
-							"button.flow-expand",
-							{
-								type: "button",
-								onclick: () => {
-									card.expanded = !card.expanded;
-									const old = card.node;
-									card.node = buildFlowNode(card);
-									old.replaceWith(card.node);
-									reportHeight();
-									if (card.expanded) {
-										requestAnimationFrame(() => {
-											const box = card.node.querySelector(".flow-messages");
-											if (box) box.scrollTop = box.scrollHeight;
-										});
-									}
-								},
-							},
-							card.expanded ? "收起历史" : `展开全部 ${card.updates.length} 条`,
-						)
-					: null,
-				el(
-					`div.flow-messages${card.expanded ? ".expanded" : ""}`,
+			(() => {
+				const content = el(
+					"div.card-content",
 					{},
-					...card.updates
-						.slice(card.expanded ? 0 : -1)
-						.map((update, index, list) => {
-							const last = index === list.length - 1;
-							return el(
-								`div.flow-msg${last ? ".latest" : ""}`,
-								{},
-								el(
-									"div.flow-msg-head",
+					el("h2", {}, el("span", { text: card.flowTitle, title: card.flowTitle })),
+					card.updates.length > 1
+						? el(
+								"button.flow-expand",
+								{
+									type: "button",
+									onclick: () => {
+										card.expanded = !card.expanded;
+										const old = card.node;
+										card.node = buildFlowNode(card);
+										old.replaceWith(card.node);
+										reportHeight();
+										if (card.expanded) {
+											requestAnimationFrame(() => {
+												const box = card.node.querySelector(".flow-messages");
+												if (box) box.scrollTop = box.scrollHeight;
+											});
+										}
+									},
+								},
+								card.expanded ? "收起历史" : `展开全部 ${card.updates.length} 条`,
+							)
+						: null,
+					el(
+						`div.flow-messages${card.expanded ? ".expanded" : ""}`,
+						{},
+						...card.updates
+							.slice(card.expanded ? 0 : -1)
+							.map((update, index, list) => {
+								const last = index === list.length - 1;
+								return el(
+									`div.flow-msg${last ? ".latest" : ""}`,
 									{},
-									el("span.flow-when", { text: clockTime(update.ts) }),
-									el("span.flow-msg-title", { text: update.title }),
-								),
-								update.body
-									? el(
-											"div.flow-msg-body",
-											last ? { "data-typewriter": "1", text: update.body } : { text: update.body },
-										)
-									: null,
-							);
-						}),
-				),
-			),
+									el(
+										"div.flow-msg-head",
+										{},
+										el("span.flow-when", { text: clockTime(update.ts) }),
+										el("span.flow-msg-title", { text: update.title }),
+									),
+									update.body
+										? el(
+												"div.flow-msg-body",
+												last ? { "data-typewriter": "1", text: update.body } : { text: update.body },
+											)
+										: null,
+								);
+							}),
+					),
+				);
+				content.addEventListener("click", (event) => {
+					if (event.target?.closest?.("button, a, input, textarea, .answer-box")) return;
+					openFlowDetail(card);
+				});
+				return content;
+			})(),
 		),
 		flowActions(card),
 	);

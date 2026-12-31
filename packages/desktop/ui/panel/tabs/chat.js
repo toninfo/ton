@@ -359,6 +359,43 @@ function readChatFileBase64(file) {
 	});
 }
 
+function uploadIsImage(item) {
+	const mime = item.mime || item.attachment?.mime || item.file?.type || "";
+	return mime.startsWith("image/") || item.attachment?.kind === "image";
+}
+
+function uploadUrlApi() {
+	try {
+		if (typeof window !== "undefined" && window.URL) return window.URL;
+	} catch {
+		// Fall through to the global URL implementation.
+	}
+	return typeof URL !== "undefined" ? URL : undefined;
+}
+
+function uploadPreviewSrc(item) {
+	if (!uploadIsImage(item) || item.status === "error") return "";
+	const api = uploadUrlApi();
+	if (!item.previewUrl && item.file && api && typeof api.createObjectURL === "function") {
+		try {
+			item.previewUrl = api.createObjectURL(item.file);
+		} catch {
+			item.previewUrl = "";
+		}
+	}
+	return item.previewUrl || "";
+}
+
+function revokeUploadPreview(item) {
+	if (!item?.previewUrl) return;
+	try {
+		uploadUrlApi()?.revokeObjectURL?.(item.previewUrl);
+	} catch {
+		// Object URLs are best-effort.
+	}
+	item.previewUrl = "";
+}
+
 function renderChatUploads(view) {
 	const bar = view.uploadBar;
 	if (!bar) return;
@@ -371,13 +408,14 @@ function renderChatUploads(view) {
 				: item.status === "error"
 					? "上传失败，点击重试"
 					: formatBytes(item.attachment?.size ?? item.size ?? 0);
+		const preview = uploadPreviewSrc(item);
 		const chip = el(
 			`div.chat-upload-chip.${item.status}`,
 			{
 				title: item.status === "error" ? `${item.error || "上传失败"}，点击重试` : item.name,
 				dataset: { uploadKey: item.key },
 			},
-			icon("paperclip", 12),
+			preview ? el("img.chat-upload-thumb", { src: preview, alt: "" }) : icon("paperclip", 12),
 			el("span.chat-upload-name", { text: item.name }),
 			el("span.chat-upload-status", { text: statusText }),
 		);
@@ -409,6 +447,7 @@ function renderChatUploads(view) {
 function removeChatFile(view, item) {
 	const index = (view.uploads || []).indexOf(item);
 	if (index < 0) return;
+	revokeUploadPreview(item);
 	view.uploads.splice(index, 1);
 	renderChatUploads(view);
 }
@@ -1918,6 +1957,7 @@ async function renderChat(ctx) {
 	);
 	const uploadBar = el("div.chat-upload-bar", { hidden: true });
 	const queueBar = el("div.chat-queue-bar", { hidden: true });
+	const dragHint = el("div.chat-drag-hint", { hidden: true }, icon("arrow-up", 18), el("span", { text: "松开上传" }));
 	const form = el("form.chat-composer", {}, fileInput, attachButton, input, send);
 	const pendingQuestionLabel = el("span");
 	const pendingQuestionButton = el(
@@ -2117,6 +2157,7 @@ async function renderChat(ctx) {
 		uploadBar,
 		quoteBar,
 		queueBar,
+		dragHint,
 		form,
 	);
 	let dragDepth = 0;
@@ -2124,12 +2165,14 @@ async function renderChat(ctx) {
 	const clearDrag = () => {
 		dragDepth = 0;
 		form.classList.remove("drag-over");
+		dragHint.hidden = true;
 	};
 	shell.addEventListener("dragenter", (event) => {
 		if (!hasDroppedFiles(event)) return;
 		event.preventDefault();
 		dragDepth += 1;
 		form.classList.add("drag-over");
+		dragHint.hidden = false;
 	});
 	shell.addEventListener("dragover", (event) => {
 		if (!hasDroppedFiles(event)) return;
@@ -2139,7 +2182,10 @@ async function renderChat(ctx) {
 	shell.addEventListener("dragleave", (event) => {
 		if (!hasDroppedFiles(event)) return;
 		dragDepth = Math.max(0, dragDepth - 1);
-		if (dragDepth === 0) form.classList.remove("drag-over");
+		if (dragDepth === 0) {
+			form.classList.remove("drag-over");
+			dragHint.hidden = true;
+		}
 	});
 	shell.addEventListener("drop", (event) => {
 		if (!hasDroppedFiles(event)) return;

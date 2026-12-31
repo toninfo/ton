@@ -874,3 +874,11 @@ body.dragging * {
 .bubble-tooltip[hidden] {
 	display: none;
 }
+
+.card-flow .card-content {
+	cursor: pointer;
+}
+
+.card-flow .card-content:hover h2 span {
+	color: #a3c9ff;
+}

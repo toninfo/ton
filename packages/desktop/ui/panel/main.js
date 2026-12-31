@@ -263,9 +263,16 @@ function findFocusTarget(id) {
 	return [...content.querySelectorAll("[data-item-id]")].find((node) => node.dataset.itemId === id);
 }
 
+function expandFocusTarget(target) {
+	if (target.querySelector(".trace")) return;
+	const button = target.querySelector('button[aria-label="查看过程"], button[aria-label="详情"]');
+	button?.click();
+}
+
 function flashFocusTarget(target) {
 	target.scrollIntoView?.({ behavior: "smooth", block: "center" });
 	target.classList.add("focus-flash");
+	expandFocusTarget(target);
 	setTimeout(() => target.classList.remove("focus-flash"), 2200);
 }
 
@@ -287,9 +294,29 @@ async function runFocus(id) {
 				target = findFocusTarget(targetId);
 			}
 			if (!target) {
+				try {
+					const found = await ton("activity", "--query", targetId, "--limit", "20");
+					const hit = (found.entries ?? []).some(
+						(entry) => entry.item?.id === targetId || entry.item_id === targetId,
+					);
+					if (hit) {
+						ctx.search.activity = targetId;
+						await show("activity");
+						target = findFocusTarget(targetId);
+					}
+				} catch {
+					// Older CLI may not support activity search; keep falling back.
+				}
+			}
+			if (!target) {
 				TABS.inbox.clearFiltersForFocus?.();
 				ctx.search.inbox = "";
 				await show("inbox");
+				target = findFocusTarget(targetId);
+			}
+			if (!target) {
+				ctx.search.history = targetId;
+				await show("history");
 				target = findFocusTarget(targetId);
 			}
 			if (target) flashFocusTarget(target);

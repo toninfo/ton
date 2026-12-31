@@ -782,6 +782,32 @@ function fixture(command, payload) {
 		}
 		case "collector":
 			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
+		case "schedule": {
+			const args = payload?.args ?? [];
+			if (args[0] === "list") {
+				return {
+					jobs: [
+						{
+							id: "job_1",
+							name: "巡检任务",
+							kind: "prompt",
+							cron: "0 9 * * *",
+							summary: "每天 09:00",
+							prompt: "巡检",
+							cwd: "~",
+							enabled: true,
+							next_run_at: "2026-12-31T09:00:00+08:00",
+							last_run_at: "2026-12-30T09:00:00+08:00",
+							last_status: "failed",
+							last_duration_ms: 125000,
+							last_error: "exit 1",
+						},
+					],
+				};
+			}
+			if (args[0] === "status") return { jobs: 1, enabled: 1, running: 0, callsLastHour: 0, callCap: 20 };
+			return {};
+		}
 		case "chat_unread":
 			return { count: fixtureState.chatUnread ? 1 : 0, unread: fixtureState.chatUnread };
 		case "inbox_unread":
@@ -932,6 +958,9 @@ async function runTab(tab) {
 		while (Date.now() < focusDeadline && !window.document.querySelector(".focus-flash")) await sleep(10);
 		const focused = window.document.querySelector(`.focus-flash[data-item-id="${process.env.TON_DOM_FOCUS}"]`);
 		assert(focused, "panel: focus request should locate and highlight the target card");
+		const traceDeadline = Date.now() + 2000;
+		while (Date.now() < traceDeadline && !focused.querySelector(".trace")) await sleep(10);
+		assert(focused.querySelector(".trace"), "panel: focus request should expand the work trace");
 	}
 	const visible = Object.entries(module.TABS ?? {}).filter(([, meta]) => !meta.hidden);
 	assert(
@@ -1549,6 +1578,14 @@ async function runTab(tab) {
 		);
 		assert(!window.document.querySelector(".chat-load-earlier"), "chat: load-earlier should hide once history is complete");
 		// Pasting an image from the clipboard (items fallback, no filename) attaches it directly.
+		try {
+			Object.defineProperty(window, "URL", {
+				configurable: true,
+				value: { createObjectURL: () => "blob:preview", revokeObjectURL: () => {} },
+			});
+		} catch {
+			// Keep the platform URL implementation when the property is read-only.
+		}
 		const pasteInput = window.document.querySelector(".chat-input");
 		const pasteFile = new window.File(["PASTED"], "", { type: "image/png" });
 		const pasteEvent = new window.Event("paste", { bubbles: true, cancelable: true });
@@ -1564,12 +1601,17 @@ async function runTab(tab) {
 			fixtureState.chatUploads.some((upload) => upload.name === "粘贴图片.png"),
 			"chat: pasting an image should upload it as an attachment",
 		);
+		assert(
+			window.document.querySelector(".chat-upload-chip .chat-upload-thumb")?.getAttribute("src") === "blob:preview",
+			"chat: image attachments should show a thumbnail in the upload bar",
+		);
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
 		const dragFile = new window.File(["DROP"], "拖入.png", { type: "image/png" });
 		const dragEnter = new window.Event("dragenter", { bubbles: true, cancelable: true });
 		Object.defineProperty(dragEnter, "dataTransfer", { value: { types: ["Files"] } });
 		window.document.querySelector(".chat-shell")?.dispatchEvent(dragEnter);
 		assert(window.document.querySelector(".chat-composer")?.classList.contains("drag-over"), "chat: dragenter should highlight composer");
+		assert(!window.document.querySelector(".chat-drag-hint")?.hidden, "chat: dragenter should show the drop hint overlay");
 		const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
 		Object.defineProperty(dropEvent, "dataTransfer", { value: { types: ["Files"], files: [dragFile] } });
 		window.document.querySelector(".chat-shell")?.dispatchEvent(dropEvent);
@@ -1580,6 +1622,7 @@ async function runTab(tab) {
 			"chat: dropping a file should upload it as an attachment",
 		);
 		assert(!window.document.querySelector(".chat-composer")?.classList.contains("drag-over"), "chat: drop should clear drag highlight");
+		assert(window.document.querySelector(".chat-drag-hint")?.hidden, "chat: drop should hide the drop hint overlay");
 		window.document.querySelector(".chat-upload-chip .chat-upload-remove")?.click();
 		// Attach files: picker upload goes through `chat upload`, chips show status, send passes --attach.
 		const fileInput = window.document.querySelector(".chat-file-input");
@@ -1774,6 +1817,11 @@ async function runTab(tab) {
 			assert(switched.children > 0, `${next}: empty page after workbench switch`);
 			assert(!switched.error, `${next}: 读取失败 after workbench switch`);
 			if (next === "schedule") {
+				assert(
+					window.document.body.textContent?.includes("耗时 2m5s") &&
+						window.document.body.textContent?.includes("exit 1"),
+					"schedule: last-run duration and failure summary missing",
+				);
 				assert(
 					window.document.querySelectorAll(".schedule-form select").length === 1,
 					"schedule: form should only keep the frequency select",
