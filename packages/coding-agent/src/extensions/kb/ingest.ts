@@ -130,6 +130,7 @@ async function needsVectors(
 export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: IngestOptions = {}): Promise<IngestResult> {
 	const files = collectRootFiles(root);
 	const seen = new Set<string>();
+	const upsertedPaths: string[] = [];
 	let upserted = 0;
 	let skipped = 0;
 	const needEmbed: string[] = [];
@@ -188,6 +189,7 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 			chunks,
 		);
 		upserted++;
+		upsertedPaths.push(abs);
 		if (options.embedder) needEmbed.push(abs);
 	}
 
@@ -219,6 +221,7 @@ export async function ingestRoot(store: KbFtsStore, root: KbRoot, options: Inges
 		removed,
 		skipped,
 		embedded,
+		upsertedPaths,
 	};
 }
 

@@ -33,6 +33,16 @@ import { createMemoryService } from "../memory/service.ts";
 import { loadMirrorConfig } from "../mirror/config.ts";
 import { pullSlotFromPeer, runMirrorSync } from "../mirror/sync.ts";
 import { COLLECTOR_INTERVAL_SECONDS, type CollectorConfig, loadCollectorConfig } from "./config.ts";
+import {
+	appendIngestLatencySample,
+	formatLatencyMs,
+	type IngestLatencySample,
+	type IngestLatencySummary,
+	makeIngestLatencySample,
+	newestSourceAtForPaths,
+	readIngestLatencySamples,
+	summarizeIngestLatency,
+} from "./ingest-latency.ts";
 import { getCollectorDir, getCollectorLogPath, getCollectorStatusPath } from "./paths.ts";
 
 export interface CollectorHealth {
@@ -60,6 +70,8 @@ export interface CollectorStatus {
 	nextRunAt?: string | null;
 	/** 最近一轮的队列水位（OCR 由 OCR 结果给出） */
 	lastQueues?: { ocrPending?: number };
+	/** 采集 → 索引延迟摘要（近 7 天样本，目标 P95 < 5 分钟） */
+	ingestLatency?: IngestLatencySummary;
 }
 
 export interface CollectorDeps {
@@ -178,15 +190,23 @@ export async function runCollectorOnce(
 	note: string;
 	sources: CollectorHealth[];
 	queues: { ocrPending?: number };
+	latencySamples: IngestLatencySample[];
 }> {
 	// 先拉对端保存的共享配置（来源参数/密钥），再按最新配置跑本轮。
 	await pullFleet(agentDir).catch(() => undefined);
 	const config = loadCollectorConfig(agentDir);
 	const notes: string[] = [];
 	const sources: CollectorHealth[] = [];
+	const latencySamples: IngestLatencySample[] = [];
 	let ocrPending: number | undefined;
 	const health = (entry: Omit<CollectorHealth, "at">): void => {
 		sources.push({ ...entry, at: new Date().toISOString() });
+	};
+	const recordLatency = (sample?: IngestLatencySample): void => {
+		if (!sample) return;
+		latencySamples.push(sample);
+		appendIngestLatencySample(agentDir, sample);
+		notes.push(`入库延迟 ${sample.source} ${formatLatencyMs(sample.lagMs)}`);
 	};
 	let ok = true;
 	try {
@@ -221,6 +241,7 @@ export async function runCollectorOnce(
 					const pausedSlots = enabledAll.filter((source) => paused.has(source));
 					const results = await runCollector(agentDir, "enabled", undefined, { skip: pausedSlots });
 					recordResults(results);
+					for (const result of results) recordLatency(result.latency);
 					const failed = results.filter((result) => !result.ok);
 					if (failed.length > 0) {
 						ok = false;
@@ -269,6 +290,7 @@ export async function runCollectorOnce(
 					} else {
 						const results = await runCollector(agentDir, "enabled", undefined, { skip });
 						recordResults(results);
+						for (const result of results) recordLatency(result.latency);
 						const failed = results.filter((result) => !result.ok);
 						if (failed.length > 0) {
 							ok = false;
@@ -283,6 +305,36 @@ export async function runCollectorOnce(
 			ok = false;
 			notes.push(`sync error: ${error instanceof Error ? error.message : String(error)}`);
 			health({ id: "sync", kind: "service", ok: false, note: notes.at(-1) ?? "sync error" });
+		}
+	}
+	if (config.mirror) {
+		try {
+			if (deps.mirror) {
+				const result = await deps.mirror();
+				if (!result.ok) ok = false;
+				notes.push(result.note);
+				health({ id: "mirror", kind: "service", ok: result.ok, note: result.note });
+			} else {
+				const mirror = loadMirrorConfig(agentDir);
+				if (!mirror.peer.host) {
+					notes.push("节点同步：未配置对端");
+					health({ id: "mirror", kind: "service", ok: true, note: "未配置对端" });
+				} else {
+					const layout = ensureArchiveLayout(agentDir);
+					const result = await runMirrorSync(agentDir, layout.root, mirror, {
+						leases: readLeases(agentDir),
+						localNode: nodeId(),
+					});
+					if (!result.ok) ok = false;
+					const note = mirrorSyncNote(result);
+					notes.push(note);
+					health({ id: "mirror", kind: "service", ok: result.ok, note });
+				}
+			}
+		} catch (error) {
+			ok = false;
+			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
+			health({ id: "mirror", kind: "service", ok: false, note: notes.at(-1) ?? "节点同步错误" });
 		}
 	}
 	// 对端负责的 source 也会镜像到本机；按 10 分钟节奏补只读索引，保证两边都能搜到。
@@ -319,7 +371,18 @@ export async function runCollectorOnce(
 					const shouldIndex = due || changed || root.docs === 0;
 					if (!shouldIndex) continue;
 					const results = await kb.reindex(root.id, { embed: false });
-					indexed += results.reduce((sum, result) => sum + result.upserted, 0);
+					const upserted = results.reduce((sum, result) => sum + result.upserted, 0);
+					indexed += upserted;
+					const changedPaths = results.flatMap((result) => result.upsertedPaths);
+					const source = root.id.replace(/^archive-/, "");
+					recordLatency(
+						makeIngestLatencySample({
+							source,
+							written: upserted,
+							newestSourceAt: newestSourceAtForPaths(root.id, changedPaths),
+							indexedAt: new Date(),
+						}) ?? undefined,
+					);
 					if (signature) nextRoots[root.id] = signature;
 				}
 				writePeerIndexState(agentDir, {
@@ -347,36 +410,6 @@ export async function runCollectorOnce(
 			ok = false;
 			notes.push(`judge error: ${error instanceof Error ? error.message : String(error)}`);
 			health({ id: "judge", kind: "service", ok: false, note: notes.at(-1) ?? "judge error" });
-		}
-	}
-	if (config.mirror) {
-		try {
-			if (deps.mirror) {
-				const result = await deps.mirror();
-				if (!result.ok) ok = false;
-				notes.push(result.note);
-				health({ id: "mirror", kind: "service", ok: result.ok, note: result.note });
-			} else {
-				const mirror = loadMirrorConfig(agentDir);
-				if (!mirror.peer.host) {
-					notes.push("节点同步：未配置对端");
-					health({ id: "mirror", kind: "service", ok: true, note: "未配置对端" });
-				} else {
-					const layout = ensureArchiveLayout(agentDir);
-					const result = await runMirrorSync(agentDir, layout.root, mirror, {
-						leases: readLeases(agentDir),
-						localNode: nodeId(),
-					});
-					if (!result.ok) ok = false;
-					const note = mirrorSyncNote(result);
-					notes.push(note);
-					health({ id: "mirror", kind: "service", ok: result.ok, note });
-				}
-			}
-		} catch (error) {
-			ok = false;
-			notes.push(`节点同步错误：${error instanceof Error ? error.message : String(error)}`);
-			health({ id: "mirror", kind: "service", ok: false, note: notes.at(-1) ?? "节点同步错误" });
 		}
 	}
 	// 文本入库只建块；向量按小批量在后台补，避免一次 reindex 把采集循环卡死。
@@ -444,7 +477,7 @@ export async function runCollectorOnce(
 	} catch {
 		// 提醒失败不影响采集
 	}
-	return { ok, note: notes.join(" | "), sources, queues: { ocrPending } };
+	return { ok, note: notes.join(" | "), sources, queues: { ocrPending }, latencySamples };
 }
 
 export interface DaemonOptions {
@@ -584,6 +617,7 @@ export async function runCollectorDaemon(agentDir: string, options: DaemonOption
 			status.lastNote = result.note;
 			status.lastSources = result.sources;
 			status.lastQueues = result.queues;
+			status.ingestLatency = summarizeIngestLatency(readIngestLatencySamples(agentDir));
 			status.lastDurationMs = Date.now() - runStarted;
 			status.nextRunAt = new Date(Date.now() + COLLECTOR_INTERVAL_SECONDS * 1000).toISOString();
 			status.runs += 1;

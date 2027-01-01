@@ -23,7 +23,6 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { getKbDir } from "../paths.ts";
-import { createKbService } from "../service.ts";
 import {
 	type AttachIndex,
 	addPeerHashNames,
@@ -177,6 +176,8 @@ export interface WechatSyncResult {
 	written: number;
 	keys: number;
 	note: string;
+	/** 本次新写入消息里最新的源时间（ISO）；没有新消息时缺省 */
+	newestWrittenAt?: string;
 }
 
 interface KeyHit {
@@ -841,7 +842,7 @@ function exportShard(
 	helper: string | undefined,
 	blacklist: WechatBlacklist,
 	contactNames: Map<string, string>,
-): number {
+): { written: number; newestWrittenMs: number } {
 	const rowidNames = new Map<number, string>();
 	for (const row of loadNameRows(db, encKey, helper)) {
 		rowidNames.set(row.rowid, row.name);
@@ -850,6 +851,7 @@ function exportShard(
 	}
 	const rowsByTable = loadRowsByTable(db, encKey, basenameSafe(db), watermarks, helper);
 	let written = 0;
+	let newestWrittenMs = 0;
 	for (const [table, rows] of rowsByTable) {
 		const hash = table.slice(4);
 		const talker = names.get(hash) ?? hash;
@@ -971,12 +973,14 @@ function exportShard(
 			if (!note) continue;
 			if (appendDay(textDir, ts, `[${clock}] ${senderName}: ${note}`, id, seen)) {
 				written += 1;
+				const tsMs = ts * 1000;
+				if (Number.isFinite(tsMs) && tsMs > newestWrittenMs) newestWrittenMs = tsMs;
 				bumpDaily(daily.stats, ts, talker, field);
 				daily.touched.add(dayKey(ts));
 			}
 		}
 	}
-	return written;
+	return { written, newestWrittenMs };
 }
 
 interface DayCounts {
@@ -1237,6 +1241,7 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 		};
 	}
 	let written = 0;
+	let newestWrittenMs = 0;
 	const seen = new Set<string>();
 	const talkers = new Map<string, string>();
 	const selfIds = loadWechatSelfIds(agentDir);
@@ -1292,7 +1297,7 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 	for (const shard of shards) {
 		const key = keyForDb(shard, hits);
 		if (!key) continue;
-		written += exportShard(
+		const shardResult = exportShard(
 			shard,
 			key,
 			wechatDir,
@@ -1308,6 +1313,8 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 			blacklist,
 			contactNames,
 		);
+		written += shardResult.written;
+		if (shardResult.newestWrittenMs > newestWrittenMs) newestWrittenMs = shardResult.newestWrittenMs;
 		flushDayBuffers();
 		saveWatermarks(wechatDir, watermarks);
 		markShardExported(wechatDir, shard);
@@ -1320,8 +1327,6 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 	saveAbandoned(wechatDir, media.abandoned);
 	writeDailyIndexes(wechatDir, daily.stats, daily.touched);
 	saveDailyStats(wechatDir, daily.stats);
-	const kb = createKbService(agentDir);
-	await kb.reindex("archive-wechat").catch(() => []);
 	const mediaNote = swept > 0 ? `，图片补扫 ${swept} 张` : "";
 	const pendingNote = remaining.length > 0 ? `，${remaining.length} 条媒体待补` : "";
 	const note =
@@ -1338,6 +1343,7 @@ export async function syncWechatArchive(agentDir: string, rawRoot?: string): Pro
 		written,
 		keys: hits.length,
 		note,
+		newestWrittenAt: written > 0 && newestWrittenMs > 0 ? new Date(newestWrittenMs).toISOString() : undefined,
 	};
 }
 

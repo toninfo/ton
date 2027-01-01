@@ -810,7 +810,26 @@ function fixture(command, payload) {
 			return {};
 		}
 		case "collector":
-			return { pid: 1, runs: 0, lastRunAt: null, lastOk: true, lastSources: [], disk: null, config: {} };
+			return {
+				pid: 1,
+				runs: 0,
+				lastRunAt: null,
+				lastOk: true,
+				lastSources: [],
+				disk: null,
+				config: {},
+				ingestLatency: {
+					targetMs: 300000,
+					windowHours: 168,
+					samples: 4,
+					p50Ms: 12000,
+					p95Ms: 45000,
+					maxMs: 60000,
+					meetsTarget: true,
+					latest: null,
+					bySource: {},
+				},
+			};
 		case "schedule": {
 			const args = payload?.args ?? [];
 			if (args[0] === "run") {
@@ -2168,6 +2187,10 @@ async function runTab(tab) {
 				assert(
 					!window.document.querySelector("section.card")?.textContent?.includes("外网代理"),
 					"collector: proxy input should be removed",
+				);
+				assert(
+					window.document.body.textContent?.includes("入库 P95 45s"),
+					"collector: ingest latency metric missing",
 				);
 			}
 		}

@@ -81,6 +81,7 @@ describe("wechat helper integration", () => {
 		const result = await syncWechatArchive(agentDir);
 		expect(result.keys).toBeGreaterThan(0);
 		expect(result.written).toBe(2);
+		expect(result.newestWrittenAt).toBe(new Date(1_700_000_001 * 1000).toISOString());
 
 		const dmBase = join(home, "Documents", "ton-archive", "wechat", "dm");
 		expect(existsSync(dmBase)).toBe(true);

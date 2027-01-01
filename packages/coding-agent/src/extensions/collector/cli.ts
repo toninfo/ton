@@ -15,6 +15,7 @@ import { type JudgedLine, shouldJudge } from "../kb/wechat/judge.ts";
 import { loadJudgeConfig } from "../kb/wechat/judge-config.ts";
 import { loadWechatSelfIds } from "../kb/wechat/self-ids.ts";
 import { loadCollectorConfig, saveCollectorConfig } from "./config.ts";
+import { formatLatencyMs, readIngestLatencySamples, summarizeIngestLatency } from "./ingest-latency.ts";
 import { getCollectorLogPath } from "./paths.ts";
 import { type CollectorStatus, readCollectorStatus, runCollectorDaemon, runCollectorOnce } from "./service.ts";
 
@@ -117,11 +118,24 @@ export async function runCollectorCommand(args: string[], options: CollectorComm
 			else log("collector: not running (no status.json)");
 			return 0;
 		}
-		const payload = { ...status, queues: queueDepths(options.agentDir, status), disk: diskUsage(options.agentDir) };
+		const ingestLatency = status.ingestLatency ?? summarizeIngestLatency(readIngestLatencySamples(options.agentDir));
+		const payload = {
+			...status,
+			ingestLatency,
+			queues: queueDepths(options.agentDir, status),
+			disk: diskUsage(options.agentDir),
+		};
 		if (a.flag("json")) log(JSON.stringify(payload));
 		else {
 			log(`collector pid=${status.pid} runs=${status.runs} lastOk=${status.lastOk} updated=${status.updatedAt}`);
 			log(`  ${status.lastNote}`);
+			if (ingestLatency.samples > 0 && ingestLatency.p95Ms !== null) {
+				log(
+					`  入库延迟 P50 ${formatLatencyMs(ingestLatency.p50Ms ?? 0)} · P95 ${formatLatencyMs(ingestLatency.p95Ms)} · 最大 ${formatLatencyMs(ingestLatency.maxMs ?? 0)} · ${ingestLatency.meetsTarget ? "达标" : "超目标"}（样本 ${ingestLatency.samples}，目标 P95 < ${Math.round(ingestLatency.targetMs / 60_000)} 分钟）`,
+				);
+			} else {
+				log(`  入库延迟：暂无新消息样本（目标 P95 < ${Math.round(ingestLatency.targetMs / 60_000)} 分钟）`);
+			}
 			if (status.lastError) log(`  error: ${status.lastError}`);
 		}
 		return 0;

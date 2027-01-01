@@ -27,6 +27,8 @@ export interface EmailAccountSyncResult {
 	skipped: number;
 	ok: boolean;
 	note: string;
+	/** 本次新写入邮件里最新的 Date；没有新邮件时缺省 */
+	newestWrittenAt?: string;
 }
 
 export interface EmailSyncResult {
@@ -37,6 +39,7 @@ export interface EmailSyncResult {
 	ok: boolean;
 	note: string;
 	accounts: EmailAccountSyncResult[];
+	newestWrittenAt?: string;
 }
 
 function quoteImap(s: string): string {
@@ -313,7 +316,7 @@ function htmlToText(html: string): string {
 export async function messageToMarkdown(
 	raw: Buffer,
 	meta: { folder: string; uid: string },
-): Promise<{ basename: string; markdown: string; messageId: string }> {
+): Promise<{ basename: string; markdown: string; messageId: string; sourceAt?: string }> {
 	const parsed = await simpleParser(raw);
 	// NUL 等控制字符会让 KB 索引把文件判成二进制而跳过，写入前清掉
 	const clean = (s: string) => s.replace(/\u0000/g, "");
@@ -322,7 +325,8 @@ export async function messageToMarkdown(
 	const to = parsed.to
 		? clean(Array.isArray(parsed.to) ? parsed.to.map((t) => t.text).join(", ") : parsed.to.text)
 		: "";
-	const date = parsed.date ? parsed.date.toISOString() : "";
+	const sourceAt = parsed.date && Number.isFinite(parsed.date.getTime()) ? parsed.date.toISOString() : undefined;
+	const date = sourceAt ?? "";
 	const messageId = clean(String(parsed.messageId || `${meta.folder}-${meta.uid}`));
 	let body = clean(parsed.text?.trim() || "");
 	if (!body && parsed.html) body = clean(htmlToText(String(parsed.html)));
@@ -346,7 +350,7 @@ export async function messageToMarkdown(
 	]
 		.filter((line) => line !== null)
 		.join("\n");
-	return { basename, markdown, messageId };
+	return { basename, markdown, messageId, sourceAt };
 }
 
 /** 账号目录：每个账号落到 <email>/<名称>/<folder>；重名追加序号。 */
@@ -430,6 +434,7 @@ async function syncEmailAccount(
 	const session = new ImapSession();
 	let written = 0;
 	let skipped = 0;
+	let newestWrittenMs = 0;
 	let mapChanged = false;
 	try {
 		await session.connect(host, port, account.tls !== false, resolveCollectorProxy());
@@ -463,6 +468,8 @@ async function syncEmailAccount(
 				}
 				writeFileSync(out, doc.markdown, "utf8");
 				written += 1;
+				const sourceMs = doc.sourceAt ? Date.parse(doc.sourceAt) : Number.NaN;
+				if (Number.isFinite(sourceMs) && sourceMs > newestWrittenMs) newestWrittenMs = sourceMs;
 			}
 			uidMap[folder] = [...known].slice(-5000);
 		}
@@ -473,6 +480,7 @@ async function syncEmailAccount(
 			skipped,
 			ok: false,
 			note: `${label} 同步失败：${err instanceof Error ? err.message : String(err)}`,
+			newestWrittenAt: newestWrittenMs > 0 ? new Date(newestWrittenMs).toISOString() : undefined,
 		};
 	} finally {
 		if (mapChanged) {
@@ -488,6 +496,7 @@ async function syncEmailAccount(
 		skipped,
 		ok: true,
 		note: written > 0 ? `${label} 已写入 ${written} 封（跳过 ${skipped}）` : `${label} 无新邮件（跳过 ${skipped}）`,
+		newestWrittenAt: newestWrittenMs > 0 ? new Date(newestWrittenMs).toISOString() : undefined,
 	};
 }
 
@@ -517,6 +526,10 @@ export async function syncEmailArchive(agentDir: string, rawRoot?: string): Prom
 
 	const written = results.reduce((sum, entry) => sum + entry.written, 0);
 	const skipped = results.reduce((sum, entry) => sum + entry.skipped, 0);
+	const newestMs = results.reduce((max, entry) => {
+		const ms = entry.newestWrittenAt ? Date.parse(entry.newestWrittenAt) : Number.NaN;
+		return Number.isFinite(ms) && ms > max ? ms : max;
+	}, 0);
 	return {
 		archiveRoot: layout.root,
 		emailDir,
@@ -525,5 +538,6 @@ export async function syncEmailArchive(agentDir: string, rawRoot?: string): Prom
 		ok: results.every((entry) => entry.ok),
 		note: results.map((entry) => entry.note).join("；"),
 		accounts: results,
+		newestWrittenAt: newestMs > 0 ? new Date(newestMs).toISOString() : undefined,
 	};
 }

@@ -140,4 +140,6 @@ export interface IngestResult {
 	removed: number;
 	skipped: number;
 	embedded?: number;
+	/** 本次新增/内容变化的文档路径；用于计算采集 → 索引延迟 */
+	upsertedPaths: string[];
 }

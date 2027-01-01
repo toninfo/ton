@@ -3,10 +3,16 @@
  * Agent 不调用这里；仅 CLI / Settings。
  */
 
+import {
+	type IngestLatencySample,
+	makeIngestLatencySample,
+	newestSourceAtForPaths,
+} from "../../collector/ingest-latency.ts";
 import { enabledAgentSources, loadAgentsConfig } from "../agents/config.ts";
 import { syncAgentSource } from "../agents/sync.ts";
 import { AGENT_KB_ROOT_ID, AGENT_SOURCE_IDS, type AgentSourceId } from "../agents/types.ts";
 import { createKbService } from "../service.ts";
+import type { IngestResult } from "../types.ts";
 import type { RunnableCollectorId } from "./collectors-config.ts";
 import { enabledCollectorSlots, loadCollectorsConfig, patchCollectorsConfig } from "./collectors-config.ts";
 import { syncEmailArchive } from "./email-sync.ts";
@@ -28,17 +34,40 @@ export interface CollectorRunResult {
 	/** 采集器本次实际发出的 API/HTTP 请求数（目前由 tencent-docs 提供） */
 	apiCalls?: number;
 	detail?: unknown;
+	/** 本次新写入内容从源时间到索引完成的可检索延迟样本 */
+	latency?: IngestLatencySample;
 }
 
-async function reindexRoot(agentDir: string, rootId: string): Promise<void> {
-	await createKbService(agentDir)
-		.reindex(rootId, { embed: false })
-		.catch(() => []);
+async function reindexRoot(agentDir: string, rootId: string): Promise<IngestResult[]> {
+	try {
+		return await createKbService(agentDir).reindex(rootId, { embed: false });
+	} catch {
+		return [];
+	}
 }
 
-async function reindexSlot(agentDir: string, slotId: string): Promise<void> {
+async function reindexSlot(agentDir: string, slotId: string): Promise<IngestResult[]> {
 	const rootId = slotId === "wechat" ? "archive-wechat" : `archive-${slotId}`;
-	await reindexRoot(agentDir, rootId);
+	return reindexRoot(agentDir, rootId);
+}
+
+function sampleForResult(
+	source: string,
+	rootId: string,
+	written: number | undefined,
+	newestSourceAt: string | undefined,
+	indexedAt: Date,
+	reindexed: IngestResult[],
+): IngestLatencySample | undefined {
+	if (!written || written <= 0) return undefined;
+	const sourceAt =
+		newestSourceAt ??
+		newestSourceAtForPaths(
+			rootId,
+			reindexed.flatMap((result) => result.upsertedPaths),
+		) ??
+		undefined;
+	return makeIngestLatencySample({ source, written, newestSourceAt: sourceAt, indexedAt }) ?? undefined;
 }
 
 function activateCollectorSlot(agentDir: string, slot: RunnableCollectorId, rawRoot?: string): ArchiveLayout {
@@ -91,28 +120,46 @@ export async function runCollector(
 			if (target === "wechat") {
 				const r = await syncWechatArchive(agentDir, rawRoot);
 				activateCollectorSlot(agentDir, "wechat", rawRoot);
-				await reindexSlot(agentDir, "wechat");
-				return { id: target, ok: true, note: r.note, written: r.written, detail: r };
+				const reindexed = await reindexSlot(agentDir, "wechat");
+				const latency = sampleForResult(
+					target,
+					"archive-wechat",
+					r.written,
+					r.newestWrittenAt,
+					new Date(),
+					reindexed,
+				);
+				return { id: target, ok: true, note: r.note, written: r.written, detail: r, latency };
 			}
 			if (target === "email") {
 				const r = await syncEmailArchive(agentDir, rawRoot);
 				if (r.written > 0 || r.accounts.some((account) => account.ok)) {
 					activateCollectorSlot(agentDir, "email", rawRoot);
 				}
-				await reindexSlot(agentDir, "email");
-				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
+				const reindexed = await reindexSlot(agentDir, "email");
+				const latency = sampleForResult(
+					target,
+					"archive-email",
+					r.written,
+					r.newestWrittenAt,
+					new Date(),
+					reindexed,
+				);
+				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r, latency };
 			}
 			if (target === "notion") {
 				const r = await syncNotionArchive(agentDir, rawRoot);
 				if (r.written > 0) activateCollectorSlot(agentDir, "notion", rawRoot);
-				await reindexSlot(agentDir, "notion");
-				return { id: target, ok: true, note: r.note, written: r.written, detail: r };
+				const reindexed = await reindexSlot(agentDir, "notion");
+				const latency = sampleForResult(target, "archive-notion", r.written, undefined, new Date(), reindexed);
+				return { id: target, ok: true, note: r.note, written: r.written, detail: r, latency };
 			}
 			if (target === "obsidian") {
 				const r = await syncObsidianArchive(agentDir, rawRoot);
 				if (r.vaults.length > 0 && r.ok) activateCollectorSlot(agentDir, "obsidian", rawRoot);
-				await reindexSlot(agentDir, "obsidian");
-				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r };
+				const reindexed = await reindexSlot(agentDir, "obsidian");
+				const latency = sampleForResult(target, "archive-obsidian", r.written, undefined, new Date(), reindexed);
+				return { id: target, ok: r.ok, note: r.note, written: r.written, detail: r, latency };
 			}
 			if (target === "tencent-docs") {
 				const r = await syncTencentDocsArchive(agentDir, rawRoot);

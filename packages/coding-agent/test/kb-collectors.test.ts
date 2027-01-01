@@ -131,6 +131,7 @@ describe("kb collectors", () => {
 		expect(doc.markdown).toContain("Hello archive");
 		expect(doc.markdown).toContain("Body line one");
 		expect(doc.basename).toContain("Hello archive");
+		expect(doc.sourceAt).toBe("2025-10-20T10:00:00.000Z");
 	});
 
 	it("clones a local git repo into the archive git slot", async () => {

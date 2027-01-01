@@ -24,12 +24,32 @@ function collectorStatusActions(ctx, running) {
 	];
 }
 
+function formatLatency(ms) {
+	const value = Number(ms);
+	if (!Number.isFinite(value) || value < 0) return "-";
+	if (value < 1000) return `${Math.round(value)}ms`;
+	const seconds = value / 1000;
+	if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+	const minutes = Math.floor(seconds / 60);
+	const rest = Math.round(seconds - minutes * 60);
+	if (minutes < 60) return rest > 0 ? `${minutes}m${rest}s` : `${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	return `${hours}h${minutes - hours * 60}m`;
+}
+
 function collectorStatusBody(state, collector) {
 	const running = Boolean(state.running);
 	const statusText = running ? "运行中" : state.enabled ? "等待启动…" : "已停止";
 	const lastRun = collector?.lastRunAt ? `上次 ${relativeTime(collector.lastRunAt)}` : "还没有完成过一轮";
 	const duration = typeof collector?.lastDurationMs === "number" ? ` · 耗时 ${(collector.lastDurationMs / 1000).toFixed(1)}s` : "";
 	const nextRun = collector?.nextRunAt ? `下次 ${shortTime(collector.nextRunAt)}` : "";
+	const latency = collector?.ingestLatency;
+	const latencyText =
+		latency && typeof latency.samples === "number"
+			? latency.samples > 0 && typeof latency.p95Ms === "number"
+				? `入库 P95 ${formatLatency(latency.p95Ms)}${latency.meetsTarget === false ? " · 超 5 分钟" : ""}`
+				: "入库延迟 暂无样本"
+			: "";
 	const queues = collector?.queues;
 	const queueBits = [];
 	if (queues?.ocr) queueBits.push(`OCR ${queues.ocr}`);
@@ -49,6 +69,9 @@ function collectorStatusBody(state, collector) {
 			{},
 			el("span.metric", { text: lastRun + duration }),
 			nextRun ? el("span.metric", { text: nextRun }) : null,
+			latencyText
+				? el(`span.metric${latency?.meetsTarget === false ? ".warn" : ""}`, { text: latencyText })
+				: null,
 			...queueBits.map((text) => el("span.metric.warn", { text })),
 		),
 		el("div.collector-error", { hidden: !lastError, text: lastError, title: lastError || undefined }),
