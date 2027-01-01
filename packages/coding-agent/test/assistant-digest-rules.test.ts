@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addApprovalRule,
 	loadApprovalRules,
@@ -22,6 +22,7 @@ const services: AssistantService[] = [];
 const stores: AssistantStore[] = [];
 
 afterEach(async () => {
+	vi.useRealTimers();
 	for (const service of services.splice(0)) await service.close();
 	for (const store of stores.splice(0)) store.close();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -131,7 +132,13 @@ describe("weekly evolution digest", () => {
 		expect(loadShuiMemory(dir)).toHaveLength(1);
 
 		const out = collectorOut();
-		expect(await runSelfCommand(["digest", "--json"], serviceOf(dir), out.out)).toBe(0);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(now);
+		try {
+			expect(await runSelfCommand(["digest", "--json"], serviceOf(dir), out.out)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
 		expect((out.values[0]?.value as { summary?: string })?.summary).toBe(digest.summary);
 	});
 });
