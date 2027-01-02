@@ -601,7 +601,7 @@ ton assistant doctor [--json]
 
 提醒规则现在来自用户画像的 `reminders` 节：由每日分析结合 `prefs.md`（首次迁移为 pinned）、静音/删除/降级反馈和抑制规则生成；triage 只读画像，没有画像时才回退旧的 `prefs.md`，长度 2KB。面板不再编辑 `prefs.md`，身份卡 `identity.md` 只写 Shui 的人设，不写用户偏好。
 
-采集器入库延迟：每轮采集/对端补索引把新写入内容的最新源时间（微信消息时间、邮件 Date 头、Obsidian 文件 mtime）与 KB 索引完成时间之差写入 `~/.ton/agent/collector/ingest-latency.jsonl`；`ton collector status [--json]`、桌面「采集器」和夜间 evidence 输出近 7 天 P50/P95/最大值（目标 P95 < 5 分钟）。采集轮次先做节点镜像再对改动根补索引，对端拉取的邮件同一轮即可检索；微信采集后由采集器统一索引一次，不再在同步函数里重复全量 reindex。
+采集器入库延迟：每轮采集/对端补索引把新写入内容的最新源时间（微信消息时间、邮件 Date 头、Obsidian 文件 mtime）与 KB 索引完成时间之差写入 `~/.ton/agent/collector/ingest-latency.jsonl`；`ton collector status [--json]`、桌面「采集器」和自我迭代 evidence 输出近 7 天 P50/P95/最大值（目标 P95 < 5 分钟）。采集轮次先做节点镜像再对改动根补索引，对端拉取的邮件同一轮即可检索；微信采集后由采集器统一索引一次，不再在同步函数里重复全量 reindex。
 
 ## 11. 模型调用
 
