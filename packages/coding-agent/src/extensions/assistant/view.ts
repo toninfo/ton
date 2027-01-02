@@ -1,4 +1,4 @@
-import { formatLocalIso, parseTime, toOutput } from "../time.ts";
+import { formatLocalIso, parseDue, toOutput } from "../time.ts";
 import { MEMORY_SERVER } from "./sources/memory.ts";
 import type { ItemRow, ItemView, Suggested } from "./types.ts";
 import { isRecord, str } from "./util.ts";
@@ -127,7 +127,7 @@ function displayWhy(item: ItemRow, payload: Record<string, unknown>): string {
 	const clean = item.why
 		.replace(/^(今天|昨天|刚刚)新建的?任务?[，,]\s*/, "")
 		.replace(/^\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}\s*截止[，,]?\s*/, "");
-	const due = parseTime(payload.due_at);
+	const due = parseDue(payload.due_at);
 	if (!due) return clean || item.why;
 	const open = !["done", "dropped", "expired", "deleted"].includes(item.state);
 	const overdue = open && due.getTime() < Date.now();

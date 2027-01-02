@@ -41,6 +41,7 @@ import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { EXIT_DEGRADED, EXIT_OK, EXIT_SKIPPED, runTick, setPause } from "../src/extensions/assistant/tick.ts";
 import { buildUserPrompt, SYSTEM_PROMPT, validateDecision } from "../src/extensions/assistant/triage.ts";
 import type { Candidate, ItemRow, SourceSnapshot, TickOutput } from "../src/extensions/assistant/types.ts";
+import { toView } from "../src/extensions/assistant/view.ts";
 import { inQuietHours, parseDuration } from "../src/extensions/time.ts";
 import {
 	agentRunnerFromCompleter,
@@ -1890,6 +1891,46 @@ describe("cli", () => {
 		expect(harness.store.eventsForItem(ignored.id).filter((event) => event.action === "due_resurface")).toHaveLength(
 			1,
 		);
+	});
+
+	it("notifies a due resurface even when an earlier reminder is still inside the cooldown", async () => {
+		const harness = tickHarness();
+		const due = new Date(NOW.getTime() + 2 * 3_600_000);
+		const payload = { why: "核验月度备份", due_at: due.toISOString(), remind: { before_hours: 24 } };
+		const candidate = cand("pigz-note", { direct: true, payload });
+		const first = await harness.tick({
+			snapshots: [snap("demo", [candidate])],
+			now: new Date(due.getTime() - 60 * 60_000),
+		});
+		expect(first.decision).toBe("report");
+		const item = itemAt(harness.store, "demo", "chat", "pigz-note");
+		expect(item.notified_at).not.toBeNull();
+		// The user parked it as ignored after the earlier reminder.
+		harness.store.setState(item.id, {
+			to: "ignored",
+			now: new Date(due.getTime() - 30 * 60_000),
+			actor: "user",
+			reason: "ignored",
+		});
+		// Due arrives within 24h of that reminder; the due resurface must still notify.
+		const dueNow = new Date(due.getTime() + 5 * 60_000);
+		const dueTick = await harness.tick({ snapshots: [snap("demo", [candidate])], now: dueNow });
+		expect(dueTick.decision).toBe("report");
+		expect(dueTick.batch?.items.map((entry) => entry.id)).toContain(item.id);
+		const after = itemAt(harness.store, "demo", "chat", "pigz-note");
+		expect(after.state).toBe("reported");
+		expect(after.notified_at).toBe(dueNow.toISOString());
+	});
+
+	it("shows a date-only due deadline as end of day in the item view", async () => {
+		const harness = tickHarness();
+		const candidate = cand("date-view", { payload: { why: "月末对账", due_at: "2026-11-15" } });
+		await harness.tick({
+			snapshots: [snap("demo", [candidate])],
+			now: new Date("2026-11-13T10:00:00+08:00"),
+		});
+		const view = toView(itemAt(harness.store, "demo", "chat", "date-view"));
+		expect(view.why).toContain("11-15 23:59");
 	});
 
 	it("re-triages an ignored deadline item once when due arrives, and again only if the due changes", async () => {

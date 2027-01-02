@@ -4,16 +4,21 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedAgent } from "../src/extensions/assistant/agents.ts";
 import { chatHistory, sendChatMessage } from "../src/extensions/assistant/chat.ts";
+import { runAssistantCommand } from "../src/extensions/assistant/cli.ts";
 import {
 	buildPromiseFollowupPrompt,
 	createShuiFollowupTool,
 	detectDeferredPromise,
+	MAX_FOLLOWUP_ATTEMPTS,
 	maybeSchedulePromiseFollowup,
+	nextPromiseFollowup,
+	parseFollowupPrompt,
 	schedulePromiseFollowup,
 } from "../src/extensions/assistant/shui-followup.ts";
 import { buildShuiAgentSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
 import { classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
 import { createShuiDelegateTool } from "../src/extensions/assistant/shui-work-agent.ts";
+import { createJob } from "../src/extensions/schedule/service.ts";
 import { ScheduleStore } from "../src/extensions/schedule/store.ts";
 import type { Job } from "../src/extensions/schedule/types.ts";
 
@@ -86,17 +91,17 @@ describe("deferred promise follow-through", () => {
 		expect(job?.approve).toBe(false);
 		expect(job?.timeoutSeconds).toBe(600);
 		expect(job?.nextRunAt).toBe(new Date(2026, 11, 31, 20, 45, 0).toISOString());
-		expect(job?.prompt).toContain("【一次性回访 · 第 1 次】");
+		expect(job?.prompt).toContain("【一次性回访 · 第 1 次（最多 2 次）】");
 		expect(job?.prompt).toContain("ZWSJXT #316 和 ZWSJXT_T 是否构建完成");
 		expect(job?.prompt).toContain("亮哥说等两个构建跑完再报一句");
 		expect(job?.prompt).toContain("ton assistant chat notice --text");
-		expect(job?.prompt).toContain("ton schedule add");
-		expect(job?.prompt).toContain("--one-shot");
+		expect(job?.prompt).toContain("ton assistant followup next --after-minutes");
 		expect(job?.prompt).toContain("第 2 次");
+		expect(job?.prompt).not.toContain('ton schedule add "回访-');
 		const journalPath = join(dir, "assistant", "promise-followups.jsonl");
 		expect(existsSync(journalPath)).toBe(true);
 		const journal = JSON.parse(readFileSync(journalPath, "utf8").trim().split("\n").at(-1) ?? "{}");
-		expect(journal).toMatchObject({ trigger: "tool", job_id: job?.id, name: job?.name });
+		expect(journal).toMatchObject({ trigger: "tool", job_id: job?.id, name: job?.name, attempt: 1 });
 
 		const defaulted = await tool.execute("t", { what: "查一下结果" } as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(defaulted)).toContain("2026-12-31 20:30");
@@ -235,6 +240,164 @@ describe("deferred promise follow-through", () => {
 		expect(followupPrompt).toContain("第 2 次");
 		expect(followupPrompt).toContain("检查 X 是否完成");
 		expect(followupPrompt).toContain("ton assistant chat --json --limit 12");
+		// The last attempt must not invite yet another follow-up.
+		expect(followupPrompt).toContain("这是最后一次自动回访");
+		expect(followupPrompt).not.toContain("ton assistant followup next");
+	});
+
+	it("caps automatic follow-ups at two attempts and carries progress across them", async () => {
+		const dir = setup();
+		const now = new Date("2027-01-01T10:00:00.000Z");
+		const first = schedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			what: "ZWSJXT #316 和 ZWSJXT_T 是否构建完成",
+			context: "亮哥要求跑完再报一句",
+			userText: "构建好了告诉我",
+			promiseText: "等它和 ZWSJXT_T 跑完，我再报你一句。",
+			recent: [
+				{ author: "user", text: "构建好了告诉我", at: now.toISOString() },
+				{ author: "shui", text: "等它和 ZWSJXT_T 跑完，我再报你一句。", at: now.toISOString() },
+			],
+			trigger: "tool",
+		});
+		const parsed = parseFollowupPrompt(first.job.prompt);
+		expect(parsed).toMatchObject({
+			attempt: 1,
+			what: "ZWSJXT #316 和 ZWSJXT_T 是否构建完成",
+			userText: "构建好了告诉我",
+			promiseText: "等它和 ZWSJXT_T 跑完，我再报你一句。",
+			context: "亮哥要求跑完再报一句",
+		});
+
+		// The runner still has the first job enabled while it is executing; next must not dedupe
+		// against itself and must create attempt 2.
+		const second = nextPromiseFollowup(dir, {
+			now: new Date(now.getTime() + 30 * 60_000),
+			jobId: first.job.id,
+			afterMinutes: 20,
+			note: "316 排队中，ZWSJXT_T 还在跑",
+		});
+		expect(second.ok).toBe(true);
+		if (!second.ok) throw new Error("expected attempt 2");
+		expect(second.attempt).toBe(MAX_FOLLOWUP_ATTEMPTS);
+		expect(second.job.id).not.toBe(first.job.id);
+		expect(second.deduped).toBe(false);
+		expect(second.job.prompt).toContain("【一次性回访 · 第 2 次（最多 2 次）】");
+		expect(second.job.prompt).toContain("上次回访时记录的最新进展：");
+		expect(second.job.prompt).toContain("316 排队中，ZWSJXT_T 还在跑");
+		expect(second.job.prompt).toContain("亮哥要求跑完再报一句");
+		expect(second.job.prompt).toContain("构建好了告诉我");
+		expect(second.job.prompt).toContain("这是最后一次自动回访");
+		expect(second.job.prompt).not.toContain("ton assistant followup next");
+		expect(listJobs(dir)).toHaveLength(2);
+
+		// A repeated next call from the same running job reuses the pending attempt 2.
+		const again = nextPromiseFollowup(dir, {
+			now: new Date(now.getTime() + 31 * 60_000),
+			jobId: first.job.id,
+		});
+		expect(again.ok).toBe(true);
+		if (!again.ok) throw new Error("expected deduped attempt 2");
+		expect(again.deduped).toBe(true);
+		expect(again.job.id).toBe(second.job.id);
+		expect(listJobs(dir)).toHaveLength(2);
+
+		// The production prompt omits --job: the runner-provided env var must resolve the job.
+		const previousJobEnv = process.env.TON_SCHEDULE_JOB_ID;
+		process.env.TON_SCHEDULE_JOB_ID = first.job.id;
+		try {
+			const viaEnv = nextPromiseFollowup(dir, { now: new Date(now.getTime() + 32 * 60_000) });
+			expect(viaEnv.ok).toBe(true);
+			if (!viaEnv.ok) throw new Error("expected env-driven dedupe");
+			expect(viaEnv.job.id).toBe(second.job.id);
+			expect(viaEnv.deduped).toBe(true);
+		} finally {
+			if (previousJobEnv === undefined) delete process.env.TON_SCHEDULE_JOB_ID;
+			else process.env.TON_SCHEDULE_JOB_ID = previousJobEnv;
+		}
+
+		// Attempt 2 cannot schedule a third one.
+		const capped = nextPromiseFollowup(dir, {
+			now: new Date(now.getTime() + 60 * 60_000),
+			jobId: second.job.id,
+		});
+		expect(capped).toEqual({
+			ok: false,
+			reason: "max-attempts",
+			attempt: 2,
+			jobId: second.job.id,
+			name: second.job.name,
+		});
+		expect(listJobs(dir)).toHaveLength(2);
+		const journal = readFileSync(join(dir, "assistant", "promise-followups.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		expect(journal.some((entry) => entry.trigger === "next" && entry.parent_job_id === first.job.id)).toBe(true);
+		expect(journal.at(-1)).toMatchObject({ trigger: "next", capped: true, job_id: second.job.id, attempt: 2 });
+
+		// Non follow-up jobs and attempts beyond the cap are rejected.
+		expect(() =>
+			schedulePromiseFollowup(dir, {
+				now,
+				cwd: dir,
+				what: "第三个回访",
+				attempt: 3,
+				trigger: "tool",
+			}),
+		).toThrow("回访次数");
+
+		const store = ScheduleStore.open(dir);
+		try {
+			const plain = createJob(
+				store,
+				{ name: "普通任务", kind: "prompt", cron: "0 9 * * *", prompt: "普通提示", cwd: dir },
+				now,
+			);
+			expect(() => nextPromiseFollowup(dir, { now, jobId: plain.id })).toThrow("不是回访任务");
+		} finally {
+			store.close();
+		}
+
+		// CLI surface: list shows the attempts and next refuses past the cap.
+		const lines: string[] = [];
+		const errors: string[] = [];
+		const options = {
+			cwd: dir,
+			agentDir: dir,
+			log: (line: string) => lines.push(line),
+			error: (line: string) => errors.push(line),
+		};
+		expect(await runAssistantCommand(["followup", "list", "--json"], options)).toBe(0);
+		const listed = JSON.parse(lines.pop() ?? "{}") as { followups: { attempt: number; name: string }[] };
+		expect(listed.followups.map((entry) => entry.attempt)).toEqual([1, 2]);
+		expect(
+			await runAssistantCommand(
+				["followup", "next", "--job", second.job.id, "--now", now.toISOString(), "--json"],
+				options,
+			),
+		).toBe(0);
+		const refused = JSON.parse(lines.pop() ?? "{}") as { ok: boolean; reason: string; attempt: number };
+		expect(refused).toMatchObject({ ok: false, reason: "max-attempts", attempt: 2 });
+		expect(errors).toEqual([]);
+
+		// The fresh progress note survives even when the carried-over context fills the clip budget.
+		const longJob = schedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			what: "长背景承诺",
+			context: "旧背景".repeat(700),
+			trigger: "tool",
+		});
+		const longNext = nextPromiseFollowup(dir, {
+			now: new Date(now.getTime() + 10 * 60_000),
+			jobId: longJob.job.id,
+			note: "最新进展必须保留",
+		});
+		expect(longNext.ok).toBe(true);
+		if (!longNext.ok) throw new Error("expected long-context attempt 2");
+		expect(longNext.job.prompt).toContain("最新进展必须保留");
 	});
 
 	it("reuses a pending follow-up for the same promise instead of stacking duplicates", async () => {

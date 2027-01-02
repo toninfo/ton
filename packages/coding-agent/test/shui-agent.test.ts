@@ -70,6 +70,8 @@ describe("Shui shell/tool risk policy", () => {
 			"ton assistant identity show --json",
 			"timeout 6 ping -c 2 -W 2 192.168.1.117 2>&1 | tail -3; timeout 8 ssh -o ConnectTimeout=4 -o BatchMode=yes 192.168.1.117 'echo alive' 2>&1 | tail -2",
 			"ton assistant settings --json",
+			"ton assistant followup list --json",
+			"ton assistant followup list --all --json",
 			"ton kb search mysql",
 			'mysql -e "SELECT 1"',
 			'psql -c "select now()"',
@@ -133,6 +135,7 @@ EOF`,
 	it("requires approval for mutations and risky wrappers", () => {
 		for (const command of [
 			"tail -f /var/log/syslog",
+			"ton assistant followup next --job 01ABC --after-minutes 30",
 			"systemctl restart nginx",
 			"ssh root@192.168.1.116 'systemctl restart mysql'",
 			"ssh root@192.168.1.116",

@@ -180,6 +180,9 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 				runId,
 				detail: { due_at: dueKey, mode: direct ? "direct" : "triage" },
 			});
+			// Reaching the deadline is a fresh trigger: clear any older notification mark so a
+			// cooldown/repeat window from a previous reminder cannot swallow the due reminder.
+			if (item.notified_at !== null) store.updateItem(item.id, { notified_at: null });
 			if (direct) {
 				store.updateItem(item.id, {
 					why: String(candidate?.payload.why ?? item.why),

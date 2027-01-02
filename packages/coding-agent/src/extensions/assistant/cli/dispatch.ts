@@ -38,6 +38,7 @@ import {
 	runTraceCommand,
 	runUsageCommand,
 } from "./diagnostics.ts";
+import { runFollowupCommand } from "./followup.ts";
 import { HELP_HINT } from "./help.ts";
 import {
 	runAckCommand,
@@ -162,6 +163,8 @@ export async function dispatch(
 			return runSupportMcpCommand(rest, service, out);
 		case "web":
 			return runWebCommand(rest, service, out);
+		case "followup":
+			return runFollowupCommand(rest, service, out);
 		default:
 			throw new AssistantError(`unknown assistant command "${command}"\n${HELP_HINT}`);
 	}

@@ -1208,6 +1208,7 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 		if (sub === "models")
 			return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant models 写操作";
 		if (sub === "settings") return rest[2] === "set" ? "ton assistant settings set" : undefined;
+		if (sub === "followup") return rest[2] === "next" ? "ton assistant followup next" : undefined;
 		if (SAFE_TON_ASSISTANT_SUBCOMMANDS.has(sub)) return undefined;
 		return `ton assistant ${sub} 写操作`;
 	}

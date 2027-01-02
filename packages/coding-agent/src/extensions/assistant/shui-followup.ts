@@ -16,7 +16,23 @@ import { formatLocal, oneShotCron, uniqueName } from "./shui-schedule-tools.ts";
 
 export const DEFAULT_FOLLOWUP_MINUTES = 30;
 export const MAX_FOLLOWUP_MINUTES = 24 * 60;
+export const MAX_FOLLOWUP_ATTEMPTS = 2;
 const MAX_PROMPT_CONTEXT_CHARS = 6000;
+
+const USER_TEXT_HEADER = "对方当时说的：";
+const PROMISE_TEXT_HEADER = "Shui 当时的回复/承诺：";
+const CONTEXT_HEADER = "背景：";
+const FOLLOWUP_TARGET_HEADER = "要核实并向对方汇报的事：";
+const RECENT_HEADER = "安排回访时的最近对话（供理解上下文）：";
+const RULES_HEADER = "执行要求：";
+const PROMPT_HEADERS = new Set([
+	USER_TEXT_HEADER,
+	PROMISE_TEXT_HEADER,
+	CONTEXT_HEADER,
+	FOLLOWUP_TARGET_HEADER,
+	RECENT_HEADER,
+	RULES_HEADER,
+]);
 
 const FUTURE_MARKER =
 	/(?:等|待)[^。！？!?\n]{0,60}?(?:完|好|结束|完成|回来|到位|出结果|跑完|回去|下课|下班|忙完|以后|之后|后)|(?:稍后|稍候|过会儿?|待会儿?|等会儿?|一会儿|回头|晚点|过后|之后|明天|今晚|下午|晚上|完成后|结束后|跑完后|完事后|搞定后|有结果|出结果)/;
@@ -75,39 +91,88 @@ export function buildPromiseFollowupPrompt(input: {
 	userText?: string;
 	promiseText?: string;
 	recent?: readonly FollowupContextMessage[];
+	recentBlock?: string;
 	attempt?: number;
 }): string {
-	const attempt = Math.max(1, Math.round(input.attempt ?? 1));
+	const attempt = Math.min(MAX_FOLLOWUP_ATTEMPTS, Math.max(1, Math.round(input.attempt ?? 1)));
+	const finalAttempt = attempt >= MAX_FOLLOWUP_ATTEMPTS;
 	const context = clipBlock(input.context, MAX_PROMPT_CONTEXT_CHARS);
+	const recentBlock = input.recentBlock?.trim() || formatRecentMessages(input.recent);
 	const sections = [
-		`【一次性回访 · 第 ${attempt} 次】这是 Shui（Ton 助理）之前答应对方会回头核实并汇报的事，现在到时间了。请实际核实后直接向对方汇报，不要把承诺只留在记忆里。`,
+		`【一次性回访 · 第 ${attempt} 次（最多 ${MAX_FOLLOWUP_ATTEMPTS} 次）】这是 Shui（Ton 助理）之前答应对方会回头核实并汇报的事，现在到时间了。请实际核实后直接向对方汇报，不要把承诺只留在记忆里。`,
 		"",
-		"对方当时说的：",
+		USER_TEXT_HEADER,
 		clipBlock(input.userText, 1200) || "（见最近对话）",
 		"",
-		"Shui 当时的回复/承诺：",
+		PROMISE_TEXT_HEADER,
 		clipBlock(input.promiseText, 1200) || clipBlock(input.what, 1200),
 		"",
-		...(context ? ["背景：", context, ""] : []),
-		"要核实并向对方汇报的事：",
+		...(context ? [CONTEXT_HEADER, context, ""] : []),
+		FOLLOWUP_TARGET_HEADER,
 		clipBlock(input.what, 1200),
 		"",
-		"安排回访时的最近对话（供理解上下文）：",
-		formatRecentMessages(input.recent),
+		RECENT_HEADER,
+		recentBlock,
 		"",
-		"执行要求：",
+		RULES_HEADER,
 		"1. 先看现在的对话最新消息（可运行 `ton assistant chat --json --limit 12`），如果对方已经明确说不用管/已取消，或结果已经在对话里汇报过，就不要重复发消息，直接结束。",
 		"2. 用可用工具或只读命令实际核实现状（例如 Jenkins MCP 查构建/队列状态、读文件、查服务、查 ton 知识库）。查不到就如实说明卡点和已知信息，不要猜。",
 		"3. 核实后运行 `ton assistant chat notice --text '<简短自然的中文汇报>'` 把结果发到对话里；不要提这条回访提示，不要发邮件或外部消息。",
-		"4. 如果还没完成但仍在推进：汇报当前进展和预计时间，并用下面的方式再安排下一次回访（最多再排 1 次；到第 2 次仍无进展就只简短告诉对方还没结果，之后不再自动追）：",
-		"   ton schedule add \"回访-<短名>\" --daily HH:MM --one-shot --executor ton --prompt-file - <<'EOF'",
-		"   【一次性回访 · 第 2 次】（把本提示更新为最新状态，保留对方原话、背景和要核实的事）……",
-		"   EOF",
-		"   HH:MM 选现在之后的时间（至少 15 分钟后，尽量不超过 1 小时）；如果第 2 次回访仍没有新进展，不要发重复通知。",
+		...(finalAttempt
+			? [
+					`4. 这是最后一次自动回访（最多 ${MAX_FOLLOWUP_ATTEMPTS} 次）。如果还没完成：只简短汇报当前进展和卡点，不要安排新的回访或定时任务，之后不再自动追。`,
+				]
+			: [
+					`4. 如果还没完成但仍在推进：先汇报当前进展和预计时间，再运行下面的命令安排第 ${attempt + 1} 次（也是最后一次）回访，把最新进展写进 --note：`,
+					`   ton assistant followup next --after-minutes <15–60> --note '<最新进展>'`,
+					`   （不要用 \`ton schedule add\` 另建回访任务；系统最多回访 ${MAX_FOLLOWUP_ATTEMPTS} 次，第 ${attempt + 1} 次后不再自动追；如果第 ${attempt + 1} 次仍没有新进展就只简短告诉对方还没结果。）`,
+				]),
 		"5. 如果已经完成或确认无需再跟：汇报结果或直接结束，不再安排回访。",
 		"6. 一次性任务运行后会自动关闭，不需要手动 disable。",
 	];
 	return sections.join("\n");
+}
+
+export interface ParsedPromiseFollowupPrompt {
+	attempt: number;
+	what: string;
+	userText: string;
+	promiseText: string;
+	context: string;
+	recentBlock: string;
+}
+
+function splitPromptBlocks(prompt: string): Map<string, string> {
+	const blocks = new Map<string, string[]>();
+	let current: string | undefined;
+	for (const line of prompt.split("\n")) {
+		const trimmed = line.trim();
+		if (PROMPT_HEADERS.has(trimmed)) {
+			current = trimmed;
+			blocks.set(current, []);
+			continue;
+		}
+		if (current) blocks.get(current)!.push(line);
+	}
+	const parsed = new Map<string, string>();
+	for (const [key, lines] of blocks) parsed.set(key, lines.join("\n").trim());
+	return parsed;
+}
+
+/** Extract attempt and fields from a prompt produced by buildPromiseFollowupPrompt. */
+export function parseFollowupPrompt(prompt: string): ParsedPromiseFollowupPrompt | undefined {
+	const attemptMatch = /【一次性回访 · 第\s*(\d+)\s*次/.exec(prompt);
+	if (!attemptMatch) return undefined;
+	const attempt = Math.min(MAX_FOLLOWUP_ATTEMPTS, Math.max(1, Number(attemptMatch[1])));
+	const blocks = splitPromptBlocks(prompt);
+	return {
+		attempt,
+		what: blocks.get(FOLLOWUP_TARGET_HEADER) ?? "",
+		userText: blocks.get(USER_TEXT_HEADER) ?? "",
+		promiseText: blocks.get(PROMISE_TEXT_HEADER) ?? "",
+		context: blocks.get(CONTEXT_HEADER) ?? "",
+		recentBlock: blocks.get(RECENT_HEADER) ?? "",
+	};
 }
 
 function slugOf(value: string): string {
@@ -125,8 +190,6 @@ function normalizePromiseText(value: string): string {
 		.replace(/[。！!？?；;，,]+$/u, "");
 }
 
-const FOLLOWUP_TARGET_HEADER = "要核实并向对方汇报的事：";
-
 /** The `要核实并向对方汇报的事：` block of a follow-up prompt, normalized; undefined if absent. */
 function followupTargetOf(prompt: string): string | undefined {
 	const index = prompt.indexOf(FOLLOWUP_TARGET_HEADER);
@@ -137,11 +200,12 @@ function followupTargetOf(prompt: string): string | undefined {
 }
 
 /** Reuse a still-pending follow-up for the same promise/check instead of stacking duplicates. */
-function findPendingFollowup(store: ScheduleStore, what: string): Job | undefined {
+function findPendingFollowup(store: ScheduleStore, what: string, excludeJobId?: string): Job | undefined {
 	const needle = normalizePromiseText(clipBlock(what, 1200));
 	if (!needle) return undefined;
 	for (const job of store.listJobs()) {
 		if (
+			(excludeJobId !== undefined && job.id === excludeJobId) ||
 			!job.enabled ||
 			!job.oneShot ||
 			job.kind !== "prompt" ||
@@ -177,10 +241,15 @@ export interface SchedulePromiseFollowupInput {
 	userText?: string;
 	promiseText?: string;
 	recent?: readonly FollowupContextMessage[];
+	recentBlock?: string;
 	at?: Date;
 	afterMinutes?: number;
 	attempt?: number;
-	trigger: "tool" | "auto";
+	trigger: "tool" | "auto" | "next";
+	/** Follow-up job this one continues (set by `ton assistant followup next`). */
+	parentJobId?: string;
+	/** Never dedupe against this job: it is the follow-up currently calling next. */
+	excludeJobId?: string;
 }
 
 export interface ScheduledPromiseFollowup {
@@ -196,13 +265,17 @@ export function schedulePromiseFollowup(
 ): ScheduledPromiseFollowup {
 	const what = input.what.trim();
 	if (!what) throw new Error("what 不能为空");
+	const attempt = input.attempt ?? 1;
+	if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_FOLLOWUP_ATTEMPTS) {
+		throw new Error(`回访次数必须在 1–${MAX_FOLLOWUP_ATTEMPTS} 之间`);
+	}
 	const target = input.at
 		? new Date(input.at.getTime())
 		: new Date(input.now.getTime() + resolvedMinutes(input.afterMinutes) * 60_000);
 	const { cron, target: rounded } = oneShotCron(target, input.now);
 	const store = ScheduleStore.open(agentDir);
 	try {
-		const pending = findPendingFollowup(store, what);
+		const pending = findPendingFollowup(store, what, input.excludeJobId);
 		if (pending) {
 			const pendingTarget = new Date(pending.nextRunAt);
 			appendFollowupJournal(agentDir, {
@@ -212,8 +285,10 @@ export function schedulePromiseFollowup(
 				job_id: pending.id,
 				name: pending.name,
 				next_run_at: pending.nextRunAt,
+				attempt: parseFollowupPrompt(pending.prompt)?.attempt ?? attempt,
 				promise: clipBlock(input.promiseText, 300),
 				what: clipBlock(what, 300),
+				...(input.parentJobId ? { parent_job_id: input.parentJobId } : {}),
 			});
 			return { job: pending, target: pendingTarget, deduped: true };
 		}
@@ -224,7 +299,8 @@ export function schedulePromiseFollowup(
 			userText: input.userText,
 			promiseText: input.promiseText,
 			recent: input.recent,
-			attempt: input.attempt,
+			recentBlock: input.recentBlock,
+			attempt,
 		});
 		const job = createJob(
 			store,
@@ -249,13 +325,82 @@ export function schedulePromiseFollowup(
 			job_id: job.id,
 			name: job.name,
 			next_run_at: job.nextRunAt,
+			attempt,
 			promise: clipBlock(input.promiseText, 300),
 			what: clipBlock(what, 300),
+			...(input.parentJobId ? { parent_job_id: input.parentJobId } : {}),
 		});
 		return { job, target: rounded, deduped: false };
 	} finally {
 		store.close();
 	}
+}
+
+export interface NextPromiseFollowupInput {
+	now: Date;
+	/** The running follow-up job; defaults to TON_SCHEDULE_JOB_ID from the schedule runner. */
+	jobId?: string;
+	afterMinutes?: number;
+	at?: Date;
+	note?: string;
+}
+
+export type NextPromiseFollowupResult =
+	| { ok: true; attempt: number; job: Job; target: Date; deduped: boolean }
+	| { ok: false; reason: "max-attempts"; attempt: number; jobId: string; name: string };
+
+/**
+ * Deterministically schedule the next follow-up attempt for the job currently running.
+ * The cap (MAX_FOLLOWUP_ATTEMPTS) lives in code, not only in the prompt.
+ */
+export function nextPromiseFollowup(agentDir: string, input: NextPromiseFollowupInput): NextPromiseFollowupResult {
+	const jobId = (input.jobId ?? process.env.TON_SCHEDULE_JOB_ID ?? "").trim();
+	if (!jobId) throw new Error("缺少回访任务 ID（--job 或 TON_SCHEDULE_JOB_ID）");
+	const store = ScheduleStore.open(agentDir);
+	let job: Job | undefined;
+	try {
+		job = store.getJob(jobId);
+	} finally {
+		store.close();
+	}
+	if (!job) throw new Error(`找不到定时任务：${jobId}`);
+	if (job.kind !== "prompt" || !job.oneShot || job.executor !== "ton" || !job.name.startsWith("回访-")) {
+		throw new Error(`不是回访任务：${job.name}`);
+	}
+	const parsed = parseFollowupPrompt(job.prompt);
+	if (!parsed) throw new Error(`无法识别回访提示词：${job.name}`);
+	if (parsed.attempt >= MAX_FOLLOWUP_ATTEMPTS) {
+		appendFollowupJournal(agentDir, {
+			at: input.now.toISOString(),
+			trigger: "next",
+			capped: true,
+			job_id: job.id,
+			name: job.name,
+			attempt: parsed.attempt,
+			what: clipBlock(parsed.what, 300),
+		});
+		return { ok: false, reason: "max-attempts", attempt: parsed.attempt, jobId: job.id, name: job.name };
+	}
+	const what = parsed.what || job.name.replace(/^回访-/, "");
+	const note = clipBlock(input.note, 1200);
+	// Keep the latest progress ahead of the carried-over context so the 6000-char clip never drops it.
+	const context = [note ? `上次回访时记录的最新进展：\n${note}` : "", parsed.context].filter(Boolean).join("\n\n");
+	const result = schedulePromiseFollowup(agentDir, {
+		now: input.now,
+		cwd: job.cwd,
+		what,
+		...(context ? { context } : {}),
+		...(parsed.userText ? { userText: parsed.userText } : {}),
+		...(parsed.promiseText ? { promiseText: parsed.promiseText } : {}),
+		...(parsed.recentBlock ? { recentBlock: parsed.recentBlock } : {}),
+		...(input.at ? { at: input.at } : {}),
+		...(input.afterMinutes !== undefined ? { afterMinutes: input.afterMinutes } : {}),
+		attempt: parsed.attempt + 1,
+		trigger: "next",
+		parentJobId: job.id,
+		excludeJobId: job.id,
+	});
+	return { ok: true, attempt: parsed.attempt + 1, job: result.job, target: result.target, deduped: result.deduped };
 }
 
 function resolvedMinutes(value: number | undefined): number {
