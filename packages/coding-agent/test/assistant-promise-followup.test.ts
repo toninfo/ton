@@ -9,6 +9,7 @@ import {
 	createShuiFollowupTool,
 	detectDeferredPromise,
 	maybeSchedulePromiseFollowup,
+	schedulePromiseFollowup,
 } from "../src/extensions/assistant/shui-followup.ts";
 import { buildShuiAgentSystemPrompt } from "../src/extensions/assistant/shui-prompt.ts";
 import { classifyShuiToolCall } from "../src/extensions/assistant/shui-tool-policy.ts";
@@ -234,6 +235,80 @@ describe("deferred promise follow-through", () => {
 		expect(followupPrompt).toContain("第 2 次");
 		expect(followupPrompt).toContain("检查 X 是否完成");
 		expect(followupPrompt).toContain("ton assistant chat --json --limit 12");
+	});
+
+	it("reuses a pending follow-up for the same promise instead of stacking duplicates", async () => {
+		const dir = setup();
+		const now = new Date("2026-12-31T16:28:08.000Z");
+		const first = maybeSchedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			userText: "构建好了吗？",
+			replyText: "等它们跑完我再报你。",
+		});
+		expect(first.scheduled).toBe(true);
+		const second = maybeSchedulePromiseFollowup(dir, {
+			now: new Date(now.getTime() + 5 * 60_000),
+			cwd: dir,
+			userText: "好了吗？",
+			replyText: "等它们跑完我再报你。",
+		});
+		expect(second.scheduled).toBe(false);
+		expect(second.reason).toBe("duplicate-pending");
+		expect(second.job?.id).toBe(first.job?.id);
+		expect(listJobs(dir)).toHaveLength(1);
+		const journal = readFileSync(join(dir, "assistant", "promise-followups.jsonl"), "utf8")
+			.trim()
+			.split("\n");
+		expect(JSON.parse(journal.at(-1) ?? "{}")).toMatchObject({ deduped: true, job_id: first.job?.id });
+
+		const other = maybeSchedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			userText: "另外那个呢",
+			replyText: "部署的事我稍后告诉你。",
+		});
+		expect(other.scheduled).toBe(true);
+		expect(listJobs(dir)).toHaveLength(2);
+
+		// Once the pending follow-up ran (one-shot disabled), a fresh promise gets a new job.
+		const store = ScheduleStore.open(dir);
+		try {
+			const job = store.getJob(first.job!.id)!;
+			store.saveJob({ ...job, enabled: false, lastRunAt: now.toISOString(), lastStatus: "ok" });
+		} finally {
+			store.close();
+		}
+		const third = maybeSchedulePromiseFollowup(dir, {
+			now: new Date(now.getTime() + 60 * 60_000),
+			cwd: dir,
+			userText: "好了吗？",
+			replyText: "等它们跑完我再报你。",
+		});
+		expect(third.scheduled).toBe(true);
+		expect(third.job?.id).not.toBe(first.job?.id);
+	});
+
+	it("does not reuse a pending follow-up just because a short word appears elsewhere in its prompt", () => {
+		const dir = setup();
+		const now = new Date("2026-12-31T16:28:08.000Z");
+		const first = maybeSchedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			userText: "构建好了吗？",
+			replyText: "等它们跑完我再报你。",
+		});
+		expect(first.scheduled).toBe(true);
+		const shortWhat = schedulePromiseFollowup(dir, {
+			now,
+			cwd: dir,
+			what: "构建",
+			promiseText: "构建",
+			trigger: "tool",
+		});
+		expect(shortWhat.deduped).toBe(false);
+		expect(shortWhat.job.id).not.toBe(first.job?.id);
+		expect(listJobs(dir)).toHaveLength(2);
 	});
 
 	it("never throws from the safety-net helper on invalid contexts", () => {

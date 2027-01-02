@@ -39,7 +39,7 @@ import {
 } from "../src/extensions/assistant/sources/zentao.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { EXIT_DEGRADED, EXIT_OK, EXIT_SKIPPED, runTick, setPause } from "../src/extensions/assistant/tick.ts";
-import { buildUserPrompt, validateDecision } from "../src/extensions/assistant/triage.ts";
+import { buildUserPrompt, SYSTEM_PROMPT, validateDecision } from "../src/extensions/assistant/triage.ts";
 import type { Candidate, ItemRow, SourceSnapshot, TickOutput } from "../src/extensions/assistant/types.ts";
 import { inQuietHours, parseDuration } from "../src/extensions/time.ts";
 import {
@@ -1815,6 +1815,142 @@ describe("cli", () => {
 		const later = await harness.tick({ snapshots: [snap("demo", [candidate])], now: close });
 		expect(later.decision).toBe("report");
 		expect(itemAt(harness.store, "demo", "chat", "due").state).toBe("reported");
+	});
+
+	it("holds an explicit (direct) task until its remind window opens, then reports it without triage", async () => {
+		const harness = tickHarness({ realTriage: true });
+		const due = new Date(NOW.getTime() + 48 * 3_600_000);
+		const candidate = cand("due-direct", {
+			direct: true,
+			payload: { why: "核验月度备份", due_at: due.toISOString(), remind: { before_hours: 24, every_hours: 12 } },
+		});
+		const early = await harness.tick({ snapshots: [snap("demo", [candidate])] });
+		expect(early.decision).toBe("silent");
+		expect(early.model_calls).toBe(0);
+		expect(itemAt(harness.store, "demo", "chat", "due-direct").state).toBe("new");
+
+		const close = new Date(due.getTime() - 12 * 3_600_000);
+		const later = await harness.tick({ snapshots: [snap("demo", [candidate])], now: close });
+		expect(later.decision).toBe("report");
+		expect(later.model_calls).toBe(0);
+		const item = itemAt(harness.store, "demo", "chat", "due-direct");
+		expect(item.state).toBe("reported");
+		expect(item.notified_at).not.toBeNull();
+		expect(later.batch?.items.map((entry) => entry.id)).toContain(item.id);
+	});
+
+	it("treats a date-only due as end of day when opening the remind window", async () => {
+		const harness = tickHarness();
+		const candidate = cand("date-only", {
+			payload: { why: "月末对账", due_at: "2026-11-15", remind: { before_hours: 24 } },
+		});
+		const early = await harness.tick({
+			snapshots: [snap("demo", [candidate])],
+			now: new Date("2026-11-14T12:00:00+08:00"),
+		});
+		expect(early.decision).toBe("silent");
+		expect(itemAt(harness.store, "demo", "chat", "date-only").state).toBe("new");
+		const open = await harness.tick({
+			snapshots: [snap("demo", [candidate])],
+			now: new Date("2026-11-15T07:30:00+08:00"),
+		});
+		expect(open.decision).toBe("report");
+		expect(itemAt(harness.store, "demo", "chat", "date-only").state).toBe("reported");
+	});
+
+	it("resurfaces an ignored explicit task when its due time arrives, without triage", async () => {
+		const reject: Completer = async () => JSON.stringify({ report: false, reason: "还有一天，先不打扰", items: [] });
+		const harness = tickHarness({ realTriage: true, completer: reject });
+		const due = new Date(NOW.getTime() + 2 * 3_600_000);
+		const payload = { why: "核验首次 pigz 备份", due_at: due.toISOString(), remind: { before_hours: 24 } };
+		// Before the explicit-task fix a task could be triaged away before its window elapsed.
+		const legacy = cand("pigz", { payload });
+		const first = await harness.tick({ snapshots: [snap("demo", [legacy])] });
+		expect(first.model_calls).toBe(1);
+		const ignored = itemAt(harness.store, "demo", "chat", "pigz");
+		expect(ignored.state).toBe("ignored");
+
+		const direct = cand("pigz", { direct: true, payload });
+		const dueTick = await harness.tick({
+			snapshots: [snap("demo", [direct])],
+			now: new Date(due.getTime() + 5 * 60_000),
+		});
+		expect(dueTick.decision).toBe("report");
+		expect(dueTick.model_calls).toBe(0);
+		expect(itemAt(harness.store, "demo", "chat", "pigz").state).toBe("reported");
+		const resurfaced = harness.store.eventsForItem(ignored.id).filter((event) => event.action === "due_resurface");
+		expect(resurfaced).toHaveLength(1);
+		expect(JSON.parse(resurfaced[0]!.detail ?? "{}")).toMatchObject({ mode: "direct" });
+
+		const again = await harness.tick({
+			snapshots: [snap("demo", [direct])],
+			now: new Date(due.getTime() + 10 * 60_000),
+		});
+		expect(again.model_calls).toBe(0);
+		expect(harness.store.eventsForItem(ignored.id).filter((event) => event.action === "due_resurface")).toHaveLength(
+			1,
+		);
+	});
+
+	it("re-triages an ignored deadline item once when due arrives, and again only if the due changes", async () => {
+		const reject: Completer = async () => JSON.stringify({ report: false, reason: "还没到能核验的时候", items: [] });
+		const harness = tickHarness({ realTriage: true, completer: reject });
+		const due = new Date(NOW.getTime() + 2 * 3_600_000);
+		const payload = { why: "检查周报", due_at: due.toISOString(), remind: { before_hours: 24 } };
+		const candidate = cand("watch", { payload });
+		const first = await harness.tick({ snapshots: [snap("demo", [candidate])] });
+		expect(first.model_calls).toBe(1);
+		const item = itemAt(harness.store, "demo", "chat", "watch");
+		expect(item.state).toBe("ignored");
+
+		const dueAt = new Date(due.getTime() + 5 * 60_000);
+		const second = await harness.tick({ snapshots: [snap("demo", [candidate])], now: dueAt });
+		expect(second.model_calls).toBe(1);
+		expect(itemAt(harness.store, "demo", "chat", "watch").state).toBe("ignored");
+		const resurfaced = harness.store.eventsForItem(item.id).filter((event) => event.action === "due_resurface");
+		expect(resurfaced).toHaveLength(1);
+		expect(JSON.parse(resurfaced[0]!.detail ?? "{}")).toMatchObject({ mode: "triage" });
+
+		const third = await harness.tick({
+			snapshots: [snap("demo", [candidate])],
+			now: new Date(dueAt.getTime() + 5 * 60_000),
+		});
+		expect(third.model_calls).toBe(0);
+		expect(harness.store.eventsForItem(item.id).filter((event) => event.action === "due_resurface")).toHaveLength(1);
+
+		// Moving the deadline gives the item a fresh resurface instead of staying buried.
+		const moved = new Date(due.getTime() + 24 * 3_600_000);
+		const movedCandidate = cand("watch", {
+			payload: { ...payload, due_at: moved.toISOString() },
+		});
+		const fourth = await harness.tick({
+			snapshots: [snap("demo", [movedCandidate])],
+			now: new Date(moved.getTime() + 5 * 60_000),
+		});
+		expect(fourth.model_calls).toBe(1);
+		expect(harness.store.eventsForItem(item.id).filter((event) => event.action === "due_resurface")).toHaveLength(2);
+	});
+
+	it("shows remind cadence to triage and explains the before-hours window", () => {
+		const user = buildUserPrompt(
+			[
+				{
+					id: "c1",
+					server: "ton-memory",
+					stream: "tasks",
+					title: "核验备份",
+					context: "",
+					urgencyHint: "P2",
+					observedAt: NOW.toISOString(),
+					payload: { why: "核验", due_at: "2026-11-15 10:00", remind: { before_hours: 24, every_hours: 12 } },
+				},
+			],
+			"",
+			NOW,
+		);
+		expect(user).toContain("提前 24 小时提醒");
+		expect(user).toContain("每 12 小时重复");
+		expect(SYSTEM_PROMPT).toContain("remind.before_hours");
 	});
 
 	it("merges items sharing a repeat_key into one notification", async () => {

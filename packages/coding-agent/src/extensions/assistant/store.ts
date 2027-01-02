@@ -182,6 +182,22 @@ export class AssistantStore {
 		return this.db.prepare("SELECT * FROM events WHERE run_id = ? ORDER BY id").all(runId) as unknown as EventRow[];
 	}
 
+	/** Whether a `due_resurface` was already logged for this exact due_at (one resurface per deadline). */
+	dueResurfaced(itemId: string, dueAt: string): boolean {
+		const rows = this.db
+			.prepare("SELECT detail FROM events WHERE item_id = ? AND action = 'due_resurface'")
+			.all(itemId) as unknown as { detail: string | null }[];
+		for (const row of rows) {
+			try {
+				const detail = JSON.parse(row.detail ?? "{}") as { due_at?: unknown };
+				if (detail.due_at === dueAt) return true;
+			} catch {
+				// Corrupt audit rows never block a deadline reminder.
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Coding-agent writebacks for one item, written after the given event id. `beforeId` bounds the
 	 * window at the next launch, so a feed entry only shows the notes of its own round.

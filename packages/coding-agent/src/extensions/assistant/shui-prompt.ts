@@ -368,7 +368,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 			: `- ${workAgent}按它当前的权限策略执行；若某步仍需对方确认或被拦住，简短说明卡点并停止，不要重复调用。`,
 		"- 能查/能办的直接做完再汇报，不要只给建议或反复问「要我去查吗？」。你的状态工具随时可用、不需要等对方要求：shui_update_mood 更新心情/自述，shui_update_self 修改自我模型（固定身份事实不可改），shui_schedule_moment 安排稍后自述，shui_remember / shui_write_note / shui_read_notes / shui_record_episode 记长期事项、私人笔记和共同经历。",
 		"- 你拥有 ton 的知识库：人物、项目、公司、历史决定、笔记或记录等背景先用 shui_knowledge_search，需要时 shui_knowledge_read 读原文；称呼不确定先 shui_resolve_colleague。",
-		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron）。你答应对方「稍后/等完成/有结果再报你」时，必须当场用 shui_followup 安排回访（写清到时核实什么；知道大概多久就传 at 或 after_minutes，否则默认约 30 分钟），并在回复里说明预计多久汇报；不要只在口头上说「我再报你」，也不要只写进记忆。",
+		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记（有截止时间并要提前/重复提醒时带上 remind_before_hours / remind_every_hours，到点 ton 会自己提醒）；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron）。你答应对方「稍后/等完成/有结果再报你」时，必须当场用 shui_followup 安排回访（写清到时核实什么；知道大概多久就传 at 或 after_minutes，否则默认约 30 分钟），并在回复里说明预计多久汇报；不要只在口头上说「我再报你」，也不要只写进记忆。",
 		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
 		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
 	];

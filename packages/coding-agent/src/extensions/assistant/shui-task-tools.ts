@@ -11,10 +11,19 @@ function itemLine(item: {
 	due?: string;
 	priority?: string;
 	path: string;
+	remindBeforeHours?: number;
+	remindEveryHours?: number;
 }): string {
 	const due = item.due ? ` due=${item.due}` : "";
 	const pri = item.priority ? ` ${item.priority}` : "";
-	return `- ${item.id} [${item.status}]${pri}${due} ${item.title}\n  ${item.path}`;
+	const remind = [
+		item.remindBeforeHours !== undefined ? `提前 ${item.remindBeforeHours}h` : "",
+		item.remindEveryHours !== undefined ? `每 ${item.remindEveryHours}h` : "",
+	]
+		.filter(Boolean)
+		.join("/");
+	const remindText = remind ? ` remind=${remind}` : "";
+	return `- ${item.id} [${item.status}]${pri}${due}${remindText} ${item.title}\n  ${item.path}`;
 }
 
 export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
@@ -23,7 +32,7 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 		name: "shui_task_add",
 		label: "登记任务",
 		description:
-			"把用户交代的承诺/待办登记到 ton 任务库（含 git 同步）；用户说「帮我记一下/别忘了/周五前要…」时使用。若用户明确让 ton 助理自主完成，加 auto-approved 标签；不可逆动作不要加。",
+			"把用户交代的承诺/待办登记到 ton 任务库（含 git 同步）；用户说「帮我记一下/别忘了/周五前要…」时使用。有截止时间并要提前/重复提醒时可传 remind_before_hours / remind_every_hours。若用户明确让 ton 助理自主完成，加 auto-approved 标签；不可逆动作不要加。",
 		parameters: Type.Object({
 			title: Type.String({ description: "简短任务标题" }),
 			body: Type.Optional(Type.String({ description: "Markdown 说明" })),
@@ -33,6 +42,12 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 			peer: Type.Optional(Type.String()),
 			tags: Type.Optional(Type.Array(Type.String())),
 			idempotency_key: Type.Optional(Type.String()),
+			remind_before_hours: Type.Optional(
+				Type.Number({ description: "距 due 多少小时开始提醒（如 24）；不填则立即进入提醒" }),
+			),
+			remind_every_hours: Type.Optional(
+				Type.Number({ description: "未处理时重复提醒的间隔小时数（如 12）；不填用默认冷却" }),
+			),
 		}),
 		execute: async (_toolCallId, params) => {
 			const priority =
@@ -53,6 +68,12 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 						? { tags: params.tags.filter((t): t is string => typeof t === "string") }
 						: {}),
 					...(typeof params.idempotency_key === "string" ? { idempotencyKey: params.idempotency_key } : {}),
+					...(typeof params.remind_before_hours === "number" && Number.isFinite(params.remind_before_hours)
+						? { remindBeforeHours: params.remind_before_hours }
+						: {}),
+					...(typeof params.remind_every_hours === "number" && Number.isFinite(params.remind_every_hours)
+						? { remindEveryHours: params.remind_every_hours }
+						: {}),
 				});
 				return {
 					content: [

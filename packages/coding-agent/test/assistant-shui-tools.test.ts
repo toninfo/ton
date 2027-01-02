@@ -32,8 +32,10 @@ import {
 	buildShuiMaintenanceSystemPrompt,
 } from "../src/extensions/assistant/shui-prompt.ts";
 import { shuiReadStateTool } from "../src/extensions/assistant/shui-state.ts";
+import { createShuiTaskTools } from "../src/extensions/assistant/shui-task-tools.ts";
 import { AssistantStore } from "../src/extensions/assistant/store.ts";
 import { searchSupportDocs, supportPublicDocsTool } from "../src/extensions/assistant/support-docs.ts";
+import { createMemoryService } from "../src/extensions/memory/service.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -473,6 +475,32 @@ describe("Shui agent optimizations", () => {
 		expect(resolve).toBeDefined();
 		const result = await resolve?.execute("t", { name: "changqingl" } as never, undefined, undefined, {} as never);
 		expect(JSON.stringify(result)).toContain("李常青");
+	});
+});
+
+describe("Shui task reminder settings", () => {
+	it("stores remind_before_hours and remind_every_hours when registering a task", async () => {
+		const dir = setup();
+		const [addTool, listTool] = createShuiTaskTools(dir);
+		const added = await addTool.execute(
+			"t",
+			{
+				title: "核验首次 pigz 备份",
+				due: "2027-01-02 10:00",
+				priority: "P2",
+				remind_before_hours: 24,
+				remind_every_hours: 12,
+			} as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(JSON.stringify(added)).toContain("remind=提前 24h/每 12h");
+		const listed = await listTool.execute("t", {} as never, undefined, undefined, {} as never);
+		expect(JSON.stringify(listed)).toContain("remind=提前 24h/每 12h");
+		const service = createMemoryService(dir);
+		const tasks = await service.listTasks({ status: "active" });
+		expect(tasks[0]).toMatchObject({ remindBeforeHours: 24, remindEveryHours: 12 });
 	});
 });
 

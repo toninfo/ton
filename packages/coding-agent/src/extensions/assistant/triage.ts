@@ -8,7 +8,7 @@
 
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "../../core/extensions/types.ts";
-import { formatLocalIso, parseTime, relativeZh } from "../time.ts";
+import { formatLocalIso, parseDue, relativeZh } from "../time.ts";
 import { emailSummaryLines } from "./email-meta.ts";
 import { shuiSystem } from "./profile/prompt.ts";
 import { runShuiTaskAgent, type ShuiTaskAgentRunner } from "./shui-task-agent.ts";
@@ -66,6 +66,9 @@ const SYSTEM_TEMPLATE = `你是特助:{{NAME}}，是用户本人的特助。判�
 - thread 是原始微信上下文（who/text/ts）；判断是否在找你时以 thread 和 context 原文为准。
   title/why/summary 是上游判官加工过的，可能丢上下文或判断错，只能作为提示。
 - due_at/remind 表示有截止要求：按给出的本地截止时间陈述紧迫性，不要编造，也不要把 UTC 原文照抄。
+  remind.before_hours 是用户要求的提前提醒窗口；条目只有进入窗口或被延后后才会出现在这里。
+  不要只因为「距截止还有几小时/一天」就一律不报：需要提前准备、确认或执行的照常报出；
+  若确实要等未来事件发生才能核验，可以不报，ton 会在到期时重新送来判断。
 - priority 是来源给出的参考优先级，可以调整但要有理由。
 - 宁少勿多：纯噪音、广告、自动通知，或你确实不确定有没有价值的才不报；明确需要处理/回复/完成的需求要报，并默认选 handle="agent" 走通用自动处理，只有必须用户本人亲自回复时才选 draft。
 - 尊重「用户偏好」里的每一条，但「邮件类默认降级」只适用于营销、自动通知、订阅或重复通知类邮件。明确来自同事/内部发件人、正文提出具体问题或请求（需要回复、确认或处理）的邮件，不得因为泛化的「邮件类默认降级」偏好或经验而静默；此类邮件至少 report=true，默认选 handle="agent" 交给特助通用自动处理流程去查清、执行和回复，只有明确必须用户本人亲自回复时才选 handle="draft"。
@@ -131,8 +134,19 @@ function summarize(candidate: TriageCandidate): string {
 	for (const key of ["steps", "desc", "body"] as const) {
 		if (payload[key]) parts.push(clip(str(payload[key]), 160));
 	}
-	const due = parseTime(payload.due_at);
+	const due = parseDue(payload.due_at);
 	if (due) parts.push(`截止 ${formatLocalIso(due)}（本地时间）`);
+	if (isRecord(payload.remind)) {
+		const remind = payload.remind;
+		const cadence: string[] = [];
+		if (typeof remind.before_hours === "number" && remind.before_hours > 0) {
+			cadence.push(`提前 ${remind.before_hours} 小时提醒`);
+		}
+		if (typeof remind.every_hours === "number" && remind.every_hours > 0) {
+			cadence.push(`每 ${remind.every_hours} 小时重复`);
+		}
+		if (cadence.length > 0) parts.push(cadence.join("、"));
+	}
 	if (payload.kind === "group") parts.push("群聊");
 	else if (payload.kind === "dm") parts.push("私聊");
 	if (payload.after_me === true) parts.push("紧跟我的发言");

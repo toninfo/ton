@@ -3,7 +3,7 @@
  * source health. These functions never perform I/O; they take the store, settings and clock.
  */
 
-import { HOUR, parseTime, toStored } from "../../time.ts";
+import { HOUR, parseDue, toStored } from "../../time.ts";
 import { SYSTEM_SERVER, SYSTEM_STREAM } from "../sources/index.ts";
 import type { AssistantStore } from "../store.ts";
 import type { TriageCandidate, TriageDecision } from "../triage.ts";
@@ -55,7 +55,7 @@ export function remindedRecently(item: ItemRow, settings: AssistantSettings, now
  */
 export function dueWindowOpen(item: ItemRow, now: Date): boolean {
 	const payload = parsePayload(item);
-	const due = parseTime(payload.due_at);
+	const due = parseDue(payload.due_at);
 	if (!due) return true;
 	const remind = typeof payload.remind === "object" && payload.remind !== null ? payload.remind : {};
 	const before =

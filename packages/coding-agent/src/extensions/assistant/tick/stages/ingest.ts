@@ -5,15 +5,20 @@
  * rest of the tick.
  */
 
-import { DAY, inQuietHours, toStored } from "../../../time.ts";
+import { DAY, inQuietHours, parseDue, toStored } from "../../../time.ts";
 import { DOWNRANK_WINDOW_DAYS, downrankedStreams, streamKey } from "../../downrank.ts";
 import { absorbExistingDuplicates, findOpenDuplicateCanonical, recordDuplicateMerge } from "../../duplicates.ts";
 import { isColleagueEmailPayload } from "../../email-meta.ts";
 import { mergeCandidates, SYSTEM_SERVER, SYSTEM_STREAM, sortCandidates } from "../../sources/index.ts";
-import type { ItemRow, ResolveWriter, SourceSnapshot } from "../../types.ts";
+import type { Candidate, ItemRow, ResolveWriter, SourceSnapshot } from "../../types.ts";
 import { ACTIVE_STATES as ACTIVE, CLOSED_STATES as CLOSED, OPEN_STATES as OPEN } from "../../types.ts";
+import { parsePayload } from "../../view.ts";
 import type { TickContext } from "../context.ts";
 import { aliveByStream, dueWindowOpen, expiresAtOf, healthCandidates, shouldReopen } from "../policy.ts";
+
+function candidateKey(server: string, stream: string, itemKey: string): string {
+	return `${server}\u0000${stream}\u0000${itemKey}`;
+}
 
 export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): Promise<ItemRow[]> {
 	const { store, settings, now, runId } = ctx;
@@ -46,10 +51,24 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 			candidates: systemItems,
 		};
 		const candidates = mergeCandidates([...snapshots, systemSnapshot]);
+		const directByKey = new Map<string, Candidate>();
 		for (const candidate of candidates) {
+			if (candidate.direct) {
+				directByKey.set(candidateKey(candidate.server, candidate.stream, candidate.itemKey), candidate);
+			}
 			const existing = store.findByKey(candidate.server, candidate.stream, candidate.itemKey);
 			if (existing && OPEN.includes(existing.state)) {
 				store.touchItem(existing, candidate, now);
+				// Explicit tasks skip triage once eligible, but they still honor remind.before_hours:
+				// a task with a future due window stays `new` until the window opens, then reports
+				// directly instead of being judged "not yet due" and buried.
+				if (existing.state === "new" && candidate.direct === true && dueWindowOpen(existing, now)) {
+					store.updateItem(existing.id, {
+						why: String(candidate.payload.why ?? existing.why),
+						reported_at: toStored(now),
+					});
+					store.setState(existing.id, { to: "reported", now, actor: "system", reason: "direct", runId });
+				}
 				continue;
 			}
 			// A duplicate key merged into another open item stays merged until that canonical closes.
@@ -116,7 +135,7 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 				});
 				continue;
 			}
-			if (candidate.direct) {
+			if (candidate.direct && dueWindowOpen(item, now)) {
 				store.updateItem(item.id, { why: String(candidate.payload.why ?? ""), reported_at: toStored(now) });
 				store.setState(item.id, { to: "reported", now, actor: "system", runId, reason: "direct" });
 			}
@@ -139,6 +158,36 @@ export async function runIngest(ctx: TickContext, snapshots: SourceSnapshot[]): 
 						runId,
 					});
 				}
+			}
+		}
+
+		// A deadline item that triage parked as ignored must come back when its due time arrives.
+		// Re-surface it once per due_at: explicit (direct) tasks return straight to the inbox
+		// without triage, everything else gets one fresh triage pass.
+		for (const item of store.listByStates(["ignored"])) {
+			const payload = parsePayload(item);
+			const due = parseDue(payload.due_at);
+			if (!due || due.getTime() > now.getTime()) continue;
+			const dueKey = typeof payload.due_at === "string" ? payload.due_at : due.toISOString();
+			if (store.dueResurfaced(item.id, dueKey)) continue;
+			const candidate = directByKey.get(candidateKey(item.server, item.stream, item.item_key));
+			const direct = candidate?.direct === true;
+			store.event({
+				now,
+				actor: "system",
+				action: "due_resurface",
+				itemId: item.id,
+				runId,
+				detail: { due_at: dueKey, mode: direct ? "direct" : "triage" },
+			});
+			if (direct) {
+				store.updateItem(item.id, {
+					why: String(candidate?.payload.why ?? item.why),
+					reported_at: toStored(now),
+				});
+				store.setState(item.id, { to: "reported", now, actor: "system", reason: "due_resurface", runId });
+			} else {
+				store.setState(item.id, { to: "new", now, actor: "system", reason: "due_resurface", runId });
 			}
 		}
 

@@ -118,6 +118,44 @@ function slugOf(value: string): string {
 	return clean.slice(0, 24) || "承诺";
 }
 
+function normalizePromiseText(value: string): string {
+	return value
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[。！!？?；;，,]+$/u, "");
+}
+
+const FOLLOWUP_TARGET_HEADER = "要核实并向对方汇报的事：";
+
+/** The `要核实并向对方汇报的事：` block of a follow-up prompt, normalized; undefined if absent. */
+function followupTargetOf(prompt: string): string | undefined {
+	const index = prompt.indexOf(FOLLOWUP_TARGET_HEADER);
+	if (index === -1) return undefined;
+	const rest = prompt.slice(index + FOLLOWUP_TARGET_HEADER.length);
+	const end = rest.search(/\n\s*\n/);
+	return normalizePromiseText(end === -1 ? rest : rest.slice(0, end)) || undefined;
+}
+
+/** Reuse a still-pending follow-up for the same promise/check instead of stacking duplicates. */
+function findPendingFollowup(store: ScheduleStore, what: string): Job | undefined {
+	const needle = normalizePromiseText(clipBlock(what, 1200));
+	if (!needle) return undefined;
+	for (const job of store.listJobs()) {
+		if (
+			!job.enabled ||
+			!job.oneShot ||
+			job.kind !== "prompt" ||
+			job.executor !== "ton" ||
+			!job.name.startsWith("回访-") ||
+			job.lastRunAt !== null
+		) {
+			continue;
+		}
+		if (followupTargetOf(job.prompt) === needle) return job;
+	}
+	return undefined;
+}
+
 function appendFollowupJournal(agentDir: string, record: Record<string, unknown>): void {
 	try {
 		const dir = getAssistantDir(agentDir);
@@ -148,6 +186,8 @@ export interface SchedulePromiseFollowupInput {
 export interface ScheduledPromiseFollowup {
 	job: Job;
 	target: Date;
+	/** True when a still-pending follow-up for the same promise was reused instead of creating a new one. */
+	deduped: boolean;
 }
 
 export function schedulePromiseFollowup(
@@ -162,6 +202,21 @@ export function schedulePromiseFollowup(
 	const { cron, target: rounded } = oneShotCron(target, input.now);
 	const store = ScheduleStore.open(agentDir);
 	try {
+		const pending = findPendingFollowup(store, what);
+		if (pending) {
+			const pendingTarget = new Date(pending.nextRunAt);
+			appendFollowupJournal(agentDir, {
+				at: input.now.toISOString(),
+				trigger: input.trigger,
+				deduped: true,
+				job_id: pending.id,
+				name: pending.name,
+				next_run_at: pending.nextRunAt,
+				promise: clipBlock(input.promiseText, 300),
+				what: clipBlock(what, 300),
+			});
+			return { job: pending, target: pendingTarget, deduped: true };
+		}
 		const name = uniqueName(store, `回访-${slugOf(what)}`);
 		const prompt = buildPromiseFollowupPrompt({
 			what,
@@ -197,7 +252,7 @@ export function schedulePromiseFollowup(
 			promise: clipBlock(input.promiseText, 300),
 			what: clipBlock(what, 300),
 		});
-		return { job, target: rounded };
+		return { job, target: rounded, deduped: false };
 	} finally {
 		store.close();
 	}
@@ -277,13 +332,16 @@ export function createShuiFollowupTool(agentDir: string, options: ShuiFollowupTo
 					content: [
 						{
 							type: "text" as const,
-							text: `已安排回访「${result.job.name}」：${formatLocal(result.target)} 核实后直接向你汇报。`,
+							text: result.deduped
+								? `已有待执行的回访「${result.job.name}」：${formatLocal(result.target)} 核实后直接向你汇报（未重复安排）。`
+								: `已安排回访「${result.job.name}」：${formatLocal(result.target)} 核实后直接向你汇报。`,
 						},
 					],
 					details: {
 						id: result.job.id,
 						name: result.job.name,
 						next_run_at: result.job.nextRunAt,
+						deduped: result.deduped,
 					} as Record<string, unknown>,
 				};
 			} catch (error) {
@@ -321,7 +379,7 @@ export function maybeSchedulePromiseFollowup(
 	const promise = detectDeferredPromise(input.replyText);
 	if (!promise) return { scheduled: false, reason: "no-promise" };
 	try {
-		const { job } = schedulePromiseFollowup(agentDir, {
+		const { job, deduped } = schedulePromiseFollowup(agentDir, {
 			now: input.now,
 			cwd: input.cwd,
 			what: promise,
@@ -330,6 +388,7 @@ export function maybeSchedulePromiseFollowup(
 			recent: input.recent,
 			trigger: "auto",
 		});
+		if (deduped) return { scheduled: false, job, reason: "duplicate-pending" };
 		return { scheduled: true, job };
 	} catch (error) {
 		appendFollowupJournal(agentDir, {
