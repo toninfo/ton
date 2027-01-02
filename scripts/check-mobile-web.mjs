@@ -1214,9 +1214,10 @@ try {
     await cdp.click(".msg-row.search-result[data-id='search-jump-1'] .bubble");
     await cdp.waitFor("document.getElementById('search-bar').hidden", "search closed after jump");
     await cdp.waitFor("document.querySelector('.msg-row[data-id=\"search-jump-1\"]') !== null", "old message loaded around target");
-    check(
-      await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"]')?.classList.contains('row-focus') === true"),
+    await cdp.waitFor(
+      "document.querySelector('.msg-row[data-id=\"search-jump-1\"]')?.classList.contains('row-focus') === true",
       "jumped message highlighted",
+      3000,
     );
     eq(
       await cdp.eval("document.querySelector('.msg-row[data-id=\"search-jump-1\"] .search-hit')?.textContent"),
