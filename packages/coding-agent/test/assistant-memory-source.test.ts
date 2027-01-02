@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MEMORY_SERVER, probeMemory, resolveMemoryWriter } from "../src/extensions/assistant/sources/memory.ts";
 import { WechatArchiveIndex } from "../src/extensions/kb/wechat/archive-index.ts";
-import { createMemoryService } from "../src/extensions/memory/service.ts";
+import { createMemoryService, MemoryService } from "../src/extensions/memory/service.ts";
 
 function tempAgentDir(): string {
 	return mkdtempSync(join(tmpdir(), "ton-mem-source-"));
@@ -29,15 +29,22 @@ describe("assistant memory source", () => {
 		expect(snapshot.resolve).toBeDefined();
 	});
 
-	it("skips owes_me and needs_action=false tasks", async () => {
+	it("surfaces owes_me tasks only after the chase wait window and skips passive tasks", async () => {
 		const agentDir = tempAgentDir();
-		const service = createMemoryService(agentDir);
+		const created = new Date("2026-12-01T10:00:00");
+		const service = new MemoryService({ agentDir, now: () => Math.floor(created.getTime() / 1000) });
 		await service.prepare();
-		await service.addTask({ title: "别人欠我", direction: "owes_me" });
+		await service.addTask({ title: "别人欠我", direction: "owes_me", peer: "张三" });
 		const passive = await service.addTask({ title: "知会即可" });
 		await service.updateTask(passive.item.id, { needsAction: false });
-		const snapshot = await probeMemory(agentDir, new Date("2026-12-02T10:00:00"));
-		expect(snapshot.candidates).toHaveLength(0);
+		const early = await probeMemory(agentDir, new Date("2026-12-02T09:00:00"));
+		expect(early.candidates).toHaveLength(0);
+		const later = await probeMemory(agentDir, new Date("2026-12-02T10:00:00"));
+		expect(later.candidates).toHaveLength(1);
+		expect(later.candidates[0]?.title).toBe("别人欠我");
+		expect(later.candidates[0]?.direct).toBe(true);
+		expect(String(later.candidates[0]?.payload.why)).toContain("等 张三 的回复/交付：已等 24 小时");
+		expect(later.candidates[0]?.payload.direction).toBe("owes_me");
 	});
 
 	it("hides judge tasks whose message is older than 30 days", async () => {

@@ -153,7 +153,7 @@ describe("assistant daily brief", () => {
 		expect(morning.text).toContain("- 需确认：要允许我执行清理吗？（清理临时文件）");
 		expect(morning.text).toContain("- 待回答：确认发布窗口（P2）");
 		expect(morning.text).toContain("**待回执 / 今天回访（2）**");
-		expect(morning.text).toContain("- 等对方：等张工回合同（张工）");
+		expect(morning.text).toContain("- 等对方：等张工回合同（张工 · 已等 1 小时）");
 		expect(morning.text).toContain("- 回访：回访-检查构建 · 15:00");
 		expect(morning.text).not.toContain("修好 CI");
 

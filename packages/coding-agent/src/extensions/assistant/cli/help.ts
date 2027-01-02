@@ -53,6 +53,7 @@ export const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> | send --text <text> [--quote <id>] [--attach <id>]... | cancel | upload --name <file> [--file <path>] [--mime <mime>] | ask <item> --text <text> | read | unread | archived | clear | delete --id <id> | attachment --id <id> | attachment-save --id <id> [--json]   (和助理直接对话；upload 用 --file 或 stdin 的 base64 内容)
   ${APP_NAME} assistant followup [list [--all]] | next [--job <id>] [--after-minutes <n>] [--at <iso>] [--note <text>] [--json]   (承诺回访：查看回访任务与安排下一次，最多 2 次)
   ${APP_NAME} assistant brief [morning|evening] [--now <iso>] [--send] [--json]   (每日简报：到期/待拍板/待回执；--send 发到对话)
+  ${APP_NAME} assistant chase [list | draft <id> | send <id> [--to <email>]] [--now <iso>] [--json]   (替你追单：待回执核对回复、催办文案、内部邮件催办)
   ${APP_NAME} assistant review [--auto] [--limit <n>] [--dry-run] [--json]   (逐条复查待办)
   ${APP_NAME} assistant agents [--refresh] [--json]   (检测本机工作 Agent)
   ${APP_NAME} assistant settings [--json]      (读 settings.json)

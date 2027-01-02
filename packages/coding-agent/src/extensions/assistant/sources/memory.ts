@@ -9,6 +9,13 @@ import { loadWechatNames, sessionPeer } from "../../kb/wechat/names.ts";
 import { openWechatThreadReader, type WechatThreadLine } from "../../kb/wechat/thread.ts";
 import { createMemoryService, dueMs } from "../../memory/service.ts";
 import type { MemoryItem } from "../../memory/types.ts";
+import {
+	type ChaseReplyInfo,
+	chaseWindowOpen,
+	createChaseReplyChecker,
+	formatChaseTime,
+	formatWaited,
+} from "../chase.ts";
 import type { Candidate, ResolveWriter, ScopeEntry, SourceSnapshot, Urgency } from "../types.ts";
 import { clip } from "../util.ts";
 
@@ -125,7 +132,31 @@ function toCandidate(
 	};
 }
 
-/** 活跃任务里只报需要本人动作、且不是「别人欠我」的条目。 */
+/** Overwrite the stored why for an owes_me reminder so the card says who/how long/reply state. */
+function applyChaseCandidate(candidate: Candidate, item: MemoryItem, reply: ChaseReplyInfo, now: Date): void {
+	const peer = item.peer.trim() || "对方";
+	const waited = formatWaited(item.createdAt, now.getTime());
+	const body = item.body.trim();
+	let why: string;
+	if (reply.state === "replied") {
+		const when = reply.at ? `（${formatChaseTime(reply.at)}）` : "";
+		why = `等 ${peer} 的回复：对方可能已回复${when}${reply.excerpt ? `「${clip(reply.excerpt, 60)}」` : ""}`;
+	} else if (reply.state === "waiting") {
+		why = `等 ${peer} 的回复：已等 ${waited}，对方还没回`;
+	} else {
+		why = `等 ${peer} 的回复/交付：已等 ${waited}${body ? ` · ${clip(body, 120)}` : ""}`;
+	}
+	candidate.payload = {
+		...candidate.payload,
+		why,
+		direction: "owes_me",
+		peer: item.peer,
+		chase_reply: reply.state,
+		...(reply.at ? { chase_reply_at: reply.at } : {}),
+	};
+}
+
+/** 活跃任务里报需要本人动作的条目；「别人欠我」(owes_me) 在等待窗口打开后以追单提醒出现。 */
 export async function probeMemory(agentDir: string, now: Date): Promise<SourceSnapshot> {
 	const started = Date.now();
 	const service = createMemoryService(agentDir);
@@ -135,7 +166,13 @@ export async function probeMemory(agentDir: string, now: Date): Promise<SourceSn
 		const tasks = await service.listTasks({ status: "active", limit: MAX_TASKS });
 		const archiveCutoff = cutoffDay(loadJudgeConfig(agentDir).maxAgeDays, now);
 		const items = tasks.filter((item) => {
-			if (item.needsAction === false || item.direction === "owes_me") return false;
+			// owes_me tasks are requests we are waiting on: stay quiet until the chase window opens
+			// (due - remind_before_hours, or remind_before_hours/24h after creation without a due).
+			if (item.direction === "owes_me") {
+				if (!chaseWindowOpen(item, now.getTime())) return false;
+			} else if (item.needsAction === false) {
+				return false;
+			}
 			// 判官从历史会话生成的待办，消息超过 maxAgeDays 就不再进入待办；
 			// 没有 wechat_day 的旧任务用创建时间兜底。用户自己建的任务不受影响。
 			const messageDay = typeof item.meta.wechat_day === "string" ? item.meta.wechat_day : "";
@@ -147,15 +184,29 @@ export async function probeMemory(agentDir: string, now: Date): Promise<SourceSn
 		});
 		const scope: ScopeEntry[] = [{ stream: "tasks", complete: tasks.length < MAX_TASKS, fresh: true }];
 		const names = loadWechatNames(agentDir);
-		return {
-			server: MEMORY_SERVER,
-			kind: "memory",
-			ok: true,
-			ms: Date.now() - started,
-			scope,
-			candidates: items.map((item) => toCandidate(item, now.getTime(), names, threadFor)),
-			resolve: resolveMemoryWriter(agentDir),
-		};
+		const replyChecker = items.some((item) => item.direction === "owes_me")
+			? createChaseReplyChecker(agentDir, now)
+			: undefined;
+		try {
+			const candidates = items.map((item) => {
+				const candidate = toCandidate(item, now.getTime(), names, threadFor);
+				if (item.direction === "owes_me" && replyChecker) {
+					applyChaseCandidate(candidate, item, replyChecker.replyFor(item), now);
+				}
+				return candidate;
+			});
+			return {
+				server: MEMORY_SERVER,
+				kind: "memory",
+				ok: true,
+				ms: Date.now() - started,
+				scope,
+				candidates,
+				resolve: resolveMemoryWriter(agentDir),
+			};
+		} finally {
+			replyChecker?.close();
+		}
 	} catch (error) {
 		return {
 			server: MEMORY_SERVER,

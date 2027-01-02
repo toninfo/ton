@@ -660,6 +660,22 @@ export class WechatArchiveIndex {
 		return row?.mtime ?? null;
 	}
 
+	/** Latest incoming (not from me) message in a session after the given ISO timestamp. */
+	latestIncomingAfter(session: string, afterIso: string): { ts: string; who: string; text: string } | undefined {
+		if (!session || !Number.isFinite(Date.parse(afterIso))) return undefined;
+		const rows = this.db
+			.prepare(
+				"SELECT ts, who, text FROM lines WHERE session = ? AND ts > ? ORDER BY ts DESC, line_no DESC LIMIT 200",
+			)
+			.all(session, afterIso) as Array<{ ts: string; who: string; text: string }>;
+		for (const row of rows) {
+			const who = row.who.trim();
+			if (!who || who === "图片OCR" || this.selfIds.has(who)) continue;
+			return { ts: row.ts, who, text: row.text };
+		}
+		return undefined;
+	}
+
 	/** Latest message sent by me in a session after the given ISO timestamp. */
 	latestSelfMessageAfter(session: string, afterIso: string): string | undefined {
 		const afterMs = Date.parse(afterIso);

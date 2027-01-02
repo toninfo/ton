@@ -95,6 +95,18 @@ export function autoTaskPrompt(
 			path ? `- 归档：${path}` : "",
 		);
 	}
+	if (payload.direction === "owes_me") {
+		const refs = isRecord(payload.refs) ? payload.refs : {};
+		const taskId =
+			payloadText(refs, "memory_id") || (item.item_key.startsWith("task:") ? item.item_key.slice(5) : "");
+		const ref = taskId || "<任务id>";
+		lines.push(
+			"这是「待回执/追单」事项：用户在等对方回复或交付，现在到了该跟进的时间。",
+			`- 先用 \`ton assistant chase list --json\`（微信会核对归档）或相关归档/邮件确认对方是否已经回复；若已回复或事情已处理完：确认内容后运行 \`ton task done ${ref} --outcome '<结果>'\` 关闭任务，再 \`ton assistant note ${item.id} --status done --message '<结论>' --evidence '<证据>'\` 关闭这条提醒，不要重复催。`,
+			`- 若对方还没回复：用 \`ton assistant chase draft ${ref} --json\` 取催办文案。公司内部同事（@opennews.com.cn）可用 \`ton assistant chase send ${ref} --to <邮箱>\` 发一封跟进邮件（同任务 24 小时内不会重复发，对方已回复时也会拒绝）；不知道邮箱就先用知识库/历史邮件查，实在没有就回写 waiting_user 并附上文案。微信等不能代发的渠道：把可直接复制的文案和对方称呼写进回写/结果里，不要擅自用微信或外部渠道发送。`,
+			taskId ? `任务 id：${taskId}` : "",
+		);
+	}
 	if (ci) {
 		lines.push(
 			"这是 GitHub Actions 失败自动修复任务。",

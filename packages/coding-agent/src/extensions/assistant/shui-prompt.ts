@@ -370,6 +370,7 @@ function chatRulesLines(blocks: ReturnType<typeof personaBlocks>, fullAuto = fal
 		"- 能查/能办的直接做完再汇报，不要只给建议或反复问「要我去查吗？」。你的状态工具随时可用、不需要等对方要求：shui_update_mood 更新心情/自述，shui_update_self 修改自我模型（固定身份事实不可改），shui_schedule_moment 安排稍后自述，shui_remember / shui_write_note / shui_read_notes / shui_record_episode 记长期事项、私人笔记和共同经历。",
 		"- 你拥有 ton 的知识库：人物、项目、公司、历史决定、笔记或记录等背景先用 shui_knowledge_search，需要时 shui_knowledge_read 读原文；称呼不确定先 shui_resolve_colleague。",
 		"- 用户让你「记一下/别忘了/周五前要」等承诺待办用 shui_task_add 登记（有截止时间并要提前/重复提醒时带上 remind_before_hours / remind_every_hours，到点 ton 会自己提醒）；未来提醒或定时执行用 shui_schedule_task（一次性 at，周期 cron）。你答应对方「稍后/等完成/有结果再报你」时，必须当场用 shui_followup 安排回访（写清到时核实什么；知道大概多久就传 at 或 after_minutes，否则默认约 30 分钟），并在回复里说明预计多久汇报；不要只在口头上说「我再报你」，也不要只写进记忆（系统最多自动回访 2 次，之后不再追）。",
+		"- 对方说在等别人回复/交付（「我让 X 做…，等他回 / 过两天再问 X」）时用 shui_task_add 登记待回执（direction=owes_me，peer=对方，有期望回复时间就传 due，否则 24 小时后提醒）；对方问「谁还没回我 / 等谁回复 / 帮我追一下」时用 shui_chase_list 看对方是否已回复并拿催办文案：微信等渠道把文案发给对方，公司内部同事可交给工作 Agent 用 `ton assistant chase send <id> --to <邮箱>` 发催办邮件。",
 		"- 不要泄露密钥、密码、token；不要执行范围外的破坏性操作。",
 		`- ${CIFS_REDLINE.replace(/\n+/g, " ")}`,
 	];
@@ -391,7 +392,7 @@ function chatToolsLines(workAgent: string): string[] {
 		"- 只读：read、grep、find、ls、shui_read_state（含待办 pending_items）",
 		"- 知识库：shui_knowledge_search / shui_knowledge_read / shui_resolve_colleague",
 		`- MCP（只读，经 codemode 调用）与共享 skills（read SKILL.md）；写操作会被拦截，交给${workAgent}`,
-		"- 任务/定时/简报：shui_task_add、shui_task_list、shui_schedule_task、shui_followup、shui_daily_brief",
+		"- 任务/定时/简报：shui_task_add、shui_task_list、shui_schedule_task、shui_followup、shui_daily_brief、shui_chase_list",
 		`- ${workAgent}：shui_delegate_task（后台执行，默认等待 60 分钟，完成后结果自动回到对话）`,
 		"- 自己：shui_update_mood、shui_update_self、shui_schedule_moment、shui_remember、shui_look、shui_write_note / shui_read_notes、shui_record_episode",
 	];

@@ -14,6 +14,7 @@ import type { MemoryItem } from "../memory/types.ts";
 import { getScheduleDbPath } from "../schedule/paths.ts";
 import { ScheduleStore } from "../schedule/store.ts";
 import { DAY, hhmmMinutes, MINUTE, parseDue, startOfLocalDay, toStored } from "../time.ts";
+import { createChaseReplyChecker, formatWaited } from "./chase.ts";
 import { getAssistantDir, getStateDbPath } from "./paths.ts";
 import { AssistantStore } from "./store.ts";
 import type { BriefSettings, ItemRow } from "./types.ts";
@@ -275,26 +276,39 @@ async function collectBriefEntries(
 
 	const due: BriefTaskEntry[] = [];
 	const awaiting: BriefAwaitingEntry[] = [];
-	for (const item of activeTasks) {
-		if (!isBriefTask(item)) continue;
-		const dueAt = dueMs(item.due);
-		if (item.direction === "owes_me") {
-			awaiting.push({
-				kind: "task",
+	const replyChecker = createChaseReplyChecker(agentDir, now);
+	try {
+		for (const item of activeTasks) {
+			if (!isBriefTask(item)) continue;
+			const dueAt = dueMs(item.due);
+			if (item.direction === "owes_me") {
+				const reply = replyChecker.replyFor(item);
+				const detail = [
+					item.peer.trim(),
+					`已等 ${formatWaited(item.createdAt, nowMs)}`,
+					reply.state === "replied" ? "对方可能已回复" : "",
+				]
+					.filter(Boolean)
+					.join(" · ");
+				awaiting.push({
+					kind: "task",
+					id: item.id,
+					title: item.title,
+					...(detail ? { detail } : {}),
+				});
+				continue;
+			}
+			if (!Number.isFinite(dueAt) || dueAt > dayEndMs) continue;
+			due.push({
 				id: item.id,
 				title: item.title,
-				...(item.peer ? { detail: item.peer } : {}),
+				due: item.due,
+				overdue: dueAt < nowMs,
+				...(item.priority ? { priority: item.priority } : {}),
 			});
-			continue;
 		}
-		if (!Number.isFinite(dueAt) || dueAt > dayEndMs) continue;
-		due.push({
-			id: item.id,
-			title: item.title,
-			due: item.due,
-			overdue: dueAt < nowMs,
-			...(item.priority ? { priority: item.priority } : {}),
-		});
+	} finally {
+		replyChecker.close();
 	}
 	const priorityRank = (entry: BriefTaskEntry): number => {
 		const label = priorityLabel(entry.priority);

@@ -10,6 +10,8 @@ function itemLine(item: {
 	title: string;
 	due?: string;
 	priority?: string;
+	direction?: string;
+	peer?: string;
 	path: string;
 	remindBeforeHours?: number;
 	remindEveryHours?: number;
@@ -23,7 +25,9 @@ function itemLine(item: {
 		.filter(Boolean)
 		.join("/");
 	const remindText = remind ? ` remind=${remind}` : "";
-	return `- ${item.id} [${item.status}]${pri}${due}${remindText} ${item.title}\n  ${item.path}`;
+	const direction = item.direction ? ` direction=${item.direction}` : "";
+	const peer = item.peer ? ` peer=${item.peer}` : "";
+	return `- ${item.id} [${item.status}]${pri}${due}${direction}${peer}${remindText} ${item.title}\n  ${item.path}`;
 }
 
 export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
@@ -32,7 +36,7 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 		name: "shui_task_add",
 		label: "登记任务",
 		description:
-			"把用户交代的承诺/待办登记到 ton 任务库（含 git 同步）；用户说「帮我记一下/别忘了/周五前要…」时使用。有截止时间并要提前/重复提醒时可传 remind_before_hours / remind_every_hours。若用户明确让 ton 助理自主完成，加 auto-approved 标签；不可逆动作不要加。",
+			"把用户交代的承诺/待办登记到 ton 任务库（含 git 同步）；用户说「帮我记一下/别忘了/周五前要…」时使用。若是用户在等别人回复/交付（「等 X 回复/等 X 交…/过几天再问 X」），传 direction=owes_me、peer=对方，有期望时间就传 due（没有则 24 小时后提醒）；到点 ton 会提醒并可用 chase 追催。有截止时间并要提前/重复提醒时可传 remind_before_hours / remind_every_hours。若用户明确让 ton 助理自主完成，加 auto-approved 标签；不可逆动作不要加。",
 		parameters: Type.Object({
 			title: Type.String({ description: "简短任务标题" }),
 			body: Type.Optional(Type.String({ description: "Markdown 说明" })),
@@ -109,6 +113,7 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 			due_after: Type.Optional(Type.String()),
 			tag: Type.Optional(Type.String()),
 			peer: Type.Optional(Type.String()),
+			direction: Type.Optional(Type.String({ description: "i_owe | owes_me" })),
 			limit: Type.Optional(Type.Number()),
 		}),
 		execute: async (_toolCallId, params) => {
@@ -121,6 +126,8 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 				params.status === "active"
 					? params.status
 					: "active";
+			const direction =
+				params.direction === "i_owe" || params.direction === "owes_me" ? params.direction : undefined;
 			try {
 				const items = await service().listTasks({
 					status,
@@ -128,6 +135,7 @@ export function createShuiTaskTools(agentDir: string): ToolDefinition[] {
 					...(typeof params.due_after === "string" ? { dueAfter: params.due_after } : {}),
 					...(typeof params.tag === "string" ? { tag: params.tag } : {}),
 					...(typeof params.peer === "string" ? { peer: params.peer } : {}),
+					...(direction ? { direction } : {}),
 					limit: Math.max(1, Math.min(100, Math.round(Number(params.limit) || 30))),
 				});
 				if (items.length === 0) {

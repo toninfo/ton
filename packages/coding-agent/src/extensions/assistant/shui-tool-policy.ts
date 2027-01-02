@@ -1209,6 +1209,10 @@ function isSafeTon(tokens: ShellToken[]): string | undefined {
 			return rest[2] === "show" || rest[2] === undefined ? undefined : "ton assistant models 写操作";
 		if (sub === "settings") return rest[2] === "set" ? "ton assistant settings set" : undefined;
 		if (sub === "followup") return rest[2] === "next" ? "ton assistant followup next" : undefined;
+		if (sub === "chase") {
+			const action = rest[2] ?? "list";
+			return action === "list" || action === "draft" ? undefined : "ton assistant chase 写操作";
+		}
 		if (SAFE_TON_ASSISTANT_SUBCOMMANDS.has(sub)) return undefined;
 		return `ton assistant ${sub} 写操作`;
 	}
@@ -1759,6 +1763,7 @@ const SAFE_TOOL_NAMES = new Set([
 	"shui_schedule_task",
 	"shui_followup",
 	"shui_daily_brief",
+	"shui_chase_list",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",

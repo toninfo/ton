@@ -11,6 +11,7 @@ import { defineTool, type ExtensionAPI } from "../../core/extensions/types.ts";
 import { isMcpToolName } from "../../core/mcp-servers.ts";
 import type { createAgentSession } from "../../core/sdk.ts";
 import { SessionManager } from "../../core/session-manager.ts";
+import { createShuiChaseListTool } from "./chase.ts";
 import { createShuiDailyBriefTool } from "./daily-brief.ts";
 import { createEpisodeTool } from "./episodes.ts";
 import { atomicWriteFile } from "./fs-atomic.ts";
@@ -61,6 +62,7 @@ const SHUI_AGENT_TOOLS = [
 	"shui_schedule_task",
 	"shui_followup",
 	"shui_daily_brief",
+	"shui_chase_list",
 	"shui_update_mood",
 	"shui_schedule_moment",
 	"shui_remember",
@@ -703,6 +705,7 @@ export async function runShuiAgentTurn(options: ShuiAgentTurnOptions): Promise<S
 			createShuiScheduleTool(agentDir, { now, cwd }),
 			createShuiFollowupTool(agentDir, { now, cwd }),
 			createShuiDailyBriefTool(agentDir, { now }),
+			createShuiChaseListTool(agentDir, { now }),
 			createMoodUpdateTool(agentDir),
 			createMomentScheduleTool(agentDir),
 			shuiRememberTool(agentDir),
