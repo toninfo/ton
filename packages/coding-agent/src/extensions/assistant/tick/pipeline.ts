@@ -5,6 +5,7 @@
 
 import { resolveTickRole } from "../../mirror/role.ts";
 import { formatLocalIso, toStored, ulid } from "../../time.ts";
+import { maybeSendScheduledBrief } from "../daily-brief-delivery.ts";
 import type { TickOutput } from "../types.ts";
 import { toView } from "../view.ts";
 import {
@@ -82,6 +83,20 @@ export async function runTickPipeline(options: TickOptions): Promise<TickOutput>
 		const triageQueue = await runIngest(ctx, snapshots);
 		await runTriageStage(ctx, triageQueue);
 		const { batchItems, held, quiet } = runNotify(ctx);
+
+		// Daily brief: a chat summary at the configured morning/evening times, once per period per day.
+		try {
+			await maybeSendScheduledBrief({ agentDir: options.agentDir, store, settings, now, runId });
+		} catch (error) {
+			ctx.degraded.push("briefing");
+			store.event({
+				now,
+				actor: "system",
+				action: "tick_stage_error",
+				runId,
+				detail: { stage: "briefing", error: error instanceof Error ? error.message : String(error) },
+			});
+		}
 
 		const batch =
 			batchItems.length > 0

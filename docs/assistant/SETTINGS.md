@@ -57,3 +57,6 @@ Run `npm run docs:assistant-settings` after changing a default; `npm run check` 
 | `review.maxItems` | `20` |
 | `review.timeoutSeconds` | `180` |
 | `review.autoClose` | `true` |
+| `briefing.enabled` | `false` |
+| `briefing.morning` | `"08:30"` |
+| `briefing.evening` | `"21:00"` |

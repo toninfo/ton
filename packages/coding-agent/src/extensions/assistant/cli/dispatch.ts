@@ -17,6 +17,7 @@ import {
 	runVerifyCommand,
 	runVerifyDecisionCommand,
 } from "./automation.ts";
+import { runBriefCommand } from "./brief.ts";
 import { runChatCommand } from "./chat.ts";
 import {
 	runAgentsCommand,
@@ -165,6 +166,8 @@ export async function dispatch(
 			return runWebCommand(rest, service, out);
 		case "followup":
 			return runFollowupCommand(rest, service, out);
+		case "brief":
+			return runBriefCommand(rest, service, out);
 		default:
 			throw new AssistantError(`unknown assistant command "${command}"\n${HELP_HINT}`);
 	}

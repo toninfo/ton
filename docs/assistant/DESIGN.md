@@ -60,6 +60,8 @@ packages/coding-agent/src/extensions/assistant/
     zentao.ts     禅道 MCP 适配器
     kb.ts         ton 本地归档索引适配器
   archive-sync.ts 后台触发 `ton kb archive sync enabled`，给本地 kb 保温
+  daily-brief.ts  每日简报：任务/待办/待回执汇总、morning/evening 窗口与渲染、Shui 工具
+  daily-brief-delivery.ts 简报投递：写入 Shui 对话、按日游标去重、失败降级
   mcp.ts          MCP 客户端与工具结果解析
   triage.ts       一次性 pi AgentSession + 结构化提交 + 校验 + 降级
   shui-task-agent.ts 一次性（内存会话）AgentSession runner：triage / 草稿 / 画像抽取
@@ -245,6 +247,13 @@ triage 的候选把 `due_at` 按本地时间展示（不传 UTC 原文），要�
 - 手机端：已配对的 iPhone PWA 通过现有聊天 Web Push 收到锁屏通知；不需要单独的推送配置。
 - 语义：气泡锁定/空闲抑制不变；消息发送失败只记桌面日志，不阻塞 tick。
 
+### 每日简报
+
+- 触发：`settings.briefing` 默认关闭（`enabled: true` 开启，`morning` 默认 08:30、`evening` 默认 21:00）。tick 管线在 `notify` 之后检查当前本地时间：每个周期从配置时间起 4 小时内视为到期（`evening` 不超过当日 24:00），并用 `briefing_sent_<period>` 游标记录已发送的本地日期 `YYYY-MM-DD`，同一天同周期只发一次；暂停、禁用、备机跳过时不会发送也不会写游标。
+- 内容（确定性生成，不调模型）：`morning` 列出今天到期/已逾期任务（任务库里显式任务：排除微信判官自动摘取且无优先级/方向的条目与 `needs_action=false` 条目）、等你拍板或回答的事项（收件盒 `needs_approval`/`needs_answer` 与未回答的对话提问，按事项去重，提问原文优先）、待回执（`direction=owes_me` 任务与今天内到期的 `回访-*` 任务）；`evening` 列出今天完成的任务（含 outcome）和非 `ton-kb` 的助手办结事项，再列出还没收尾的到期任务、待拍板/回答与待回执。没有内容时发一条简短空简报确认。
+- 投递：用 `postShuiNotice` 写入 Shui 直接对话（`chat.json`），桌面和手机端按普通 Shui 消息显示/推送；同时写 `briefing` 事件（`period`/`date`/`counts`/`message_id`），失败记 `tick_stage_error` 并把该轮标为 degraded（下一轮重试）。
+- 手动与对话内：`ton assistant brief [morning|evening] [--now <iso>] [--send] [--json]` 预览或主动发送（`--send` 写入游标避免同周期定时重复）；主对话工具 `shui_daily_brief` 只读生成同类简报，提示词要求被问「今天有什么要看的 / 今天收尾没」时使用。
+
 ### 手机端助理介绍与最新自述
 
 点击手机端顶栏头像或消息头像打开助理介绍页：展示当前形象、姓名、岗位和 `self.intro` 简介，下方是自述时间轴（默认每页 5 条，可加载更早），每条支持与 PC 端相同的点赞（可重复）和留言回复（后台生成 Shui 的回复），缩略图走 `/api/profile/moment-image`。接口为 `/api/profile`、`/api/profile/image`、`/api/profile/moments`、`/api/profile/moment/like`、`/api/profile/moment/reply`，`WEB_API_VERSION` 已升到 2；聊天/介绍页可见时使用 Screen Wake Lock 保持常亮（支持的系统）。自述是形象日记式的非事实记录：手机端介绍页和桌面端概况时间轴都显示「非事实自述」说明，桌面「Shui 此刻」状态条的自述行带非事实提示；生成时最近三条 activity 连续出现同一短语（≥4 字）会提示换场景/话题，仍复读最近条目或短语时自动重试一次。
@@ -297,6 +306,7 @@ ton assistant profile history | rollback <id> | pause | resume
 ton assistant settings [--json]
 ton assistant chat [history] [--limit <n>] [--before <id>] | search --query <text> [--limit <n>] | send --text <text> [--attach <id>]... | upload --name <file> [--file <path>] [--mime <mime>] | clear [--json]
 ton assistant followup [list [--all]] | next [--job <id>] [--after-minutes <n>] [--at <iso>] [--note <text>] [--json]
+ton assistant brief [morning|evening] [--now <iso>] [--send] [--json]
 ton assistant settings set key=value ...
 ton assistant doctor [--json]
 ```
@@ -315,7 +325,7 @@ ton assistant doctor [--json]
 - 工具边界：Shui 主对话直接可用 `read/grep/find/ls`（快速读取本地文件/附件/技能说明）以及自己的状态、知识库、任务、定时、形象工具；不再直接持有 `bash/edit/write`。同时接入与其他 Agent 共享的 MCP 与 skills：`shui-mcp.ts` 合并 Claude Code 的 `mcpServers`（跳过 `disabledMcpServers`）与 `~/.ton/agent/mcp.json`，排除 nextcloud/penpot/silentis/context7/prometheus，并确保内置 `ton-knowledge`（含 ton 知识库、Jenkins、zentao 等），MCP 工具通过 `codemode` 调用；skills 通过 `additionalSkillPaths` 加载 `settings.skillRoots`（本机指向共享 `/home/work/github/skills`）或回退到 `~/.claude/skills` 等共享目录。只读查询尽量由 Shui 自己用 MCP/skills 完成；MCP 写工具会被 `shui-mcp.ts` 的 guard 拦截并提示走 `shui_delegate_task`，运行 Python/脚本、登录服务器、写代码、改文件/配置、跑测试、发布、改数据库、发邮件等写操作和实际操作交给用户配置的工作 Agent（Claude Code/Codex/Ton 等）；工具参数要求写清目标、背景、主机/路径、约束和验收要求。`shui_read_state` 返回自身状态及助理收件盒 `pending_items`，问「现在有什么要处理的」无需再查数据库；旧的 shell/Python/SQLite 只读策略与审批机制仍保留用于策略测试和兼容。
 - 委派时限与失败可见：`shui_delegate_task` 由后台独立 worker 执行，默认最多等待 60 分钟（3600 秒），`timeout_minutes` 默认 60、上限 60，不受本轮对话时限截断；后台任务记录按 `timeout_seconds + 2 分钟` 判定过期，工作 Agent 超时会返回超时原因和中断前输出。委托 prompt 要求工作 Agent 遇到需要长时间等待的外部任务（Jenkins 排队/构建、部署、长跑测试等）不要挂着等或循环轮询到超时，先汇报当前状态和后续查看方式后结束，由主对话安排回访。对话回合超时或异常时不会丢用户消息，仍把用户消息和「这次没处理完：<原因>」的失败回复写入对话记录，且失败回合不触发反馈/会话复盘。
 - 承诺回访闭环：`shui_followup` 把「稍后/等完成/有结果再报你」落实为一次性 `ton schedule` 回访任务（`executor=ton`、`one_shot`、默认 30 分钟后，可传 `at` 或 `after_minutes`），提示词带原话、背景和最近对话，要求到时先查最新对话避免重复，再实际核实并用 `ton assistant chat notice` 把结果发到对话。回访最多执行两次（`MAX_FOLLOWUP_ATTEMPTS=2`，由代码封顶）：第 1 次仍未完成时，执行代理运行 `ton assistant followup next --after-minutes <n> --note '<最新进展>'`（或 `--job <id>`，也读取调度器注入的 `TON_SCHEDULE_JOB_ID`），由它从当前任务提示词解析原话/背景/目标并生成第 2 次回访提示词（把 `--note` 记为「上次回访时记录的最新进展」，不再要求再排下一次，且不会把仍在运行的第 1 次任务误判成重复）；第 2 次任务再调用 `followup next` 时直接返回 `max-attempts` 并记入 `promise-followups.jsonl`（`capped: true`），不会再建第 3 个任务。`ton assistant followup list [--all]` 可查看各回访任务与第几次。主对话提示要求在口头承诺的同一轮调用 `shui_followup`；如果回复里出现「等…再报你 / 稍后告诉你 / 有结果通知你」等延后汇报承诺但本轮没有调用 `shui_followup` 或 `shui_schedule_task`，对话层确定性兜底自动创建同样的回访任务（记入 `assistant/promise-followups.jsonl`），避免只在口头上承诺。同一承诺已有尚未执行的待办回访任务时直接复用（记为 `deduped`），不重复叠加任务；待回访执行（一次性任务停用）后再次承诺才会新建。
-- Shui 自己的状态工具无需审批：`shui_read_state`（自身/长期记忆/最近对话）、`shui_update_mood`（更新心情/自述并可按需安排稍后自述，带自述防复读重试）、`shui_update_self`（主对话/每日复盘/反馈微复盘都可更新完整自我模型、长期目标 goals 和 identity，固定身份事实由代码校验不可改）、`shui_schedule_moment`（安排稍后写新自述）、`shui_remember`（长期记忆）、`shui_look`（想换造型/更新形象时或对方要求时更新形象照和此刻照片）。主对话还有 `shui_task_add` / `shui_task_list` 直接登记/查询任务库，`shui_schedule_task` 按 `at`（一次性 ISO 时间）或 `cron` 自动创建 `ton schedule` 任务（一次性任务提示执行代理完成后自行 disable），`shui_followup` 安排核对承诺的一次性回访。
+- Shui 自己的状态工具无需审批：`shui_read_state`（自身/长期记忆/最近对话）、`shui_update_mood`（更新心情/自述并可按需安排稍后自述，带自述防复读重试）、`shui_update_self`（主对话/每日复盘/反馈微复盘都可更新完整自我模型、长期目标 goals 和 identity，固定身份事实由代码校验不可改）、`shui_schedule_moment`（安排稍后写新自述）、`shui_remember`（长期记忆）、`shui_look`（想换造型/更新形象时或对方要求时更新形象照和此刻照片）。主对话还有 `shui_task_add` / `shui_task_list` 直接登记/查询任务库，`shui_schedule_task` 按 `at`（一次性 ISO 时间）或 `cron` 自动创建 `ton schedule` 任务（一次性任务提示执行代理完成后自行 disable），`shui_followup` 安排核对承诺的一次性回访，`shui_daily_brief` 只读生成当天 morning/evening 简报（到期、待拍板、待回执、今天完成/未收尾）。
 - 全自主：`assistant/settings.json` 的 `fullAuto=true`（桌面设置「全自主」开关或 `ton assistant settings set fullAuto=true`）开启后，工作 Agent 直接按完全自主权限执行（Claude Code `--permission-mode bypassPermissions`、Codex `danger-full-access`，委托/自动任务 prompt 不再要求 `waiting_user --approval`）；Shui 主对话的工具 gate 也不再生成普通审批问题。**极危险命令例外**：`rm -rf`、磁盘格式化/擦除、直接写设备、关机/重启、fork bomb、批量杀进程、递归修改根权限、`git push --force`、`DROP DATABASE`/`TRUNCATE TABLE`、根目录 `find -delete` 等仍会保持审批；Shui 委托任务文本命中时由主对话 gate 发起审批，工作 Agent shell guard 在全自主下也硬拦截这些命令（仅用户审批过的具体委托任务可放行），要求代理原样报告而不要绕过。默认关闭；关闭时 Claude 使用 `--permission-mode auto`、Codex 使用 `workspace-write`，工作 Agent 按自身权限策略处理。
 - 审批恢复：被拦截的工具调用会把精确参数存进 `ToolApprovalRecord.toolInput`；确认问题会展示命令、写入路径与内容预览或编辑前后文本；用户同意后直接按原工具、原参数执行一次，再把执行结果交给 Agent 判断是否继续低风险后续并汇报；如果模型没有产出有效文字或只回复“好了”，会自动用确定性执行结果兜底；重复调用同一操作会被拦截，另一个高风险操作会再次发起确认。拒绝时写入拒绝记录并结束。旧记录没有 `toolInput` 时回退到原来的提示词续跑。
 - Prompt 分稳定前缀与动态后缀：稳定部分包含规则、起点设定、身份、self、画像、工作区和工具；动态部分（当前时间、此刻状态、近期 agent 活动、按当前用户消息检索的长期记忆/lessons/experience、待确认操作）追加在末尾，便于命中模型 prompt cache。长期记忆/用户叮嘱/experience 先用本地 bge embedding（默认复用 `kb/config.json` 的 embedding，也可在 `assistant/semantic.json` 覆写）和可选本地 bge-reranker `/rerank` 做语义召回，再与关键词/近期条目合并；embedding/rerank 请求有超时与失败熔断，失败时自动回退纯关键词，向量写入 `assistant/semantic-cache.json`（查询向量只在内存缓存）。
@@ -600,6 +610,8 @@ ton assistant doctor [--json]
 没有「过期记忆自动取消」的配置：时间盒事项由数据源给 `expires_at`，过期后 ton 关闭并回写 `resolve(cancel)`（契约 §14）；数据源自己决定是否随之取消记忆。
 
 提醒规则现在来自用户画像的 `reminders` 节：由每日分析结合 `prefs.md`（首次迁移为 pinned）、静音/删除/降级反馈和抑制规则生成；triage 只读画像，没有画像时才回退旧的 `prefs.md`，长度 2KB。面板不再编辑 `prefs.md`，身份卡 `identity.md` 只写 Shui 的人设，不写用户偏好。
+
+每日简报：`briefing.enabled`（默认 `false`）打开后，tick leader 会在本地时间 `briefing.morning`（默认 `08:30`）和 `briefing.evening`（默认 `21:00`）把当天简报发进 Shui 对话；每周期窗口 4 小时（晚上不超过 24:00），每天每周期只发一次。`ton assistant brief` 可随时预览或 `--send` 手动发一条（会占掉当天该周期，避免重复）。可用 `ton assistant settings set briefing.enabled=true briefing.morning=08:30 briefing.evening=21:00` 修改。
 
 采集器入库延迟：每轮采集/对端补索引把新写入内容的最新源时间（微信消息时间、邮件 Date 头、Obsidian 文件 mtime）与 KB 索引完成时间之差写入 `~/.ton/agent/collector/ingest-latency.jsonl`；`ton collector status [--json]`、桌面「采集器」和自我迭代 evidence 输出近 7 天 P50/P95/最大值（目标 P95 < 5 分钟）。采集轮次先做节点镜像再对改动根补索引，对端拉取的邮件同一轮即可检索；微信采集后由采集器统一索引一次，不再在同步函数里重复全量 reindex。
 

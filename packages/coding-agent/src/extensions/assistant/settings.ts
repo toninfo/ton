@@ -63,6 +63,11 @@ export function defaultSettings(): AssistantSettings {
 			timeoutSeconds: 180,
 			autoClose: true,
 		},
+		briefing: {
+			enabled: false,
+			morning: "08:30",
+			evening: "21:00",
+		},
 	};
 }
 
@@ -220,6 +225,12 @@ export function loadSettings(agentDir: string): LoadedSettings {
 		settings.dailyCostLimit = 0;
 	}
 	sanitizeProfile(settings.profile, errors);
+	for (const key of ["morning", "evening"] as const) {
+		if (!isValidHhmm(settings.briefing[key])) {
+			errors.push(`briefing.${key}: expected HH:mm`);
+			settings.briefing[key] = defaultSettings().briefing[key];
+		}
+	}
 	if (!Number.isInteger(settings.review.maxItems) || settings.review.maxItems < 1 || settings.review.maxItems > 100) {
 		errors.push("review.maxItems: expected an integer 1-100");
 		settings.review.maxItems = 20;

@@ -57,6 +57,15 @@ export const AGENT_NOTE_STATUSES: readonly AgentNoteStatus[] = [
 	"waiting_user",
 ];
 
+/** Morning/evening chat brief configuration (`settings.briefing`). */
+export interface BriefSettings {
+	enabled: boolean;
+	/** Local HH:mm; the period stays due for 4 hours from here. */
+	morning: string;
+	/** Local HH:mm; the period stays due for 4 hours, capped at local midnight. */
+	evening: string;
+}
+
 /** One normalized source item, before dedupe against the store. */
 export interface Candidate {
 	/** Unique within one tick: s1, s2, ... */
@@ -362,4 +371,9 @@ export interface AssistantSettings {
 		/** Close `done`/`obsolete` verdicts; false only records suggestions. */
 		autoClose: boolean;
 	};
+	/**
+	 * Morning/evening brief posted into the Shui chat by the tick leader. Each period becomes due
+	 * at its local HH:mm and stays due for 4 hours (capped at midnight); at most one per period/day.
+	 */
+	briefing: BriefSettings;
 }
