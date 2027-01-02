@@ -972,8 +972,17 @@ export function momentDue(agentDir: string, now: Date, duty: MomentDuty): Moment
 	return { due: false, textDue, imageDue, reason: "fresh", phase, keepOutfit };
 }
 
+/**
+ * Models occasionally send literal backslash escapes ("\\n", "\\r\\n") inside diary fields instead of
+ * real newlines. Convert them to genuine line breaks while leaving real newlines and ordinary text
+ * (including lone "\\r" or already escaped "\\\\n") untouched.
+ */
+export function normalizeDiaryText(value: string): string {
+	return value.replace(/(?<!\\)(?:\\r)?\\n/g, "\n");
+}
+
 function text(value: unknown, max: number): string {
-	return typeof value === "string" ? value.trim().slice(0, max) : "";
+	return typeof value === "string" ? normalizeDiaryText(value).trim().slice(0, max) : "";
 }
 
 function momentPromptHistory(previous: MomentState | undefined): MomentHistoryEntry[] {

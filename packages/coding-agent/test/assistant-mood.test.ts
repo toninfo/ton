@@ -94,6 +94,23 @@ describe("mood check", () => {
 		expect(self?.revision).toBe(4);
 	});
 
+	it("normalizes literal backslash-n escapes in the narrative", async () => {
+		const agentDir = setup();
+		const result = await runMoodCheck({
+			agentDir,
+			now: new Date("2026-12-10T10:00:00.000Z"),
+			events: [],
+			context: "",
+			agentTurn: moodAgent({
+				mood: "平静",
+				narrative: "第一段，慢慢说。\\n\\n第二段，接着说。",
+				reason: "测试换行归一化",
+			}),
+		});
+		expect(result).toMatchObject({ ok: true, mood: "平静", narrativeChanged: true });
+		expect(loadSelf(agentDir)?.narrative).toBe("第一段，慢慢说。\n\n第二段，接着说。");
+	});
+
 	it("keeps the same mood when the agent leaves state unchanged", async () => {
 		const agentDir = setup();
 		const result = await runMoodCheck({

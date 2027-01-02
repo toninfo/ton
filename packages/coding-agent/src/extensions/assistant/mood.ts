@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import { defineTool } from "../../core/extensions/types.ts";
 import { formatLocalIso } from "../time.ts";
-import { requestMomentRefresh } from "./moment.ts";
+import { normalizeDiaryText, requestMomentRefresh } from "./moment.ts";
 import { loadSelf } from "./self.ts";
 import { updateSelf } from "./self-store.ts";
 import { recentEventDigest } from "./shui-events.ts";
@@ -111,8 +111,9 @@ export function createMoodUpdateTool(agentDir: string, options: MoodUpdateToolOp
 				};
 			}
 			const reason = typeof params.reason === "string" ? params.reason.trim().slice(0, 200) : "";
-			const rawMood = typeof params.mood === "string" ? params.mood.trim().slice(0, 200) : "";
-			const rawNarrative = typeof params.narrative === "string" ? params.narrative.trim().slice(0, 8000) : "";
+			const rawMood = typeof params.mood === "string" ? normalizeDiaryText(params.mood).trim().slice(0, 200) : "";
+			const rawNarrative =
+				typeof params.narrative === "string" ? normalizeDiaryText(params.narrative).trim().slice(0, 8000) : "";
 			const mood = rawMood || current.mood;
 			const narrativeChanged = Boolean(rawNarrative) && rawNarrative !== current.narrative;
 			if (narrativeChanged) {

@@ -21,6 +21,7 @@ import {
 	momentPhase,
 	momentRepliesState,
 	momentReplyPending,
+	normalizeDiaryText,
 	refreshMoment,
 	refreshMomentReplies,
 	replyLockName,
@@ -947,5 +948,51 @@ describe("assistant moment", () => {
 		expect(replied.ok).toBe(true);
 		expect(replied.moment_requested).toBe(false);
 		expect(loadMomentWish(agentDir)).toBeUndefined();
+	});
+
+	it("normalizes literal backslash-n escapes when saving a moment", async () => {
+		const agentDir = setup();
+		const result = await refreshMoment({
+			agentDir,
+			cwd: agentDir,
+			now: new Date(2026, 11, 17, 12, 0),
+			duty: "on",
+			agentTurn: fromComplete(async () =>
+				JSON.stringify({
+					activity: "在窗边喝茶",
+					mood: "平静",
+					narrative: "第一段。\\n\\n第二段，还是同一句话。",
+					scene: "window seat, tea",
+				}),
+			),
+			imageBytes: async () => TINY_PNG,
+		});
+		expect(result.ok).toBe(true);
+		expect(result.state?.narrative).toBe("第一段。\n\n第二段，还是同一句话。");
+	});
+});
+
+describe("normalizeDiaryText", () => {
+	it("turns literal backslash-n into real newlines", () => {
+		expect(normalizeDiaryText("第一行\\n第二行")).toBe("第一行\n第二行");
+		expect(normalizeDiaryText("灰蓝。\\n\\n昨夜就这么翻篇了。")).toBe("灰蓝。\n\n昨夜就这么翻篇了。");
+	});
+
+	it("turns literal backslash-r-backslash-n into a single newline", () => {
+		expect(normalizeDiaryText("第一行\\r\\n第二行")).toBe("第一行\n第二行");
+		expect(normalizeDiaryText("第一行\\r\\n\\r\\n第二行")).toBe("第一行\n\n第二行");
+	});
+
+	it("leaves real newlines unchanged", () => {
+		expect(normalizeDiaryText("第一行\n第二行")).toBe("第一行\n第二行");
+		expect(normalizeDiaryText("第一行\r\n第二行")).toBe("第一行\r\n第二行");
+	});
+
+	it("does not damage ordinary text with r/n combinations or lone backslash-r", () => {
+		expect(normalizeDiaryText("普通文本 r/n、rn、return、normal 都不该变")).toBe(
+			"普通文本 r/n、rn、return、normal 都不该变",
+		);
+		expect(normalizeDiaryText("宽松的 \\r 不该被当成换行")).toBe("宽松的 \\r 不该被当成换行");
+		expect(normalizeDiaryText("已经转义过的 \\\\n 也不该变")).toBe("已经转义过的 \\\\n 也不该变");
 	});
 });
